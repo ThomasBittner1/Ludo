@@ -1,267 +1,304 @@
 import json
+import math
+import os
+import sys
 from pathlib import Path
 
 import cv2
-import numpy as np
+from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF
+from PyQt5.QtWidgets import QApplication, QCheckBox, QLabel, QShortcut, QVBoxLayout, QWidget
 
-WINDOW_NAME = "Image Annotation"
-RECTANGLE_COLOR = (0, 255, 255)
-FIELD_COLOR = (0, 255, 0)
-PREVIEW_COLOR = (255, 255, 0)
-CAPTURES_DIR = Path("captures")
+WINDOW_NAME = "Point Annotation"
+CAPTURES_DIR = Path(__file__).resolve().parents[1] / "captures"
+ARUCO_DICTIONARY = "DICT_5X5_50"
+CAPTURE_IS_MIRRORED = True  # capture_board.py mirrors the clean saved image.
 POINT_RADIUS = 6
-POINT_HIT_RADIUS = 12
-LABEL_BACKGROUND = (80, 80, 80)
-BOARD_SIZE_CM = 8.4
-RECTIFIED_SIZE = 840
-RECTIFIED_WINDOW_NAME = "Rectified board"
+POINT_HIT_RADIUS = 12  # Screen pixels, independent of image scaling.
 
 
-def draw_label(image, text, origin, scale, color):
-    font = cv2.FONT_HERSHEY_SIMPLEX
-    thickness = 2
-    padding = 4
-    (width, height), baseline = cv2.getTextSize(text, font, scale, thickness)
-    x, y = origin
-    x = max(padding, min(x, image.shape[1] - width - padding - 1))
-    y = max(height + padding, min(y, image.shape[0] - baseline - padding - 1))
-    cv2.rectangle(
-        image,
-        (x - padding, y - height - padding),
-        (x + width + padding, y + baseline + padding),
-        LABEL_BACKGROUND,
-        -1,
-    )
-    cv2.putText(image, text, (x, y), font, scale, color, thickness, cv2.LINE_AA)
+def create_application():
+    # OpenCV's Linux wheel changes this path to its own incompatible Qt plugin.
+    from PyQt5.QtCore import QLibraryInfo
+    previous = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH")
+    os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = QLibraryInfo.location(QLibraryInfo.PluginsPath)
+    try:
+        return QApplication([])
+    finally:
+        if previous is None:
+            os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
+        else:
+            os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = previous
 
 
 class AnnotationTool:
-    def __init__(self, capture_name):
-        self.capture_name = capture_name
+    def __init__(self, capture_name="board"):
         self.image_path = CAPTURES_DIR / f"{capture_name}.png"
         self.json_path = CAPTURES_DIR / f"{capture_name}.json"
         self.image = cv2.imread(str(self.image_path))
         if self.image is None:
             raise FileNotFoundError(f"Could not open image: {self.image_path}")
-
-        self.rectangle_points = []
         self.field_points = []
-        self.field_mode = False
-        self.dragging_point_index = None
+        self.active_point_index = None
+        self.status = ""
+        self.aruco_markers = self.detect_markers()
         self.load_annotations()
+
+    def detect_markers(self):
+        dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, ARUCO_DICTIONARY))
+        detector = cv2.aruco.ArucoDetector(dictionary)
+        gray = cv2.cvtColor(self.image, cv2.COLOR_BGR2GRAY)
+        if CAPTURE_IS_MIRRORED:
+            gray = cv2.flip(gray, 1)
+        corners, ids, _ = detector.detectMarkers(gray)
+        markers = []
+        if ids is not None:
+            for points, marker_id in zip(corners, ids.flatten()):
+                points = points.reshape(4, 2).copy()
+                if CAPTURE_IS_MIRRORED:
+                    points[:, 0] = self.image.shape[1] - 1 - points[:, 0]
+                markers.append({
+                    "dictionary": ARUCO_DICTIONARY,
+                    "id": int(marker_id),
+                    "corners": points.tolist(),
+                    "center": points.mean(axis=0).tolist(),
+                })
+        return sorted(markers, key=lambda marker: marker["id"])
 
     def load_annotations(self):
         if not self.json_path.exists():
-            self.save_annotations()
             return
-
         try:
-            with self.json_path.open("r", encoding="utf-8") as file:
-                data = json.load(file)
-        except (OSError, json.JSONDecodeError):
-            self.save_annotations()
-            return
-
-        raw_rectangle_points = data.get("rectangle_points", [])
-        self.rectangle_points = [self._normalize_point(point) for point in raw_rectangle_points if self._normalize_point(point) is not None][:4]
-        raw_field_points = data.get("field_points", [])
-        self.field_points = [self._normalize_point(point) for point in raw_field_points if self._normalize_point(point) is not None]
-        self.save_annotations()
+            data = json.loads(self.json_path.read_text(encoding="utf-8"))
+            for point in data.get("field_points", []):
+                if (isinstance(point, (list, tuple)) and len(point) == 2
+                        and all(isinstance(value, (int, float)) and math.isfinite(value) for value in point)
+                        and 0 <= point[0] < self.image.shape[1]
+                        and 0 <= point[1] < self.image.shape[0]):
+                    self.field_points.append(tuple(int(value) for value in point))
+        except (OSError, ValueError, AttributeError) as error:
+            self.status = f"Could not load annotations: {error}"
 
     def save_annotations(self):
         payload = {
-            "rectangle_points": [list(point) for point in self.rectangle_points],
+            "image_size": [self.image.shape[1], self.image.shape[0]],
             "field_points": [list(point) for point in self.field_points],
+            # All coordinates refer to the original saved image, not the resized preview.
+            # Corner indices 0..3 retain the detector's order after the mirror mapping.
+            "aruco_markers": self.aruco_markers,
         }
-        with self.json_path.open("w", encoding="utf-8") as file:
-            json.dump(payload, file, indent=2)
-
-    @staticmethod
-    def _normalize_point(point):
-        if not isinstance(point, (list, tuple)) or len(point) != 2:
-            return None
-        return (int(point[0]), int(point[1]))
-
-    @property
-    def active_points(self):
-        return self.field_points if self.field_mode else self.rectangle_points
-
-    def toggle_mode(self):
-        self.dragging_point_index = None
-        self.save_annotations()
-        self.field_mode = not self.field_mode
+        temporary = self.json_path.with_suffix(".json.tmp")
+        try:
+            temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            temporary.replace(self.json_path)
+        except OSError as error:
+            self.status = f"Could not save annotations: {error}"
+            return False
+        self.status = f"Saved {self.json_path.name}"
+        return True
 
     def add_point(self, x, y):
-        if not self.field_mode and len(self.rectangle_points) >= 4:
-            self.rectangle_points.pop(0)
-        self.active_points.append((int(x), int(y)))
+        self.field_points.append((int(x), int(y)))
+        self.active_point_index = len(self.field_points) - 1
         self.save_annotations()
 
     def pop_last_point(self):
-        self.dragging_point_index = None
-        if self.active_points:
-            self.active_points.pop()
-            self.save_annotations()
-
-    def find_point(self, x, y):
-        for index, point in enumerate(self.active_points):
-            dx = point[0] - x
-            dy = point[1] - y
-            if dx * dx + dy * dy <= POINT_HIT_RADIUS * POINT_HIT_RADIUS:
-                return index
-        return None
-
-    def move_point(self, index, x, y):
-        self.active_points[index] = (int(x), int(y))
-
-    def rectify_board(self):
-        if len(self.rectangle_points) != 4:
-            raise ValueError("Mark all four board corners before pressing R.")
-
-        corners = np.array(self.rectangle_points, dtype=np.float32)
-        hull = cv2.convexHull(corners).reshape(-1, 2)
-        if len(hull) != 4 or cv2.contourArea(hull) < 1:
-            raise ValueError("The board corners must form a nonzero convex quadrilateral.")
-
-        # Order corners clockwise from the image's top-left, regardless of click order.
-        center = hull.mean(axis=0)
-        angles = np.arctan2(hull[:, 1] - center[1], hull[:, 0] - center[0])
-        corners = hull[np.argsort(angles)]
-        corners = np.roll(corners, -np.argmin(corners.sum(axis=1)), axis=0)
-
-        destination_cm = np.array(
-            [(0, 0), (BOARD_SIZE_CM, 0),
-             (BOARD_SIZE_CM, BOARD_SIZE_CM), (0, BOARD_SIZE_CM)],
-            dtype=np.float32,
-        )
-        transform_cm = cv2.getPerspectiveTransform(corners, destination_cm)
-        pixels_per_cm = (RECTIFIED_SIZE - 1) / BOARD_SIZE_CM
-        transform_pixels = np.diag([pixels_per_cm, pixels_per_cm, 1]) @ transform_cm
-        board = cv2.warpPerspective(
-            self.image, transform_pixels, (RECTIFIED_SIZE, RECTIFIED_SIZE)
-        )
-
-        fields_cm = []
         if self.field_points:
-            fields = np.array(self.field_points, dtype=np.float32).reshape(1, -1, 2)
-            fields_cm = cv2.perspectiveTransform(fields, transform_cm)[0].tolist()
-        return board, fields_cm
-
-    def export_rectified(self):
-        board, fields_cm = self.rectify_board()
-        image_path = CAPTURES_DIR / "rectified.png"
-        json_path = CAPTURES_DIR / "rectified.json"
-        payload = {
-            "rectangle_points": [
-                [0.0, 0.0], [BOARD_SIZE_CM, 0.0],
-                [BOARD_SIZE_CM, BOARD_SIZE_CM], [0.0, BOARD_SIZE_CM],
-            ],
-            "field_points": [
-                [round(x, 6), round(y, 6)] for x, y in fields_cm
-            ],
-        }
-        self.save_annotations()
-        if not cv2.imwrite(str(image_path), board):
-            raise OSError(f"Could not save image: {image_path}")
-        with json_path.open("w", encoding="utf-8") as file:
-            json.dump(payload, file, indent=2)
-
-        self.show_rectified()
-        print(f"Saved {image_path} and {json_path}; coordinates are in cm.")
-
-    def show_rectified(self):
-        image_path = CAPTURES_DIR / "rectified.png"
-        preview = cv2.imread(str(image_path))
-        if preview is None:
-            raise OSError(f"Could not open image: {image_path}")
-        with (CAPTURES_DIR / "rectified.json").open("r", encoding="utf-8") as file:
-            annotations = json.load(file)
-
-        scale_x = (preview.shape[1] - 1) / BOARD_SIZE_CM
-        scale_y = (preview.shape[0] - 1) / BOARD_SIZE_CM
-        for key, color, prefix, start in (
-            ("rectangle_points", RECTANGLE_COLOR, "R", 1),
-            ("field_points", FIELD_COLOR, "", 0),
-        ):
-            for index, (x_cm, y_cm) in enumerate(annotations[key], start=start):
-                point = (round(x_cm * scale_x), round(y_cm * scale_y))
-                cv2.circle(preview, point, POINT_RADIUS, color, -1)
-                draw_label(preview, f"{prefix}{index}",
-                           (point[0] + 8, point[1] - 8), 0.5, color)
-        cv2.imshow(RECTIFIED_WINDOW_NAME, preview)
-
-    def draw(self):
-        preview = self.image.copy()
-
-        for index in range(len(self.rectangle_points) - 1):
-            cv2.line(preview, self.rectangle_points[index], self.rectangle_points[index + 1], PREVIEW_COLOR, 2)
-        if len(self.rectangle_points) == 4:
-            cv2.line(preview, self.rectangle_points[-1], self.rectangle_points[0], PREVIEW_COLOR, 2)
-
-        for index, point in enumerate(self.rectangle_points, start=1):
-            cv2.circle(preview, point, POINT_RADIUS, RECTANGLE_COLOR, -1)
-            draw_label(preview, f"R{index}", (point[0] + 8, point[1] - 8), 0.5, RECTANGLE_COLOR)
-
-        for index, point in enumerate(self.field_points):
-            cv2.circle(preview, point, POINT_RADIUS, FIELD_COLOR, -1)
-            draw_label(preview, str(index), (point[0] + 8, point[1] - 8), 0.5, FIELD_COLOR)
-
-        mode_name = "fields" if self.field_mode else "contour"
-        instructions = [
-            f"Mode: {mode_name} | F: toggle fields / contour",
-            f"LMB: add {mode_name} point / drag existing point",
-            f"U: remove last {mode_name} point",
-            "R: export rectified board and annotations",
-            "Q: quit",
-        ]
-        for index, line in enumerate(instructions):
-            draw_label(preview, line, (20, 30 + index * 36), 0.8, (255, 255, 255))
-
-        cv2.imshow(WINDOW_NAME, preview)
-
-    def on_mouse(self, event, x, y, _flags, _param):
-        point = (int(x), int(y))
-
-        if event == cv2.EVENT_LBUTTONDOWN:
-            self.dragging_point_index = self.find_point(*point)
-            if self.dragging_point_index is None:
-                self.add_point(*point)
-            return
-
-        if event == cv2.EVENT_MOUSEMOVE and self.dragging_point_index is not None:
-            self.move_point(self.dragging_point_index, *point)
-            return
-
-        if event == cv2.EVENT_LBUTTONUP and self.dragging_point_index is not None:
-            self.move_point(self.dragging_point_index, *point)
-            self.dragging_point_index = None
+            self.field_points.pop()
+            if self.active_point_index is not None and self.active_point_index >= len(self.field_points):
+                self.active_point_index = len(self.field_points) - 1 if self.field_points else None
             self.save_annotations()
+
+    def nudge_point(self, dx, dy):
+        if self.active_point_index is None:
+            return
+        index = self.active_point_index
+        x, y = self.field_points[index]
+        point = (max(0, min(x + dx, self.image.shape[1] - 1)),
+                 max(0, min(y + dy, self.image.shape[0] - 1)))
+        if point != self.field_points[index]:
+            self.field_points[index] = point
+            self.save_annotations()
+
+    def find_point(self, x, y, radius):
+        closest = None
+        best_distance = radius * radius
+        for index, point in enumerate(self.field_points):
+            distance = (point[0] - x) ** 2 + (point[1] - y) ** 2
+            if distance <= best_distance:
+                best_distance, closest = distance, index
+        return closest
+
+
+class AnnotationCanvas(QWidget):
+    def __init__(self, tool, status_changed):
+        super().__init__()
+        self.tool = tool
+        self.status_changed = status_changed
+        self.dragging = None
+        self.show_aruco = True
+        self.setMinimumSize(320, 180)
+        self.setCursor(Qt.CrossCursor)
+        height, width = tool.image.shape[:2]
+        self.image = QImage(tool.image.data, width, height, tool.image.strides[0], QImage.Format_BGR888).copy()
+
+    def image_rect(self):
+        scale = min(self.width() / self.image.width(), self.height() / self.image.height())
+        width, height = self.image.width() * scale, self.image.height() * scale
+        return QRectF((self.width() - width) / 2, (self.height() - height) / 2, width, height)
+
+    def image_to_view(self, point):
+        rect = self.image_rect()
+        return QPointF(rect.left() + (point[0] + 0.5) * rect.width() / self.image.width(),
+                       rect.top() + (point[1] + 0.5) * rect.height() / self.image.height())
+
+    def view_to_image(self, position):
+        rect = self.image_rect()
+        if not (rect.left() <= position.x() < rect.right() and rect.top() <= position.y() < rect.bottom()):
+            return None  # Ignore clicks in the margins around the image.
+        return (int((position.x() - rect.left()) * self.image.width() / rect.width()),
+                int((position.y() - rect.top()) * self.image.height() / rect.height()))
+
+    def draw_label(self, painter, text, position, color, background=True):
+        metrics = painter.fontMetrics()
+        width, height = metrics.horizontalAdvance(text), metrics.height()
+        x = max(3, min(position.x(), self.width() - width - 6))
+        y = max(height, min(position.y(), self.height() - 5))
+        if background:
+            painter.fillRect(QRectF(x - 3, y - metrics.ascent() - 2, width + 6, height + 4), Qt.black)
+        painter.setPen(color)
+        painter.drawText(QPointF(x, y), text)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(35, 35, 35))
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.drawImage(self.image_rect(), self.image)
+        painter.setRenderHint(QPainter.Antialiasing)
+        font = painter.font()
+        font.setPointSize(10)
+        painter.setFont(font)
+        for marker in (self.tool.aruco_markers if self.show_aruco else []):
+            corners = [self.image_to_view(point) for point in marker["corners"]]
+            center = self.image_to_view(marker["center"])
+            painter.setPen(QPen(Qt.cyan, 2))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPolygon(QPolygonF(corners))
+            for index, corner in enumerate(corners):
+                painter.setPen(QPen(Qt.black, 1))
+                painter.setBrush(Qt.cyan)
+                painter.drawEllipse(corner, 4, 4)
+                offset = QPointF(9 if corner.x() >= center.x() else -20,
+                                 22 if corner.y() >= center.y() else -9)
+                self.draw_label(painter, str(index), corner + offset, Qt.yellow)
+            position = QPointF(min(p.x() for p in corners), min(p.y() for p in corners) - 28)
+            self.draw_label(painter, f"ID {marker['id']}: {marker['dictionary']}", position, Qt.yellow)
+        for index, point in enumerate(self.tool.field_points):
+            position = self.image_to_view(point)
+            painter.setPen(QPen(Qt.black, 1))
+            painter.setBrush(Qt.green)
+            painter.drawEllipse(position, POINT_RADIUS, POINT_RADIUS)
+            self.draw_label(painter, str(index), position + QPointF(9, -9), Qt.green, background=False)
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        point = self.view_to_image(event.localPos())
+        if point is None:
+            return
+        scale = self.image_rect().width() / self.image.width()
+        self.dragging = self.tool.find_point(*point, POINT_HIT_RADIUS / scale)
+        if self.dragging is None:
+            self.tool.add_point(*point)
+            self.dragging = len(self.tool.field_points) - 1
+        self.tool.active_point_index = self.dragging
+        self.status_changed()
+        self.update()
+
+    def mouseMoveEvent(self, event):
+        if self.dragging is not None:
+            point = self.view_to_image(event.localPos())
+            if point is not None:
+                self.tool.field_points[self.dragging] = point
+                self.tool.active_point_index = self.dragging
+                self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.dragging is not None:
+            self.mouseMoveEvent(event)
+            self.dragging = None
+            self.tool.save_annotations()
+            self.status_changed()
+            self.update()
+
+
+class AnnotationWindow(QWidget):
+    def __init__(self, tool):
+        super().__init__()
+        self.tool = tool
+        self.setWindowTitle(WINDOW_NAME)
+        self.resize(1200, 800)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Click: add / select / drag point | Arrows: move selected point 1 pixel | U: undo | S: save | Q: quit\n"
+                                "Green: annotation points | Cyan: ArUco corners (0–3) | Coordinates: full-resolution image pixels"))
+        self.status = QLabel()
+        self.canvas = AnnotationCanvas(tool, self.update_status)
+        self.aruco_toggle = QCheckBox("Show ArUco markers (A)")
+        self.aruco_toggle.setChecked(True)
+        self.aruco_toggle.toggled.connect(self.toggle_aruco)
+        layout.addWidget(self.aruco_toggle)
+        layout.addWidget(self.canvas, 1)
+        layout.addWidget(self.status)
+        self.shortcuts = []
+        for key, callback in (
+            ("Q", self.close), ("U", self.undo), ("S", self.save), ("A", self.aruco_toggle.toggle),
+            ("Left", lambda: self.nudge(-1, 0)), ("Right", lambda: self.nudge(1, 0)),
+            ("Up", lambda: self.nudge(0, -1)), ("Down", lambda: self.nudge(0, 1)),
+        ):
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.activated.connect(callback)
+            self.shortcuts.append(shortcut)
+        self.update_status()
+
+    def update_status(self):
+        active = self.tool.active_point_index
+        selection = f"Point {active} selected" if active is not None else "No point selected"
+        self.status.setText(f"{len(self.tool.field_points)} points | {selection} | {len(self.tool.aruco_markers)} ArUco markers | {self.tool.status}")
+
+    def toggle_aruco(self, checked):
+        self.canvas.show_aruco = checked
+        self.canvas.update()
+
+    def nudge(self, dx, dy):
+        self.tool.nudge_point(dx, dy)
+        self.update_status()
+        self.canvas.update()
+
+    def undo(self):
+        self.canvas.dragging = None
+        self.tool.pop_last_point()
+        self.update_status()
+        self.canvas.update()
+
+    def save(self):
+        self.tool.save_annotations()
+        self.update_status()
+
+    def closeEvent(self, event):
+        if self.tool.save_annotations():
+            event.accept()
+        else:
+            self.update_status()
+            event.ignore()
 
 
 def main():
     CAPTURES_DIR.mkdir(exist_ok=True)
-    tool = AnnotationTool("board")
-    cv2.namedWindow(WINDOW_NAME)
-    cv2.setMouseCallback(WINDOW_NAME, tool.on_mouse)
-
-    while True:
-        tool.draw()
-        key = cv2.waitKey(16) & 0xFF
-        if key in (ord("q"), ord("Q")):
-            tool.save_annotations()
-            break
-        if key in (ord("u"), ord("U")):
-            tool.pop_last_point()
-        if key in (ord("f"), ord("F")):
-            tool.toggle_mode()
-        if key in (ord("r"), ord("R")):
-            try:
-                tool.export_rectified()
-            except (ValueError, OSError, cv2.error) as error:
-                print(f"Could not export rectified board: {error}")
-
-    cv2.destroyAllWindows()
+    app = create_application()
+    window = AnnotationWindow(AnnotationTool())
+    window.show()
+    return app.exec_()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
