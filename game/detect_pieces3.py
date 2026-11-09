@@ -428,7 +428,7 @@ def draw_rectangle_measurements(image, rectangle, measurement):
         edge = measurement.base_edge.round().astype(np.int32)
         cv2.line(image, tuple(edge[0]), tuple(edge[1]), (255, 0, 255), 5, cv2.LINE_AA)
     label = (f"W:{measurement.width:.0f} H:{measurement.height:.0f} "
-             f"H/W:{measurement.height / measurement.width:.2f}")
+             f"ratio:{measurement.height / measurement.width:.2f}")
     if measurement.base_edge is None:
         label += " tie"
     font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.4
@@ -584,7 +584,7 @@ class ControlsDialog(QDialog):
             "Q: quit   |   S: save   |   R: reload saved   |   Space: pause/resume\n"
             "Preview slider: 0% original, 100% detection.\n"
             "The selected tab controls which color is detected.\n"
-            "Green: contours | Cyan: mirror axis | Yellow: bounds | Red: contour center\n"
+            "Green: contours | Cyan: mirror axis | Yellow: bounds\n"
             "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
             "Ambiguous axes are hidden; lower Minimum direction confidence to show them."
         )
@@ -745,16 +745,12 @@ class CameraPreview(QObject):
                         rectangle = fit_symmetry_rectangle(contour, axis)
                         if rectangle is not None:
                             corners = rectangle.round().astype(np.int32)
-                            cv2.polylines(self.result, [corners], True, (0, 255, 255), 2, cv2.LINE_AA)
                             measurement = measure_rectangle(rectangle, contour, mask)
                             if measurement is not None:
                                 draw_rectangle_measurements(self.result, rectangle, measurement)
+                            cv2.polylines(self.result, [corners], True, (0, 255, 255), 2, cv2.LINE_AA)
                         cv2.line(self.result, axis.start, axis.end, (255, 255, 0), 2, cv2.LINE_AA)
                         axis_count += 1
-                    moments = cv2.moments(contour)
-                    center = (round(moments["m10"] / moments["m00"]),
-                              round(moments["m01"] / moments["m00"]))
-                    cv2.drawMarker(self.result, center, (0, 0, 255), cv2.MARKER_CROSS, 9, 2)
                 status = (f"{color.title()} | {'PAUSED' if self.paused else 'LIVE'} | "
                           f"{len(contours)} contours | {axis_count} axes")
                 cv2.putText(self.result, status, (20, 30), cv2.FONT_HERSHEY_SIMPLEX,
