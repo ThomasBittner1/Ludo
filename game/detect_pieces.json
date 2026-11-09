@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "active_color": "blue",
+  "active_color": "red",
   "colors": {
     "yellow": {
       "h_min": 20,
@@ -33,8 +33,8 @@
       "min_dist": 30,
       "param1": 77,
       "param2": 7,
-      "min_radius": 5,
-      "max_radius": 30
+      "min_radius": 16,
+      "max_radius": 25
     },
     "black": {
       "h_min": 0,
@@ -54,8 +54,8 @@
       "max_radius": 30
     },
     "red": {
-      "h_min": 170,
-      "h_max": 10,
+      "h_min": 132,
+      "h_max": 19,
       "s_min": 100,
       "s_max": 255,
       "v_min": 70,

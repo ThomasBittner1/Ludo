@@ -12,24 +12,23 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PyQt5.QtCore import QLibraryInfo, QObject, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QKeySequence
+from PyQt5.QtGui import QImage, QKeySequence, QPixmap
 from PyQt5.QtWidgets import (
-    QApplication, QButtonGroup, QDialog, QGroupBox, QHBoxLayout, QLabel,
-    QPushButton, QScrollArea, QShortcut, QSlider, QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QDialog, QGroupBox, QHBoxLayout, QLabel,
+    QScrollArea, QShortcut, QSizePolicy, QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
 
 
 CAMERA_INDEX = 4
 SETTINGS_FILE = Path(__file__).resolve().with_suffix(".json")
-ORIGINAL_WINDOW = "Pieces - Original"
-RESULT_WINDOW = "Pieces - HSV mask and circles"
+PREVIEW_WINDOW = "Pieces - Original / detection blend"
 COLORS = ("yellow", "blue", "black", "red")
 
 
 def create_application():
     # Linux OpenCV wheels set this path to their own, incompatible Qt plugin.
-    # Use PyQt's plugin to start its application, then restore OpenCV's path
-    # before creating the HighGUI windows (which use OpenCV's separate Qt).
+    # Use PyQt's plugin for the UI and restore the environment afterwards.
+    # OpenCV handles capture and processing; all windows belong to PyQt.
     plugin_path = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH")
     os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = QLibraryInfo.location(QLibraryInfo.PluginsPath)
     try:
@@ -101,7 +100,7 @@ SPECS = {spec.key: spec for _, group in SLIDER_GROUPS for spec in group}
 
 
 def default_settings():
-    settings = {"version": 1, "active_color": "yellow", "colors": {}}
+    settings = {"version": 1, "active_color": "yellow", "blend_percent": 100, "colors": {}}
     hsv_ranges = {
         "yellow": (20, 40, 80, 255, 70, 255),
         "blue": (95, 130, 70, 255, 50, 255),
@@ -126,6 +125,9 @@ def validate_settings(settings):
         raise ValueError("Expected a settings object with version 1.")
     if settings.get("active_color") not in COLORS:
         raise ValueError("Unknown active color.")
+    blend = settings.get("blend_percent", 100)
+    if isinstance(blend, bool) or not isinstance(blend, int) or not 0 <= blend <= 100:
+        raise ValueError("blend_percent must be an integer from 0 to 100.")
     groups = settings.get("colors")
     if not isinstance(groups, dict):
         raise ValueError("Missing color settings.")
@@ -242,6 +244,91 @@ class SliderRow(QWidget):
         self.number.setText(f"{self.value():g}")
 
 
+class BlendSlider(QSlider):
+    """Allow dragging anywhere on the bar, including when the handle is at 100%."""
+
+    def __init__(self):
+        super().__init__(Qt.Horizontal)
+        self.setRange(0, 100)
+        self.setToolTip("Click or drag anywhere: 0% original, 100% detection result.")
+
+    def _move_to(self, event):
+        percent = round(100 * event.pos().x() / max(1, self.width() - 1))
+        self.setValue(max(0, min(100, percent)))
+        event.accept()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.setSliderDown(True)
+            self._move_to(event)
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.isSliderDown():
+            self._move_to(event)
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.isSliderDown():
+            self._move_to(event)
+            self.setSliderDown(False)
+        else:
+            super().mouseReleaseEvent(event)
+
+
+class ImagePreview(QLabel):
+    def __init__(self):
+        super().__init__()
+        self.image = QPixmap()
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumSize(160, 90)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.setStyleSheet("background: black;")
+
+    def show_frame(self, frame):
+        height, width = frame.shape[:2]
+        image = QImage(frame.data, width, height, frame.strides[0], QImage.Format_BGR888)
+        self.image = QPixmap.fromImage(image.copy())
+        self._rescale()
+
+    def _rescale(self):
+        if not self.image.isNull():
+            self.setPixmap(self.image.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._rescale()
+
+
+class PreviewWindow(QWidget):
+    closed = pyqtSignal()
+
+    def __init__(self, blend_percent):
+        super().__init__()
+        self.setWindowTitle(PREVIEW_WINDOW)
+        self.resize(960, 590)
+        layout = QVBoxLayout(self)
+        self.image = ImagePreview()
+        layout.addWidget(self.image, 1)
+        controls = QHBoxLayout()
+        controls.addWidget(QLabel("Original"))
+        self.blend_slider = BlendSlider()
+        self.blend_slider.setValue(blend_percent)
+        controls.addWidget(self.blend_slider, 1)
+        controls.addWidget(QLabel("Detection"))
+        self.blend_value = QLabel(f"{blend_percent}%")
+        self.blend_value.setMinimumWidth(45)
+        self.blend_slider.valueChanged.connect(lambda value: self.blend_value.setText(f"{value}%"))
+        controls.addWidget(self.blend_value)
+        layout.addLayout(controls)
+
+    def closeEvent(self, event):
+        self.closed.emit()
+        super().closeEvent(event)
+
+
 class ControlsDialog(QDialog):
     settings_changed = pyqtSignal()
     save_requested = pyqtSignal()
@@ -253,13 +340,11 @@ class ControlsDialog(QDialog):
         self.setWindowTitle("Piece detection settings")
         self.resize(640, 790)
         self.rows = {}
-        self.buttons = {}
-        self.activation = QButtonGroup(self)
-        self.activation.setExclusive(True)
         layout = QVBoxLayout(self)
         instructions = QLabel(
             "Q: quit   |   S: save   |   R: reload saved   |   Space: pause/resume\n"
-            "Changing tabs keeps the current detector active until Activated is clicked."
+            "Preview slider: 0% original, 100% detection.\n"
+            "The selected tab controls which color is detected."
         )
         instructions.setWordWrap(True)
         layout.addWidget(instructions)
@@ -268,12 +353,6 @@ class ControlsDialog(QDialog):
         for color in COLORS:
             tab = QWidget()
             tab_layout = QVBoxLayout(tab)
-            button = QPushButton("Activated")
-            button.setCheckable(True)
-            button.toggled.connect(self._activation_changed)
-            self.activation.addButton(button)
-            self.buttons[color] = button
-            tab_layout.addWidget(button)
             self.rows[color] = {}
             for title, specs in SLIDER_GROUPS:
                 box = QGroupBox(title)
@@ -289,6 +368,7 @@ class ControlsDialog(QDialog):
             scroll.setWidgetResizable(True)
             scroll.setWidget(tab)
             self.tabs.addTab(scroll, color.title())
+        self.tabs.currentChanged.connect(lambda _: self.settings_changed.emit())
 
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -297,22 +377,18 @@ class ControlsDialog(QDialog):
         path_label.setWordWrap(True)
         path_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(path_label)
-        # Limit Qt shortcuts to this dialog; OpenCV keys are handled by waitKey.
+        # One shortcut per action works in both the settings and preview windows.
         self.shortcuts = []
         for key, callback in (
             ("Q", self.reject), ("S", self.save_requested.emit),
             ("R", self.reload_requested.emit), ("Space", self.pause_requested.emit),
         ):
             shortcut = QShortcut(QKeySequence(key), self)
-            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.setContext(Qt.ApplicationShortcut)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(callback)
             self.shortcuts.append(shortcut)
         self.apply_settings(settings)
-
-    def _activation_changed(self, checked):
-        if checked:
-            self.settings_changed.emit()
 
     def _value_changed(self, color, key):
         # Keep ordinary min/max pairs ordered; hue intentionally allows wrapping.
@@ -327,7 +403,7 @@ class ControlsDialog(QDialog):
     def settings(self):
         return {
             "version": 1,
-            "active_color": next(color for color in COLORS if self.buttons[color].isChecked()),
+            "active_color": COLORS[self.tabs.currentIndex()],
             "colors": {
                 color: {key: row.value() for key, row in rows.items()}
                 for color, rows in self.rows.items()
@@ -343,21 +419,26 @@ class ControlsDialog(QDialog):
                 row.set_value(settings["colors"][color][key])
                 row.blockSignals(False)
         if restore_selection:
-            self.buttons[settings["active_color"]].setChecked(True)
             self.tabs.setCurrentIndex(COLORS.index(settings["active_color"]))
         self.settings_changed.emit()
 
 
 class CameraPreview(QObject):
-    def __init__(self, app, source, dialog, settings_path):
+    def __init__(self, app, source, dialog, settings_path, blend_percent=100):
         super().__init__()
         self.app = app
         self.source = source
         self.dialog = dialog
         self.settings_path = settings_path
         self.frame = None
+        self.result = None
         self.paused = False
+        self.blend_percent = blend_percent
+        self.window = PreviewWindow(blend_percent)
+        self.window.blend_slider.valueChanged.connect(self.set_blend)
+        self.window.closed.connect(app.quit)
         self.dirty = True
+        self.display_dirty = True
         self.timer = QTimer(self)
         self.timer.setInterval(30)
         self.timer.timeout.connect(self.tick)
@@ -370,18 +451,25 @@ class CameraPreview(QObject):
 
     def invalidate(self):
         self.dirty = True
+        self.display_dirty = True
 
     def toggle_pause(self):
         self.paused = not self.paused
         self.invalidate()
 
+    def set_blend(self, percent):
+        self.blend_percent = percent
+        self.display_dirty = True
+
     def save(self):
         try:
-            save_settings(self.settings_path, self.dialog.settings())
+            settings = self.dialog.settings()
+            settings["blend_percent"] = self.blend_percent
+            save_settings(self.settings_path, settings)
         except (OSError, ValueError) as error:
             self.dialog.status.setText(f"Could not save settings: {error}")
         else:
-            self.dialog.status.setText("Saved all four colors and the active selection.")
+            self.dialog.status.setText("Saved all four colors, the active selection, and the preview blend.")
 
     def reload(self):
         try:
@@ -390,7 +478,9 @@ class CameraPreview(QObject):
             self.dialog.status.setText(f"Could not reload settings: {error}")
         else:
             self.dialog.apply_settings(settings, restore_selection=False)
-            self.dialog.status.setText("Reloaded saved settings for all four colors.")
+            self.set_blend(settings.get("blend_percent", 100))
+            self.window.blend_slider.setValue(self.blend_percent)
+            self.dialog.status.setText("Reloaded saved settings for all four colors and the preview blend.")
 
     def tick(self):
         try:
@@ -404,34 +494,25 @@ class CameraPreview(QObject):
                 settings = self.dialog.settings()
                 color = settings["active_color"]
                 mask, circles = detect_pieces(self.frame, settings["colors"][color])
-                result = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
+                self.result = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
                 count = 0 if circles is None else len(circles[0])
                 if circles is not None:
                     for x, y, radius in circles[0]:
                         center = (round(float(x)), round(float(y)))
-                        cv2.circle(result, center, round(float(radius)), (0, 255, 0), 2)
-                        cv2.circle(result, center, 3, (0, 0, 255), -1)
+                        cv2.circle(self.result, center, round(float(radius)), (0, 255, 0), 2)
+                        cv2.circle(self.result, center, 3, (0, 0, 255), -1)
                 status = f"{color.title()} | {'PAUSED' if self.paused else 'LIVE'} | {count} circles"
-                cv2.putText(result, status, (20, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                cv2.putText(self.result, status, (20, 30), cv2.FONT_HERSHEY_SIMPLEX,
                             0.7, (0, 0, 0), 4, cv2.LINE_AA)
-                cv2.putText(result, status, (20, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                cv2.putText(self.result, status, (20, 30), cv2.FONT_HERSHEY_SIMPLEX,
                             0.7, (0, 255, 255), 1, cv2.LINE_AA)
-                cv2.imshow(ORIGINAL_WINDOW, self.frame)
-                cv2.imshow(RESULT_WINDOW, result)
                 self.dirty = False
-
-            key = cv2.waitKey(1) & 0xFF
-            if key in (ord("q"), ord("Q")):
-                self.app.quit()
-            elif key in (ord("s"), ord("S")):
-                self.save()
-            elif key in (ord("r"), ord("R")):
-                self.reload()
-            elif key == ord(" "):
-                self.toggle_pause()
-            if any(cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE) < 1
-                   for name in (ORIGINAL_WINDOW, RESULT_WINDOW)):
-                self.app.quit()
+                self.display_dirty = True
+            if self.display_dirty:
+                alpha = self.blend_percent / 100.0
+                display_frame = cv2.addWeighted(self.frame, 1.0 - alpha, self.result, alpha, 0)
+                self.window.image.show_frame(display_frame)
+                self.display_dirty = False
         except (cv2.error, RuntimeError) as error:
             print(f"Camera preview stopped: {error}", file=sys.stderr)
             self.app.exit(1)
@@ -467,16 +548,13 @@ def main():
         app = create_application()
         dialog = ControlsDialog(settings, args.settings)
         dialog.status.setText(message)
-        preview = CameraPreview(app, source, dialog, args.settings)
-        for name in (ORIGINAL_WINDOW, RESULT_WINDOW):
-            cv2.namedWindow(name, cv2.WINDOW_NORMAL)
-            cv2.resizeWindow(name, 960, 540)
+        preview = CameraPreview(app, source, dialog, args.settings, settings.get("blend_percent", 100))
+        preview.window.show()
         dialog.show()
         preview.timer.start()
         return app.exec_()
     finally:
         source.release()
-        cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
