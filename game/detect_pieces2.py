@@ -76,7 +76,8 @@ SLIDER_GROUPS = (
         SliderSpec("min_circularity", "Minimum circularity", 0, 100, scale=100, tooltip=(
             "Roundness: 4 * pi * area / perimeter squared.\n"
             "1 is a perfect circle; irregular or elongated shapes have lower values.\n"
-            "Increase to require rounder shapes. Set to 0 to disable this filter."
+            "Increase to require rounder shapes; lower for pieces viewed from the side.\n"
+            "Set to 0 to disable this filter."
         )),
     )),
 )
@@ -333,7 +334,8 @@ class ControlsDialog(QDialog):
         instructions = QLabel(
             "Q: quit   |   S: save   |   R: reload saved   |   Space: pause/resume\n"
             "Preview slider: 0% original, 100% detection.\n"
-            "The selected tab controls which color is detected."
+            "The selected tab controls which color is detected.\n"
+            "Green: contours | Cyan: rotated boxes | Red: contour centers"
         )
         instructions.setWordWrap(True)
         layout.addWidget(instructions)
@@ -486,6 +488,10 @@ class CameraPreview(QObject):
                 self.result = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
                 cv2.drawContours(self.result, contours, -1, (0, 255, 0), 2)
                 for contour in contours:
+                    # A near-circular silhouette has no reliable box orientation.
+                    rectangle = cv2.minAreaRect(contour)
+                    corners = cv2.boxPoints(rectangle).round().astype("int32")
+                    cv2.polylines(self.result, [corners], True, (255, 255, 0), 2, cv2.LINE_AA)
                     moments = cv2.moments(contour)
                     center = (round(moments["m10"] / moments["m00"]),
                               round(moments["m01"] / moments["m00"]))
