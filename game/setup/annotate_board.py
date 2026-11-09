@@ -39,6 +39,8 @@ class AnnotationTool:
         if self.image is None:
             raise FileNotFoundError(f"Could not open image: {self.image_path}")
         self.field_points = []
+        self.rectangle_points = []
+        self.rectangle_mode = False
         self.active_point_index = None
         self.status = ""
         self.aruco_markers = self.detect_markers()
@@ -70,12 +72,14 @@ class AnnotationTool:
             return
         try:
             data = json.loads(self.json_path.read_text(encoding="utf-8"))
-            for point in data.get("field_points", []):
-                if (isinstance(point, (list, tuple)) and len(point) == 2
-                        and all(isinstance(value, (int, float)) and math.isfinite(value) for value in point)
-                        and 0 <= point[0] < self.image.shape[1]
-                        and 0 <= point[1] < self.image.shape[0]):
-                    self.field_points.append(tuple(int(value) for value in point))
+            for key, points in (("field_points", self.field_points), ("rectangle_points", self.rectangle_points)):
+                for point in data.get(key, []):
+                    if (isinstance(point, (list, tuple)) and len(point) == 2
+                            and all(isinstance(value, (int, float)) and math.isfinite(value) for value in point)
+                            and 0 <= point[0] < self.image.shape[1]
+                            and 0 <= point[1] < self.image.shape[0]):
+                        points.append(tuple(int(value) for value in point))
+            self.rectangle_points = self.rectangle_points[:4]
         except (OSError, ValueError, AttributeError) as error:
             self.status = f"Could not load annotations: {error}"
 
@@ -83,6 +87,7 @@ class AnnotationTool:
         payload = {
             "image_size": [self.image.shape[1], self.image.shape[0]],
             "field_points": [list(point) for point in self.field_points],
+            "rectangle_points": [list(point) for point in self.rectangle_points],
             # All coordinates refer to the original saved image, not the resized preview.
             # Corner indices 0..3 retain the detector's order after the mirror mapping.
             "aruco_markers": self.aruco_markers,
@@ -97,33 +102,41 @@ class AnnotationTool:
         self.status = f"Saved {self.json_path.name}"
         return True
 
+    @property
+    def active_points(self):
+        return self.rectangle_points if self.rectangle_mode else self.field_points
+
     def add_point(self, x, y):
-        self.field_points.append((int(x), int(y)))
-        self.active_point_index = len(self.field_points) - 1
+        if self.rectangle_mode and len(self.rectangle_points) == 4:
+            self.status = "Rectangle already has four corners; drag a corner to adjust it."
+            return False
+        self.active_points.append((int(x), int(y)))
+        self.active_point_index = len(self.active_points) - 1
         self.save_annotations()
+        return True
 
     def pop_last_point(self):
-        if self.field_points:
-            self.field_points.pop()
-            if self.active_point_index is not None and self.active_point_index >= len(self.field_points):
-                self.active_point_index = len(self.field_points) - 1 if self.field_points else None
+        if self.active_points:
+            self.active_points.pop()
+            if self.active_point_index is not None and self.active_point_index >= len(self.active_points):
+                self.active_point_index = len(self.active_points) - 1 if self.active_points else None
             self.save_annotations()
 
     def nudge_point(self, dx, dy):
         if self.active_point_index is None:
             return
         index = self.active_point_index
-        x, y = self.field_points[index]
+        x, y = self.active_points[index]
         point = (max(0, min(x + dx, self.image.shape[1] - 1)),
                  max(0, min(y + dy, self.image.shape[0] - 1)))
-        if point != self.field_points[index]:
-            self.field_points[index] = point
+        if point != self.active_points[index]:
+            self.active_points[index] = point
             self.save_annotations()
 
     def find_point(self, x, y, radius):
         closest = None
         best_distance = radius * radius
-        for index, point in enumerate(self.field_points):
+        for index, point in enumerate(self.active_points):
             distance = (point[0] - x) ** 2 + (point[1] - y) ** 2
             if distance <= best_distance:
                 best_distance, closest = distance, index
@@ -193,12 +206,24 @@ class AnnotationCanvas(QWidget):
                 self.draw_label(painter, str(index), corner + offset, Qt.yellow)
             position = QPointF(min(p.x() for p in corners), min(p.y() for p in corners) - 28)
             self.draw_label(painter, f"ID {marker['id']}: {marker['dictionary']}", position, Qt.yellow)
-        for index, point in enumerate(self.tool.field_points):
-            position = self.image_to_view(point)
-            painter.setPen(QPen(Qt.black, 1))
-            painter.setBrush(Qt.green)
-            painter.drawEllipse(position, POINT_RADIUS, POINT_RADIUS)
-            self.draw_label(painter, str(index), position + QPointF(9, -9), Qt.green, background=False)
+        corners = [self.image_to_view(point) for point in self.tool.rectangle_points]
+        if len(corners) > 1:
+            painter.setPen(QPen(Qt.yellow, 2))
+            painter.setBrush(Qt.NoBrush)
+            if len(corners) == 4:
+                painter.drawPolygon(QPolygonF(corners))
+            else:
+                painter.drawPolyline(QPolygonF(corners))
+        for points, color, prefix, start in (
+            (self.tool.rectangle_points, Qt.yellow, "R", 1),
+            (self.tool.field_points, Qt.green, "", 0),
+        ):
+            for index, point in enumerate(points, start=start):
+                position = self.image_to_view(point)
+                painter.setPen(QPen(Qt.black, 1))
+                painter.setBrush(color)
+                painter.drawEllipse(position, POINT_RADIUS, POINT_RADIUS)
+                self.draw_label(painter, f"{prefix}{index}", position + QPointF(9, -9), color, background=False)
 
     def mousePressEvent(self, event):
         if event.button() != Qt.LeftButton:
@@ -209,8 +234,10 @@ class AnnotationCanvas(QWidget):
         scale = self.image_rect().width() / self.image.width()
         self.dragging = self.tool.find_point(*point, POINT_HIT_RADIUS / scale)
         if self.dragging is None:
-            self.tool.add_point(*point)
-            self.dragging = len(self.tool.field_points) - 1
+            if not self.tool.add_point(*point):
+                self.status_changed()
+                return
+            self.dragging = len(self.tool.active_points) - 1
         self.tool.active_point_index = self.dragging
         self.status_changed()
         self.update()
@@ -219,7 +246,7 @@ class AnnotationCanvas(QWidget):
         if self.dragging is not None:
             point = self.view_to_image(event.localPos())
             if point is not None:
-                self.tool.field_points[self.dragging] = point
+                self.tool.active_points[self.dragging] = point
                 self.tool.active_point_index = self.dragging
                 self.update()
 
@@ -240,30 +267,47 @@ class AnnotationWindow(QWidget):
         self.resize(1200, 800)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Click: add / select / drag point | Arrows: move selected point 1 pixel | U: undo | S: save | Q: quit\n"
-                                "Green: annotation points | Cyan: ArUco corners (0–3) | Coordinates: full-resolution image pixels"))
+                                "Green: annotation points | Yellow: rectangle | Cyan: ArUco corners (0–3) | Coordinates: image pixels"))
         self.status = QLabel()
         self.canvas = AnnotationCanvas(tool, self.update_status)
         self.aruco_toggle = QCheckBox("Show ArUco markers (A)")
         self.aruco_toggle.setChecked(True)
         self.aruco_toggle.toggled.connect(self.toggle_aruco)
         layout.addWidget(self.aruco_toggle)
+        self.rectangle_toggle = QCheckBox("Rectangle mode (F): click four corners in order")
+        self.rectangle_toggle.toggled.connect(self.toggle_rectangle)
+        layout.addWidget(self.rectangle_toggle)
         layout.addWidget(self.canvas, 1)
         layout.addWidget(self.status)
         self.shortcuts = []
         for key, callback in (
             ("Q", self.close), ("U", self.undo), ("S", self.save), ("A", self.aruco_toggle.toggle),
+            ("F", self.rectangle_toggle.toggle),
             ("Left", lambda: self.nudge(-1, 0)), ("Right", lambda: self.nudge(1, 0)),
             ("Up", lambda: self.nudge(0, -1)), ("Down", lambda: self.nudge(0, 1)),
         ):
             shortcut = QShortcut(QKeySequence(key), self)
+            if key in ("A", "F"):
+                shortcut.setAutoRepeat(False)
             shortcut.activated.connect(callback)
             self.shortcuts.append(shortcut)
         self.update_status()
 
     def update_status(self):
         active = self.tool.active_point_index
-        selection = f"Point {active} selected" if active is not None else "No point selected"
-        self.status.setText(f"{len(self.tool.field_points)} points | {selection} | {len(self.tool.aruco_markers)} ArUco markers | {self.tool.status}")
+        mode = "Rectangle" if self.tool.rectangle_mode else "Points"
+        selection = f"Corner R{active + 1}" if active is not None and self.tool.rectangle_mode else f"Point {active}"
+        if active is None:
+            selection = "No point selected"
+        self.status.setText(f"Mode: {mode} | {len(self.tool.field_points)} points | {len(self.tool.rectangle_points)}/4 rectangle corners | "
+                            f"{selection} | {len(self.tool.aruco_markers)} ArUco markers | {self.tool.status}")
+
+    def toggle_rectangle(self, checked):
+        self.canvas.dragging = None
+        self.tool.rectangle_mode = checked
+        self.tool.active_point_index = None
+        self.update_status()
+        self.canvas.update()
 
     def toggle_aruco(self, checked):
         self.canvas.show_aruco = checked
