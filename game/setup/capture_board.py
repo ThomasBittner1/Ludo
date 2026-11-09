@@ -36,7 +36,7 @@ def main():
         text_origin = (preview.shape[1] - text_width - 20, 20 + text_height)
         cv2.putText(preview, elapsed_text, text_origin, cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
         cv2.putText(preview, elapsed_text, text_origin, cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 1, cv2.LINE_AA)
-        cv2.imshow(WINDOW_NAME, preview)
+        cv2.imshow(WINDOW_NAME, cv2.resize(preview, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
 
         key = cv2.waitKey(1) & 0xFF
         if key in (ord("q"), ord("Q")):

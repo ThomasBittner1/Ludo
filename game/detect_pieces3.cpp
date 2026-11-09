@@ -1,16 +1,14 @@
 // Apply detect_pieces3.json without the Python/Qt tuning dialog.
 // Build: cmake -S game -B game/build && cmake --build game/build -j
-// Run: game/build/detect_pieces3 --colors blue,red
+// Run: game/build/detect_pieces3 (camera 4, blue, detect_pieces3.json).
 #include <opencv2/opencv.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -18,6 +16,7 @@
 using Contour = std::vector<cv::Point>;
 using Box = std::array<cv::Point2d, 4>;
 constexpr const char* WINDOW = "Pieces - Original / detection blend";
+constexpr int CAMERA_INDEX = 4;
 
 struct ColorSettings {
     int hMin, hMax, sMin, sMax, vMin, vMax;
@@ -138,7 +137,18 @@ double pawnProfile(const std::vector<int>& widths) {
 }
 
 struct Axis { cv::Point start, end; double mirror, profile, confidence; };
-struct Candidate { int angle, offset; double mirror, profile, score; };
+struct Candidate {
+    int angle, offset;
+    double mirror, profile, score;
+    cv::Point start, end;
+};
+Box fitRectangle(const Contour& contour,const Axis& axis);
+
+bool heightAligned(const Contour& contour,const Axis& axis) {
+    if (axis.start==axis.end) return false;
+    auto box=fitRectangle(contour,axis);
+    return cv::norm(box[1]-box[0])+1e-6>=cv::norm(box[3]-box[0]);
+}
 
 std::optional<Axis> fitAxis(const Contour& contour, const ColorSettings& p) {
     auto bounds = cv::boundingRect(contour);
@@ -161,9 +171,15 @@ std::optional<Axis> fitAxis(const Contour& contour, const ColorSettings& p) {
     int side=2*static_cast<int>(std::ceil(radius))+5;
     double middle=(side-1)/2.0;
     int offsetLimit=cvRound(p.offsetPercent/100.0*std::max(bounds.width,bounds.height)*scale);
-    auto evaluate = [&](int angle) {
+    cv::Point2d origin=(center-cv::Point2d(1,1))/scale+cv::Point2d(bounds.x,bounds.y);
+    auto evaluate = [&](int angle) -> std::optional<Candidate> {
         double radians=angle*CV_PI/180;
         cv::Point2d direction(std::cos(radians),std::sin(radians)), normal(-direction.y,direction.x);
+        double low=std::numeric_limits<double>::infinity(),high=-low;
+        for (auto point:contour) {
+            double along=(cv::Point2d(point)-origin).dot(direction);
+            low=std::min(low,along);high=std::max(high,along);
+        }
         cv::Matx23f transform(static_cast<float>(normal.x),static_cast<float>(normal.y),static_cast<float>(middle-normal.dot(center)),
                              static_cast<float>(direction.x),static_cast<float>(direction.y),static_cast<float>(middle-direction.dot(center)));
         cv::Mat aligned;
@@ -180,8 +196,12 @@ std::optional<Axis> fitAxis(const Contour& contour, const ColorSettings& p) {
         }
         double profile=pawnProfile(widths);
         double elongation=std::clamp((static_cast<double>(widths.size()) / *std::max_element(widths.begin(),widths.end())-1)/2,0.0,1.0);
-        Candidate best{angle,0,0,profile,-std::numeric_limits<double>::infinity()};
+        std::optional<Candidate> best;
         for (int offset=-offsetLimit;offset<=offsetLimit;++offset) {
+            auto anchor=origin+normal*(offset/scale);
+            Axis axis{anchor+direction*low,anchor+direction*high,0,0,0};
+            // Validate the actual rounded endpoints and centered bounds used for drawing.
+            if (!heightAligned(contour,axis)) continue;
             int overlap=0;
             for (auto pixel:pixels) {
                 int reflectedX=side-1-pixel.x+2*offset;
@@ -189,19 +209,21 @@ std::optional<Axis> fitAxis(const Contour& contour, const ColorSettings& p) {
             }
             double mirror=overlap/(2.0*pixels.size()-overlap);
             double score=mirror+p.profileWeight*profile+.02*elongation-.002*std::abs(offset)/std::max(1,offsetLimit);
-            if (score>best.score) best={angle,offset,mirror,profile,score};
+            if (!best || score>best->score) best=Candidate{angle,offset,mirror,profile,score,axis.start,axis.end};
         }
         return best;
     };
     std::vector<Candidate> candidates;
     auto bestCandidate = [&]() { return *std::max_element(candidates.begin(),candidates.end(),
         [](const Candidate& a,const Candidate& b){return a.score<b.score;}); };
-    for (int angle=0;angle<180;angle+=p.angleStep) candidates.push_back(evaluate(angle));
+    for (int angle=0;angle<180;angle+=p.angleStep)
+        if (auto candidate=evaluate(angle)) candidates.push_back(*candidate);
+    if (candidates.empty()) return std::nullopt;
     int coarse=bestCandidate().angle;
     for (int delta=1-p.angleStep;delta<p.angleStep;++delta) {
         int angle=(coarse+delta+180)%180;
         if (std::none_of(candidates.begin(),candidates.end(),[&](const Candidate& c){return c.angle==angle;}))
-            candidates.push_back(evaluate(angle));
+            if (auto candidate=evaluate(angle)) candidates.push_back(*candidate);
     }
     auto best=bestCandidate();
     double alternative=-std::numeric_limits<double>::infinity();
@@ -209,17 +231,10 @@ std::optional<Axis> fitAxis(const Contour& contour, const ColorSettings& p) {
         int difference=std::abs(candidate.angle-best.angle);
         if (std::min(difference,180-difference)>=20) alternative=std::max(alternative,candidate.score);
     }
+    if (!std::isfinite(alternative)) alternative=best.score;
     double confidence=std::min(1.0,std::max(0.0,best.score-alternative)/.08)*best.mirror;
     if (best.mirror<p.minSymmetry || confidence<p.minConfidence) return std::nullopt;
-    double radians=best.angle*CV_PI/180;
-    cv::Point2d direction(std::cos(radians),std::sin(radians)),normal(-direction.y,direction.x);
-    cv::Point2d anchor=(center-cv::Point2d(1,1))/scale+cv::Point2d(bounds.x,bounds.y)+normal*(best.offset/scale);
-    double low=std::numeric_limits<double>::infinity(),high=-low;
-    for (auto point:contour) {
-        double along=(cv::Point2d(point)-anchor).dot(direction);
-        low=std::min(low,along);high=std::max(high,along);
-    }
-    return Axis{anchor+direction*low,anchor+direction*high,best.mirror,best.profile,confidence};
+    return Axis{best.start,best.end,best.mirror,best.profile,confidence};
 }
 
 Box fitRectangle(const Contour& contour,const Axis& axis) {
@@ -242,7 +257,7 @@ struct Measurement {
 };
 Measurement measure(Box box,const Contour& contour,const cv::Mat& mask) {
     double a=cv::norm(box[1]-box[0]),b=cv::norm(box[3]-box[0]);
-    if (b>a) { std::swap(box[1],box[3]);std::swap(a,b); }
+    if (a<=0 || b<=0 || b>a+1e-6) return {};
     Measurement result{};
     result.width=b;result.height=a;
     result.divider={(box[0]+box[1])*.5,(box[3]+box[2])*.5};
@@ -307,7 +322,6 @@ class PieceDetector {
 public:
     explicit PieceDetector(Settings settings):settings_(std::move(settings)) {}
     void setFrame(const cv::Mat& frame) { frame_=frame; }
-    void setSettings(Settings settings) { settings_=std::move(settings); }
 
     // Frame/configuration belong to the detector; the checking/drawing call takes only colors.
     cv::Mat checkAndDraw(const std::vector<std::string>& colors={"blue"}) const {
@@ -349,57 +363,14 @@ private:
     cv::Mat frame_;
 };
 
-int main(int argc,char** argv) {
+int main() {
     try {
-#ifdef DETECT_PIECES_SETTINGS_FILE
-        std::string settingsPath=DETECT_PIECES_SETTINGS_FILE;
-#else
-        std::string settingsPath=(std::filesystem::path(__FILE__).parent_path()/"detect_pieces3.json").string();
-#endif
-        std::string camera="4",imagePath,outputPath;
-        std::vector<std::string> colors={"blue"};
-        for (int i=1;i<argc;++i) {
-            std::string argument=argv[i];
-            if (argument=="--help" || argument=="-h") {
-                std::cout<<"Usage: detect_pieces3 [--camera INDEX|PATH] [--settings FILE] [--colors blue,red]\n"
-                            "       detect_pieces3 --image INPUT --output OUTPUT [--settings FILE] [--colors blue,red]\n"
-                            "Q/Esc: quit | Space: pause/resume | R: reload JSON | Detection %: blend preview\n"
-                            "Default camera: 4; default colors: blue. This program never writes settings.\n";
-                return 0;
-            }
-            if (i+1>=argc) throw std::runtime_error("Missing value for "+argument);
-            std::string value=argv[++i];
-            if (argument=="--camera") camera=value;
-            else if (argument=="--settings") settingsPath=value;
-            else if (argument=="--image") imagePath=value;
-            else if (argument=="--output") outputPath=value;
-            else if (argument=="--colors") {
-                colors.clear();std::istringstream stream(value);std::string color;
-                while (std::getline(stream,color,',')) {
-                    if (color.empty()) throw std::runtime_error("Empty color name.");
-                    colors.push_back(color);
-                }
-                if (colors.empty()) throw std::runtime_error("Choose at least one color.");
-            } else throw std::runtime_error("Unknown argument: "+argument);
-        }
-        if (imagePath.empty()!=outputPath.empty()) throw std::runtime_error("Use --image and --output together.");
-        Settings settings=loadSettings(settingsPath);
-        for (const auto& color:colors) if (!settings.colors.count(color)) throw std::runtime_error("Unknown color: "+color);
+        const Settings settings=loadSettings("game/detect_pieces3.json");
         PieceDetector detector(settings);
-        if (!imagePath.empty()) {
-            auto frame=cv::imread(imagePath);
-            if (frame.empty()) throw std::runtime_error("Cannot read image: "+imagePath);
-            detector.setFrame(frame);
-            cv::Mat output;
-            double alpha=settings.blend/100.0;
-            cv::addWeighted(frame,1-alpha,detector.checkAndDraw(colors),alpha,0,output);
-            if (!cv::imwrite(outputPath,output)) throw std::runtime_error("Cannot write image: "+outputPath);
-            return 0;
-        }
-        cv::VideoCapture source;
-        if (!camera.empty() && camera.find_first_not_of("0123456789")==std::string::npos) source.open(std::stoi(camera));
-        else source.open(camera);
-        if (!source.isOpened()) throw std::runtime_error("Cannot open camera/source: "+camera);
+        // Add more color names here if needed, e.g. {"blue", "red"}.
+        const std::vector<std::string> colors={"blue"};
+        cv::VideoCapture source(CAMERA_INDEX);
+        if (!source.isOpened()) throw std::runtime_error("Cannot open camera " + std::to_string(CAMERA_INDEX));
         source.set(cv::CAP_PROP_FRAME_WIDTH,1920);source.set(cv::CAP_PROP_FRAME_HEIGHT,1080);
         cv::namedWindow(WINDOW,cv::WINDOW_NORMAL);
         cv::resizeWindow(WINDOW,960,540);
@@ -426,14 +397,7 @@ int main(int argc,char** argv) {
             int key=cv::waitKey(1)&255;
             if (key=='q' || key=='Q' || key==27 || cv::getWindowProperty(WINDOW,cv::WND_PROP_VISIBLE)<1) break;
             if (key==' ') { paused=!paused;previousBlend=-1; }
-            if (key=='r' || key=='R') {
-                try {
-                    auto loaded=loadSettings(settingsPath);
-                    detector.setSettings(loaded);settings=std::move(loaded);
-                    blend=settings.blend;cv::setTrackbarPos("Detection %",WINDOW,blend);dirty=true;
-                    std::cout<<"Reloaded "<<settingsPath<<'\n';
-                } catch (const std::exception& error) { std::cerr<<"Reload failed: "<<error.what()<<'\n'; }
-            }
+
         }
         cv::destroyAllWindows();
         return 0;

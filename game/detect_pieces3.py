@@ -1,6 +1,5 @@
 """Tune HSV contours and pawn symmetry axes: Q quits, S saves, R reloads, Space pauses."""
 
-import argparse
 import copy
 import json
 import math
@@ -32,7 +31,7 @@ def create_application():
     plugin_path = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH")
     os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = QLibraryInfo.location(QLibraryInfo.PluginsPath)
     try:
-        return QApplication(sys.argv[:1])
+        return QApplication([])
     finally:
         if plugin_path is None:
             os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
@@ -833,18 +832,12 @@ class CameraPreview(QObject):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--camera", default=str(CAMERA_INDEX),
-                        help="Camera index or device path (default: %(default)s).")
-    parser.add_argument("--settings", type=Path, default=SETTINGS_FILE,
-                        help="JSON settings file (default: %(default)s).")
-    args = parser.parse_args()
-    camera = int(args.camera) if args.camera.isdecimal() else args.camera
+    camera = CAMERA_INDEX
     settings = default_settings()
     message = "Using defaults. Press S to save them."
-    if args.settings.exists():
+    if SETTINGS_FILE.exists():
         try:
-            settings = load_settings(args.settings)
+            settings = load_settings(SETTINGS_FILE)
             message = "Loaded saved settings."
         except (OSError, ValueError) as error:
             message = f"Could not load saved settings; using defaults: {error}"
@@ -855,14 +848,14 @@ def main():
         if not source.isOpened():
             raise RuntimeError(
                 f"Could not open camera {camera!r}. "
-                "Select a capture device with --camera INDEX or --camera /dev/videoN."
+                "Check CAMERA_INDEX in this file."
             )
         source.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
         source.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
         app = create_application()
-        dialog = ControlsDialog(settings, args.settings)
+        dialog = ControlsDialog(settings, SETTINGS_FILE)
         dialog.status.setText(message)
-        preview = CameraPreview(app, source, dialog, args.settings, settings.get("blend_percent", 100))
+        preview = CameraPreview(app, source, dialog, SETTINGS_FILE, settings.get("blend_percent", 100))
         preview.window.show()
         dialog.show()
         preview.timer.start()

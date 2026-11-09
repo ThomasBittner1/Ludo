@@ -1,12 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
 project(ludo_piece_detector LANGUAGES CXX)
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc videoio highgui)
 add_executable(detect_pieces3 detect_pieces3.cpp)
 target_compile_features(detect_pieces3 PRIVATE cxx_std_17)
 target_include_directories(detect_pieces3 PRIVATE ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(detect_pieces3 PRIVATE ${OpenCV_LIBS})
-target_compile_definitions(detect_pieces3 PRIVATE
-    DETECT_PIECES_SETTINGS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/detect_pieces3.json")
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(detect_pieces3 PRIVATE -Wall -Wextra -Wpedantic)
 endif()
