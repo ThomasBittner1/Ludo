@@ -2,3 +2,5 @@
 build
 log
 install
+game/.venv/
+game/setup/__pycache__

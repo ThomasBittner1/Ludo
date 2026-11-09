@@ -1,0 +1,12 @@
+in game, create a new file called detect_pieces.py
+Grab the camera just like in game.py and display it.
+
+Then I want 4 groups of sliders in a separate qt dialog: yellow, green, black and red
+They should be done with tabs.
+
+and all those groups have hsv min/max values. And hough circle settings.
+and each group also has a checkable button called activated. Only one can have it checked. It always unchecks all others if one gets activated.
+
+For the openCV window feed, there should be 2 windows. One original. And one that has the result from the activated group. Basically a hsv range thingy, with hough circles.
+
+First tell me what you think. Any suggestions? I don't remember what's best to feed into the hough circle algorithm, so tell me if you have a better idea
