@@ -372,6 +372,74 @@ def fit_symmetry_rectangle(contour, axis):
     ])
 
 
+@dataclass(frozen=True)
+class RectangleMeasurement:
+    width: float
+    height: float
+    first_area: float
+    second_area: float
+    divider: np.ndarray
+    base_edge: np.ndarray | None
+
+
+def measure_rectangle(rectangle, contour, mask):
+    """Split along the longer side and compare this piece's actual white mask pixels."""
+    corners = np.asarray(rectangle, dtype=np.float64)
+    first_length = np.linalg.norm(corners[1] - corners[0])
+    second_length = np.linalg.norm(corners[3] - corners[0])
+    if second_length > first_length:
+        corners = corners[[0, 3, 2, 1]]
+        first_length, second_length = second_length, first_length
+    height, width = float(first_length), float(second_length)
+    if width <= 0 or height <= 0:
+        return None
+    direction = (corners[1] - corners[0]) / height
+    divider = np.array([(corners[0] + corners[1]) / 2,
+                        (corners[3] + corners[2]) / 2])
+
+    # Isolate the contour so neighbouring blobs cannot contribute to its base vote.
+    x, y, w, h = cv2.boundingRect(contour)
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(mask.shape[1], x + w), min(mask.shape[0], y + h)
+    first_area = second_area = 0.0
+    if x1 > x0 and y1 > y0:
+        region = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        cv2.fillPoly(region, [contour - (x0, y0)], 255)
+        ys, xs = np.nonzero(cv2.bitwise_and(mask[y0:y1, x0:x1], region))
+        points = np.column_stack((xs + x0, ys + y0))
+        distance = (points - corners[0]) @ direction - height / 2
+        # Pixels whose centers lie exactly on the split contribute equally to both halves.
+        on_split = np.count_nonzero(np.abs(distance) <= 1e-6)
+        first_area = float(np.count_nonzero(distance < -1e-6) + on_split / 2)
+        second_area = float(np.count_nonzero(distance > 1e-6) + on_split / 2)
+
+    base_edge = None
+    if first_area > second_area:
+        base_edge = corners[[0, 3]]
+    elif second_area > first_area:
+        base_edge = corners[[1, 2]]
+    return RectangleMeasurement(width, height, first_area, second_area, divider, base_edge)
+
+
+def draw_rectangle_measurements(image, rectangle, measurement):
+    divider = measurement.divider.round().astype(np.int32)
+    cv2.line(image, tuple(divider[0]), tuple(divider[1]), (180, 180, 180), 1, cv2.LINE_AA)
+    if measurement.base_edge is not None:
+        edge = measurement.base_edge.round().astype(np.int32)
+        cv2.line(image, tuple(edge[0]), tuple(edge[1]), (255, 0, 255), 5, cv2.LINE_AA)
+    label = (f"W:{measurement.width:.0f} H:{measurement.height:.0f} "
+             f"H/W:{measurement.height / measurement.width:.2f}")
+    if measurement.base_edge is None:
+        label += " tie"
+    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.4
+    (text_width, text_height), baseline = cv2.getTextSize(label, font, scale, 1)
+    x = max(0, min(round(float(rectangle[:, 0].min())), image.shape[1] - text_width - 1))
+    y = max(text_height + 1, min(round(float(rectangle[:, 1].min())) - 6,
+                                image.shape[0] - baseline - 1))
+    cv2.putText(image, label, (x, y), font, scale, (0, 0, 0), 3, cv2.LINE_AA)
+    cv2.putText(image, label, (x, y), font, scale, (255, 255, 255), 1, cv2.LINE_AA)
+
+
 class SliderRow(QWidget):
     changed = pyqtSignal()
 
@@ -517,6 +585,7 @@ class ControlsDialog(QDialog):
             "Preview slider: 0% original, 100% detection.\n"
             "The selected tab controls which color is detected.\n"
             "Green: contours | Cyan: mirror axis | Yellow: bounds | Red: contour center\n"
+            "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
             "Ambiguous axes are hidden; lower Minimum direction confidence to show them."
         )
         instructions.setWordWrap(True)
@@ -677,6 +746,9 @@ class CameraPreview(QObject):
                         if rectangle is not None:
                             corners = rectangle.round().astype(np.int32)
                             cv2.polylines(self.result, [corners], True, (0, 255, 255), 2, cv2.LINE_AA)
+                            measurement = measure_rectangle(rectangle, contour, mask)
+                            if measurement is not None:
+                                draw_rectangle_measurements(self.result, rectangle, measurement)
                         cv2.line(self.result, axis.start, axis.end, (255, 255, 0), 2, cv2.LINE_AA)
                         axis_count += 1
                     moments = cv2.moments(contour)
