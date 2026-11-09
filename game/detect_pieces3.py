@@ -105,6 +105,14 @@ SLIDER_GROUPS = (
             "not a probability. Set to 0 to display the best line even when ambiguous."
         )),
     )),
+    ("Base center", (
+        SliderSpec("base_offset_percent", "Offset at ratio 1.75 (%)", 0, 100, tooltip=(
+            "Distance from the symmetry-line midpoint towards its base endpoint at ratio 1.75.\n"
+            "0% stays at the midpoint; 100% reaches the endpoint. Default: 50%.\n"
+            "The offset is zero up to ratio 1.05, blends linearly up to 1.75,\n"
+            "and stays at this value for higher ratios."
+        )),
+    )),
 )
 SPECS = {spec.key: spec for _, group in SLIDER_GROUPS for spec in group}
 
@@ -126,6 +134,7 @@ def default_settings():
             min_area=75, max_area=3000, min_circularity=0,
             axis_angle_step=5, axis_offset_percent=8, axis_profile_weight=0.25,
             axis_min_symmetry=0.7, axis_min_confidence=0.15,
+            base_offset_percent=50,
         )
     return settings
 
@@ -168,7 +177,13 @@ def validate_settings(settings):
 
 def load_settings(path):
     with Path(path).open("r", encoding="utf-8") as file:
-        return validate_settings(json.load(file))
+        settings = json.load(file)
+    # Existing saves predate the base-center slider; retain all their tuned values.
+    if isinstance(settings, dict) and isinstance(settings.get("colors"), dict):
+        for values in settings["colors"].values():
+            if isinstance(values, dict):
+                values.setdefault("base_offset_percent", 50)
+    return validate_settings(settings)
 
 
 def save_settings(path, settings):
@@ -234,6 +249,8 @@ class AxisCandidate:
     mirror_score: float
     profile_score: float
     score: float
+    start: tuple[int, int]
+    end: tuple[int, int]
 
 
 def pawn_profile_score(widths):
@@ -283,11 +300,26 @@ def fit_symmetry_axis(contour, values):
     side = 2 * math.ceil(radius) + 5
     middle = (side - 1) / 2.0
     offset_limit = round(values["axis_offset_percent"] / 100.0 * max(width, height) * scale)
+    original_points = contour.reshape(-1, 2)
+    origin = (center - 1) / scale + (x, y)
 
     def evaluate(angle):
         radians = math.radians(angle)
         direction = np.array((math.cos(radians), math.sin(radians)))
         normal = np.array((-direction[1], direction[0]))
+        offsets = np.arange(-offset_limit, offset_limit + 1)
+        along = (original_points - origin) @ direction
+        axes = []
+        for offset in offsets:
+            anchor = origin + offset / scale * normal
+            start = tuple(int(round(value)) for value in anchor + along.min() * direction)
+            end = tuple(int(round(value)) for value in anchor + along.max() * direction)
+            axis = SymmetryAxis(start, end, 0, 0, 0)
+            # Check the same rounded line and centered bounds that will be drawn.
+            axes.append(axis if fit_symmetry_rectangle(contour, axis) is not None else None)
+        valid = np.array([axis is not None for axis in axes])
+        if not valid.any():
+            return None
         # Put the candidate direction vertically, then reflect around nearby columns.
         transform = np.float32([
             [*normal, middle - normal @ center],
@@ -301,7 +333,6 @@ def fit_symmetry_axis(contour, values):
         elongation = min(1.0, max(0.0, (len(rows) / max(widths) - 1.0) / 2.0))
         area = int(np.count_nonzero(aligned))
         reflected = aligned[:, ::-1].copy()
-        offsets = np.arange(-offset_limit, offset_limit + 1)
         overlaps = []
         for offset in offsets:
             shift = 2 * int(offset)
@@ -318,36 +349,37 @@ def fit_symmetry_axis(contour, values):
         scores = mirror_scores + values["axis_profile_weight"] * profile_score
         # A small tie-break favours the long axis of a featureless elongated blob.
         scores += 0.02 * elongation - 0.002 * np.abs(offsets) / max(1, offset_limit)
+        scores[~valid] = -np.inf
         index = int(np.argmax(scores))
         return AxisCandidate(angle, int(offsets[index]), float(mirror_scores[index]),
-                             profile_score, float(scores[index]))
+                             profile_score, float(scores[index]), axes[index].start, axes[index].end)
 
     step = values["axis_angle_step"]
-    candidates = {angle: evaluate(angle) for angle in range(0, 180, step)}
+    candidates = {}
+    for angle in range(0, 180, step):
+        candidate = evaluate(angle)
+        if candidate is not None:
+            candidates[angle] = candidate
+    if not candidates:
+        return None
     best = max(candidates.values(), key=lambda candidate: candidate.score)
     for delta in range(1 - step, step):
         angle = (best.angle + delta) % 180
         if angle not in candidates:
-            candidates[angle] = evaluate(angle)
+            candidate = evaluate(angle)
+            if candidate is not None:
+                candidates[angle] = candidate
     best = max(candidates.values(), key=lambda candidate: candidate.score)
     alternatives = [
         candidate.score for candidate in candidates.values()
         if min(abs(candidate.angle - best.angle), 180 - abs(candidate.angle - best.angle)) >= 20
     ]
-    separation = max(0.0, best.score - max(alternatives))
+    separation = max(0.0, best.score - max(alternatives, default=best.score))
     confidence = min(1.0, separation / 0.08) * best.mirror_score
     if best.mirror_score < values["axis_min_symmetry"] or confidence < values["axis_min_confidence"]:
         return None
 
-    radians = math.radians(best.angle)
-    direction = np.array((math.cos(radians), math.sin(radians)))
-    normal = np.array((-direction[1], direction[0]))
-    anchor = (center - 1) / scale + (x, y) + best.offset / scale * normal
-    original_points = contour.reshape(-1, 2)
-    along = (original_points - anchor) @ direction
-    start = tuple(int(round(value)) for value in anchor + along.min() * direction)
-    end = tuple(int(round(value)) for value in anchor + along.max() * direction)
-    return SymmetryAxis(start, end, best.mirror_score, best.profile_score, confidence)
+    return SymmetryAxis(best.start, best.end, best.mirror_score, best.profile_score, confidence)
 
 
 def fit_symmetry_rectangle(contour, axis):
@@ -364,6 +396,8 @@ def fit_symmetry_rectangle(contour, axis):
     # Use equal margins so the symmetry line bisects the rectangle even when
     # segmentation leaves one side of the silhouette slightly wider than the other.
     half_width = float(np.abs(relative @ normal).max())
+    if along.max() - along.min() + 1e-6 < 2 * half_width:
+        return None
     return np.array([
         origin + along.min() * direction - half_width * normal,
         origin + along.max() * direction - half_width * normal,
@@ -387,9 +421,9 @@ def measure_rectangle(rectangle, contour, mask):
     corners = np.asarray(rectangle, dtype=np.float64)
     first_length = np.linalg.norm(corners[1] - corners[0])
     second_length = np.linalg.norm(corners[3] - corners[0])
-    if second_length > first_length:
-        corners = corners[[0, 3, 2, 1]]
-        first_length, second_length = second_length, first_length
+    # Height must follow the mirror axis; never silently rotate the base split.
+    if second_length > first_length + 1e-6:
+        return None
     height, width = float(first_length), float(second_length)
     if width <= 0 or height <= 0:
         return None
@@ -419,6 +453,26 @@ def measure_rectangle(rectangle, contour, mask):
     elif second_area > first_area:
         base_edge = corners[[1, 2]]
     return RectangleMeasurement(width, height, first_area, second_area, divider, base_edge)
+
+
+def estimate_base_center(axis, measurement, offset_percent):
+    """Interpolate on the mirror line using the rectangle's height/width ratio."""
+    start, end = np.asarray(axis.start, dtype=float), np.asarray(axis.end, dtype=float)
+    center = (start + end) / 2
+    ratio = measurement.height / measurement.width
+    blend = float(np.clip((ratio - 1.05) / (1.75 - 1.05), 0, 1))
+    t = blend * offset_percent / 100.0
+    if t == 0:
+        return center
+    if measurement.base_edge is None:
+        return None
+    # Use the endpoint towards the heavier half, keeping the point on the mirror line.
+    base_midpoint = measurement.base_edge.mean(axis=0)
+    towards_base = float((base_midpoint - center) @ (end - start))
+    if abs(towards_base) <= 1e-6:
+        return None
+    base = end if towards_base > 0 else start
+    return center + t * (base - center)
 
 
 def draw_rectangle_measurements(image, rectangle, measurement):
@@ -586,6 +640,7 @@ class ControlsDialog(QDialog):
             "The selected tab controls which color is detected.\n"
             "Green: contours | Cyan: mirror axis | Yellow: bounds\n"
             "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
+            "White dot: estimated base center\n"
             "Ambiguous axes are hidden; lower Minimum direction confidence to show them."
         )
         instructions.setWordWrap(True)
@@ -740,6 +795,7 @@ class CameraPreview(QObject):
                 cv2.drawContours(self.result, contours, -1, (0, 255, 0), 2)
                 axis_count = 0
                 for contour in contours:
+                    base_center = None
                     axis = fit_symmetry_axis(contour, settings["colors"][color])
                     if axis is not None:
                         rectangle = fit_symmetry_rectangle(contour, axis)
@@ -748,8 +804,15 @@ class CameraPreview(QObject):
                             measurement = measure_rectangle(rectangle, contour, mask)
                             if measurement is not None:
                                 draw_rectangle_measurements(self.result, rectangle, measurement)
+                                base_center = estimate_base_center(
+                                    axis, measurement, settings["colors"][color]["base_offset_percent"]
+                                )
                             cv2.polylines(self.result, [corners], True, (0, 255, 255), 2, cv2.LINE_AA)
                         cv2.line(self.result, axis.start, axis.end, (255, 255, 0), 2, cv2.LINE_AA)
+                        if base_center is not None:
+                            point = tuple(int(round(coordinate)) for coordinate in base_center)
+                            cv2.circle(self.result, point, 6, (0, 0, 0), -1, cv2.LINE_AA)
+                            cv2.circle(self.result, point, 4, (255, 255, 255), -1, cv2.LINE_AA)
                         axis_count += 1
                 status = (f"{color.title()} | {'PAUSED' if self.paused else 'LIVE'} | "
                           f"{len(contours)} contours | {axis_count} axes")
