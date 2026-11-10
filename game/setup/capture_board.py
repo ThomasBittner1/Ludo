@@ -1,11 +1,13 @@
+import sys
 import time
-from pathlib import Path
+import pathlib
 import cv2
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import iphone_camera
 
-CAMERA_INDEX = 4
 WINDOW_NAME = "Record Image"
-OUTPUT_DIR = Path(__file__).resolve().parents[1] / "captures"
+OUTPUT_DIR = pathlib.Path(__file__).resolve().parents[1] / "captures"
 ARUCO_DICTIONARIES = (
     "DICT_5X5_50",
 )
@@ -78,51 +80,53 @@ def main():
     reported = set()
     print(f"Scanning {len(detectors)} ArUco/AprilTag dictionaries.")
 
-    cap = cv2.VideoCapture(CAMERA_INDEX)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+    iphone_camera._configure_preview_fonts()
+    try:
+        with iphone_camera.IPhoneCamera() as cap:
+            sequence = 0
+            deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
+            while True:
+                loop_start_time = time.perf_counter()
+                sample = cap.latest(after_sequence=sequence, timeout=0.05)
+                if sample is None:
+                    error = cap.stats()["last_error"]
+                    if error == "HTTP 401":
+                        raise RuntimeError("HTTP 401: check credentials in iphone_camera.py")
+                    if sequence == 0 and time.monotonic() >= deadline:
+                        raise RuntimeError(f"No iPhone camera frame: {error or 'stream stalled'}")
+                    if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q")):
+                        break
+                    continue
+                sequence, frame = sample.sequence, sample.image
 
+                markers = detect_markers(frame, detectors)
+                # Draw overlays after resizing so text and corner labels stay crisp.
+                preview = cv2.resize(cv2.flip(frame, 1), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+                draw_markers(preview, markers, frame.shape)
+                for marker in markers:
+                    for name, marker_id in marker["matches"]:
+                        if (name, marker_id) not in reported:
+                            print(f"Detected ID {marker_id}: {name}")
+                            reported.add((name, marker_id))
+                draw_label(preview, "SPACE: save image | Q: quit", (10, 20), color=(0, 255, 0))
+                draw_label(preview, f"Markers: {len(markers)} | Dictionaries: {len(detectors)}",
+                           (10, 44), color=(0, 255, 0))
+                elapsed_ms = (time.perf_counter() - loop_start_time) * 1000.0
+                elapsed_text = f"{elapsed_ms:.1f} ms"
+                (text_width, _), _ = cv2.getTextSize(elapsed_text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+                draw_label(preview, elapsed_text, (preview.shape[1] - text_width - 10, 20), color=(255, 255, 255))
+                cv2.imshow(WINDOW_NAME, preview)
 
-    if not cap.isOpened():
-        cap.release()
-        raise RuntimeError(f"Could not open camera {CAMERA_INDEX}.")
-
-    while True:
-        loop_start_time = time.perf_counter()
-        ret, frame = cap.read()
-        if not ret:
-            print("Error: Failed to read frame from webcam.")
-            break
-
-        markers = detect_markers(frame, detectors)
-        # Draw overlays after resizing so text and corner labels stay crisp.
-        preview = cv2.resize(cv2.flip(frame, 1), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
-        draw_markers(preview, markers, frame.shape)
-        for marker in markers:
-            for name, marker_id in marker["matches"]:
-                if (name, marker_id) not in reported:
-                    print(f"Detected ID {marker_id}: {name}")
-                    reported.add((name, marker_id))
-        draw_label(preview, "SPACE: save image | Q: quit", (10, 20), color=(0, 255, 0))
-        draw_label(preview, f"Markers: {len(markers)} | Dictionaries: {len(detectors)}",
-                   (10, 44), color=(0, 255, 0))
-        elapsed_ms = (time.perf_counter() - loop_start_time) * 1000.0
-        elapsed_text = f"{elapsed_ms:.1f} ms"
-        (text_width, _), _ = cv2.getTextSize(elapsed_text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
-        draw_label(preview, elapsed_text, (preview.shape[1] - text_width - 10, 20), color=(255, 255, 255))
-        cv2.imshow(WINDOW_NAME, preview)
-
-        key = cv2.waitKey(1) & 0xFF
-        if key in (ord("q"), ord("Q")):
-            break
-        if key == ord(" "):
-            save_img = cv2.flip(frame, 1)
-            cv2.imwrite(str(output_path), save_img)
-            print(f"Saved {output_path}")
-            break
-
-    cap.release()
-    cv2.destroyAllWindows()
+                key = cv2.waitKey(1) & 0xFF
+                if key in (ord("q"), ord("Q")):
+                    break
+                if key == ord(" "):
+                    save_img = cv2.flip(frame, 1)
+                    cv2.imwrite(str(output_path), save_img)
+                    print(f"Saved {output_path}")
+                    break
+    finally:
+        cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
