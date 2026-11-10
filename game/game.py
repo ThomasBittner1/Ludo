@@ -7,6 +7,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import board_mapping
+
 CAMERA_INDEX = 4
 BOARD_JSON = Path(__file__).resolve().parent / "captures" / "board.json"
 CALIBRATION_JSON = None # Path(__file__).resolve().parent / "calibration" / "camera.json"
@@ -28,10 +30,10 @@ ARUCOS = {44: [(BASE_LEFT + 0.092, BASE_FRONT + 0.056, BOARD_HEIGHT), # left clo
                (BASE_RIGHT - 0.088, BASE_FRONT + 0.052, BOARD_HEIGHT),
                (BASE_RIGHT - 0.088, BASE_FRONT + 0.029, BOARD_HEIGHT),
                (BASE_RIGHT - 0.111, BASE_FRONT + 0.029, BOARD_HEIGHT)],
-          42: [(BASE_LEFT + 0.089, BASE_FRONT + 0.287, BOARD_HEIGHT), # left further
+          42: [(BASE_LEFT + 0.088, BASE_FRONT + 0.287, BOARD_HEIGHT), # left further
                (BASE_LEFT + 0.112, BASE_FRONT + 0.287, BOARD_HEIGHT),
                (BASE_LEFT + 0.112, BASE_FRONT + 0.264, BOARD_HEIGHT),
-               (BASE_LEFT + 0.098, BASE_FRONT + 0.264, BOARD_HEIGHT)],
+               (BASE_LEFT + 0.088, BASE_FRONT + 0.264, BOARD_HEIGHT)],
           41: [(BASE_RIGHT - 0.112, BASE_FRONT + 0.271, BOARD_HEIGHT), # right further
                (BASE_RIGHT - 0.089, BASE_FRONT + 0.271, BOARD_HEIGHT),
                (BASE_RIGHT - 0.089, BASE_FRONT + 0.247, BOARD_HEIGHT),
@@ -156,8 +158,18 @@ def draw_label(image, text, position):
     cv2.putText(image, text, (x, y), font, scale, (0, 255, 255), 1, cv2.LINE_AA)
 
 
-def make_preview(frame, matches, camera_matrix, distortion, approximate=False):
-    pose = estimate_pose(matches, camera_matrix, distortion)
+def preview_points(points, frame, preview):
+    points = np.asarray(points, dtype=np.float32).reshape(-1, 2).copy()
+    scale_x, scale_y = preview.shape[1] / frame.shape[1], preview.shape[0] / frame.shape[0]
+    points[:, 0] = (frame.shape[1] - 1 - points[:, 0] + 0.5) * scale_x - 0.5
+    points[:, 1] = (points[:, 1] + 0.5) * scale_y - 0.5
+    return points
+
+
+def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
+                 *, mask_enabled=True, show_field_ids=True, show_arucos=True):
+    mapping = mapper.map_to_frame(matches)
+    pose = estimate_pose(matches, camera_matrix, distortion) if show_arucos else None
     annotated = frame.copy()
     if pose is not None:
         draw_pose_overlay(annotated, pose, camera_matrix, distortion)
@@ -166,34 +178,49 @@ def make_preview(frame, matches, camera_matrix, distortion, approximate=False):
     preview_scale = min(1.0, 960 / frame.shape[1])
     preview = cv2.resize(cv2.flip(annotated, 1), None, fx=preview_scale, fy=preview_scale,
                          interpolation=cv2.INTER_AREA)
-    scale_x, scale_y = preview.shape[1] / frame.shape[1], preview.shape[0] / frame.shape[0]
-    for _name, marker_id, corners in matches:
-        points = corners.reshape(4, 2).copy()
-        points[:, 0] = (frame.shape[1] - 1 - points[:, 0] + 0.5) * scale_x - 0.5
-        points[:, 1] = (points[:, 1] + 0.5) * scale_y - 0.5
-        cv2.polylines(preview, [points.round().astype("int32")], True, (0, 255, 0), 2, cv2.LINE_AA)
-        center = points.mean(axis=0)
-        for corner_id, point in enumerate(points):
-            position = tuple(int(round(value)) for value in point)
-            cv2.circle(preview, position, 5, (0, 0, 0), -1, cv2.LINE_AA)
-            cv2.circle(preview, position, 3, (255, 255, 0), -1, cv2.LINE_AA)
-            x = position[0] + 9 if point[0] >= center[0] else position[0] - 21
-            y = position[1] + 23 if point[1] >= center[1] else position[1] - 9
-            draw_label(preview, str(corner_id), (x, y))
-        draw_label(preview, f"ID {marker_id}", center)
-    draw_label(preview, f"Q: quit | Saved markers found: {len(matches)}", (10, 24))
-    status = "Pose: unavailable" if pose is None else f"Pose reprojection RMS: {pose[2]:.1f} px"
+    if show_arucos:
+        for _name, marker_id, corners in matches:
+            points = preview_points(corners, frame, preview)
+            cv2.polylines(preview, [points.round().astype("int32")], True, (0, 255, 0), 2, cv2.LINE_AA)
+            center = points.mean(axis=0)
+            for corner_id, point in enumerate(points):
+                position = tuple(int(round(value)) for value in point)
+                cv2.circle(preview, position, 5, (0, 0, 0), -1, cv2.LINE_AA)
+                cv2.circle(preview, position, 3, (255, 255, 0), -1, cv2.LINE_AA)
+                x = position[0] + 9 if point[0] >= center[0] else position[0] - 21
+                y = position[1] + 23 if point[1] >= center[1] else position[1] - 9
+                draw_label(preview, str(corner_id), (x, y))
+            draw_label(preview, f"ID {marker_id}", center)
+    rectangle = None
+    if mapping is not None:
+        fields, rectangle = mapping
+        rectangle = preview_points(rectangle, frame, preview)
+        for index, point in enumerate(preview_points(fields, frame, preview)):
+            position = tuple(point.round().astype(int))
+            cv2.circle(preview, position, 4, (0, 255, 0), 1, cv2.LINE_AA)
+            if show_field_ids:
+                cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1, cv2.LINE_AA)
+    status = ""
+    if show_arucos:
+        pose_status = "Pose: unavailable" if pose is None else f"Pose RMS: {pose[2]:.1f} px"
+        status = f" | {len(matches)} markers | {pose_status}"
     if approximate:
-        status += " | APPROXIMATE camera (not calibrated)"
+        status += " | Approximate camera"
     else:
         status += " | Calibrated camera"
-    draw_label(preview, status, (10, 50))
-    draw_label(preview, "Origin axes: X red, Y green, Z blue | Base: yellow", (10, 76))
-    return preview
+    mapping_status = "Board mapped" if mapping is not None else "Board mapping unavailable"
+    title = (f"Game | {mapping_status}{status} | M: mask {'on' if mask_enabled else 'off'}"
+             f" | F: IDs {'on' if show_field_ids else 'off'}"
+             f" | A: ArUco/pose {'on' if show_arucos else 'off'} | Q: quit")
+    if mask_enabled:
+        preview = board_mapping.mask_rectangle(preview, rectangle)
+    return preview, title
 
 
 def main():
     detectors = load_detectors()
+    mapper = board_mapping.BoardMapping(BOARD_JSON)
     for name, _detector, ids in detectors:
         print(f"Looking for {name} IDs: {', '.join(map(str, sorted(ids)))}")
     source = cv2.VideoCapture(CAMERA_INDEX)
@@ -206,6 +233,7 @@ def main():
         source.set(cv2.CAP_PROP_FRAME_WIDTH, capture_size[0])
         source.set(cv2.CAP_PROP_FRAME_HEIGHT, capture_size[1])
         camera_model = None
+        mask_enabled, show_field_ids, show_arucos = True, True, True
         while True:
             success, frame = source.read()
             if not success:
@@ -221,9 +249,20 @@ def main():
                 else:
                     print(f"Loaded camera calibration from {CALIBRATION_JSON} "
                           f"for {frame.shape[1]}x{frame.shape[0]} frames.")
-            cv2.imshow(WINDOW_NAME, make_preview(frame, detect_markers(frame, detectors), *camera_model))
-            if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
+            preview, title = make_preview(frame, detect_markers(frame, detectors),
+                                          mapper, *camera_model, mask_enabled=mask_enabled,
+                                          show_field_ids=show_field_ids, show_arucos=show_arucos)
+            cv2.imshow(WINDOW_NAME, preview)
+            cv2.setWindowTitle(WINDOW_NAME, title)
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("q"), ord("Q"), 27):
                 break
+            if key in (ord("m"), ord("M")):
+                mask_enabled = not mask_enabled
+            elif key in (ord("f"), ord("F")):
+                show_field_ids = not show_field_ids
+            elif key in (ord("a"), ord("A")):
+                show_arucos = not show_arucos
             if cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1:
                 break
     finally:
