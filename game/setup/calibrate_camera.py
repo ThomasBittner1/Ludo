@@ -1,17 +1,13 @@
 from pathlib import Path
-import sys
+import json
 
 import cv2
 import numpy as np
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
 
-from src import camera
-
-CAMERA_INDEX = 0
+CAMERA_INDEX = 4
 CHESSBOARD_SIZE = (9, 6)
 SQUARE_SIZE = 1.0
 MIN_CAPTURES = 12
@@ -110,15 +106,16 @@ def main():
                 None,
                 None,
             )
-            camera.save_camera_calibration(
-                OUTPUT_PATH,
-                camera_matrix,
-                distortion_coefficients,
-                image_size,
-                rms_error,
-                chessboard_size=CHESSBOARD_SIZE,
-                square_size=SQUARE_SIZE,
-            )
+            OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+            OUTPUT_PATH.write_text(json.dumps({
+                "camera_matrix": camera_matrix.tolist(),
+                "distortion_coefficients": distortion_coefficients.ravel().tolist(),
+                "image_size": list(image_size),
+                "image_mirrored": True,
+                "rms_error": float(rms_error),
+                "chessboard_size": list(CHESSBOARD_SIZE),
+                "square_size": SQUARE_SIZE,
+            }, indent=2) + "\n", encoding="utf-8")
             print(f"Saved calibration to {OUTPUT_PATH}")
             print(f"RMS reprojection error: {rms_error:.4f}")
             print("Camera matrix:")
