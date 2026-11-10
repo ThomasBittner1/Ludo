@@ -2,12 +2,14 @@
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 import board_mapping
+import detect_pieces
 
 CAMERA_INDEX = 4
 BOARD_JSON = Path(__file__).resolve().parent / "captures" / "board.json"
@@ -167,17 +169,22 @@ def preview_points(points, frame, preview):
 
 
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
-                 *, mask_enabled=True, show_field_ids=True, show_arucos=True):
+                 *, mask_enabled=True, show_fields=True, show_arucos=True, scaled=False,
+                 show_pieces=True):
     mapping = mapper.map_to_frame(matches)
+    pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
+              if show_pieces else [])
     pose = estimate_pose(matches, camera_matrix, distortion) if show_arucos else None
     annotated = frame.copy()
     if pose is not None:
         draw_pose_overlay(annotated, pose, camera_matrix, distortion)
     # Match the mirrored image used by capture_board.py and annotate_board.py.
     # Recognition happens on the original frame so marker bit patterns aren't reflected.
-    preview_scale = min(1.0, 960 / frame.shape[1])
-    preview = cv2.resize(cv2.flip(annotated, 1), None, fx=preview_scale, fy=preview_scale,
-                         interpolation=cv2.INTER_AREA)
+    preview = cv2.flip(annotated, 1)
+    if scaled:
+        preview_scale = min(1.0, 960 / frame.shape[1])
+        preview = cv2.resize(preview, None, fx=preview_scale, fy=preview_scale,
+                             interpolation=cv2.INTER_AREA)
     if show_arucos:
         for _name, marker_id, corners in matches:
             points = preview_points(corners, frame, preview)
@@ -195,24 +202,33 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
     if mapping is not None:
         fields, rectangle = mapping
         rectangle = preview_points(rectangle, frame, preview)
-        for index, point in enumerate(preview_points(fields, frame, preview)):
-            position = tuple(point.round().astype(int))
-            cv2.circle(preview, position, 4, (0, 255, 0), 1, cv2.LINE_AA)
-            if show_field_ids:
+        if show_fields:
+            for index, point in enumerate(preview_points(fields, frame, preview)):
+                position = tuple(point.round().astype(int))
+                cv2.circle(preview, position, 4, (0, 255, 0), 1, cv2.LINE_AA)
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1, cv2.LINE_AA)
-    status = ""
+    for piece in pieces:
+        contour = preview_points(piece.contour, frame, preview).round().astype(np.int32)
+        cv2.polylines(preview, [contour], True, (0, 255, 0), 1, cv2.LINE_AA)
+        center = preview_points([piece.center], frame, preview)[0].round().astype(int)
+        position = tuple(center)
+        cv2.circle(preview, position, 6, (0, 0, 0), -1, cv2.LINE_AA)
+        cv2.circle(preview, position, 4, (255, 255, 255), -1, cv2.LINE_AA)
+    status = f" | {len(pieces)} pieces" if show_pieces else ""
     if show_arucos:
         pose_status = "Pose: unavailable" if pose is None else f"Pose RMS: {pose[2]:.1f} px"
-        status = f" | {len(matches)} markers | {pose_status}"
+        status += f" | {len(matches)} markers | {pose_status}"
     if approximate:
         status += " | Approximate camera"
     else:
         status += " | Calibrated camera"
     mapping_status = "Board mapped" if mapping is not None else "Board mapping unavailable"
     title = (f"Game | {mapping_status}{status} | M: mask {'on' if mask_enabled else 'off'}"
-             f" | F: IDs {'on' if show_field_ids else 'off'}"
-             f" | A: ArUco/pose {'on' if show_arucos else 'off'} | Q: quit")
+             f" | F: fields {'on' if show_fields else 'off'}"
+             f" | A: ArUco/pose {'on' if show_arucos else 'off'}"
+             f" | P: pieces {'on' if show_pieces else 'off'}"
+             f" | T: scaled {'on' if scaled else 'off'} | Q: quit")
     if mask_enabled:
         preview = board_mapping.mask_rectangle(preview, rectangle)
     return preview, title
@@ -233,7 +249,11 @@ def main():
         source.set(cv2.CAP_PROP_FRAME_WIDTH, capture_size[0])
         source.set(cv2.CAP_PROP_FRAME_HEIGHT, capture_size[1])
         camera_model = None
-        mask_enabled, show_field_ids, show_arucos = True, True, True
+        mask_enabled, show_fields, show_arucos = True, True, True
+        show_pieces = True
+        scaled = False
+        last_frame_time = time.perf_counter()
+        fps = 0.0
         while True:
             success, frame = source.read()
             if not success:
@@ -251,7 +271,23 @@ def main():
                           f"for {frame.shape[1]}x{frame.shape[0]} frames.")
             preview, title = make_preview(frame, detect_markers(frame, detectors),
                                           mapper, *camera_model, mask_enabled=mask_enabled,
-                                          show_field_ids=show_field_ids, show_arucos=show_arucos)
+                                          show_fields=show_fields, show_arucos=show_arucos,
+                                          scaled=scaled, show_pieces=show_pieces)
+            now = time.perf_counter()
+            frame_fps = 1.0 / max(now - last_frame_time, 1e-9)
+            fps = frame_fps if fps == 0 else 0.9 * fps + 0.1 * frame_fps
+            last_frame_time = now
+            preview = cv2.copyMakeBorder(preview, 80, 0, 0, 0, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+            legend = (
+                f"FPS: {fps:.1f} | T: scaled preview ({'on' if scaled else 'off'})",
+                f"M: mask ({'on' if mask_enabled else 'off'}) | "
+                f"F: field circles + IDs ({'on' if show_fields else 'off'})",
+                f"A: ArUco + pose ({'on' if show_arucos else 'off'}) | "
+                f"P: pieces ({'on' if show_pieces else 'off'}) | Q / Esc: quit",
+            )
+            for index, text in enumerate(legend):
+                cv2.putText(preview, text, (10, 23 + 24 * index), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.6, (255, 255, 255), 1, cv2.LINE_AA)
             cv2.imshow(WINDOW_NAME, preview)
             cv2.setWindowTitle(WINDOW_NAME, title)
             key = cv2.waitKey(1) & 0xFF
@@ -260,9 +296,13 @@ def main():
             if key in (ord("m"), ord("M")):
                 mask_enabled = not mask_enabled
             elif key in (ord("f"), ord("F")):
-                show_field_ids = not show_field_ids
+                show_fields = not show_fields
             elif key in (ord("a"), ord("A")):
                 show_arucos = not show_arucos
+            elif key in (ord("t"), ord("T")):
+                scaled = not scaled
+            elif key in (ord("p"), ord("P")):
+                show_pieces = not show_pieces
             if cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1:
                 break
     finally:
