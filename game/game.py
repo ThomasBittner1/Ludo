@@ -3,17 +3,17 @@
 import json
 import sys
 import time
-from pathlib import Path
+import pathlib
 
 import cv2
-import numpy as np
+import numpy
 
 import board_mapping
 import detect_pieces
+import iphone_camera
 
-CAMERA_INDEX = 4
-BOARD_JSON = Path(__file__).resolve().parent / "captures" / "board.json"
-CALIBRATION_JSON = None # Path(__file__).resolve().parent / "calibration" / "camera.json"
+BOARD_JSON = pathlib.Path(__file__).resolve().parent / "captures" / "board.json"
+CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "calibration" / "camera.json"
 WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 
@@ -48,24 +48,24 @@ def load_camera_model(image_size, path=CALIBRATION_JSON):
     if path is None or not path.is_file():
         # Approximation until this camera has been calibrated at the capture resolution.
         focal_length = float(max(width, height))
-        matrix = np.array([[focal_length, 0, (width - 1) / 2],
+        matrix = numpy.array([[focal_length, 0, (width - 1) / 2],
                            [0, focal_length, (height - 1) / 2],
-                           [0, 0, 1]], dtype=np.float64)
-        return matrix, np.zeros(5), True
+                           [0, 0, 1]], dtype=numpy.float64)
+        return matrix, numpy.zeros(5), True
 
     # JSON keys: camera_matrix, distortion_coefficients, image_size: [width, height].
     data = json.loads(path.read_text(encoding="utf-8"))
     try:
-        matrix = np.asarray(data["camera_matrix"], dtype=np.float64)
-        distortion = np.asarray(data["distortion_coefficients"], dtype=np.float64).ravel()
-        calibration_size = np.asarray(data["image_size"], dtype=np.float64)
+        matrix = numpy.asarray(data["camera_matrix"], dtype=numpy.float64)
+        distortion = numpy.asarray(data["distortion_coefficients"], dtype=numpy.float64).ravel()
+        calibration_size = numpy.asarray(data["image_size"], dtype=numpy.float64)
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"Invalid camera calibration in {path}.") from error
-    if (matrix.shape != (3, 3) or not np.isfinite(matrix).all()
+    if (matrix.shape != (3, 3) or not numpy.isfinite(matrix).all()
             or matrix[0, 0] <= 0 or matrix[1, 1] <= 0
-            or distortion.size not in (4, 5, 8, 12, 14) or not np.isfinite(distortion).all()
-            or calibration_size.shape != (2,) or not np.isfinite(calibration_size).all()
-            or np.any(calibration_size <= 0)):
+            or distortion.size not in (4, 5, 8, 12, 14) or not numpy.isfinite(distortion).all()
+            or calibration_size.shape != (2,) or not numpy.isfinite(calibration_size).all()
+            or numpy.any(calibration_size <= 0)):
         raise ValueError(f"Invalid camera calibration in {path}.")
     matrix = matrix.copy()
     if data.get("image_mirrored", False):
@@ -84,41 +84,41 @@ def estimate_pose(matches, camera_matrix, distortion):
              if marker_id in ARUCOS]
     if not known:
         return None
-    object_points = np.concatenate([np.asarray(points, dtype=np.float64) for points, _ in known])
-    image_points = np.concatenate([corners.reshape(4, 2) for _, corners in known]).astype(np.float64)
+    object_points = numpy.concatenate([numpy.asarray(points, dtype=numpy.float64) for points, _ in known])
+    image_points = numpy.concatenate([corners.reshape(4, 2) for _, corners in known]).astype(numpy.float64)
     try:
         success, rotation, translation = cv2.solvePnP(
             object_points, image_points, camera_matrix, distortion, flags=cv2.SOLVEPNP_SQPNP)
     except cv2.error:
         return None
-    if not success or not np.isfinite(rotation).all() or not np.isfinite(translation).all():
+    if not success or not numpy.isfinite(rotation).all() or not numpy.isfinite(translation).all():
         return None
     rotation_matrix, _ = cv2.Rodrigues(rotation)
-    if np.any((object_points @ rotation_matrix.T + translation.reshape(1, 3))[:, 2] <= 0):
+    if numpy.any((object_points @ rotation_matrix.T + translation.reshape(1, 3))[:, 2] <= 0):
         return None
     projected, _ = cv2.projectPoints(object_points, rotation, translation, camera_matrix, distortion)
-    error = np.sqrt(np.mean(np.sum((projected.reshape(-1, 2) - image_points) ** 2, axis=1)))
+    error = numpy.sqrt(numpy.mean(numpy.sum((projected.reshape(-1, 2) - image_points) ** 2, axis=1)))
     return rotation, translation, float(error)
 
 
 def draw_pose_overlay(image, pose, camera_matrix, distortion):
     rotation, translation, _error = pose
-    rectangle = np.array([(BASE_LEFT, BASE_FRONT, 0), (BASE_RIGHT, BASE_FRONT, 0),
-                          (BASE_RIGHT, BASE_BACK, 0), (BASE_LEFT, BASE_BACK, 0)], dtype=np.float64)
+    rectangle = numpy.array([(BASE_LEFT, BASE_FRONT, 0), (BASE_RIGHT, BASE_FRONT, 0),
+                          (BASE_RIGHT, BASE_BACK, 0), (BASE_LEFT, BASE_BACK, 0)], dtype=numpy.float64)
     # Skip the overlay if the base or any axis endpoint is behind the camera.
-    axes = np.array([(0, 0, 0), (AXIS_LENGTH, 0, 0), (0, AXIS_LENGTH, 0),
-                     (0, 0, AXIS_LENGTH)], dtype=np.float64)
+    axes = numpy.array([(0, 0, 0), (AXIS_LENGTH, 0, 0), (0, AXIS_LENGTH, 0),
+                     (0, 0, AXIS_LENGTH)], dtype=numpy.float64)
     rotation_matrix, _ = cv2.Rodrigues(rotation)
-    if np.any((np.vstack((rectangle, axes)) @ rotation_matrix.T + translation.reshape(1, 3))[:, 2] <= 0):
+    if numpy.any((numpy.vstack((rectangle, axes)) @ rotation_matrix.T + translation.reshape(1, 3))[:, 2] <= 0):
         return
     points, _ = cv2.projectPoints(rectangle, rotation, translation, camera_matrix, distortion)
-    cv2.polylines(image, [points.reshape(4, 2).round().astype(np.int32)],
+    cv2.polylines(image, [points.reshape(4, 2).round().astype(numpy.int32)],
                   True, (0, 255, 255), 3, cv2.LINE_AA)
     cv2.drawFrameAxes(image, camera_matrix, distortion, rotation, translation, AXIS_LENGTH, 3)
 
 
 def load_detectors(path=BOARD_JSON):
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
     markers = data.get("aruco_markers") if isinstance(data, dict) else None
     if not isinstance(markers, list) or not markers:
         raise ValueError(f"No saved ArUco markers in {path}. Save the board annotations first.")
@@ -161,7 +161,7 @@ def draw_label(image, text, position):
 
 
 def preview_points(points, frame, preview):
-    points = np.asarray(points, dtype=np.float32).reshape(-1, 2).copy()
+    points = numpy.asarray(points, dtype=numpy.float32).reshape(-1, 2).copy()
     scale_x, scale_y = preview.shape[1] / frame.shape[1], preview.shape[0] / frame.shape[0]
     points[:, 0] = (frame.shape[1] - 1 - points[:, 0] + 0.5) * scale_x - 0.5
     points[:, 1] = (points[:, 1] + 0.5) * scale_y - 0.5
@@ -209,7 +209,7 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1, cv2.LINE_AA)
     for piece in pieces:
-        contour = preview_points(piece.contour, frame, preview).round().astype(np.int32)
+        contour = preview_points(piece.contour, frame, preview).round().astype(numpy.int32)
         cv2.polylines(preview, [contour], True, (0, 255, 0), 1, cv2.LINE_AA)
         center = preview_points([piece.center], frame, preview)[0].round().astype(int)
         position = tuple(center)
@@ -239,28 +239,20 @@ def main():
     mapper = board_mapping.BoardMapping(BOARD_JSON)
     for name, _detector, ids in detectors:
         print(f"Looking for {name} IDs: {', '.join(map(str, sorted(ids)))}")
-    source = cv2.VideoCapture(CAMERA_INDEX)
+    source = iphone_camera.IPhoneCamera()
     try:
-        if not source.isOpened():
-            raise RuntimeError(f"Could not open camera {CAMERA_INDEX}.")
-        capture_size = (1920, 1080)
-        if CALIBRATION_JSON is not None and CALIBRATION_JSON.is_file():
-            capture_size = json.loads(CALIBRATION_JSON.read_text(encoding="utf-8"))["image_size"]
-        source.set(cv2.CAP_PROP_FRAME_WIDTH, capture_size[0])
-        source.set(cv2.CAP_PROP_FRAME_HEIGHT, capture_size[1])
         camera_model = None
+        camera_size = None
         mask_enabled, show_fields, show_arucos = True, True, True
         show_pieces = True
         scaled = False
         last_frame_time = time.perf_counter()
         fps = 0.0
-        while True:
-            success, frame = source.read()
-            if not success:
-                print("Could not read a frame from the camera.", file=sys.stderr)
-                break
-            if camera_model is None:
-                camera_model = load_camera_model((frame.shape[1], frame.shape[0]))
+        for frame in source.frames():
+            frame_size = (frame.shape[1], frame.shape[0])
+            if camera_size != frame_size:
+                camera_size = frame_size
+                camera_model = load_camera_model(frame_size)
                 if CALIBRATION_JSON is None:
                     print("Camera calibration disabled; using approximate camera intrinsics.", file=sys.stderr)
                 elif camera_model[2]:

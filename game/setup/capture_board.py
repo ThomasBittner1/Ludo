@@ -78,48 +78,39 @@ def main():
         for name in ARUCO_DICTIONARIES if hasattr(cv2.aruco, name)
     ]
     reported = set()
+    scaled = True
     print(f"Scanning {len(detectors)} ArUco/AprilTag dictionaries.")
 
-    iphone_camera._configure_preview_fonts()
     try:
         with iphone_camera.IPhoneCamera() as cap:
-            sequence = 0
-            deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
-            while True:
+            for frame in cap.frames():
                 loop_start_time = time.perf_counter()
-                sample = cap.latest(after_sequence=sequence, timeout=0.05)
-                if sample is None:
-                    error = cap.stats()["last_error"]
-                    if error == "HTTP 401":
-                        raise RuntimeError("HTTP 401: check credentials in iphone_camera.py")
-                    if sequence == 0 and time.monotonic() >= deadline:
-                        raise RuntimeError(f"No iPhone camera frame: {error or 'stream stalled'}")
-                    if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q")):
-                        break
-                    continue
-                sequence, frame = sample.sequence, sample.image
 
                 markers = detect_markers(frame, detectors)
-                # Draw overlays after resizing so text and corner labels stay crisp.
-                preview = cv2.resize(cv2.flip(frame, 1), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+                preview = cv2.flip(frame, 1)
                 draw_markers(preview, markers, frame.shape)
                 for marker in markers:
                     for name, marker_id in marker["matches"]:
                         if (name, marker_id) not in reported:
                             print(f"Detected ID {marker_id}: {name}")
                             reported.add((name, marker_id))
-                draw_label(preview, "SPACE: save image | Q: quit", (10, 20), color=(0, 255, 0))
+                draw_label(preview, f"SPACE: save image | T: scale {'on' if scaled else 'off'} | Q: quit",
+                           (10, 20), color=(0, 255, 0))
                 draw_label(preview, f"Markers: {len(markers)} | Dictionaries: {len(detectors)}",
                            (10, 44), color=(0, 255, 0))
                 elapsed_ms = (time.perf_counter() - loop_start_time) * 1000.0
                 elapsed_text = f"{elapsed_ms:.1f} ms"
                 (text_width, _), _ = cv2.getTextSize(elapsed_text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
                 draw_label(preview, elapsed_text, (preview.shape[1] - text_width - 10, 20), color=(255, 255, 255))
+                if scaled:
+                    preview = cv2.resize(preview, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
                 cv2.imshow(WINDOW_NAME, preview)
 
                 key = cv2.waitKey(1) & 0xFF
                 if key in (ord("q"), ord("Q")):
                     break
+                if key in (ord("t"), ord("T")):
+                    scaled = not scaled
                 if key == ord(" "):
                     save_img = cv2.flip(frame, 1)
                     cv2.imwrite(str(output_path), save_img)

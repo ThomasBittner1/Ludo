@@ -278,6 +278,28 @@ class IPhoneCamera:
         sample = self.latest(timeout=timeout)
         return (False, None) if sample is None else (True, sample.image)
 
+    def frames(self):
+        """Yield fresh preview frames, waiting through reconnects until Q/Esc."""
+        if not math.isfinite(STARTUP_TIMEOUT) or STARTUP_TIMEOUT <= 0:
+            raise ValueError("STARTUP_TIMEOUT must be positive and finite")
+        _configure_preview_fonts()
+        self.start()
+        sequence = 0
+        deadline = time.monotonic() + STARTUP_TIMEOUT
+        while not self._stop.is_set():
+            sample = self.latest(after_sequence=sequence, timeout=0.05)
+            if sample is not None:
+                sequence = sample.sequence
+                yield sample.image
+                continue
+            error = self.stats()["last_error"]
+            if error == "HTTP 401":
+                raise RuntimeError("HTTP 401: check CAMERA_USERNAME and CAMERA_PASSWORD in iphone_camera.py")
+            if sequence == 0 and time.monotonic() >= deadline:
+                raise RuntimeError(f"No iPhone camera frame: {error or 'stream stalled'}")
+            if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
+                return
+
     def stats(self):
         with self._condition:
             return dict(self._status, workers_alive=tuple(t.is_alive() for t in self._threads),
@@ -388,35 +410,20 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     window_open = False
     try:
-        if not math.isfinite(STARTUP_TIMEOUT) or STARTUP_TIMEOUT <= 0:
-            raise ValueError("STARTUP_TIMEOUT must be positive and finite")
         with IPhoneCamera() as camera:
-            deadline, sequence, size = time.monotonic() + STARTUP_TIMEOUT, 0, None
-            while True:
-                sample = camera.latest(after_sequence=sequence, timeout=0.02)
-                status = camera.stats()
-                if status["last_error"] == "HTTP 401":
-                    raise PermissionError("HTTP 401: check CAMERA_USERNAME and CAMERA_PASSWORD")
-                if sample is not None:
-                    if not window_open:
-                        _configure_preview_fonts()
-                        cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_AUTOSIZE if NATIVE_SIZE else cv2.WINDOW_NORMAL)
-                        window_open = True
-                    sequence = sample.sequence
-                    height, width = sample.image.shape[:2]
-                    if size != (width, height):
-                        size = width, height
-                        LOG.info("Stream resolution: %dx%d", width, height)
-                        cv2.setWindowTitle(WINDOW_NAME, f"{WINDOW_NAME} | {width}x{height}")
-                    cv2.imshow(WINDOW_NAME, sample.image)
-                elif not window_open and time.monotonic() > deadline:
-                    raise TimeoutError(f"No camera frame: {status['last_error'] or 'stream stalled'}")
-                elif window_open and (status["latest_age_s"] is None or status["latest_age_s"] > camera.max_frame_age):
-                    waiting = np.zeros((120, 640, 3), np.uint8)
-                    cv2.putText(waiting, "Reconnecting...", (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 1)
-                    cv2.imshow(WINDOW_NAME, waiting)
-                if window_open and (cv2.waitKey(1) & 0xFF in (ord("q"), 27)
-                                    or cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1):
+            size = None
+            for frame in camera.frames():
+                if not window_open:
+                    cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_AUTOSIZE if NATIVE_SIZE else cv2.WINDOW_NORMAL)
+                    window_open = True
+                height, width = frame.shape[:2]
+                if size != (width, height):
+                    size = width, height
+                    LOG.info("Stream resolution: %dx%d", width, height)
+                    cv2.setWindowTitle(WINDOW_NAME, f"{WINDOW_NAME} | {width}x{height}")
+                cv2.imshow(WINDOW_NAME, frame)
+                if (cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27)
+                        or cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1):
                     break
     except KeyboardInterrupt:
         pass
