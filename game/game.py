@@ -10,6 +10,29 @@ CAMERA_INDEX = 4
 BOARD_JSON = Path(__file__).resolve().parent / "captures" / "board.json"
 WINDOW_NAME = "Game - saved ArUco markers"
 
+BASE_FRONT = 0.02325
+BASE_BACK = -0.02325
+BASE_LEFT = 0.01425
+BASE_RIGHT = -0.01425
+BOARD_HEIGHT = 0.001
+
+# left and right are in robot arm space (opposite to us)
+ARUCOS = {43: [(BASE_LEFT + 0.092, BASE_FRONT + 0.056, BOARD_HEIGHT), # left closer
+               (BASE_LEFT + 0.115, BASE_FRONT + 0.056, BOARD_HEIGHT),
+               (BASE_LEFT + 0.115, BASE_FRONT + 0.033, BOARD_HEIGHT),
+               (BASE_LEFT + 0.092, BASE_FRONT + 0.033, BOARD_HEIGHT)],
+          44: [(BASE_RIGHT - 0.111, BASE_FRONT + 0.052, BOARD_HEIGHT), # right closer
+               (BASE_RIGHT - 0.088, BASE_FRONT + 0.052, BOARD_HEIGHT),
+               (BASE_RIGHT - 0.088, BASE_FRONT + 0.029, BOARD_HEIGHT),
+               (BASE_RIGHT - 0.111, BASE_FRONT + 0.029, BOARD_HEIGHT)],
+          42: [(BASE_LEFT + 0.089, BASE_FRONT + 0.287, BOARD_HEIGHT), # left further
+               (BASE_LEFT + 0.112, BASE_FRONT + 0.287, BOARD_HEIGHT),
+               (BASE_LEFT + 0.112, BASE_FRONT + 0.264, BOARD_HEIGHT),
+               (BASE_LEFT + 0.098, BASE_FRONT + 0.264, BOARD_HEIGHT)],
+          41: [(BASE_RIGHT - 0.112, BASE_FRONT + 0.271, BOARD_HEIGHT), # right further
+               (BASE_RIGHT - 0.089, BASE_FRONT + 0.271, BOARD_HEIGHT),
+               (BASE_RIGHT - 0.089, BASE_FRONT + 0.247, BOARD_HEIGHT),
+               (BASE_RIGHT - 0.112, BASE_FRONT + 0.247, BOARD_HEIGHT)]}
 
 def load_detectors(path=BOARD_JSON):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
