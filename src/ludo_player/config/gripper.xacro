@@ -1,0 +1,68 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+    <!-- Fixed dimensions in metres. Shared by the URDF and SRDF. -->
+    <xacro:property name="pad_thickness" value="0.015"/>
+    <xacro:property name="pad_extension" value="0.010"/>
+    <xacro:property name="closing_gap" value="0.008"/>
+    <xacro:property name="opening_gap" value="0.015"/>
+    <xacro:property name="pad_length" value="0.037"/>
+    <xacro:property name="pad_width" value="0.015"/>
+    <xacro:property name="pad_center_x" value="0.0447"/>
+    <xacro:property name="thin_pad_thickness" value="0.0031"/>
+    <xacro:property name="grasp_offset_x" value="${0.012 + pad_extension}"/>
+    <!-- Stock thin pads cancel the 3.1 mm offset from the rigid palm seats. -->
+    <xacro:property name="piece_open_joint" value="${opening_gap / 2 - 0.021 + pad_thickness}"/>
+    <xacro:property name="piece_close_joint" value="${closing_gap / 2 - 0.021 + pad_thickness}"/>
+
+    <xacro:macro name="rubber_pad" params="side direction">
+        <xacro:property name="thin_y" value="${-direction * (pad_thickness + thin_pad_thickness) / 2}"/>
+        <xacro:property name="base_mass" value="${pad_length * pad_thickness * pad_width * 1200}"/>
+        <xacro:property name="thin_mass" value="${pad_length * thin_pad_thickness * pad_width * 1200}"/>
+        <xacro:property name="mass" value="${base_mass + thin_mass}"/>
+        <xacro:property name="com_x" value="${thin_mass * pad_extension / mass}"/>
+        <xacro:property name="com_y" value="${thin_mass * thin_y / mass}"/>
+        <joint name="gripper_${side}_pad_joint" type="fixed">
+            <parent link="gripper_${side}_link"/>
+            <child link="gripper_${side}_pad"/>
+            <origin xyz="${pad_center_x} ${direction * (0.0031 - pad_thickness / 2)} 0"/>
+        </joint>
+        <link name="gripper_${side}_pad">
+            <visual name="thick_pad">
+                <geometry><box size="${pad_length} ${pad_thickness} ${pad_width}"/></geometry>
+                <material name="rubber"><color rgba="0.08 0.08 0.08 1"/></material>
+            </visual>
+            <collision name="thick_pad">
+                <geometry><box size="${pad_length} ${pad_thickness} ${pad_width}"/></geometry>
+            </collision>
+            <visual name="thin_pad">
+                <origin xyz="${pad_extension} ${thin_y} 0"/>
+                <geometry><box size="${pad_length} ${thin_pad_thickness} ${pad_width}"/></geometry>
+                <material name="thin_rubber"><color rgba="0.28 0.28 0.28 1"/></material>
+            </visual>
+            <collision name="thin_pad">
+                <origin xyz="${pad_extension} ${thin_y} 0"/>
+                <geometry><box size="${pad_length} ${thin_pad_thickness} ${pad_width}"/></geometry>
+            </collision>
+            <inertial>
+                <origin xyz="${com_x} ${com_y} 0"/>
+                <mass value="${mass}"/>
+                <inertia
+                    ixx="${base_mass * ((pad_thickness**2 + pad_width**2) / 12 + com_y**2) + thin_mass * ((thin_pad_thickness**2 + pad_width**2) / 12 + (thin_y - com_y)**2)}"
+                    iyy="${base_mass * ((pad_length**2 + pad_width**2) / 12 + com_x**2) + thin_mass * ((pad_length**2 + pad_width**2) / 12 + (pad_extension - com_x)**2)}"
+                    izz="${base_mass * ((pad_length**2 + pad_thickness**2) / 12 + com_x**2 + com_y**2) + thin_mass * ((pad_length**2 + thin_pad_thickness**2) / 12 + (pad_extension - com_x)**2 + (thin_y - com_y)**2)}"
+                    ixy="${-base_mass * com_x * com_y - thin_mass * (pad_extension - com_x) * (thin_y - com_y)}" ixz="0" iyz="0"/>
+            </inertial>
+        </link>
+    </xacro:macro>
+
+    <xacro:macro name="ludo_gripper">
+        <link name="piece_grasp_frame"/>
+        <joint name="piece_grasp_frame_joint" type="fixed">
+            <parent link="end_effector_link"/>
+            <child link="piece_grasp_frame"/>
+            <origin xyz="${grasp_offset_x} 0 0"/>
+        </joint>
+        <xacro:rubber_pad side="left" direction="1"/>
+        <xacro:rubber_pad side="right" direction="-1"/>
+    </xacro:macro>
+</robot>

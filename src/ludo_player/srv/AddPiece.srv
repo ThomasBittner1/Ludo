@@ -1,0 +1,8 @@
+# Contact point on the board, in metres, in the MoveIt world frame.
+geometry_msgs/PointStamped base
+string color
+---
+bool success
+string message
+string id
+geometry_msgs/Pose center

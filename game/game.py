@@ -1,16 +1,22 @@
 """Show saved ArUco markers, the robot origin axes, and the base outline."""
 
+import dataclasses
 import json
+import os
 import sys
 import time
 import pathlib
 
 import cv2
 import numpy
+from PyQt5 import QtCore
+from PyQt5 import QtGui
+from PyQt5 import QtWidgets
 
 import board_mapping
 import detect_pieces
 import iphone_camera
+import ros_scene
 
 BOARD_JSON = pathlib.Path(__file__).resolve().parent / "captures" / "board.json"
 CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
@@ -191,9 +197,18 @@ def preview_points(points, frame, preview):
     return points
 
 
+@dataclasses.dataclass(frozen=True)
+class PieceView:
+    index: int
+    color: str
+    contour: numpy.ndarray
+    center: numpy.ndarray
+    board_position: numpy.ndarray | None
+
+
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
                  *, mask_enabled=True, show_fields=True, show_arucos=True, scaled=True,
-                 show_pieces=True):
+                 show_pieces=True, piece_views=None):
     mapping = mapper.map_to_frame(matches)
     pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
               if show_pieces else [])
@@ -227,6 +242,7 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
                 cv2.circle(preview, position, 4, (0, 255, 0), 1, cv2.LINE_AA)
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1, cv2.LINE_AA)
+    board_positions = []
     for index, piece in enumerate(pieces):
         contour = preview_points(piece.contour, frame, preview).round().astype(numpy.int32)
         cv2.polylines(preview, [contour], True, (0, 255, 0), 1, cv2.LINE_AA)
@@ -235,6 +251,7 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
         cv2.circle(preview, position, 6, (0, 0, 0), -1, cv2.LINE_AA)
         cv2.circle(preview, position, 4, (255, 255, 255), -1, cv2.LINE_AA)
         board_position = piece_position_on_board(piece.center, pose, camera_matrix, distortion)
+        board_positions.append(board_position)
         if board_position is None:
             label = f"{index}: XYZ unavailable"
         else:
@@ -262,97 +279,214 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
         preview_scale = 0.4
         preview = cv2.resize(preview, None, fx=preview_scale, fy=preview_scale,
                              interpolation=cv2.INTER_AREA)
+    if piece_views is not None:
+        piece_views[:] = [PieceView(index, piece.color,
+                                   preview_points(piece.contour, frame, preview),
+                                   preview_points([piece.center], frame, preview)[0], position)
+                         for index, (piece, position) in enumerate(zip(pieces, board_positions))]
     return preview, title
 
 
-def main():
-    detectors = load_detectors()
-    mapper = board_mapping.BoardMapping(BOARD_JSON)
-    for name, _detector, ids in detectors:
-        print(f"Looking for {name} IDs: {', '.join(map(str, sorted(ids)))}")
-    source = iphone_camera.IPhoneCamera()
+def create_application():
+    # OpenCV wheels can select an incompatible Qt plugin; use PyQt's own plugin.
+    plugin_path = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH")
+    os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = QtCore.QLibraryInfo.location(QtCore.QLibraryInfo.PluginsPath)
     try:
-        camera_model = None
-        camera_size = None
-        mask_enabled, show_fields, show_arucos = True, True, True
-        show_pieces = True
-        scaled = True
-        paused = False
-        preview_dirty = True
-        frames = iter(source.frames())
-        last_frame_time = time.perf_counter()
-        fps = 0.0
-        while True:
-            if not paused:
-                try:
-                    frame = next(frames)
-                except StopIteration:
-                    break
-                preview_dirty = True
-            if preview_dirty:
-                frame_size = (frame.shape[1], frame.shape[0])
-                if camera_size != frame_size:
-                    camera_size = frame_size
-                    camera_model = load_camera_model(frame_size)
-                    if CALIBRATION_JSON is None:
-                        print("Camera calibration disabled; using approximate camera intrinsics.", file=sys.stderr)
-                    elif camera_model[2]:
-                        print(f"No calibration at {CALIBRATION_JSON}; using approximate camera intrinsics.",
-                              file=sys.stderr)
-                    else:
-                        print(f"Loaded camera calibration from {CALIBRATION_JSON} "
-                              f"for {frame.shape[1]}x{frame.shape[0]} frames.")
-                image, title = make_preview(frame, detect_markers(frame, detectors),
-                                              mapper, *camera_model, mask_enabled=mask_enabled,
-                                              show_fields=show_fields, show_arucos=show_arucos,
-                                              scaled=scaled, show_pieces=show_pieces)
-                now = time.perf_counter()
-                frame_fps = 1.0 / max(now - last_frame_time, 1e-9)
-                fps = frame_fps if fps == 0 else 0.9 * fps + 0.1 * frame_fps
-                last_frame_time = now
-                preview_dirty = False
-            preview = image.copy()
-            preview = cv2.copyMakeBorder(preview, 80, 0, 0, 0, cv2.BORDER_CONSTANT, value=(0, 0, 0))
-            legend = (
-                f"{'PAUSED' if paused else 'LIVE'} | Space: pause/resume | FPS: {fps:.1f} | T: preview {'40%' if scaled else '100%'}",
-                f"M: mask ({'on' if mask_enabled else 'off'}) | "
-                f"F: field circles + IDs ({'on' if show_fields else 'off'})",
-                f"A: ArUco + pose ({'on' if show_arucos else 'off'}) | "
-                f"P: pieces ({'on' if show_pieces else 'off'}) | Q / Esc: quit",
-            )
-            for index, text in enumerate(legend):
-                cv2.putText(preview, text, (10, 23 + 24 * index), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.6, (255, 255, 255), 1, cv2.LINE_AA)
-            cv2.imshow(WINDOW_NAME, preview)
-            cv2.setWindowTitle(WINDOW_NAME, title + (" | PAUSED" if paused else ""))
-            key = cv2.waitKey(1) & 0xFF
-            if key in (ord("q"), ord("Q"), 27):
-                break
-            preview_dirty = key in (ord("m"), ord("M"), ord("f"), ord("F"),
-                                    ord("a"), ord("A"), ord("t"), ord("T"), ord("p"), ord("P"))
-            if key == 32:
-                paused = not paused
-                last_frame_time = time.perf_counter()
-            elif key in (ord("m"), ord("M")):
-                mask_enabled = not mask_enabled
-            elif key in (ord("f"), ord("F")):
-                show_fields = not show_fields
-            elif key in (ord("a"), ord("A")):
-                show_arucos = not show_arucos
-            elif key in (ord("t"), ord("T")):
-                scaled = not scaled
-            elif key in (ord("p"), ord("P")):
-                show_pieces = not show_pieces
-            if cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1:
-                break
+        return QtWidgets.QApplication([])
+    finally:
+        if plugin_path is None:
+            os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
+        else:
+            os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = plugin_path
+
+
+class ImagePreview(QtWidgets.QLabel):
+    piece_menu = QtCore.pyqtSignal(object, object)
+
+    def __init__(self):
+        super().__init__()
+        self.pieces = []
+        self.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
+        self.setStyleSheet("background: black;")
+
+    def show_frame(self, frame, pieces):
+        height, width = frame.shape[:2]
+        image = QtGui.QImage(frame.data, width, height, frame.strides[0], QtGui.QImage.Format_BGR888)
+        self.setPixmap(QtGui.QPixmap.fromImage(image.copy()))
+        self.resize(width, height)
+        self.pieces = list(pieces)
+
+    def piece_at(self, position):
+        point = (float(position.x()), float(position.y()))
+        for piece in reversed(self.pieces):
+            contour = piece.contour.astype(numpy.float32).reshape(-1, 1, 2)
+            if (cv2.pointPolygonTest(contour, point, False) >= 0
+                    or numpy.linalg.norm(piece.center - point) <= 10):
+                return piece
+        return None
+
+    def contextMenuEvent(self, event):
+        piece = self.piece_at(event.pos())
+        if piece is not None:
+            self.piece_menu.emit(piece, event.globalPos())
+            event.accept()
+        else:
+            event.ignore()
+
+
+class GameWindow(QtWidgets.QMainWindow):
+    def __init__(self, source, sender):
+        super().__init__()
+        self.source = source
+        self.sender = sender
+        self.detectors = load_detectors()
+        self.mapper = board_mapping.BoardMapping(BOARD_JSON)
+        self.camera_model = None
+        self.camera_size = None
+        self.sequence = 0
+        self.frame = None
+        self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
+        self.mask_enabled = self.show_fields = self.show_arucos = self.show_pieces = True
+        self.scaled = True
+        self.paused = False
+        self.menu_open = False
+        self.preview_dirty = False
+        self.last_frame_time = time.perf_counter()
+        self.fps = 0.0
+        self.image = ImagePreview()
+        self.image.piece_menu.connect(self.show_piece_menu)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidget(self.image)
+        self.legend = QtWidgets.QLabel()
+        self.legend.setMargin(8)
+        controls = QtWidgets.QLabel("Space: pause/resume | T: 40%/100% | M: mask | F: fields | "
+                                   "A: ArUco | P: pieces | Right-click piece: Send | Q / Esc: quit")
+        controls.setWordWrap(True)
+        controls.setMargin(8)
+        content = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.legend)
+        layout.addWidget(controls)
+        layout.addWidget(scroll)
+        self.setCentralWidget(content)
+        self.resize(1600, 1000)
+        self.setWindowTitle("Game")
+        self.statusBar().showMessage(sender.error or "Right-click a piece and choose Send to add it to the simulation.")
+        self.shortcuts = []
+        for key in ("Space", "T", "M", "F", "A", "P", "Q", "Esc"):
+            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(lambda key=key: self.handle_key(key))
+            self.shortcuts.append(shortcut)
+        self.timer = QtCore.QTimer(self)
+        self.timer.setInterval(30)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start()
+        self.update_legend()
+
+    def update_legend(self):
+        self.legend.setText(
+            f"{'PAUSED' if self.paused else 'LIVE'} | FPS: {self.fps:.1f} | "
+            f"Preview: {'40%' if self.scaled else '100%'} | "
+            f"Mask: {'on' if self.mask_enabled else 'off'} | Fields: {'on' if self.show_fields else 'off'} | "
+            f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'}")
+
+    def handle_key(self, key):
+        if key in ("Q", "Esc"):
+            self.close()
+            return
+        if key == "Space":
+            self.paused = not self.paused
+            self.last_frame_time = time.perf_counter()
+        else:
+            attribute = {"T": "scaled", "M": "mask_enabled", "F": "show_fields",
+                         "A": "show_arucos", "P": "show_pieces"}.get(key)
+            if attribute is not None:
+                setattr(self, attribute, not getattr(self, attribute))
+                self.preview_dirty = True
+        self.update_legend()
+
+    def show_piece_menu(self, piece, global_position):
+        # Pin the displayed snapshot while the menu's nested event loop runs.
+        self.menu_open = True
+        try:
+            menu = QtWidgets.QMenu(self)
+            send = menu.addAction("Send")
+            send.setEnabled(piece.board_position is not None)
+            if piece.board_position is None:
+                self.statusBar().showMessage("Piece has no 3D position. Keep the ArUco markers visible.")
+            if menu.exec_(global_position) == send:
+                self.statusBar().showMessage(self.sender.send(piece))
+        finally:
+            self.menu_open = False
+
+    def tick(self):
+        try:
+            message = self.sender.poll()
+            if message:
+                self.statusBar().showMessage(message)
+            if self.menu_open:
+                return
+            if not self.paused:
+                sample = self.source.latest(after_sequence=self.sequence)
+                if sample is not None:
+                    self.sequence, self.frame = sample.sequence, sample.image
+                    now = time.perf_counter()
+                    instant = 1.0 / max(now - self.last_frame_time, 1e-9)
+                    self.fps = instant if not self.fps else 0.9 * self.fps + 0.1 * instant
+                    self.last_frame_time = now
+                    self.preview_dirty = True
+                else:
+                    error = self.source.stats()["last_error"]
+                    if error == "HTTP 401":
+                        raise RuntimeError("HTTP 401: check credentials in iphone_camera.py")
+                    if self.frame is None and time.monotonic() >= self.startup_deadline:
+                        raise RuntimeError(f"No iPhone camera frame: {error or 'stream stalled'}")
+            if self.frame is None or not self.preview_dirty:
+                return
+            size = (self.frame.shape[1], self.frame.shape[0])
+            if self.camera_size != size:
+                self.camera_size = size
+                self.camera_model = load_camera_model(size)
+                print(f"{'Approximate' if self.camera_model[2] else 'Calibrated'} camera for {size[0]}x{size[1]} frames.")
+            views = []
+            preview, title = make_preview(
+                self.frame, detect_markers(self.frame, self.detectors), self.mapper, *self.camera_model,
+                mask_enabled=self.mask_enabled, show_fields=self.show_fields,
+                show_arucos=self.show_arucos, scaled=self.scaled, show_pieces=self.show_pieces,
+                piece_views=views)
+            self.image.show_frame(preview, views)
+            self.setWindowTitle(title + (" | PAUSED" if self.paused else ""))
+            self.preview_dirty = False
+            self.update_legend()
+        except (OSError, ValueError, RuntimeError, cv2.error) as error:
+            print(error, file=sys.stderr)
+            self.timer.stop()
+            self.statusBar().showMessage(str(error))
+
+    def closeEvent(self, event):
+        self.timer.stop()
+        super().closeEvent(event)
+
+
+def main():
+    app = create_application()
+    source = iphone_camera.IPhoneCamera()
+    sender = ros_scene.PieceSender()
+    try:
+        source.start()
+        window = GameWindow(source, sender)
+        window.show()
+        return app.exec_()
     finally:
         source.release()
-        cv2.destroyAllWindows()
+        sender.close()
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (OSError, ValueError, RuntimeError, cv2.error) as error:
         print(error, file=sys.stderr)
         sys.exit(1)

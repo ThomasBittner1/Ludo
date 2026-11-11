@@ -1,0 +1,45 @@
+<?xml version="1.0"?>
+<robot name="open_manipulator_x" xmlns:xacro="http://www.ros.org/wiki/xacro">
+    <xacro:include filename="$(find ludo_player)/config/gripper.xacro"/>
+
+    <!-- The launch replaces the stock palm mesh references with our bare palms. -->
+    <xacro:include filename="$(find open_manipulator_description)/urdf/open_manipulator_x/open_manipulator_x_arm.urdf.xacro"/>
+    <link name="world"/>
+    <joint name="world_fixed" type="fixed">
+        <parent link="world"/>
+        <child link="link1"/>
+    </joint>
+    <xacro:open_manipulator_x prefix=""/>
+    <xacro:ludo_gripper/>
+
+    <xacro:macro name="mock_joint" params="name initial">
+        <joint name="${name}">
+            <command_interface name="position"/>
+            <state_interface name="position">
+                <param name="initial_value">${initial}</param>
+            </state_interface>
+            <state_interface name="velocity"/>
+            <state_interface name="effort"/>
+        </joint>
+    </xacro:macro>
+
+    <ros2_control name="OpenManipulatorXMock" type="system">
+        <hardware>
+            <plugin>mock_components/GenericSystem</plugin>
+        </hardware>
+        <!-- Start the simulated arm at the SRDF home and piece_open poses. -->
+        <xacro:mock_joint name="joint1" initial="0.0"/>
+        <xacro:mock_joint name="joint2" initial="-1.0"/>
+        <xacro:mock_joint name="joint3" initial="0.7"/>
+        <xacro:mock_joint name="joint4" initial="0.3"/>
+        <xacro:mock_joint name="gripper_left_joint" initial="${piece_open_joint}"/>
+        <joint name="gripper_right_joint">
+            <state_interface name="position">
+                <param name="initial_value">${piece_open_joint}</param>
+            </state_interface>
+            <state_interface name="velocity"/>
+            <state_interface name="effort"/>
+        </joint>
+    </ros2_control>
+
+</robot>

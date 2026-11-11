@@ -1,0 +1,61 @@
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+Visualization Manager:
+  Class: ''
+  Displays:
+  - Class: rviz_default_plugins/Grid
+    Name: Grid
+    Enabled: true
+    Cell Size: 0.05
+    Plane Cell Count: 12
+    Color: 120; 120; 120
+    Value: true
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Sent pieces
+    Enabled: true
+    Topic:
+      Value: /piece_labels
+      Depth: 1
+      Durability Policy: Transient Local
+      Reliability Policy: Reliable
+      History Policy: Keep Last
+    Value: true
+  - Class: moveit_rviz_plugin/PlanningScene
+    Name: PlanningScene
+    Enabled: true
+    Robot Description: robot_description
+    Planning Scene Topic: /monitored_planning_scene
+    Scene Geometry:
+      Show Scene Geometry: true
+      Scene Alpha: 1
+      Scene Color: 50; 180; 70
+    Scene Robot:
+      Robot Alpha: 1
+      Show Robot Visual: true
+      Show Robot Collision: false
+    Value: true
+  Enabled: true
+  Global Options:
+    Fixed Frame: world
+    Frame Rate: 60
+    Background Color: 48; 48; 48
+  Tools:
+  - Class: rviz_default_plugins/Interact
+  - Class: rviz_default_plugins/MoveCamera
+  - Class: rviz_default_plugins/Select
+  - Class: rviz_default_plugins/FocusCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 0.75
+      Focal Point:
+        X: 0.16
+        Y: 0.0
+        Z: 0.1
+      Pitch: 0.55
+      Yaw: 0.75
+      Target Frame: world
+Window Geometry:
+  Width: 1400
+  Height: 900

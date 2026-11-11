@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<robot name="open_manipulator_x" xmlns:xacro="http://www.ros.org/wiki/xacro">
+    <!-- Gripper overrides applied to the shared ROBOTIS SRDF by the launch. -->
+    <xacro:include filename="$(find ludo_player)/config/gripper.xacro"/>
+    <group name="gripper">
+        <joint name="gripper_left_joint"/>
+        <joint name="gripper_right_joint"/>
+        <link name="gripper_left_pad"/>
+        <link name="gripper_right_pad"/>
+    </group>
+    <group_state name="piece_open" group="gripper">
+        <joint name="gripper_left_joint" value="${piece_open_joint}"/>
+    </group_state>
+    <group_state name="close" group="gripper">
+        <joint name="gripper_left_joint" value="${piece_close_joint}"/>
+    </group_state>
+
+    <!-- Register the padded fingers as the end effector. -->
+    <end_effector name="gripper" parent_link="link5" group="gripper" parent_group="arm"/>
+
+    <disable_collisions link1="gripper_left_pad" link2="gripper_left_link" reason="Adjacent"/>
+    <disable_collisions link1="gripper_right_pad" link2="gripper_right_link" reason="Adjacent"/>
+</robot>
