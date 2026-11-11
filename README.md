@@ -50,14 +50,17 @@ The two flags cannot both be true. Space pauses either mode.
 
 ## Scene service
 
-`/add_piece` (`ludo_player/srv/AddPiece`) accepts a base contact point in `world`
-and a color. The server assigns a new scene ID and adds a cylinder, 24 mm tall
-with a 4 mm radius. It does not move the robot. Repeated sends create additional
-pieces. Restart the full simulation to start with a fresh scene.
+`/add_piece` (`ludo_player/srv/AddPiece`) accepts a base contact point in `world`,
+a color, and the numeric `id` displayed beside the piece in the camera preview.
+RViz shows that ID above the cylinder. These IDs are indices in the displayed
+snapshot; they are not tracked across frames. The server assigns a separate,
+unique scene object ID and adds a cylinder, 24 mm tall with a 4 mm radius.
+It does not move the robot. Repeated sends create additional pieces.
+Restart the full simulation to start with a fresh scene.
 
-`game/ros_scene.py` converts the camera's `(left, forward, height)` measurements
-to ROS `(forward, left, up)`: `(x, y, z)` becomes `(y, x, z)`. Values remain in
-metres relative to the robot base origin. The marker/board plane is at Z=0.001 m.
+ArUco coordinates, the camera preview's XYZ values, and sent positions all use
+ROS world coordinates: X forward, Y left, Z up, in metres relative to the robot
+base origin. The marker/board plane is at Z=0.001 m.
 The cylinder center is raised by half its height above the supplied contact point.
 
 `piece_scene.cpp` creates the board and cylinders. `mtc_node.cpp` now only exposes

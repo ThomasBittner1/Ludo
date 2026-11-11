@@ -1,5 +1,6 @@
 #include <exception>
 #include <memory>
+#include <string>
 
 #include <rclcpp/rclcpp.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
@@ -36,7 +37,7 @@ int main(int argc, char** argv)
                     label.color.r = label.color.a = 1.0;
                     label.color.g = 0.85;
                     label.color.b = 0.2;
-                    label.text = request->color + " " + response->id.substr(11);
+                    label.text = std::to_string(request->id);
                     labels.markers.push_back(label);
                     publisher->publish(labels);
                 }

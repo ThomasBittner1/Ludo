@@ -45,6 +45,7 @@ class PieceSender:
         request.base.header.frame_id = "world"
         request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
         request.color = piece.color
+        request.id = piece.index
         self.pending = self.client.call_async(request)
         self.deadline = time.monotonic() + 5.0
         return f"Sending piece {piece.index}…"

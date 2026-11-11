@@ -1,6 +1,8 @@
 # Contact point on the board, in metres, in the MoveIt world frame.
 geometry_msgs/PointStamped base
 string color
+# ID displayed beside the piece in the camera snapshot.
+int32 id
 ---
 bool success
 string message
