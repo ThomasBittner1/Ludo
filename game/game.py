@@ -33,23 +33,24 @@ BASE_LEFT = 0.01425
 BASE_RIGHT = -0.01425
 BOARD_HEIGHT = 0.001
 
-# left and right are in robot arm space (opposite to us)
-ARUCOS = {44: [(BASE_LEFT + 0.092, BASE_FRONT + 0.056, BOARD_HEIGHT), # left closer
-               (BASE_LEFT + 0.115, BASE_FRONT + 0.056, BOARD_HEIGHT),
-               (BASE_LEFT + 0.115, BASE_FRONT + 0.033, BOARD_HEIGHT),
-               (BASE_LEFT + 0.092, BASE_FRONT + 0.033, BOARD_HEIGHT)],
-          43: [(BASE_RIGHT - 0.111, BASE_FRONT + 0.052, BOARD_HEIGHT), # right closer
-               (BASE_RIGHT - 0.088, BASE_FRONT + 0.052, BOARD_HEIGHT),
-               (BASE_RIGHT - 0.088, BASE_FRONT + 0.029, BOARD_HEIGHT),
-               (BASE_RIGHT - 0.111, BASE_FRONT + 0.029, BOARD_HEIGHT)],
-          42: [(BASE_LEFT + 0.088, BASE_FRONT + 0.287, BOARD_HEIGHT), # left further
-               (BASE_LEFT + 0.112, BASE_FRONT + 0.287, BOARD_HEIGHT),
-               (BASE_LEFT + 0.112, BASE_FRONT + 0.264, BOARD_HEIGHT),
-               (BASE_LEFT + 0.088, BASE_FRONT + 0.264, BOARD_HEIGHT)],
-          41: [(BASE_RIGHT - 0.112, BASE_FRONT + 0.271, BOARD_HEIGHT), # right further
-               (BASE_RIGHT - 0.089, BASE_FRONT + 0.271, BOARD_HEIGHT),
-               (BASE_RIGHT - 0.089, BASE_FRONT + 0.247, BOARD_HEIGHT),
-               (BASE_RIGHT - 0.112, BASE_FRONT + 0.247, BOARD_HEIGHT)]}
+# ROS world coordinates in metres: X forward, Y left, Z up.
+# Left and right are from the robot's perspective (opposite to us).
+ARUCOS = {44: [(BASE_FRONT + 0.056, BASE_LEFT + 0.092, BOARD_HEIGHT), # left closer
+               (BASE_FRONT + 0.056, BASE_LEFT + 0.115, BOARD_HEIGHT),
+               (BASE_FRONT + 0.033, BASE_LEFT + 0.115, BOARD_HEIGHT),
+               (BASE_FRONT + 0.033, BASE_LEFT + 0.092, BOARD_HEIGHT)],
+          43: [(BASE_FRONT + 0.052, BASE_RIGHT - 0.111, BOARD_HEIGHT), # right closer
+               (BASE_FRONT + 0.052, BASE_RIGHT - 0.088, BOARD_HEIGHT),
+               (BASE_FRONT + 0.029, BASE_RIGHT - 0.088, BOARD_HEIGHT),
+               (BASE_FRONT + 0.029, BASE_RIGHT - 0.111, BOARD_HEIGHT)],
+          42: [(BASE_FRONT + 0.287, BASE_LEFT + 0.088, BOARD_HEIGHT), # left further
+               (BASE_FRONT + 0.287, BASE_LEFT + 0.112, BOARD_HEIGHT),
+               (BASE_FRONT + 0.264, BASE_LEFT + 0.112, BOARD_HEIGHT),
+               (BASE_FRONT + 0.264, BASE_LEFT + 0.088, BOARD_HEIGHT)],
+          41: [(BASE_FRONT + 0.271, BASE_RIGHT - 0.112, BOARD_HEIGHT), # right further
+               (BASE_FRONT + 0.271, BASE_RIGHT - 0.089, BOARD_HEIGHT),
+               (BASE_FRONT + 0.247, BASE_RIGHT - 0.089, BOARD_HEIGHT),
+               (BASE_FRONT + 0.247, BASE_RIGHT - 0.112, BOARD_HEIGHT)]}
 
 
 
@@ -98,7 +99,7 @@ def estimate_pose(matches, camera_matrix, distortion):
     image_points = numpy.concatenate([corners.reshape(4, 2) for _, corners in known]).astype(numpy.float64)
     try:
         success, rotation, translation = cv2.solvePnP(
-            object_points, image_points, camera_matrix, distortion, flags=cv2.SOLVEPNP_SQPNP)
+            object_points, image_points, camera_matrix, distortion, flags=cv2.SOLVEPNP_ITERATIVE)
     except cv2.error:
         return None
     if not success or not numpy.isfinite(rotation).all() or not numpy.isfinite(translation).all():
@@ -113,7 +114,7 @@ def estimate_pose(matches, camera_matrix, distortion):
 
 
 def piece_position_on_board(center, pose, camera_matrix, distortion):
-    """Intersect an original-frame pixel ray with the marker plane, in robot metres."""
+    """Intersect an original-frame pixel ray with the marker plane, in ROS world metres."""
     if pose is None:
         return None
     rotation, translation, _error = pose
@@ -136,8 +137,8 @@ def piece_position_on_board(center, pose, camera_matrix, distortion):
 
 def draw_pose_overlay(image, pose, camera_matrix, distortion):
     rotation, translation, _error = pose
-    rectangle = numpy.array([(BASE_LEFT, BASE_FRONT, 0), (BASE_RIGHT, BASE_FRONT, 0),
-                          (BASE_RIGHT, BASE_BACK, 0), (BASE_LEFT, BASE_BACK, 0)], dtype=numpy.float64)
+    rectangle = numpy.array([(BASE_FRONT, BASE_LEFT, 0), (BASE_FRONT, BASE_RIGHT, 0),
+                          (BASE_BACK, BASE_RIGHT, 0), (BASE_BACK, BASE_LEFT, 0)], dtype=numpy.float64)
     # Skip the overlay if the base or any axis endpoint is behind the camera.
     axes = numpy.array([(0, 0, 0), (AXIS_LENGTH, 0, 0), (0, AXIS_LENGTH, 0),
                      (0, 0, AXIS_LENGTH)], dtype=numpy.float64)
@@ -207,7 +208,7 @@ class PieceView:
     color: str
     contour: numpy.ndarray
     center: numpy.ndarray
-    board_position: numpy.ndarray | None
+    board_position: numpy.ndarray | None  # Base contact point in ROS world metres.
 
 
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
@@ -428,7 +429,7 @@ class GameWindow(QtWidgets.QMainWindow):
 
     def tick(self):
         try:
-            message = self.sender.poll()
+            message = self.sender.check_updates()
             if message:
                 self.statusBar().showMessage(message)
             if self.menu_open:

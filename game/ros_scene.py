@@ -1,21 +1,8 @@
-"""Send explicit camera snapshots to the simulated MoveIt scene."""
+"""Send camera snapshots in ROS world coordinates to the simulated MoveIt scene."""
 
 import time
 
 import numpy
-
-
-def game_to_world(position):
-    """Convert camera measurements (left, forward, height) to ROS (forward, left, up).
-
-    The camera's measurement convention is not a right-handed TF frame. Convert
-    the planar coordinates explicitly, before labelling the result as world.
-    All values remain in metres, relative to the robot base origin.
-    """
-    point = numpy.asarray(position, dtype=numpy.float64)
-    if point.shape != (3,) or not numpy.isfinite(point).all():
-        raise ValueError("Piece position must contain three finite coordinates.")
-    return point[[1, 0, 2]].copy()
 
 
 class PieceSender:
@@ -51,7 +38,9 @@ class PieceSender:
             return "Scene unavailable. Start: ros2 launch ludo_player simulation.launch.py"
         import ludo_player.srv
 
-        position = game_to_world(piece.board_position)
+        position = numpy.asarray(piece.board_position, dtype=numpy.float64)
+        if position.shape != (3,) or not numpy.isfinite(position).all():
+            raise ValueError("Piece position must contain three finite coordinates.")
         request = ludo_player.srv.AddPiece.Request()
         request.base.header.frame_id = "world"
         request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
@@ -60,7 +49,7 @@ class PieceSender:
         self.deadline = time.monotonic() + 5.0
         return f"Sending piece {piece.index}…"
 
-    def poll(self):
+    def check_updates(self):
         if self.node is None:
             return None
         self.executor.spin_once(timeout_sec=0.0)
