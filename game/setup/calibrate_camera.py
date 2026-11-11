@@ -13,7 +13,7 @@ PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 CHESSBOARD_SIZE = (9, 6)
 SQUARE_SIZE = 1.0
 MIN_CAPTURES = 12
-OUTPUT_PATH = PROJECT_ROOT / "calibration" / "camera.json"
+OUTPUT_PATH = PROJECT_ROOT / "setup" / "camera.json"
 SPACE_KEY = 32
 
 

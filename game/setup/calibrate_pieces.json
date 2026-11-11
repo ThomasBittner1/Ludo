@@ -25,8 +25,8 @@
     "blue": {
       "h_min": 95,
       "h_max": 130,
-      "s_min": 70,
-      "s_max": 255,
+      "s_min": 26,
+      "s_max": 156,
       "v_min": 50,
       "v_max": 255,
       "opening_radius": 1,

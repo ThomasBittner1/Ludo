@@ -13,11 +13,11 @@ import detect_pieces
 import iphone_camera
 
 BOARD_JSON = pathlib.Path(__file__).resolve().parent / "captures" / "board.json"
-CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "calibration" / "camera.json"
+CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
 WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 
-BASE_FRONT = 0.02325
+BASE_FRONT = 0.02325q
 BASE_BACK = -0.02325
 BASE_LEFT = 0.01425
 BASE_RIGHT = -0.01425
