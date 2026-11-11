@@ -1,16 +1,16 @@
-"""Detect colored pieces and their base centres using the detect_pieces3 algorithms."""
+"""Detect colored pieces and their base centres using the calibrated piece settings."""
 
 import json
 import math
-from dataclasses import dataclass
-from pathlib import Path
+import dataclasses
+import pathlib
 
 import cv2
-import numpy as np
+import numpy
 
 
 COLOR_SETTINGS = json.loads(
-    Path(__file__).with_name("detect_pieces3.json").read_text(encoding="utf-8")
+    pathlib.Path(__file__).resolve().parent.joinpath("setup", "pieces.json").read_text(encoding="utf-8")
 )["colors"]
 
 
@@ -49,7 +49,7 @@ def _color_contours(hsv, values, region):
     return mask, accepted
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class SymmetryAxis:
     start: tuple[int, int]
     end: tuple[int, int]
@@ -58,7 +58,7 @@ class SymmetryAxis:
     confidence: float
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class AxisCandidate:
     angle: int
     offset: int
@@ -73,25 +73,25 @@ def pawn_profile_score(widths):
     """Score two broad lobes separated by a neck, allowing either head/base order."""
     if len(widths) < 8 or max(widths) <= 0:
         return 0.0
-    profile = np.interp(np.linspace(0, len(widths) - 1, 64), np.arange(len(widths)), widths)
-    profile = np.convolve(np.pad(profile, (2, 2), mode="edge"), np.ones(5) / 5, mode="valid")
+    profile = numpy.interp(numpy.linspace(0, len(widths) - 1, 64), numpy.arange(len(widths)), widths)
+    profile = numpy.convolve(numpy.pad(profile, (2, 2), mode="edge"), numpy.ones(5) / 5, mode="valid")
     profile /= profile.max()
     best = 0.0
     for oriented in (profile, profile[::-1]):
         # Head and base should be at opposite ends with a narrower neck between.
-        head = 4 + int(np.argmax(oriented[4:26]))
-        base = 39 + int(np.argmax(oriented[39:60]))
+        head = 4 + int(numpy.argmax(oriented[4:26]))
+        base = 39 + int(numpy.argmax(oriented[39:60]))
         neck_values = oriented[head + 3:base - 2]
         if len(neck_values) == 0:
             continue
         head_width, base_width = oriented[head], oriented[base]
         if base_width < 0.8 * head_width:
             continue
-        neck = head + 3 + int(np.argmin(neck_values))
+        neck = head + 3 + int(numpy.argmin(neck_values))
         contrast = max(0.0, min(head_width, base_width) - oriented[neck])
         # Reward a body that widens from the neck towards the base.
         body = oriented[neck:base + 1]
-        backwards = np.maximum(0.0, -np.diff(body)).sum()
+        backwards = numpy.maximum(0.0, -numpy.diff(body)).sum()
         taper_score = 1.0 / (1.0 + 4.0 * backwards)
         best = max(best, contrast * taper_score)
     return float(best)
@@ -104,15 +104,15 @@ def fit_symmetry_axis(contour, values):
         return None
     # Bound work per piece without discarding the original full-resolution coordinates.
     scale = min(1.0, 96.0 / max(width, height))
-    points = (contour.reshape(-1, 2).astype(np.float32) - (x, y)) * scale + 1
-    silhouette = np.zeros((math.ceil((height - 1) * scale) + 3,
-                           math.ceil((width - 1) * scale) + 3), np.uint8)
-    cv2.fillPoly(silhouette, [points.round().astype(np.int32)], 255)
+    points = (contour.reshape(-1, 2).astype(numpy.float32) - (x, y)) * scale + 1
+    silhouette = numpy.zeros((math.ceil((height - 1) * scale) + 3,
+                           math.ceil((width - 1) * scale) + 3), numpy.uint8)
+    cv2.fillPoly(silhouette, [points.round().astype(numpy.int32)], 255)
     moments = cv2.moments(silhouette, binaryImage=True)
     if moments["m00"] < 9:
         return None
-    center = np.array((moments["m10"], moments["m01"])) / moments["m00"]
-    radius = float(np.linalg.norm(points - center, axis=1).max())
+    center = numpy.array((moments["m10"], moments["m01"])) / moments["m00"]
+    radius = float(numpy.linalg.norm(points - center, axis=1).max())
     side = 2 * math.ceil(radius) + 5
     middle = (side - 1) / 2.0
     offset_limit = round(values["axis_offset_percent"] / 100.0 * max(width, height) * scale)
@@ -121,9 +121,9 @@ def fit_symmetry_axis(contour, values):
 
     def evaluate(angle):
         radians = math.radians(angle)
-        direction = np.array((math.cos(radians), math.sin(radians)))
-        normal = np.array((-direction[1], direction[0]))
-        offsets = np.arange(-offset_limit, offset_limit + 1)
+        direction = numpy.array((math.cos(radians), math.sin(radians)))
+        normal = numpy.array((-direction[1], direction[0]))
+        offsets = numpy.arange(-offset_limit, offset_limit + 1)
         along = (original_points - origin) @ direction
         axes = []
         for offset in offsets:
@@ -133,40 +133,40 @@ def fit_symmetry_axis(contour, values):
             axis = SymmetryAxis(start, end, 0, 0, 0)
             # Check the same rounded line and centered bounds that will be drawn.
             axes.append(axis if fit_symmetry_rectangle(contour, axis) is not None else None)
-        valid = np.array([axis is not None for axis in axes])
+        valid = numpy.array([axis is not None for axis in axes])
         if not valid.any():
             return None
         # Put the candidate direction vertically, then reflect around nearby columns.
-        transform = np.float32([
+        transform = numpy.float32([
             [*normal, middle - normal @ center],
             [*direction, middle - direction @ center],
         ])
         aligned = cv2.warpAffine(silhouette, transform, (side, side), flags=cv2.INTER_NEAREST) != 0
-        rows = np.flatnonzero(aligned.any(axis=1))
+        rows = numpy.flatnonzero(aligned.any(axis=1))
         occupied = aligned[rows]
-        widths = side - np.argmax(occupied[:, ::-1], axis=1) - np.argmax(occupied, axis=1)
+        widths = side - numpy.argmax(occupied[:, ::-1], axis=1) - numpy.argmax(occupied, axis=1)
         profile_score = pawn_profile_score(widths)
         elongation = min(1.0, max(0.0, (len(rows) / max(widths) - 1.0) / 2.0))
-        area = int(np.count_nonzero(aligned))
+        area = int(numpy.count_nonzero(aligned))
         reflected = aligned[:, ::-1].copy()
         overlaps = []
         for offset in offsets:
             shift = 2 * int(offset)
             if shift > 0:
-                overlap = np.count_nonzero(aligned[:, shift:] & reflected[:, :-shift])
+                overlap = numpy.count_nonzero(aligned[:, shift:] & reflected[:, :-shift])
             elif shift < 0:
-                overlap = np.count_nonzero(aligned[:, :shift] & reflected[:, -shift:])
+                overlap = numpy.count_nonzero(aligned[:, :shift] & reflected[:, -shift:])
             else:
-                overlap = np.count_nonzero(aligned & reflected)
+                overlap = numpy.count_nonzero(aligned & reflected)
             overlaps.append(overlap)
-        overlaps = np.asarray(overlaps, dtype=np.float64)
+        overlaps = numpy.asarray(overlaps, dtype=numpy.float64)
         # Count all reflected area, including anything outside the output image.
         mirror_scores = overlaps / (2 * area - overlaps)
         scores = mirror_scores + values["axis_profile_weight"] * profile_score
         # A small tie-break favours the long axis of a featureless elongated blob.
-        scores += 0.02 * elongation - 0.002 * np.abs(offsets) / max(1, offset_limit)
-        scores[~valid] = -np.inf
-        index = int(np.argmax(scores))
+        scores += 0.02 * elongation - 0.002 * numpy.abs(offsets) / max(1, offset_limit)
+        scores[~valid] = -numpy.inf
+        index = int(numpy.argmax(scores))
         return AxisCandidate(angle, int(offsets[index]), float(mirror_scores[index]),
                              profile_score, float(scores[index]), axes[index].start, axes[index].end)
 
@@ -200,21 +200,21 @@ def fit_symmetry_axis(contour, values):
 
 def fit_symmetry_rectangle(contour, axis):
     """Enclose the contour with a rectangle centered on its fitted mirror line."""
-    origin = np.asarray(axis.start, dtype=np.float64)
-    direction = np.asarray(axis.end, dtype=np.float64) - origin
-    length = np.linalg.norm(direction)
+    origin = numpy.asarray(axis.start, dtype=numpy.float64)
+    direction = numpy.asarray(axis.end, dtype=numpy.float64) - origin
+    length = numpy.linalg.norm(direction)
     if length == 0:
         return None
     direction /= length
-    normal = np.array((-direction[1], direction[0]))
+    normal = numpy.array((-direction[1], direction[0]))
     relative = contour.reshape(-1, 2) - origin
     along = relative @ direction
     # Use equal margins so the symmetry line bisects the rectangle even when
     # segmentation leaves one side of the silhouette slightly wider than the other.
-    half_width = float(np.abs(relative @ normal).max())
+    half_width = float(numpy.abs(relative @ normal).max())
     if along.max() - along.min() + 1e-6 < 2 * half_width:
         return None
-    return np.array([
+    return numpy.array([
         origin + along.min() * direction - half_width * normal,
         origin + along.max() * direction - half_width * normal,
         origin + along.max() * direction + half_width * normal,
@@ -222,18 +222,18 @@ def fit_symmetry_rectangle(contour, axis):
     ])
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class RectangleMeasurement:
     width: float
     height: float
-    base_edge: np.ndarray | None
+    base_edge: numpy.ndarray | None
 
 
 def measure_rectangle(rectangle, contour, mask):
     """Split along the longer side and compare this piece's actual white mask pixels."""
-    corners = np.asarray(rectangle, dtype=np.float64)
-    first_length = np.linalg.norm(corners[1] - corners[0])
-    second_length = np.linalg.norm(corners[3] - corners[0])
+    corners = numpy.asarray(rectangle, dtype=numpy.float64)
+    first_length = numpy.linalg.norm(corners[1] - corners[0])
+    second_length = numpy.linalg.norm(corners[3] - corners[0])
     # Height must follow the mirror axis; never silently rotate the base split.
     if second_length > first_length + 1e-6:
         return None
@@ -248,15 +248,15 @@ def measure_rectangle(rectangle, contour, mask):
     x1, y1 = min(mask.shape[1], x + w), min(mask.shape[0], y + h)
     first_area = second_area = 0.0
     if x1 > x0 and y1 > y0:
-        region = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        region = numpy.zeros((y1 - y0, x1 - x0), numpy.uint8)
         cv2.fillPoly(region, [contour - (x0, y0)], 255)
-        ys, xs = np.nonzero(cv2.bitwise_and(mask[y0:y1, x0:x1], region))
-        points = np.column_stack((xs + x0, ys + y0))
+        ys, xs = numpy.nonzero(cv2.bitwise_and(mask[y0:y1, x0:x1], region))
+        points = numpy.column_stack((xs + x0, ys + y0))
         distance = (points - corners[0]) @ direction - height / 2
         # Pixels whose centers lie exactly on the split contribute equally to both halves.
-        on_split = np.count_nonzero(np.abs(distance) <= 1e-6)
-        first_area = float(np.count_nonzero(distance < -1e-6) + on_split / 2)
-        second_area = float(np.count_nonzero(distance > 1e-6) + on_split / 2)
+        on_split = numpy.count_nonzero(numpy.abs(distance) <= 1e-6)
+        first_area = float(numpy.count_nonzero(distance < -1e-6) + on_split / 2)
+        second_area = float(numpy.count_nonzero(distance > 1e-6) + on_split / 2)
 
     base_edge = None
     if first_area > second_area:
@@ -268,10 +268,10 @@ def measure_rectangle(rectangle, contour, mask):
 
 def estimate_base_center(axis, measurement, offset_percent):
     """Interpolate on the mirror line using the rectangle's height/width ratio."""
-    start, end = np.asarray(axis.start, dtype=float), np.asarray(axis.end, dtype=float)
+    start, end = numpy.asarray(axis.start, dtype=float), numpy.asarray(axis.end, dtype=float)
     center = (start + end) / 2
     ratio = measurement.height / measurement.width
-    blend = float(np.clip((ratio - 1.05) / (1.75 - 1.05), 0, 1))
+    blend = float(numpy.clip((ratio - 1.05) / (1.75 - 1.05), 0, 1))
     t = blend * offset_percent / 100.0
     if t == 0:
         return center
@@ -286,19 +286,19 @@ def estimate_base_center(axis, measurement, offset_percent):
     return center + t * (base - center)
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class Piece:
     color: str
-    contour: np.ndarray
-    center: np.ndarray
+    contour: numpy.ndarray
+    center: numpy.ndarray
 
 
 def detect_pieces(frame, rectangle, colors):
     """Return pieces of the requested colors, in original camera-frame coordinates."""
     if rectangle is None:
         return []
-    region = np.zeros(frame.shape[:2], np.uint8)
-    cv2.fillConvexPoly(region, np.asarray(rectangle).round().astype(np.int32), 255)
+    region = numpy.zeros(frame.shape[:2], numpy.uint8)
+    cv2.fillConvexPoly(region, numpy.asarray(rectangle).round().astype(numpy.int32), 255)
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     pieces = []
     for color in colors:
