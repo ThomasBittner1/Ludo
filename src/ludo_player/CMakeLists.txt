@@ -3,25 +3,30 @@ project(ludo_player)
 
 find_package(ament_cmake REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
+find_package(moveit_core REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
+find_package(control_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/AddPiece.srv"
+  "srv/MovePiece.srv"
+  "srv/GetPieces.srv"
   DEPENDENCIES geometry_msgs
 )
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)
 
-add_executable(mtc_node src/mtc_node.cpp src/piece_scene.cpp)
-target_include_directories(mtc_node PRIVATE include)
-target_compile_features(mtc_node PUBLIC cxx_std_17)
-target_compile_options(mtc_node PRIVATE -Wall -Wextra -Wpedantic)
-ament_target_dependencies(mtc_node moveit_ros_planning_interface
-  rclcpp visualization_msgs geometry_msgs)
-target_link_libraries(mtc_node "${cpp_typesupport_target}")
-install(TARGETS mtc_node DESTINATION lib/${PROJECT_NAME})
+add_executable(ludo_player_node src/ludo_player_node.cpp src/piece_scene.cpp src/piece_mover.cpp)
+target_include_directories(ludo_player_node PRIVATE include)
+target_compile_features(ludo_player_node PUBLIC cxx_std_17)
+target_compile_options(ludo_player_node PRIVATE -Wall -Wextra -Wpedantic)
+ament_target_dependencies(ludo_player_node moveit_ros_planning_interface moveit_core
+  rclcpp rclcpp_action control_msgs visualization_msgs geometry_msgs)
+target_link_libraries(ludo_player_node "${cpp_typesupport_target}")
+install(TARGETS ludo_player_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()

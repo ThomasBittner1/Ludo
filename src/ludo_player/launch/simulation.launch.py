@@ -82,7 +82,7 @@ def launch_setup(context):
     move_group = launch_ros.actions.Node(
         package="moveit_ros_move_group", executable="move_group", output="screen",
         parameters=[configuration, {
-            "allow_trajectory_execution": False,
+            "allow_trajectory_execution": True,
             "publish_robot_description": True,
             "publish_robot_description_semantic": True,
             "publish_planning_scene": True,
@@ -92,7 +92,7 @@ def launch_setup(context):
         }],
     )
     player = launch_ros.actions.Node(
-        package="ludo_player", executable="mtc_node", output="screen", parameters=[configuration],
+        package="ludo_player", executable="ludo_player_node", output="screen", parameters=[configuration],
     )
     rviz = launch_ros.actions.Node(
         package="rviz2", executable="rviz2", output="screen",

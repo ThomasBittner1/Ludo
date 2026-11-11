@@ -10,6 +10,11 @@ class PieceSender:
         self.node = None
         self.context = None
         self.pending = None
+        self.pending_client = None
+        self.pending_kind = "Request"
+        self.available_ids = []
+        self.ids_pending = None
+        self.refresh_at = 0.0
         self.error = ""
         try:
             import rclpy
@@ -26,16 +31,24 @@ class PieceSender:
         self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
         self.executor.add_node(self.node)
         self.client = self.node.create_client(ludo_player.srv.AddPiece, "/add_piece")
+        self.move_client = self.node.create_client(ludo_player.srv.MovePiece, "/move_piece")
+        self.pieces_client = self.node.create_client(ludo_player.srv.GetPieces, "/get_pieces")
+
+    def request_error(self, client):
+        if self.pending is not None:
+            return "Waiting for the previous scene request."
+        if not client.service_is_ready():
+            return "Scene unavailable. Start: ros2 launch ludo_player simulation.launch.py"
+        return None
 
     def send(self, piece):
         if piece.board_position is None:
             return "Piece has no valid 3D position. Keep the ArUco markers visible."
         if self.node is None:
             return self.error
-        if self.pending is not None:
-            return "Waiting for the previous scene update."
-        if not self.client.service_is_ready():
-            return "Scene unavailable. Start: ros2 launch ludo_player simulation.launch.py"
+        error = self.request_error(self.client)
+        if error:
+            return error
         import ludo_player.srv
 
         position = numpy.asarray(piece.board_position, dtype=numpy.float64)
@@ -47,31 +60,90 @@ class PieceSender:
         request.color = piece.color
         request.id = piece.index
         self.pending = self.client.call_async(request)
+        self.pending_client = self.client
+        self.pending_kind = "Send"
         self.deadline = time.monotonic() + 5.0
         return f"Sending piece {piece.index}…"
+
+    def move(self, piece_id, target):
+        if target is None:
+            return "Target has no valid 3D position. Keep the ArUco markers visible."
+        if self.node is None:
+            return self.error
+        error = self.request_error(self.move_client)
+        if error:
+            return error
+        import ludo_player.srv
+
+        position = numpy.asarray(target, dtype=numpy.float64)
+        if position.shape != (3,) or not numpy.isfinite(position).all():
+            raise ValueError("Target position must contain three finite coordinates.")
+        request = ludo_player.srv.MovePiece.Request()
+        request.id = piece_id
+        request.base.header.frame_id = "world"
+        request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
+        self.pending = self.move_client.call_async(request)
+        self.pending_client = self.move_client
+        self.pending_kind = "Move"
+        self.deadline = time.monotonic() + 120.0
+        return f"Moving piece {piece_id}…"
+
+    def refresh_pieces(self):
+        if self.pending is not None and self.pending_client == self.move_client:
+            return
+        if not self.pieces_client.service_is_ready():
+            self.available_ids = []
+            return
+        now = time.monotonic()
+        if self.ids_pending is not None:
+            if self.ids_pending.done():
+                future, self.ids_pending = self.ids_pending, None
+                try:
+                    self.available_ids = sorted(future.result().ids)
+                except Exception:
+                    self.available_ids = []
+            elif now >= self.ids_deadline:
+                self.pieces_client.remove_pending_request(self.ids_pending)
+                self.ids_pending.cancel()
+                self.ids_pending = None
+                self.available_ids = []
+        if self.ids_pending is None and now >= self.refresh_at:
+            import ludo_player.srv
+
+            self.ids_pending = self.pieces_client.call_async(ludo_player.srv.GetPieces.Request())
+            self.ids_deadline = now + 5.0
+            self.refresh_at = now + 1.0
 
     def check_updates(self):
         if self.node is None:
             return None
         self.executor.spin_once(timeout_sec=0.0)
+        self.refresh_pieces()
         if self.pending is None:
             return None
         if self.pending.done():
             future, self.pending = self.pending, None
             try:
                 response = future.result()
-                return response.message if response.success else "Send failed: " + response.message
+                self.refresh_at = 0.0
+                return response.message if response.success else self.pending_kind + " failed: " + response.message
             except Exception as error:
-                return f"Send failed: {error}"
+                return f"{self.pending_kind} failed: {error}"
         if time.monotonic() >= self.deadline:
-            self.client.remove_pending_request(self.pending)
+            self.pending_client.remove_pending_request(self.pending)
             self.pending.cancel()
             self.pending = None
-            return "Scene update timed out. Check that the simulation is running."
+            return "Scene request timed out. Check the simulation; a requested robot move may still be running."
         return None
 
     def close(self):
         if self.node is not None:
+            if self.pending is not None:
+                self.pending_client.remove_pending_request(self.pending)
+                self.pending.cancel()
+            if self.ids_pending is not None:
+                self.pieces_client.remove_pending_request(self.ids_pending)
+                self.ids_pending.cancel()
             self.executor.shutdown()
             self.node.destroy_node()
             self.context.try_shutdown()

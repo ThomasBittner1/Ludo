@@ -1,0 +1,8 @@
+# ID of a piece already added to the scene.
+int32 id
+# New base contact point on the board, in ROS world metres.
+geometry_msgs/PointStamped base
+---
+bool success
+string message
+geometry_msgs/Pose center

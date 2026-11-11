@@ -13,7 +13,10 @@
     <depend>shape_msgs</depend>
     <depend>moveit_msgs</depend>
     <depend>moveit_ros_planning_interface</depend>
+    <depend>moveit_core</depend>
     <depend>rclcpp</depend>
+    <depend>rclcpp_action</depend>
+    <depend>control_msgs</depend>
     <depend>visualization_msgs</depend>
     <exec_depend>rosidl_default_runtime</exec_depend>
     <exec_depend>ament_index_python</exec_depend>

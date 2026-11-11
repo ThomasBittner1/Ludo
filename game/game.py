@@ -113,7 +113,7 @@ def estimate_pose(matches, camera_matrix, distortion):
 
 
 
-def piece_position_on_board(center, pose, camera_matrix, distortion):
+def position_on_board(center, pose, camera_matrix, distortion):
     """Intersect an original-frame pixel ray with the marker plane, in ROS world metres."""
     if pose is None:
         return None
@@ -211,13 +211,31 @@ class PieceView:
     board_position: numpy.ndarray | None  # Base contact point in ROS world metres.
 
 
+@dataclasses.dataclass(frozen=True)
+class BoardProjection:
+    pose: tuple | None
+    camera_matrix: numpy.ndarray
+    distortion: numpy.ndarray
+    frame_size: tuple
+    preview_size: tuple
+
+    def position_at(self, point):
+        """Undo preview scaling and mirroring before intersecting the board plane."""
+        width, height = self.frame_size
+        preview_width, preview_height = self.preview_size
+        x, y = point
+        pixel = (width - 0.5 - (x + 0.5) * width / preview_width,
+                 (y + 0.5) * height / preview_height - 0.5)
+        return position_on_board(pixel, self.pose, self.camera_matrix, self.distortion)
+
+
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
                  *, mask_enabled=True, show_fields=True, show_arucos=True, scaled=True,
                  show_pieces=True, piece_views=None):
     mapping = mapper.map_to_frame(matches)
     pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
               if show_pieces else [])
-    pose = estimate_pose(matches, camera_matrix, distortion) if show_arucos or pieces else None
+    pose = estimate_pose(matches, camera_matrix, distortion)
     annotated = frame.copy()
     if show_arucos and pose is not None:
         draw_pose_overlay(annotated, pose, camera_matrix, distortion)
@@ -255,7 +273,7 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
         position = tuple(center)
         cv2.circle(preview, position, 6, (0, 0, 0), -1, cv2.LINE_AA)
         cv2.circle(preview, position, 4, (255, 255, 255), -1, cv2.LINE_AA)
-        board_position = piece_position_on_board(piece.center, pose, camera_matrix, distortion)
+        board_position = position_on_board(piece.center, pose, camera_matrix, distortion)
         board_positions.append(board_position)
         if board_position is None:
             label = f"{index}: XYZ unavailable"
@@ -289,7 +307,8 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
                                    preview_points(piece.contour, frame, preview),
                                    preview_points([piece.center], frame, preview)[0], position)
                          for index, (piece, position) in enumerate(zip(pieces, board_positions))]
-    return preview, title
+    projection = BoardProjection(pose, camera_matrix, distortion, frame.shape[1::-1], preview.shape[1::-1])
+    return preview, title, projection
 
 
 def create_application():
@@ -306,20 +325,22 @@ def create_application():
 
 
 class ImagePreview(QtWidgets.QLabel):
-    piece_menu = QtCore.pyqtSignal(object, object)
+    context_menu = QtCore.pyqtSignal(object, object, object)
 
     def __init__(self):
         super().__init__()
         self.pieces = []
+        self.projection = None
         self.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
         self.setStyleSheet("background: black;")
 
-    def show_frame(self, frame, pieces):
+    def show_frame(self, frame, pieces, projection):
         height, width = frame.shape[:2]
         image = QtGui.QImage(frame.data, width, height, frame.strides[0], QtGui.QImage.Format_BGR888)
         self.setPixmap(QtGui.QPixmap.fromImage(image.copy()))
         self.resize(width, height)
         self.pieces = list(pieces)
+        self.projection = projection
 
     def piece_at(self, position):
         point = (float(position.x()), float(position.y()))
@@ -332,11 +353,8 @@ class ImagePreview(QtWidgets.QLabel):
 
     def contextMenuEvent(self, event):
         piece = self.piece_at(event.pos())
-        if piece is not None:
-            self.piece_menu.emit(piece, event.globalPos())
-            event.accept()
-        else:
-            event.ignore()
+        self.context_menu.emit(piece, event.pos(), event.globalPos())
+        event.accept()
 
 
 class GameWindow(QtWidgets.QMainWindow):
@@ -360,13 +378,13 @@ class GameWindow(QtWidgets.QMainWindow):
         self.last_frame_time = time.perf_counter()
         self.fps = 0.0
         self.image = ImagePreview()
-        self.image.piece_menu.connect(self.show_piece_menu)
+        self.image.context_menu.connect(self.show_context_menu)
         scroll = QtWidgets.QScrollArea()
         scroll.setWidget(self.image)
         self.legend = QtWidgets.QLabel()
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | T: 40%/100% | M: mask | F: fields | "
-                                   "A: ArUco | P: pieces | Right-click piece: Send | Q / Esc: quit")
+                                   "A: ArUco | P: pieces | Right-click: Send / Move to | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
         content = QtWidgets.QWidget()
@@ -413,17 +431,38 @@ class GameWindow(QtWidgets.QMainWindow):
                 self.preview_dirty = True
         self.update_legend()
 
-    def show_piece_menu(self, piece, global_position):
+    def show_context_menu(self, piece, image_position, global_position):
         # Pin the displayed snapshot while the menu's nested event loop runs.
         self.menu_open = True
         try:
             menu = QtWidgets.QMenu(self)
-            send = menu.addAction("Send")
-            send.setEnabled(piece.board_position is not None)
-            if piece.board_position is None:
-                self.statusBar().showMessage("Piece has no 3D position. Keep the ArUco markers visible.")
-            if menu.exec_(global_position) == send:
+            projection = self.image.projection
+            target = (projection.position_at((image_position.x(), image_position.y()))
+                      if projection is not None else None)
+            if target is None:
+                coordinates = menu.addAction("Position unavailable — keep the ArUco markers visible")
+            else:
+                x, y, z = target * 1000.0
+                coordinates = menu.addAction(f"X={x:.1f} Y={y:.1f} Z={z:.1f} mm")
+            coordinates.setEnabled(False)
+            menu.addSeparator()
+            send = None
+            if piece is not None:
+                send = menu.addAction("Send")
+                send.setEnabled(piece.board_position is not None)
+            move_to = menu.addMenu("Move to")
+            move_actions = {}
+            for piece_id in self.sender.available_ids:
+                action = move_to.addAction(str(piece_id))
+                action.setEnabled(target is not None)
+                move_actions[action] = piece_id
+            if not move_actions:
+                move_to.addAction("No pieces in the scene").setEnabled(False)
+            selected = menu.exec_(global_position)
+            if send is not None and selected == send:
                 self.statusBar().showMessage(self.sender.send(piece))
+            elif selected in move_actions:
+                self.statusBar().showMessage(self.sender.move(move_actions[selected], target))
         finally:
             self.menu_open = False
 
@@ -473,12 +512,12 @@ class GameWindow(QtWidgets.QMainWindow):
                 self.camera_model = load_camera_model(size)
                 print(f"{'Approximate' if self.camera_model[2] else 'Calibrated'} camera for {size[0]}x{size[1]} frames.")
             views = []
-            preview, title = make_preview(
+            preview, title, projection = make_preview(
                 self.frame, detect_markers(self.frame, self.detectors), self.mapper, *self.camera_model,
                 mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                 show_arucos=self.show_arucos, scaled=self.scaled, show_pieces=self.show_pieces,
                 piece_views=views)
-            self.image.show_frame(preview, views)
+            self.image.show_frame(preview, views, projection)
             self.setWindowTitle(title + (" | PAUSED" if self.paused else ""))
             self.preview_dirty = False
             self.update_legend()
