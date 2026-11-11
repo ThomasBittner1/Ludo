@@ -41,7 +41,7 @@ def robot_descriptions(config, robot_config):
     }
 
 
-def launch_setup(context):
+def generate_launch_description():
     config = pathlib.Path(ament_index_python.packages.get_package_share_directory("ludo_player")) / "config"
     moveit_config = pathlib.Path(
         ament_index_python.packages.get_package_share_directory("open_manipulator_moveit_config")) / "config"
@@ -109,13 +109,12 @@ def launch_setup(context):
         target_action=node,
         on_exit=[launch.actions.EmitEvent(event=launch.events.Shutdown(reason="Simulation node stopped"))],
     )) for node in (control, move_group, player)]
-    return [*shutdown_handlers, state_publisher, control,
-            launch.actions.RegisterEventHandler(launch.event_handlers.OnProcessExit(
-                target_action=spawner, on_exit=controllers_ready)), spawner]
-
-
-def generate_launch_description():
     return launch.LaunchDescription([
         launch.actions.DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),
-        launch.actions.OpaqueFunction(function=launch_setup),
+        *shutdown_handlers,
+        state_publisher,
+        control,
+        launch.actions.RegisterEventHandler(launch.event_handlers.OnProcessExit(
+            target_action=spawner, on_exit=controllers_ready)),
+        spawner,
     ])
