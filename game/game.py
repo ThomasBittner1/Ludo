@@ -101,6 +101,29 @@ def estimate_pose(matches, camera_matrix, distortion):
     return rotation, translation, float(error)
 
 
+
+def piece_position_on_board(center, pose, camera_matrix, distortion):
+    """Intersect an original-frame pixel ray with the marker plane, in robot metres."""
+    if pose is None:
+        return None
+    rotation, translation, _error = pose
+    rotation_matrix, _ = cv2.Rodrigues(rotation)
+    pixel = numpy.asarray(center, dtype=numpy.float64).reshape(1, 1, 2)
+    normalized = cv2.undistortPoints(pixel, camera_matrix, distortion).reshape(2)
+    camera_origin = -rotation_matrix.T @ numpy.asarray(translation).reshape(3)
+    direction = rotation_matrix.T @ numpy.array([*normalized, 1.0])
+    if not numpy.isfinite(direction).all() or abs(direction[2]) < 1e-9:
+        return None
+    distance = (BOARD_HEIGHT - camera_origin[2]) / direction[2]
+    if not numpy.isfinite(distance) or distance <= 0:
+        return None
+    position = camera_origin + distance * direction
+    if not numpy.isfinite(position).all():
+        return None
+    position[2] = BOARD_HEIGHT
+    return position
+
+
 def draw_pose_overlay(image, pose, camera_matrix, distortion):
     rotation, translation, _error = pose
     rectangle = numpy.array([(BASE_LEFT, BASE_FRONT, 0), (BASE_RIGHT, BASE_FRONT, 0),
@@ -152,7 +175,7 @@ def detect_markers(frame, detectors):
 
 
 def draw_label(image, text, position):
-    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.6
+    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.9
     (width, height), baseline = cv2.getTextSize(text, font, scale, 1)
     x = max(3, min(int(position[0]), image.shape[1] - width - 4))
     y = max(height + 3, min(int(position[1]), image.shape[0] - baseline - 4))
@@ -169,22 +192,18 @@ def preview_points(points, frame, preview):
 
 
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
-                 *, mask_enabled=True, show_fields=True, show_arucos=True, scaled=False,
+                 *, mask_enabled=True, show_fields=True, show_arucos=True, scaled=True,
                  show_pieces=True):
     mapping = mapper.map_to_frame(matches)
     pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
               if show_pieces else [])
-    pose = estimate_pose(matches, camera_matrix, distortion) if show_arucos else None
+    pose = estimate_pose(matches, camera_matrix, distortion) if show_arucos or pieces else None
     annotated = frame.copy()
-    if pose is not None:
+    if show_arucos and pose is not None:
         draw_pose_overlay(annotated, pose, camera_matrix, distortion)
     # Match the mirrored image used by capture_board.py and annotate_board.py.
     # Recognition happens on the original frame so marker bit patterns aren't reflected.
     preview = cv2.flip(annotated, 1)
-    if scaled:
-        preview_scale = min(1.0, 960 / frame.shape[1])
-        preview = cv2.resize(preview, None, fx=preview_scale, fy=preview_scale,
-                             interpolation=cv2.INTER_AREA)
     if show_arucos:
         for _name, marker_id, corners in matches:
             points = preview_points(corners, frame, preview)
@@ -208,13 +227,20 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
                 cv2.circle(preview, position, 4, (0, 255, 0), 1, cv2.LINE_AA)
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1, cv2.LINE_AA)
-    for piece in pieces:
+    for index, piece in enumerate(pieces):
         contour = preview_points(piece.contour, frame, preview).round().astype(numpy.int32)
         cv2.polylines(preview, [contour], True, (0, 255, 0), 1, cv2.LINE_AA)
         center = preview_points([piece.center], frame, preview)[0].round().astype(int)
         position = tuple(center)
         cv2.circle(preview, position, 6, (0, 0, 0), -1, cv2.LINE_AA)
         cv2.circle(preview, position, 4, (255, 255, 255), -1, cv2.LINE_AA)
+        board_position = piece_position_on_board(piece.center, pose, camera_matrix, distortion)
+        if board_position is None:
+            label = f"{index}: XYZ unavailable"
+        else:
+            x, y, z = board_position * 1000.0
+            label = f"{index}: X={x:.1f} Y={y:.1f} Z={z:.1f} mm"
+        draw_label(preview, label, (position[0] + 10, position[1] - 10))
     status = f" | {len(pieces)} pieces" if show_pieces else ""
     if show_arucos:
         pose_status = "Pose: unavailable" if pose is None else f"Pose RMS: {pose[2]:.1f} px"
@@ -228,9 +254,14 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
              f" | F: fields {'on' if show_fields else 'off'}"
              f" | A: ArUco/pose {'on' if show_arucos else 'off'}"
              f" | P: pieces {'on' if show_pieces else 'off'}"
-             f" | T: scaled {'on' if scaled else 'off'} | Q: quit")
+             f" | T: preview {'40%' if scaled else '100%'} | Q: quit")
     if mask_enabled:
         preview = board_mapping.mask_rectangle(preview, rectangle)
+    # Scale the completed image so overlays shrink with the camera frame.
+    if scaled:
+        preview_scale = 0.4
+        preview = cv2.resize(preview, None, fx=preview_scale, fy=preview_scale,
+                             interpolation=cv2.INTER_AREA)
     return preview, title
 
 
@@ -245,33 +276,45 @@ def main():
         camera_size = None
         mask_enabled, show_fields, show_arucos = True, True, True
         show_pieces = True
-        scaled = False
+        scaled = True
+        paused = False
+        preview_dirty = True
+        frames = iter(source.frames())
         last_frame_time = time.perf_counter()
         fps = 0.0
-        for frame in source.frames():
-            frame_size = (frame.shape[1], frame.shape[0])
-            if camera_size != frame_size:
-                camera_size = frame_size
-                camera_model = load_camera_model(frame_size)
-                if CALIBRATION_JSON is None:
-                    print("Camera calibration disabled; using approximate camera intrinsics.", file=sys.stderr)
-                elif camera_model[2]:
-                    print(f"No calibration at {CALIBRATION_JSON}; using approximate camera intrinsics.",
-                          file=sys.stderr)
-                else:
-                    print(f"Loaded camera calibration from {CALIBRATION_JSON} "
-                          f"for {frame.shape[1]}x{frame.shape[0]} frames.")
-            preview, title = make_preview(frame, detect_markers(frame, detectors),
-                                          mapper, *camera_model, mask_enabled=mask_enabled,
-                                          show_fields=show_fields, show_arucos=show_arucos,
-                                          scaled=scaled, show_pieces=show_pieces)
-            now = time.perf_counter()
-            frame_fps = 1.0 / max(now - last_frame_time, 1e-9)
-            fps = frame_fps if fps == 0 else 0.9 * fps + 0.1 * frame_fps
-            last_frame_time = now
+        while True:
+            if not paused:
+                try:
+                    frame = next(frames)
+                except StopIteration:
+                    break
+                preview_dirty = True
+            if preview_dirty:
+                frame_size = (frame.shape[1], frame.shape[0])
+                if camera_size != frame_size:
+                    camera_size = frame_size
+                    camera_model = load_camera_model(frame_size)
+                    if CALIBRATION_JSON is None:
+                        print("Camera calibration disabled; using approximate camera intrinsics.", file=sys.stderr)
+                    elif camera_model[2]:
+                        print(f"No calibration at {CALIBRATION_JSON}; using approximate camera intrinsics.",
+                              file=sys.stderr)
+                    else:
+                        print(f"Loaded camera calibration from {CALIBRATION_JSON} "
+                              f"for {frame.shape[1]}x{frame.shape[0]} frames.")
+                image, title = make_preview(frame, detect_markers(frame, detectors),
+                                              mapper, *camera_model, mask_enabled=mask_enabled,
+                                              show_fields=show_fields, show_arucos=show_arucos,
+                                              scaled=scaled, show_pieces=show_pieces)
+                now = time.perf_counter()
+                frame_fps = 1.0 / max(now - last_frame_time, 1e-9)
+                fps = frame_fps if fps == 0 else 0.9 * fps + 0.1 * frame_fps
+                last_frame_time = now
+                preview_dirty = False
+            preview = image.copy()
             preview = cv2.copyMakeBorder(preview, 80, 0, 0, 0, cv2.BORDER_CONSTANT, value=(0, 0, 0))
             legend = (
-                f"FPS: {fps:.1f} | T: scaled preview ({'on' if scaled else 'off'})",
+                f"{'PAUSED' if paused else 'LIVE'} | Space: pause/resume | FPS: {fps:.1f} | T: preview {'40%' if scaled else '100%'}",
                 f"M: mask ({'on' if mask_enabled else 'off'}) | "
                 f"F: field circles + IDs ({'on' if show_fields else 'off'})",
                 f"A: ArUco + pose ({'on' if show_arucos else 'off'}) | "
@@ -281,11 +324,16 @@ def main():
                 cv2.putText(preview, text, (10, 23 + 24 * index), cv2.FONT_HERSHEY_SIMPLEX,
                             0.6, (255, 255, 255), 1, cv2.LINE_AA)
             cv2.imshow(WINDOW_NAME, preview)
-            cv2.setWindowTitle(WINDOW_NAME, title)
+            cv2.setWindowTitle(WINDOW_NAME, title + (" | PAUSED" if paused else ""))
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), ord("Q"), 27):
                 break
-            if key in (ord("m"), ord("M")):
+            preview_dirty = key in (ord("m"), ord("M"), ord("f"), ord("F"),
+                                    ord("a"), ord("A"), ord("t"), ord("T"), ord("p"), ord("P"))
+            if key == 32:
+                paused = not paused
+                last_frame_time = time.perf_counter()
+            elif key in (ord("m"), ord("M")):
                 mask_enabled = not mask_enabled
             elif key in (ord("f"), ord("F")):
                 show_fields = not show_fields
