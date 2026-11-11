@@ -23,6 +23,10 @@ CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.j
 WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 
+DO_RECORD = False
+PLAY_FROM_RECORDING = True
+RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "captures" / "recording.mp4"
+
 BASE_FRONT = 0.02325
 BASE_BACK = -0.02325
 BASE_LEFT = 0.01425
@@ -338,6 +342,7 @@ class GameWindow(QtWidgets.QMainWindow):
     def __init__(self, source, sender):
         super().__init__()
         self.source = source
+        self.writer = None
         self.sender = sender
         self.detectors = load_detectors()
         self.mapper = board_mapping.BoardMapping(BOARD_JSON)
@@ -429,9 +434,25 @@ class GameWindow(QtWidgets.QMainWindow):
             if self.menu_open:
                 return
             if not self.paused:
-                sample = self.source.latest(after_sequence=self.sequence)
+                if PLAY_FROM_RECORDING:
+                    success, frame = self.source.read()
+                    if not success:
+                        self.source.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        success, frame = self.source.read()
+                    if not success:
+                        raise RuntimeError(f"Cannot read recording: {RECORDING_FILE}")
+                    sample = iphone_camera.CameraFrame(frame, self.sequence + 1, 0, 0)
+                else:
+                    sample = self.source.latest(after_sequence=self.sequence)
                 if sample is not None:
                     self.sequence, self.frame = sample.sequence, sample.image
+                    if DO_RECORD:
+                        if self.writer is None:
+                            self.writer = cv2.VideoWriter(str(RECORDING_FILE), cv2.VideoWriter_fourcc(*"mp4v"),
+                                                          30, self.frame.shape[1::-1])
+                            if not self.writer.isOpened():
+                                raise RuntimeError(f"Cannot write recording: {RECORDING_FILE}")
+                        self.writer.write(self.frame)
                     now = time.perf_counter()
                     instant = 1.0 / max(now - self.last_frame_time, 1e-9)
                     self.fps = instant if not self.fps else 0.9 * self.fps + 0.1 * instant
@@ -471,15 +492,21 @@ class GameWindow(QtWidgets.QMainWindow):
 
 
 def main():
+    if DO_RECORD and PLAY_FROM_RECORDING:
+        raise ValueError("DO_RECORD and PLAY_FROM_RECORDING cannot both be True.")
     app = create_application()
-    source = iphone_camera.IPhoneCamera()
+    source = cv2.VideoCapture(str(RECORDING_FILE)) if PLAY_FROM_RECORDING else iphone_camera.IPhoneCamera()
     sender = ros_scene.PieceSender()
+    window = None
     try:
-        source.start()
+        if not PLAY_FROM_RECORDING:
+            source.start()
         window = GameWindow(source, sender)
         window.show()
         return app.exec_()
     finally:
+        if window is not None and window.writer is not None:
+            window.writer.release()
         source.release()
         sender.close()
 

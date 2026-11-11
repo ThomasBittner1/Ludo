@@ -43,6 +43,11 @@ piece and choose **Send**. Opening the menu pins the displayed snapshot. Sending
 needs a valid ArUco-based position. The game also works without ROS; the status
 bar explains when sending is unavailable.
 
+In `game/game.py`, `RECORDING = True` saves raw frames to
+`game/captures/recording.mp4`, replacing the previous recording.
+`PLAY_FROM_RECORDING = True` loops that file instead of using the camera.
+The two flags cannot both be true. Space pauses either mode.
+
 ## Scene service
 
 `/add_piece` (`ludo_player/srv/AddPiece`) accepts a base contact point in `world`

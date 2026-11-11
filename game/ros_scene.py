@@ -54,7 +54,6 @@ class PieceSender:
         position = game_to_world(piece.board_position)
         request = ludo_player.srv.AddPiece.Request()
         request.base.header.frame_id = "world"
-        request.base.header.stamp = self.node.get_clock().now().to_msg()
         request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
         request.color = piece.color
         self.pending = self.client.call_async(request)
