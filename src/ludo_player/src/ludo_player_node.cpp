@@ -2,7 +2,7 @@
 #include <memory>
 
 #include <rclcpp/rclcpp.hpp>
-#include <ludo_player/piece_scene.hpp>
+#include <ludo_player/scene.hpp>
 #include <ludo_player/piece_mover.hpp>
 #include <ludo_player/srv/get_pieces.hpp>
 
@@ -14,7 +14,7 @@ int main(int argc, char** argv)
     int exit_code = 0;
     try
     {
-        ludo_player::PieceScene scene(node);
+        ludo_player::Scene scene(node);
         scene.initialize();
         ludo_player::PieceMover mover(node, scene);
         // Keep scene mutations serialized while MoveIt clients receive replies

@@ -20,10 +20,10 @@ inline constexpr double PIECE_RADIUS = 0.004;
 inline constexpr double BOARD_FRONT_X = 0.04025;
 inline constexpr double BOARD_SIZE = 0.28;
 
-class PieceScene
+class Scene
 {
 public:
-    explicit PieceScene(const rclcpp::Node::SharedPtr& node);
+    explicit Scene(const rclcpp::Node::SharedPtr& node);
     void initialize();
     srv::AddPiece::Response add(const srv::AddPiece::Request& request);
     std::vector<std::int32_t> ids() const;

@@ -19,7 +19,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
 )
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)
 
-add_executable(ludo_player_node src/ludo_player_node.cpp src/piece_scene.cpp src/piece_mover.cpp)
+add_executable(ludo_player_node src/ludo_player_node.cpp src/scene.cpp src/piece_mover.cpp)
 target_include_directories(ludo_player_node PRIVATE include)
 target_compile_features(ludo_player_node PUBLIC cxx_std_17)
 target_compile_options(ludo_player_node PRIVATE -Wall -Wextra -Wpedantic)

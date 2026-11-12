@@ -81,7 +81,7 @@ base origin. The marker/board plane is at Z=0.001 m.
 The cylinder center is raised by half its height above the supplied contact point.
 
 `ludo_player_node.cpp` starts ROS and registers the three services.
-`piece_scene.cpp` manages the board, cylinders, IDs, labels, attachments, and
+`scene.cpp` manages the board, cylinders, IDs, labels, attachments, and
 temporary contact permissions. `piece_mover.cpp` handles arm/gripper planning and
 execution. It derives top-down grasp joint targets from the installed arm model
 and checks their joint limits and forward kinematics. The launch loads

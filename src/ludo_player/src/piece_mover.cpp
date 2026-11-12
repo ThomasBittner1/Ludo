@@ -10,7 +10,7 @@
 
 namespace ludo_player
 {
-PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, PieceScene& scene)
+PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     : scene_(scene), arm_(node, "arm"), gripper_(node, "gripper")
 {
     auto arm_controller = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
@@ -101,7 +101,7 @@ void PieceMover::move_gripper(const std::string& posture)
 
 srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request)
 {
-    PieceScene::validate_position(request.base);
+    Scene::validate_position(request.base);
     const auto object = scene_.piece(request.id);
     if (held_id_ && *held_id_ != request.id)
         throw std::invalid_argument("The robot is holding piece " + std::to_string(*held_id_) + ". Place it first.");

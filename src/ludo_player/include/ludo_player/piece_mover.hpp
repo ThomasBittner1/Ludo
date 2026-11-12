@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include <ludo_player/piece_scene.hpp>
+#include <ludo_player/scene.hpp>
 #include <ludo_player/srv/move_piece.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
 
@@ -14,7 +14,7 @@ namespace ludo_player
 class PieceMover
 {
 public:
-    PieceMover(const rclcpp::Node::SharedPtr& node, PieceScene& scene);
+    PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene);
     srv::MovePiece::Response move(const srv::MovePiece::Request& request);
 
 private:
@@ -22,7 +22,7 @@ private:
     void move_arm(const std::map<std::string, double>& target, const std::string& stage);
     void move_gripper(const std::string& posture);
 
-    PieceScene& scene_;
+    Scene& scene_;
     moveit::planning_interface::MoveGroupInterface arm_;
     moveit::planning_interface::MoveGroupInterface gripper_;
     std::optional<std::int32_t> held_id_;

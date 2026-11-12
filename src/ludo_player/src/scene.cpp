@@ -1,4 +1,4 @@
-#include <ludo_player/piece_scene.hpp>
+#include <ludo_player/scene.hpp>
 
 #include <cmath>
 #include <chrono>
@@ -36,14 +36,14 @@ geometry_msgs::msg::Pose pose_message(const Eigen::Isometry3d& value)
 }
 }  // namespace
 
-PieceScene::PieceScene(const rclcpp::Node::SharedPtr& node) : node_(node)
+Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
 {
     label_publisher_ = node_->create_publisher<visualization_msgs::msg::MarkerArray>(
         "piece_labels", rclcpp::QoS(1).transient_local());
     scene_client_ = node_->create_client<moveit_msgs::srv::GetPlanningScene>("get_planning_scene");
 }
 
-void PieceScene::initialize()
+void Scene::initialize()
 {
     moveit_msgs::msg::CollisionObject board;
     board.id = "ludo_board";
@@ -59,7 +59,7 @@ void PieceScene::initialize()
         throw std::runtime_error("Could not initialize the Ludo board.");
 }
 
-void PieceScene::validate_position(const geometry_msgs::msg::PointStamped& base)
+void Scene::validate_position(const geometry_msgs::msg::PointStamped& base)
 {
     if (base.header.frame_id != "world")
         throw std::invalid_argument("Position must be in the world frame, in metres.");
@@ -70,7 +70,7 @@ void PieceScene::validate_position(const geometry_msgs::msg::PointStamped& base)
         throw std::invalid_argument("Piece base must lie on the board plane at Z=0.001 m.");
 }
 
-srv::AddPiece::Response PieceScene::add(const srv::AddPiece::Request& request)
+srv::AddPiece::Response Scene::add(const srv::AddPiece::Request& request)
 {
     validate_position(request.base);
     if (request.id < 0)
@@ -114,7 +114,7 @@ srv::AddPiece::Response PieceScene::add(const srv::AddPiece::Request& request)
     return response;
 }
 
-std::vector<std::int32_t> PieceScene::ids() const
+std::vector<std::int32_t> Scene::ids() const
 {
     std::vector<std::int32_t> result;
     for (const auto& [id, object] : pieces_)
@@ -122,7 +122,7 @@ std::vector<std::int32_t> PieceScene::ids() const
     return result;
 }
 
-moveit_msgs::msg::CollisionObject PieceScene::piece(std::int32_t id) const
+moveit_msgs::msg::CollisionObject Scene::piece(std::int32_t id) const
 {
     const auto found = pieces_.find(id);
     if (found == pieces_.end())
@@ -130,7 +130,7 @@ moveit_msgs::msg::CollisionObject PieceScene::piece(std::int32_t id) const
     return found->second;
 }
 
-void PieceScene::allow_contact(std::int32_t id, const std::vector<std::string>& objects)
+void Scene::allow_contact(std::int32_t id, const std::vector<std::string>& objects)
 {
     if (saved_collisions_)
         throw std::runtime_error("Contact permissions have not been restored.");
@@ -153,7 +153,7 @@ void PieceScene::allow_contact(std::int32_t id, const std::vector<std::string>& 
     saved_collisions_ = original;
 }
 
-void PieceScene::restore_collisions()
+void Scene::restore_collisions()
 {
     if (!saved_collisions_)
         return;
@@ -165,7 +165,7 @@ void PieceScene::restore_collisions()
     saved_collisions_.reset();
 }
 
-void PieceScene::attach(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose,
+void Scene::attach(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose,
                         const std::vector<std::string>& touch_links)
 {
     moveit_msgs::msg::AttachedCollisionObject attachment;
@@ -180,7 +180,7 @@ void PieceScene::attach(std::int32_t id, const geometry_msgs::msg::Pose& grasp_p
     publish_labels();
 }
 
-geometry_msgs::msg::Pose PieceScene::place(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose)
+geometry_msgs::msg::Pose Scene::place(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose)
 {
     auto object = piece(id);
     object.pose = pose_message(transform(grasp_pose) * transform(attached_.at(id).object.pose));
@@ -201,7 +201,7 @@ geometry_msgs::msg::Pose PieceScene::place(std::int32_t id, const geometry_msgs:
     return object.pose;
 }
 
-void PieceScene::publish_labels()
+void Scene::publish_labels()
 {
     visualization_msgs::msg::MarkerArray labels;
     for (const auto& [id, object] : pieces_)
