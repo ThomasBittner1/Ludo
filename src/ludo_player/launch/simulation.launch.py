@@ -50,20 +50,17 @@ def generate_launch_description():
         ament_index_python.packages.get_package_share_directory("open_manipulator_bringup")
     ) / "config" / "open_manipulator_x" / "hardware_controller_manager.yaml"
 
-    def load_yaml(path):
-        return yaml.safe_load(path.read_text())
-
     descriptions = {
         **robot_descriptions(config, robot_config),
-        "robot_description_kinematics": load_yaml(robot_config / "kinematics.yaml"),
+        "robot_description_kinematics": yaml.safe_load((robot_config / "kinematics.yaml").read_text()),
     }
     configuration = {
         **descriptions,
-        "robot_description_planning": load_yaml(robot_config / "joint_limits.yaml"),
+        "robot_description_planning": yaml.safe_load((robot_config / "joint_limits.yaml").read_text()),
         "planning_pipelines": ["ompl"],
         "default_planning_pipeline": "ompl",
-        "ompl": load_yaml(moveit_config / "ompl_planning.yaml"),
-        **load_yaml(robot_config / "moveit_controllers.yaml"),
+        "ompl": yaml.safe_load((moveit_config / "ompl_planning.yaml").read_text()),
+        **yaml.safe_load((robot_config / "moveit_controllers.yaml").read_text()),
     }
     state_publisher = launch_ros.actions.Node(
         package="robot_state_publisher", executable="robot_state_publisher", output="screen",
@@ -105,13 +102,8 @@ def generate_launch_description():
             return [launch.actions.EmitEvent(event=launch.events.Shutdown(reason="Mock controllers failed"))]
         return [move_group, player, rviz]
 
-    shutdown_handlers = [launch.actions.RegisterEventHandler(launch.event_handlers.OnProcessExit(
-        target_action=node,
-        on_exit=[launch.actions.EmitEvent(event=launch.events.Shutdown(reason="Simulation node stopped"))],
-    )) for node in (control, move_group, player)]
     return launch.LaunchDescription([
         launch.actions.DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),
-        *shutdown_handlers,
         state_publisher,
         control,
         launch.actions.RegisterEventHandler(launch.event_handlers.OnProcessExit(
