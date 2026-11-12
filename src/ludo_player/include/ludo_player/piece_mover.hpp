@@ -26,7 +26,7 @@ private:
     moveit::planning_interface::MoveGroupInterface arm_;
     moveit::planning_interface::MoveGroupInterface gripper_;
     std::optional<std::int32_t> held_id_;
-    const std::vector<std::string> touch_links_ = {
+    const std::vector<std::string> touch_link_names_ = {
         "gripper_left_link", "gripper_right_link", "gripper_left_pad", "gripper_right_pad"};
 };
 }  // namespace ludo_player

@@ -101,10 +101,11 @@ void PieceMover::move_gripper(const std::string& posture)
 
 srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request)
 {
+    if (held_id_)
+        throw std::invalid_argument("The robot is already holding piece " + std::to_string(*held_id_) +
+                                    ". Restart the simulation before moving another piece.");
     Scene::validate_position(request.base);
     const auto object = scene_.piece(request.id);
-    if (held_id_ && *held_id_ != request.id)
-        throw std::invalid_argument("The robot is holding piece " + std::to_string(*held_id_) + ". Place it first.");
     const auto& destination = request.base.point;
     if (destination.x < BOARD_FRONT_X + PIECE_RADIUS ||
         destination.x > BOARD_FRONT_X + BOARD_SIZE - PIECE_RADIUS ||
@@ -127,30 +128,22 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
     auto source = object.pose.position;
     auto above_source = source;
     above_source.z += 0.04;
-    const auto grasp_joints = held_id_ ? std::map<std::string, double>() : arm_target(source);
-    const auto above_grasp_joints = held_id_ ? std::map<std::string, double>() : arm_target(above_source);
+    const auto grasp_joints = arm_target(source);
+    const auto above_grasp_joints = arm_target(above_source);
     srv::MovePiece::Response response;
     try
     {
-        if (!held_id_)
-        {
-            auto grasp_contacts = touch_links_;
-            grasp_contacts.push_back("ludo_board");
-            scene_.allow_contact(request.id, grasp_contacts);
-            move_gripper("piece_open");
-            move_arm(above_grasp_joints, "Approach piece");
-            move_arm(grasp_joints, "Lower to piece");
-            move_gripper("close");
-            scene_.attach(request.id, arm_.getCurrentPose().pose, touch_links_);
-            held_id_ = request.id;
-            move_arm(above_grasp_joints, "Lift piece");
-            scene_.restore_collisions();
-        }
-        else
-        {
-            // A failed lift can leave the held piece touching its support.
-            scene_.allow_contact(request.id, {"ludo_board"});
-        }
+        auto grasp_contact_names = touch_link_names_;
+        grasp_contact_names.push_back("ludo_board");
+        scene_.allow_contact(request.id, grasp_contact_names);
+        move_gripper("piece_open");
+        move_arm(above_grasp_joints, "Approach piece");
+        move_arm(grasp_joints, "Lower to piece");
+        move_gripper("close");
+        scene_.attach(request.id, arm_.getCurrentPose().pose, touch_link_names_);
+        held_id_ = request.id;
+        move_arm(above_grasp_joints, "Lift piece");
+        scene_.restore_collisions();
         move_arm(above_place_joints, "Carry piece");
         scene_.restore_collisions();
         scene_.allow_contact(request.id, {"ludo_board"});
@@ -160,7 +153,7 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
         held_id_.reset();
         scene_.restore_collisions();
         // Allow the open fingers to retreat from the piece just released.
-        scene_.allow_contact(request.id, touch_links_);
+        scene_.allow_contact(request.id, touch_link_names_);
         move_arm(above_place_joints, "Retract gripper");
         scene_.restore_collisions();
         response.success = true;
@@ -171,7 +164,7 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
         response.success = false;
         response.message = error.what();
         if (held_id_)
-            response.message += " The robot is still holding the piece; choose another target to place it.";
+            response.message += " The robot is still holding the piece; restart the simulation before moving another piece.";
         else if (response.center.position.z != 0.0)
             response.message += " The piece was placed, but the gripper did not finish retracting.";
         scene_.restore_collisions();

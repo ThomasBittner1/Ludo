@@ -72,8 +72,9 @@ and label follow the gripper while held. Targets outside the board, outside the
 arm's reach, or occupied by another piece are rejected. MoveIt checks motion plans
 against the scene. Contact between the selected piece and the gripper or board
 is allowed during the corresponding grasp/place stages and restored afterwards.
-If a later stage fails while the robot holds a piece, the response says so;
-another move for that same ID can attempt to place it at a different target.
+Move requests are rejected whenever the robot is already holding a piece,
+including requests for that same ID. If a stage fails while a piece is held,
+restart the full simulation before making another move request.
 
 ArUco coordinates, the camera preview's XYZ values, and sent positions all use
 ROS world coordinates: X forward, Y left, Z up, in metres relative to the robot
