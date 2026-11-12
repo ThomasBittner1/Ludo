@@ -16,21 +16,19 @@ import yaml
 
 
 def robot_descriptions(config, robot_config):
+    """Prepare the URDF and SRDF descriptions for the Ludo robot."""
     robot = xml.etree.ElementTree.fromstring(
-        xacro.process_file(str(config / "open_manipulator_x.urdf.xacro")).toxml())
-    # The vendor arm macro has no argument for replacing its palm meshes.
+        xacro.process_file(str(config / "ludo_robot.urdf.xacro")).toxml())
     for side in ("left", "right"):
         for mesh in robot.findall(f"link[@name='gripper_{side}_link']/*/geometry/mesh"):
             mesh.set("filename", f"package://ludo_player/config/meshes/gripper_{side}_palm_bare.stl")
 
     semantic = xml.etree.ElementTree.parse(robot_config / "open_manipulator_x.srdf").getroot()
-    # Replace the vendor's arm end-effector entry with our padded gripper.
     for end_effector in semantic.findall("end_effector"):
         semantic.remove(end_effector)
     overrides = xml.etree.ElementTree.fromstring(
-        xacro.process_file(str(config / "open_manipulator_x.srdf.xacro")).toxml())
+        xacro.process_file(str(config / "open_manipulator_x_overrides.srdf.xacro")).toxml())
     for override in overrides:
-        # Named groups/postures replace shared entries; collision pairs are added.
         for existing in semantic.findall(override.tag):
             if override.get("name") is not None and existing.get("name") == override.get("name"):
                 semantic.remove(existing)

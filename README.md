@@ -103,9 +103,9 @@ Only the customizations remain local:
 
 - `gripper.xacro`: replacement pads, their geometry and grasp point, and gripper
   opening/closing values.
-- `open_manipulator_x.urdf.xacro`: assembles the shared arm and pads, anchors the
+- `ludo_robot.urdf.xacro`: assembles the shared arm and pads, anchors the
   robot to `world`, and defines mock hardware and initial joint positions.
-- `open_manipulator_x.srdf.xacro`: a small overlay for the padded gripper group,
+- `open_manipulator_x_overrides.srdf.xacro`: a small overlay for the padded gripper group,
   end effector, gripper poses and pad-to-palm collision exclusions.
 
 The launch applies that overlay to the shared SRDF. It also replaces the four
