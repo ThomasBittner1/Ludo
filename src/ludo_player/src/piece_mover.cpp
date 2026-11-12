@@ -11,7 +11,7 @@
 namespace ludo_player
 {
 PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
-    : scene_(scene), arm_(node, "arm"), gripper_(node, "gripper")
+    : scene_(scene), arm_interface_(node, "arm"), gripper_interface_(node, "gripper")
 {
     auto arm_controller = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
         node, "arm_controller/follow_joint_trajectory");
@@ -20,21 +20,21 @@ PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     if (!arm_controller->wait_for_action_server(std::chrono::seconds(10)) ||
         !gripper_controller->wait_for_action_server(std::chrono::seconds(10)))
         throw std::runtime_error("Arm or gripper controller is unavailable.");
-    arm_.setEndEffectorLink("piece_grasp_frame");
-    arm_.setPoseReferenceFrame("world");
-    arm_.setPlanningTime(5.0);
-    arm_.setMaxVelocityScalingFactor(0.3);
-    arm_.setMaxAccelerationScalingFactor(0.3);
-    gripper_.setPlanningTime(5.0);
-    gripper_.setMaxVelocityScalingFactor(0.3);
-    gripper_.setMaxAccelerationScalingFactor(0.3);
+    arm_interface_.setEndEffectorLink("piece_grasp_frame");
+    arm_interface_.setPoseReferenceFrame("world");
+    arm_interface_.setPlanningTime(5.0);
+    arm_interface_.setMaxVelocityScalingFactor(0.3);
+    arm_interface_.setMaxAccelerationScalingFactor(0.3);
+    gripper_interface_.setPlanningTime(5.0);
+    gripper_interface_.setMaxVelocityScalingFactor(0.3);
+    gripper_interface_.setMaxAccelerationScalingFactor(0.3);
 }
 
 std::map<std::string, double> PieceMover::arm_target(const geometry_msgs::msg::Point& point) const
 {
     // Solve this four-axis arm with the grasp frame pointing down. The vendor's
     // position-only IK does not constrain the finger orientation above the board.
-    moveit::core::RobotState state(arm_.getRobotModel());
+    moveit::core::RobotState state(arm_interface_.getRobotModel());
     state.setToDefaultValues();
     state.setVariablePositions(std::map<std::string, double>{
         {"joint1", 0.0}, {"joint2", 0.0}, {"joint3", 0.0}, {"joint4", 0.0}});
@@ -75,27 +75,27 @@ std::map<std::string, double> PieceMover::arm_target(const geometry_msgs::msg::P
 
 void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage)
 {
-    arm_.setStartStateToCurrentState();
-    if (!arm_.setJointValueTarget(target))
+    arm_interface_.setStartStateToCurrentState();
+    if (!arm_interface_.setJointValueTarget(target))
         throw std::runtime_error(stage + ": invalid joint target.");
     moveit::planning_interface::MoveGroupInterface::Plan plan;
-    const auto planned = arm_.plan(plan);
+    const auto planned = arm_interface_.plan(plan);
     if (planned != moveit::core::MoveItErrorCode::SUCCESS)
         throw std::runtime_error(stage + ": no collision-free plan (" + std::to_string(planned.val) + ").");
-    const auto executed = arm_.execute(plan);
+    const auto executed = arm_interface_.execute(plan);
     if (executed != moveit::core::MoveItErrorCode::SUCCESS)
         throw std::runtime_error(stage + ": execution failed (" + std::to_string(executed.val) + ").");
 }
 
 void PieceMover::move_gripper(const std::string& posture)
 {
-    gripper_.setStartStateToCurrentState();
-    if (!gripper_.setNamedTarget(posture))
+    gripper_interface_.setStartStateToCurrentState();
+    if (!gripper_interface_.setNamedTarget(posture))
         throw std::runtime_error("Unknown gripper posture: " + posture);
     moveit::planning_interface::MoveGroupInterface::Plan plan;
-    const auto planned = gripper_.plan(plan);
+    const auto planned = gripper_interface_.plan(plan);
     if (planned != moveit::core::MoveItErrorCode::SUCCESS ||
-        gripper_.execute(plan) != moveit::core::MoveItErrorCode::SUCCESS)
+        gripper_interface_.execute(plan) != moveit::core::MoveItErrorCode::SUCCESS)
         throw std::runtime_error("Could not move the gripper to " + posture + ".");
 }
 
@@ -140,7 +140,7 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
         move_arm(above_grasp_joints, "Approach piece");
         move_arm(grasp_joints, "Lower to piece");
         move_gripper("close");
-        scene_.attach(request.id, arm_.getCurrentPose().pose, touch_link_names_);
+        scene_.attach(request.id, arm_interface_.getCurrentPose().pose, touch_link_names_);
         held_id_ = request.id;
         move_arm(above_grasp_joints, "Lift piece");
         scene_.restore_collisions();
@@ -149,7 +149,7 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
         scene_.allow_contact(request.id, {"ludo_board"});
         move_arm(place_joints, "Lower to target");
         move_gripper("piece_open");
-        response.center = scene_.place(request.id, arm_.getCurrentPose().pose);
+        response.center = scene_.place(request.id, arm_interface_.getCurrentPose().pose);
         held_id_.reset();
         scene_.restore_collisions();
         // Allow the open fingers to retreat from the piece just released.
