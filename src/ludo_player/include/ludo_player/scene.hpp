@@ -29,10 +29,10 @@ public:
     std::vector<std::int32_t> ids() const;
     moveit_msgs::msg::CollisionObject piece(std::int32_t id) const;
     std::optional<std::int32_t> held_piece() const;
-    void allow_contact(std::int32_t id, const std::vector<std::string>& objects);
+    void allow_contact(std::int32_t id, const std::vector<std::string>& object_names);
     void restore_collisions();
     void attach(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose,
-                const std::vector<std::string>& touch_links);
+                const std::vector<std::string>& touch_link_names);
     geometry_msgs::msg::Pose place(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose);
     static void validate_position(const geometry_msgs::msg::PointStamped& base);
 

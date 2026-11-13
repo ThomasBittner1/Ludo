@@ -87,11 +87,11 @@ srv::AddPiece::Response Scene::add(const srv::AddPiece::Request& request)
     else if (request.color == "black") color.r = color.g = color.b = 0.08;
     else throw std::invalid_argument("Unknown piece color.");
 
-    const std::string id = "ludo_piece_" + std::to_string(request.id);
+    const std::string object_name = "ludo_piece_" + std::to_string(request.id);
     const bool updating = pieces_.count(request.id) != 0;
 
     moveit_msgs::msg::CollisionObject object;
-    object.id = id;
+    object.id = object_name;
     object.header = request.base.header;
     object.operation = object.ADD;
     object.pose.position = point;
@@ -109,7 +109,7 @@ srv::AddPiece::Response Scene::add(const srv::AddPiece::Request& request)
     response.success = true;
     response.message = std::string(updating ? "Updated piece " : "Added piece ") +
                        std::to_string(request.id) + " in the simulation scene.";
-    response.id = id;
+    response.id = object_name;
     response.center = object.pose;
     return response;
 }
@@ -137,7 +137,7 @@ std::optional<std::int32_t> Scene::held_piece() const
     return attached_.begin()->first;
 }
 
-void Scene::allow_contact(std::int32_t id, const std::vector<std::string>& objects)
+void Scene::allow_contact(std::int32_t id, const std::vector<std::string>& object_names)
 {
     if (saved_collisions_)
         throw std::runtime_error("Contact permissions have not been restored.");
@@ -151,7 +151,7 @@ void Scene::allow_contact(std::int32_t id, const std::vector<std::string>& objec
     }
     const auto original = future.get()->scene.allowed_collision_matrix;
     collision_detection::AllowedCollisionMatrix matrix(original);
-    matrix.setEntry(piece(id).id, objects, true);
+    matrix.setEntry(piece(id).id, object_names, true);
     moveit_msgs::msg::PlanningScene update;
     update.is_diff = true;
     matrix.getMessage(update.allowed_collision_matrix);
@@ -173,11 +173,11 @@ void Scene::restore_collisions()
 }
 
 void Scene::attach(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose,
-                        const std::vector<std::string>& touch_links)
+                        const std::vector<std::string>& touch_link_names)
 {
     moveit_msgs::msg::AttachedCollisionObject attachment;
     attachment.link_name = "piece_grasp_frame";
-    attachment.touch_links = touch_links;
+    attachment.touch_links = touch_link_names;
     attachment.object = piece(id);
     attachment.object.header.frame_id = attachment.link_name;
     attachment.object.pose = pose_message(transform(grasp_pose).inverse() * transform(piece(id).pose));

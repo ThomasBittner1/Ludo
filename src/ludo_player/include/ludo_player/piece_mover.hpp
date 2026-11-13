@@ -18,8 +18,8 @@ public:
 
 private:
     std::map<std::string, double> arm_target(const geometry_msgs::msg::Point& point) const;
-    void move_arm(const std::map<std::string, double>& target, const std::string& stage);
-    void move_gripper(const std::string& posture);
+    void move_arm(const std::map<std::string, double>& target, const std::string& stage_name);
+    void move_gripper(const std::string& posture_name);
 
     Scene& scene_;
     // MoveIt interfaces for planning and executing arm and gripper motions.

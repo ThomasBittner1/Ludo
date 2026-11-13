@@ -73,30 +73,30 @@ std::map<std::string, double> PieceMover::arm_target(const geometry_msgs::msg::P
     throw std::invalid_argument("The robot cannot reach that position with the gripper pointing down.");
 }
 
-void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage)
+void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage_name)
 {
     arm_interface_.setStartStateToCurrentState();
     if (!arm_interface_.setJointValueTarget(target))
-        throw std::runtime_error(stage + ": invalid joint target.");
+        throw std::runtime_error(stage_name + ": invalid joint target.");
     moveit::planning_interface::MoveGroupInterface::Plan plan;
     const auto planned = arm_interface_.plan(plan);
     if (planned != moveit::core::MoveItErrorCode::SUCCESS)
-        throw std::runtime_error(stage + ": no collision-free plan (" + std::to_string(planned.val) + ").");
+        throw std::runtime_error(stage_name + ": no collision-free plan (" + std::to_string(planned.val) + ").");
     const auto executed = arm_interface_.execute(plan);
     if (executed != moveit::core::MoveItErrorCode::SUCCESS)
-        throw std::runtime_error(stage + ": execution failed (" + std::to_string(executed.val) + ").");
+        throw std::runtime_error(stage_name + ": execution failed (" + std::to_string(executed.val) + ").");
 }
 
-void PieceMover::move_gripper(const std::string& posture)
+void PieceMover::move_gripper(const std::string& posture_name)
 {
     gripper_interface_.setStartStateToCurrentState();
-    if (!gripper_interface_.setNamedTarget(posture))
-        throw std::runtime_error("Unknown gripper posture: " + posture);
+    if (!gripper_interface_.setNamedTarget(posture_name))
+        throw std::runtime_error("Unknown gripper posture: " + posture_name);
     moveit::planning_interface::MoveGroupInterface::Plan plan;
     const auto planned = gripper_interface_.plan(plan);
     if (planned != moveit::core::MoveItErrorCode::SUCCESS ||
         gripper_interface_.execute(plan) != moveit::core::MoveItErrorCode::SUCCESS)
-        throw std::runtime_error("Could not move the gripper to " + posture + ".");
+        throw std::runtime_error("Could not move the gripper to " + posture_name + ".");
 }
 
 srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request)
