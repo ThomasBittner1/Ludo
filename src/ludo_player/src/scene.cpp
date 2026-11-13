@@ -139,7 +139,7 @@ std::optional<std::int32_t> Scene::held_piece() const
 
 void Scene::allow_contact(std::int32_t id, const std::vector<std::string>& object_names)
 {
-    if (saved_collisions_)
+    if (saved_collision_matrix_)
         throw std::runtime_error("Contact permissions have not been restored.");
     auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     request->components.components = moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX;
@@ -149,27 +149,27 @@ void Scene::allow_contact(std::int32_t id, const std::vector<std::string>& objec
         scene_client_->remove_pending_request(future);
         throw std::runtime_error("Could not read collision permissions.");
     }
-    const auto original = future.get()->scene.allowed_collision_matrix;
-    collision_detection::AllowedCollisionMatrix matrix(original);
-    matrix.setEntry(piece(id).id, object_names, true);
-    moveit_msgs::msg::PlanningScene update;
-    update.is_diff = true;
-    matrix.getMessage(update.allowed_collision_matrix);
-    if (!interface_.applyPlanningScene(update))
+    const auto original_matrix = future.get()->scene.allowed_collision_matrix;
+    collision_detection::AllowedCollisionMatrix editable_matrix(original_matrix);
+    editable_matrix.setEntry(piece(id).id, object_names, true);
+    moveit_msgs::msg::PlanningScene scene_update;
+    scene_update.is_diff = true;
+    editable_matrix.getMessage(scene_update.allowed_collision_matrix);
+    if (!interface_.applyPlanningScene(scene_update))
         throw std::runtime_error("Could not allow grasp contact.");
-    saved_collisions_ = original;
+    saved_collision_matrix_ = original_matrix;
 }
 
 void Scene::restore_collisions()
 {
-    if (!saved_collisions_)
+    if (!saved_collision_matrix_)
         return;
     moveit_msgs::msg::PlanningScene update;
     update.is_diff = true;
-    update.allowed_collision_matrix = *saved_collisions_;
+    update.allowed_collision_matrix = *saved_collision_matrix_;
     if (!interface_.applyPlanningScene(update))
         throw std::runtime_error("Could not restore collision permissions.");
-    saved_collisions_.reset();
+    saved_collision_matrix_.reset();
 }
 
 void Scene::attach(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose,

@@ -45,6 +45,6 @@ private:
     moveit::planning_interface::PlanningSceneInterface interface_;
     std::map<std::int32_t, moveit_msgs::msg::CollisionObject> pieces_;
     std::map<std::int32_t, moveit_msgs::msg::AttachedCollisionObject> attached_;
-    std::optional<moveit_msgs::msg::AllowedCollisionMatrix> saved_collisions_;
+    std::optional<moveit_msgs::msg::AllowedCollisionMatrix> saved_collision_matrix_;
 };
 }  // namespace ludo_player
