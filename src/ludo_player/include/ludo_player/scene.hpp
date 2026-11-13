@@ -28,6 +28,7 @@ public:
     srv::AddPiece::Response add(const srv::AddPiece::Request& request);
     std::vector<std::int32_t> ids() const;
     moveit_msgs::msg::CollisionObject piece(std::int32_t id) const;
+    std::optional<std::int32_t> held_piece() const;
     void allow_contact(std::int32_t id, const std::vector<std::string>& objects);
     void restore_collisions();
     void attach(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose,

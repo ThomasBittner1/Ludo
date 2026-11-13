@@ -130,6 +130,13 @@ moveit_msgs::msg::CollisionObject Scene::piece(std::int32_t id) const
     return found->second;
 }
 
+std::optional<std::int32_t> Scene::held_piece() const
+{
+    if (attached_.empty())
+        return std::nullopt;
+    return attached_.begin()->first;
+}
+
 void Scene::allow_contact(std::int32_t id, const std::vector<std::string>& objects)
 {
     if (saved_collisions_)

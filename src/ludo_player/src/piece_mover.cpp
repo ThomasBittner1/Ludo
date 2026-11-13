@@ -101,8 +101,8 @@ void PieceMover::move_gripper(const std::string& posture)
 
 srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request)
 {
-    if (held_id_)
-        throw std::invalid_argument("The robot is already holding piece " + std::to_string(*held_id_) +
+    if (const auto held_id = scene_.held_piece())
+        throw std::invalid_argument("The robot is already holding piece " + std::to_string(*held_id) +
                                     ". Restart the simulation before moving another piece.");
     Scene::validate_position(request.base);
     const auto object = scene_.piece(request.id);
@@ -141,7 +141,6 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
         move_arm(grasp_joints, "Lower to piece");
         move_gripper("close");
         scene_.attach(request.id, arm_interface_.getCurrentPose().pose, touch_link_names_);
-        held_id_ = request.id;
         move_arm(above_grasp_joints, "Lift piece");
         scene_.restore_collisions();
         move_arm(above_place_joints, "Carry piece");
@@ -150,7 +149,6 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
         move_arm(place_joints, "Lower to target");
         move_gripper("piece_open");
         response.center = scene_.place(request.id, arm_interface_.getCurrentPose().pose);
-        held_id_.reset();
         scene_.restore_collisions();
         // Allow the open fingers to retreat from the piece just released.
         scene_.allow_contact(request.id, touch_link_names_);
@@ -163,7 +161,7 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
     {
         response.success = false;
         response.message = error.what();
-        if (held_id_)
+        if (scene_.held_piece())
             response.message += " The robot is still holding the piece; restart the simulation before moving another piece.";
         else if (response.center.position.z != 0.0)
             response.message += " The piece was placed, but the gripper did not finish retracting.";
