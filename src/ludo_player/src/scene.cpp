@@ -108,7 +108,7 @@ srv::AddPiece::Response Scene::add(const srv::AddPiece::Request& request)
     srv::AddPiece::Response response;
     response.success = true;
     response.message = std::string(updating ? "Updated piece " : "Added piece ") +
-                       std::to_string(request.id) + " in the simulation scene.";
+                       std::to_string(request.id) + " in the scene.";
     response.id = object_name;
     response.center = object.pose;
     return response;

@@ -1,4 +1,4 @@
-"""Send camera snapshots in ROS world coordinates to the simulated MoveIt scene."""
+"""Send camera snapshots in ROS world coordinates to the robot's MoveIt scene."""
 
 import time
 
@@ -31,6 +31,7 @@ class PieceSender:
         self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
         self.executor.add_node(self.node)
         self.client = self.node.create_client(ludo_player.srv.AddPiece, "/add_piece")
+        self.robot_client = self.node.create_client(ludo_player.srv.AddPiece, "/move_robot_to_piece")
         self.move_client = self.node.create_client(ludo_player.srv.MovePiece, "/move_piece")
         self.pieces_client = self.node.create_client(ludo_player.srv.GetPieces, "/get_pieces")
 
@@ -38,15 +39,16 @@ class PieceSender:
         if self.pending is not None:
             return "Waiting for the previous scene request."
         if not client.service_is_ready():
-            return "Scene unavailable. Start: ros2 launch ludo_player simulation.launch.py"
+            return "Scene unavailable. Start the ludo_player simulation.launch.py or real_robot.launch.py launch."
         return None
 
-    def send(self, piece):
+    def send(self, piece, *, move_robot=False):
         if piece.board_position is None:
             return "Piece has no valid 3D position. Keep the ArUco markers visible."
         if self.node is None:
             return self.error
-        error = self.request_error(self.client)
+        client = self.robot_client if move_robot else self.client
+        error = self.request_error(client)
         if error:
             return error
         import ludo_player.srv
@@ -59,11 +61,11 @@ class PieceSender:
         request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
         request.color = piece.color
         request.id = piece.index
-        self.pending = self.client.call_async(request)
-        self.pending_client = self.client
-        self.pending_kind = "Send"
-        self.deadline = time.monotonic() + 5.0
-        return f"Sending piece {piece.index}…"
+        self.pending = client.call_async(request)
+        self.pending_client = client
+        self.pending_kind = "Move robot" if move_robot else "Send"
+        self.deadline = time.monotonic() + (120.0 if move_robot else 5.0)
+        return f"Moving robot to piece {piece.index}…" if move_robot else f"Sending piece {piece.index}…"
 
     def move(self, piece_id, target):
         if target is None:
@@ -89,7 +91,7 @@ class PieceSender:
         return f"Moving piece {piece_id}…"
 
     def refresh_pieces(self):
-        if self.pending is not None and self.pending_client == self.move_client:
+        if self.pending is not None and self.pending_client in (self.move_client, self.robot_client):
             return
         if not self.pieces_client.service_is_ready():
             self.available_ids = []
@@ -133,7 +135,7 @@ class PieceSender:
             self.pending_client.remove_pending_request(self.pending)
             self.pending.cancel()
             self.pending = None
-            return "Scene request timed out. Check the simulation; a requested robot move may still be running."
+            return "Scene request timed out. Check the robot; a requested move may still be running."
         return None
 
     def close(self):

@@ -384,7 +384,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.legend = QtWidgets.QLabel()
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | T: 40%/100% | M: mask | F: fields | "
-                                   "A: ArUco | P: pieces | Right-click: Send / Move to | Q / Esc: quit")
+                                   "A: ArUco | P: pieces | Right-click: Send / Move robot to / Move to | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
         content = QtWidgets.QWidget()
@@ -396,7 +396,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.setCentralWidget(content)
         self.resize(1600, 1000)
         self.setWindowTitle("Game")
-        self.statusBar().showMessage(sender.error or "Right-click a piece and choose Send to add it to the simulation.")
+        self.statusBar().showMessage(sender.error or "Right-click a piece to Send it or Move robot to it.")
         self.shortcuts = []
         for key in ("Space", "T", "M", "F", "A", "P", "Q", "Esc"):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
@@ -446,10 +446,12 @@ class GameWindow(QtWidgets.QMainWindow):
                 coordinates = menu.addAction(f"X={x:.1f} Y={y:.1f} Z={z:.1f} mm")
             coordinates.setEnabled(False)
             menu.addSeparator()
-            send = None
+            send = move_robot = None
             if piece is not None:
                 send = menu.addAction("Send")
                 send.setEnabled(piece.board_position is not None)
+                move_robot = menu.addAction("Move robot to")
+                move_robot.setEnabled(piece.board_position is not None)
             move_to = menu.addMenu("Move to")
             move_actions = {}
             for piece_id in self.sender.available_ids:
@@ -461,6 +463,8 @@ class GameWindow(QtWidgets.QMainWindow):
             selected = menu.exec_(global_position)
             if send is not None and selected == send:
                 self.statusBar().showMessage(self.sender.send(piece))
+            elif move_robot is not None and selected == move_robot:
+                self.statusBar().showMessage(self.sender.send(piece, move_robot=True))
             elif selected in move_actions:
                 self.statusBar().showMessage(self.sender.move(move_actions[selected], target))
         finally:

@@ -99,6 +99,35 @@ void PieceMover::move_gripper(const std::string& posture_name)
         throw std::runtime_error("Could not move the gripper to " + posture_name + ".");
 }
 
+srv::AddPiece::Response PieceMover::move_to_piece(const srv::AddPiece::Request& request)
+{
+    if (scene_.held_piece())
+        throw std::invalid_argument("The robot is already holding a piece.");
+    auto response = scene_.add(request);
+    const auto target = response.center.position;
+    auto above_target = target;
+    above_target.z += 0.04;
+    const auto target_joints = arm_target(target);
+    const auto above_joints = arm_target(above_target);
+    auto contact_names = touch_link_names_;
+    contact_names.push_back("ludo_board");
+    scene_.allow_contact(request.id, contact_names);
+    try
+    {
+        move_gripper("piece_open");
+        move_arm(above_joints, "Approach piece");
+        move_arm(target_joints, "Lower to piece");
+    }
+    catch (...)
+    {
+        scene_.restore_collisions();
+        throw;
+    }
+    scene_.restore_collisions();
+    response.message = "Robot at piece " + std::to_string(request.id) + "; gripper left open.";
+    return response;
+}
+
 srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request)
 {
     if (const auto held_id = scene_.held_piece())

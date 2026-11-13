@@ -14,6 +14,7 @@ class PieceMover
 {
 public:
     PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene);
+    srv::AddPiece::Response move_to_piece(const srv::AddPiece::Request& request);
     srv::MovePiece::Response move(const srv::MovePiece::Request& request);
 
 private:

@@ -1,9 +1,11 @@
-# Ludo camera and OpenMANIPULATOR-X simulation
+# Ludo camera and OpenMANIPULATOR-X
 
 Right-click a detected piece in `game.py` and choose **Send** to add its cylinder
 and ID to RViz's MoveIt scene. Right-click a target anywhere on the image, then
-choose **Move to → piece ID** to have the simulated robot pick up that piece and
-place it at the clicked board position. The scene starts with the robot and board.
+choose **Move to → piece ID** to have the robot pick up that piece and
+place it at the clicked board position. Choose **Move robot to** on a detected
+piece to approach it and stop with the gripper open at grasp height.
+The scene starts with the robot and board.
 Motion uses MoveIt's arm and gripper interfaces; MoveIt Task Constructor is not required.
 
 ## Build
@@ -30,6 +32,18 @@ ros2 launch ludo_player simulation.launch.py
 The launch uses mock arm/gripper controllers and enables trajectory execution in
 MoveIt. `rviz:=false` runs without a window.
 
+For the physical robot, run this instead, using its serial port:
+
+```bash
+source install/setup.bash
+ros2 launch ludo_player real_robot.launch.py port_name:=/dev/ttyUSB0
+```
+
+Run one robot launch at a time. The real launch uses the DYNAMIXEL hardware
+interface with the same padded gripper and grasp frame as the simulation. It
+enables position holding at the measured joint positions without sending a home
+trajectory. Camera menu actions command the physical robot when this launch is running.
+
 Second terminal:
 
 ```bash
@@ -46,6 +60,12 @@ The menu pins the displayed snapshot. Click coordinates account for the mirrored
 preview and both zoom levels. Sending and moving need a valid ArUco-based pose;
 pose estimation continues when the overlays are hidden. The game also works
 without ROS; the status bar explains when scene requests are unavailable.
+
+**Move robot to** adds or updates the clicked piece in the scene, opens the
+gripper, approaches 4 cm above its center, lowers to the center, and stops there.
+The piece remains on the board; the gripper stays open. No prior **Send** is
+needed. This works in both launches and is the first step toward calibration;
+position adjustment, recording and calibration corrections are not implemented yet.
 
 In `game/game.py`, `RECORDING = True` saves raw frames to
 `game/captures/recording.mp4`, replacing the previous recording.
@@ -65,6 +85,12 @@ Restart the full simulation to start with a fresh scene.
 `/get_pieces` (`ludo_player/srv/GetPieces`) returns the available numeric IDs.
 The game refreshes this list, including after reconnecting to an existing scene.
 
+`/move_robot_to_piece` reuses the `ludo_player/srv/AddPiece` request and response
+for a camera piece snapshot. It adds or updates the piece, then moves only the
+robot to its grasp center using the existing top-down IK and motion helpers.
+The response `center` is the piece center in the scene. Motion requests are
+serialized with the other scene requests, and rejected while holding a piece.
+
 `/move_piece` (`ludo_player/srv/MovePiece`) accepts an existing numeric `id` and a
 new base contact point in `world`. It opens the gripper, approaches and grips the
 piece, lifts it, carries it to the target, places it, and retracts. The cylinder
@@ -81,7 +107,7 @@ ROS world coordinates: X forward, Y left, Z up, in metres relative to the robot
 base origin. The marker/board plane is at Z=0.001 m.
 The cylinder center is raised by half its height above the supplied contact point.
 
-`ludo_player_node.cpp` starts ROS and registers the three services.
+`ludo_player_node.cpp` starts ROS and registers the four services.
 `scene.cpp` manages the board, cylinders, IDs, labels, attachments, and
 temporary contact permissions. `piece_mover.cpp` handles arm/gripper planning and
 execution. It derives top-down grasp joint targets from the installed arm model
@@ -89,8 +115,9 @@ and checks their joint limits and forward kinematics. The launch loads
 kinematics, joint limits, OMPL and MoveIt controller
 defaults directly from `open_manipulator_moveit_config`, and ros2_control defaults
 from `open_manipulator_bringup`. No local YAML copies or tuning overrides are
-needed for adding pieces to the scene. Mock hardware is selected by the local
-robot description; the launch enables trajectory execution and robot/scene publication.
+needed for adding pieces to the scene. The two launch entry points select mock
+or real hardware through the shared `robot.launch.py` setup; both enable
+trajectory execution and robot/scene publication.
 
 ## Robot model
 
@@ -104,7 +131,8 @@ Only the customizations remain local:
 - `gripper.xacro`: replacement pads, their geometry and grasp point, and gripper
   opening/closing values.
 - `ludo_robot.urdf.xacro`: assembles the shared arm and pads, anchors the
-  robot to `world`, and defines mock hardware and initial joint positions.
+  robot to `world`, defines mock hardware and initial joint positions, or loads
+  the stock DYNAMIXEL ros2_control configuration for real hardware.
 - `open_manipulator_x_overrides.srdf.xacro`: a small overlay for the padded gripper group,
   end effector, gripper poses and pad-to-palm collision exclusions.
 
