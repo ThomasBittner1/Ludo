@@ -106,12 +106,8 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
         throw std::invalid_argument("Grasp target must contain finite world coordinates.");
     if (scene_.held_piece())
         throw std::invalid_argument("Cannot jog while holding a piece.");
-    const auto state = arm_interface_.getCurrentState(2.0);
-    if (!state)
+    if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
-    const auto& grasp = state->getGlobalLinkTransform("piece_grasp_frame");
-    if (grasp.linear().col(0).dot(-Eigen::Vector3d::UnitZ()) < std::cos(0.035))
-        throw std::invalid_argument("Use Move robot to first so the gripper points down.");
     const auto joints = arm_target(target);
     scene_.allow_contact(scene_.ids(), arm_interface_.getRobotModel()->getLinkModelNames());
     try
@@ -127,35 +123,6 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
     srv::JogGrasp::Response response;
     response.success = true;
     response.message = "Grasp position adjusted.";
-    return response;
-}
-
-srv::AddPiece::Response PieceMover::move_to_piece(const srv::AddPiece::Request& request)
-{
-    if (scene_.held_piece())
-        throw std::invalid_argument("The robot is already holding a piece.");
-    auto response = scene_.add(request);
-    const auto target = response.center.position;
-    auto above_target = target;
-    above_target.z += 0.04;
-    const auto target_joints = arm_target(target);
-    const auto above_joints = arm_target(above_target);
-    auto contact_names = touch_link_names_;
-    contact_names.push_back("ludo_board");
-    scene_.allow_contact(request.id, contact_names);
-    try
-    {
-        move_gripper("piece_open");
-        move_arm(above_joints, "Approach piece");
-        move_arm(target_joints, "Lower to piece");
-    }
-    catch (...)
-    {
-        scene_.restore_collisions();
-        throw;
-    }
-    scene_.restore_collisions();
-    response.message = "Robot at piece " + std::to_string(request.id) + "; gripper left open.";
     return response;
 }
 

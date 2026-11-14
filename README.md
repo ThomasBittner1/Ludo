@@ -4,7 +4,7 @@ Right-click a detected piece in `game.py` and choose **Send** to add its cylinde
 and ID to RViz's MoveIt scene. Right-click a target anywhere on the image, then
 choose **Move to → piece ID** to have the robot pick up that piece and
 place it at the clicked board position. Choose **Move robot to** on a detected
-piece to approach it and stop with the gripper open at grasp height.
+piece to move the grasp frame directly to its pickup position.
 The scene starts with the robot and board.
 Motion uses MoveIt's arm and gripper interfaces; MoveIt Task Constructor is not required.
 
@@ -82,10 +82,10 @@ preview and both zoom levels. Sending and moving need a valid ArUco-based pose;
 pose estimation continues when the overlays are hidden. The game also works
 without ROS; the status bar explains when scene requests are unavailable.
 
-**Move robot to** adds or updates the clicked piece in the scene, opens the
-gripper, approaches 4 cm above its center, lowers to the center, and stops there.
-The piece remains on the board; the gripper stays open. No prior **Send** is
-needed. This works in both launches.
+**Move robot to** sends an absolute target through `/jog_grasp`, without adding
+the piece to the scene. It uses the detected board X/Y and adds `PICKUP_HEIGHT`
+(20 mm) to the board Z. The gripper opening stays unchanged; use **open** or
+**close** separately. No prior **Send** is needed. This works in both launches.
 
 The top row shows the last successful **Move robot to** grasp target in world
 millimetres. X/Y/Z line edits start at zero and specify offsets from that target,
@@ -106,7 +106,7 @@ replacing the nearest entry; declining leaves the file unchanged. A new
 applied automatically to future moves.
 
 Offset adjustment leaves the gripper opening and scene pieces unchanged, and
-requires the gripper to point down. Collisions between scene pieces and robot
+uses the downward IK. Collisions between scene pieces and robot
 links are ignored during adjustment only. Board and robot self-collision checks
 remain active; original collision permissions are restored after success or failure.
 
@@ -132,12 +132,6 @@ Restart the full simulation to start with a fresh scene.
 `/get_pieces` (`ludo_player/srv/GetPieces`) returns the available numeric IDs.
 The game refreshes this list, including after reconnecting to an existing scene.
 
-`/move_robot_to_piece` reuses the `ludo_player/srv/AddPiece` request and response
-for a camera piece snapshot. It adds or updates the piece, then moves only the
-robot to its grasp center using the existing top-down IK and motion helpers.
-The response `center` is the piece center in the scene. Motion requests are
-serialized with the other scene requests, and rejected while holding a piece.
-
 `/move_piece` (`ludo_player/srv/MovePiece`) accepts an existing numeric `id` and a
 new base contact point in `world`. It opens the gripper, approaches and grips the
 piece, lifts it, carries it to the target, places it, and retracts. The cylinder
@@ -158,7 +152,7 @@ ROS world coordinates: X forward, Y left, Z up, in metres relative to the robot
 base origin. The marker/board plane is at Z=0.001 m.
 The cylinder center is raised by half its height above the supplied contact point.
 
-`ludo_player_node.cpp` starts ROS and registers the five services.
+`ludo_player_node.cpp` starts ROS and registers the four services.
 `scene.cpp` manages the board, cylinders, IDs, labels, attachments, and
 temporary contact permissions. `piece_mover.cpp` handles arm/gripper planning and
 execution. It derives top-down grasp joint targets from the installed arm model

@@ -34,6 +34,7 @@ BASE_BACK = -0.02325
 BASE_LEFT = 0.01425
 BASE_RIGHT = -0.01425
 BOARD_HEIGHT = 0.001
+PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
 # Left and right are from the robot's perspective (opposite to us).
@@ -585,7 +586,9 @@ class GameWindow(QtWidgets.QMainWindow):
             if send is not None and selected == send:
                 self.statusBar().showMessage(self.sender.send(piece))
             elif move_robot is not None and selected == move_robot:
-                self.statusBar().showMessage(self.sender.send(piece, move_robot=True))
+                target = numpy.asarray(piece.board_position, dtype=float).copy()
+                target[2] += PICKUP_HEIGHT
+                self.statusBar().showMessage(self.sender.adjust(target, new_reference=True))
             elif selected in move_actions:
                 self.statusBar().showMessage(self.sender.move(move_actions[selected], target))
         finally:

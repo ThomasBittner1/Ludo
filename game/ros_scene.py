@@ -40,7 +40,6 @@ class PieceSender:
         self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
         self.executor.add_node(self.node)
         self.client = self.node.create_client(ludo_player.srv.AddPiece, "/add_piece")
-        self.robot_client = self.node.create_client(ludo_player.srv.AddPiece, "/move_robot_to_piece")
         self.jog_client = self.node.create_client(ludo_player.srv.JogGrasp, "/jog_grasp")
         self.gripper_client = rclpy.action.ActionClient(
             self.node, control_msgs.action.GripperCommand, "/gripper_controller/gripper_cmd")
@@ -54,13 +53,12 @@ class PieceSender:
             return "Scene unavailable. Start the ludo_player simulation.launch.py or real_robot.launch.py launch."
         return None
 
-    def send(self, piece, *, move_robot=False):
+    def send(self, piece):
         if piece.board_position is None:
             return "Piece has no valid 3D position. Keep the ArUco markers visible."
         if self.node is None:
             return self.error
-        client = self.robot_client if move_robot else self.client
-        error = self.request_error(client)
+        error = self.request_error(self.client)
         if error:
             return error
         import ludo_player.srv
@@ -73,13 +71,13 @@ class PieceSender:
         request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
         request.color = piece.color
         request.id = piece.index
-        if move_robot:
-            self.last_move_position = self.offset_position = None
-        self.pending = client.call_async(request)
-        self.pending_client = client
-        self.pending_kind = "Move robot" if move_robot else "Send"
-        self.deadline = time.monotonic() + (120.0 if move_robot else 5.0)
-        return f"Moving robot to piece {piece.index}…" if move_robot else f"Sending piece {piece.index}…"
+        print(f"sending service /add_piece: id={request.id}, color={request.color}, "
+              f"position={position.tolist()} (world m)", flush=True)
+        self.pending = self.client.call_async(request)
+        self.pending_client = self.client
+        self.pending_kind = "Send"
+        self.deadline = time.monotonic() + 5.0
+        return f"Sending piece {piece.index}…"
 
     def move(self, piece_id, target):
         if target is None:
@@ -99,13 +97,14 @@ class PieceSender:
         request.base.header.frame_id = "world"
         request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
         self.last_move_position = self.offset_position = None
+        print(f"sending service /move_piece: id={piece_id}, target={position.tolist()} (world m)", flush=True)
         self.pending = self.move_client.call_async(request)
         self.pending_client = self.move_client
         self.pending_kind = "Move"
         self.deadline = time.monotonic() + 120.0
         return f"Moving piece {piece_id}…"
 
-    def adjust(self, target):
+    def adjust(self, target, *, new_reference=False):
         if self.node is None:
             return self.error
         error = self.request_error(self.jog_client)
@@ -119,12 +118,16 @@ class PieceSender:
         request = ludo_player.srv.JogGrasp.Request()
         request.target.x, request.target.y, request.target.z = map(float, position)
         self.pending_target = position.copy()
+        if new_reference:
+            self.last_move_position = None
         self.offset_position = None
+        print(f"sending service /jog_grasp: target={position.tolist()} (world m), "
+              f"new_reference={new_reference}", flush=True)
         self.pending = self.jog_client.call_async(request)
         self.pending_client = self.jog_client
-        self.pending_kind = "Offset"
+        self.pending_kind = "Move robot" if new_reference else "Offset"
         self.deadline = time.monotonic() + 120.0
-        return "Adjusting grasp position…"
+        return "Moving robot to position…" if new_reference else "Adjusting grasp position…"
 
     def gripper(self, posture):
         if self.node is None:
@@ -151,6 +154,8 @@ class PieceSender:
         self.pending, self.pending_client = pending, self.gripper_client
         self.pending_kind = "Gripper"
         self.deadline = time.monotonic() + 30.0
+        print(f"sending action /gripper_controller/gripper_cmd: posture={posture}, "
+              f"position={goal.command.position} m", flush=True)
         self.gripper_client.send_goal_async(goal).add_done_callback(
             lambda future: self.gripper_sent(future, pending))
         return f"Moving gripper to {posture}…"
@@ -160,6 +165,7 @@ class PieceSender:
             handle = future.result()
             if pending.done() or pending.cancelled():
                 if handle.accepted:
+                    print("sending action cancellation /gripper_controller/gripper_cmd", flush=True)
                     handle.cancel_goal_async()
                 return
             if not handle.accepted:
@@ -187,6 +193,7 @@ class PieceSender:
     def cancel_pending(self):
         if self.pending_client == self.gripper_client:
             if self.gripper_goal is not None:
+                print("sending action cancellation /gripper_controller/gripper_cmd", flush=True)
                 self.gripper_goal.cancel_goal_async()
                 self.gripper_goal = None
         else:
@@ -216,6 +223,7 @@ class PieceSender:
         if self.ids_pending is None and now >= self.refresh_at:
             import ludo_player.srv
 
+            print("sending service /get_pieces", flush=True)
             self.ids_pending = self.pieces_client.call_async(ludo_player.srv.GetPieces.Request())
             self.ids_deadline = now + 5.0
             self.refresh_at = now + 1.0
@@ -233,8 +241,7 @@ class PieceSender:
                 response = future.result()
                 self.refresh_at = 0.0
                 if response.success and self.pending_kind == "Move robot":
-                    point = response.center.position
-                    self.last_move_position = numpy.array([point.x, point.y, point.z])
+                    self.last_move_position = self.pending_target.copy()
                     self.offset_position = self.last_move_position.copy()
                 elif response.success and self.pending_kind == "Offset":
                     self.offset_position = self.pending_target.copy()
