@@ -101,10 +101,9 @@ void PieceMover::move_gripper(const std::string& posture_name)
 
 srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
 {
-    const auto& delta = request.delta;
-    const double distance = std::hypot(delta.x, delta.y, delta.z);
-    if (!std::isfinite(distance) || distance <= 0.0 || distance > 0.002 + 1e-9)
-        throw std::invalid_argument("Jog displacement must be finite and at most 2 mm.");
+    const auto& target = request.target;
+    if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z))
+        throw std::invalid_argument("Grasp target must contain finite world coordinates.");
     if (scene_.held_piece())
         throw std::invalid_argument("Cannot jog while holding a piece.");
     const auto state = arm_interface_.getCurrentState(2.0);
@@ -113,10 +112,6 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
     const auto& grasp = state->getGlobalLinkTransform("piece_grasp_frame");
     if (grasp.linear().col(0).dot(-Eigen::Vector3d::UnitZ()) < std::cos(0.035))
         throw std::invalid_argument("Use Move robot to first so the gripper points down.");
-    geometry_msgs::msg::Point target;
-    target.x = grasp.translation().x() + delta.x;
-    target.y = grasp.translation().y() + delta.y;
-    target.z = grasp.translation().z() + delta.z;
     const auto joints = arm_target(target);
     scene_.allow_contact(scene_.ids(), arm_interface_.getRobotModel()->getLinkModelNames());
     try

@@ -16,6 +16,8 @@ class PieceSender:
         self.pending_client = None
         self.pending_kind = "Request"
         self.gripper_goal = None
+        self.last_move_position = None
+        self.offset_position = None
         self.available_ids = []
         self.ids_pending = None
         self.refresh_at = 0.0
@@ -71,6 +73,8 @@ class PieceSender:
         request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
         request.color = piece.color
         request.id = piece.index
+        if move_robot:
+            self.last_move_position = self.offset_position = None
         self.pending = client.call_async(request)
         self.pending_client = client
         self.pending_kind = "Move robot" if move_robot else "Send"
@@ -94,13 +98,14 @@ class PieceSender:
         request.id = piece_id
         request.base.header.frame_id = "world"
         request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
+        self.last_move_position = self.offset_position = None
         self.pending = self.move_client.call_async(request)
         self.pending_client = self.move_client
         self.pending_kind = "Move"
         self.deadline = time.monotonic() + 120.0
         return f"Moving piece {piece_id}…"
 
-    def jog(self, delta):
+    def adjust(self, target):
         if self.node is None:
             return self.error
         error = self.request_error(self.jog_client)
@@ -108,11 +113,16 @@ class PieceSender:
             return error
         import ludo_player.srv
 
+        position = numpy.asarray(target, dtype=numpy.float64)
+        if position.shape != (3,) or not numpy.isfinite(position).all():
+            return "Grasp target must contain three finite coordinates."
         request = ludo_player.srv.JogGrasp.Request()
-        request.delta.x, request.delta.y, request.delta.z = map(float, delta)
+        request.target.x, request.target.y, request.target.z = map(float, position)
+        self.pending_target = position.copy()
+        self.offset_position = None
         self.pending = self.jog_client.call_async(request)
         self.pending_client = self.jog_client
-        self.pending_kind = "Jog"
+        self.pending_kind = "Offset"
         self.deadline = time.monotonic() + 120.0
         return "Adjusting grasp position…"
 
@@ -222,6 +232,12 @@ class PieceSender:
             try:
                 response = future.result()
                 self.refresh_at = 0.0
+                if response.success and self.pending_kind == "Move robot":
+                    point = response.center.position
+                    self.last_move_position = numpy.array([point.x, point.y, point.z])
+                    self.offset_position = self.last_move_position.copy()
+                elif response.success and self.pending_kind == "Offset":
+                    self.offset_position = self.pending_target.copy()
                 return response.message if response.success else self.pending_kind + " failed: " + response.message
             except Exception as error:
                 return f"{self.pending_kind} failed: {error}"

@@ -85,22 +85,33 @@ without ROS; the status bar explains when scene requests are unavailable.
 **Move robot to** adds or updates the clicked piece in the scene, opens the
 gripper, approaches 4 cm above its center, lowers to the center, and stops there.
 The piece remains on the board; the gripper stays open. No prior **Send** is
-needed. This works in both launches and is the first step toward calibration;
-recording and calibration corrections are not implemented yet.
+needed. This works in both launches.
 
-After **Move robot to**, use the arrow keys to adjust the grasp position by
-2 mm per press in world coordinates: Up/Down = +X/-X, Left/Right = +Y/-Y
-(left/right from the robot's perspective). Page Up/Page Down (Bild Up/Bild Down)
-move +Z/-Z. Held keys do not repeat, and another request is accepted after the
-current request finishes. The gripper must already point down; jogging leaves
-its opening and the scene pieces unchanged. During jogging only, collisions
-between every scene piece and all robot links are ignored. Board and robot
-self-collision checks remain active. Original collision permissions are restored
-after each jog, including failed moves.
+The top row shows the last successful **Move robot to** grasp target in world
+millimetres. X/Y/Z line edits start at zero and specify offsets from that target,
+also in millimetres. Valid changes move the robot after a short typing pause.
+Edits made during a move are combined into the latest requested position and
+sent once the active request finishes. Offsets are absolute relative to the
+original target: changing X from 2 to 3 mm moves to original X + 3 mm.
+There are no arrow/Page Up/Page Down robot shortcuts.
+
+**save offsets** writes a pair `[board_xy, commanded_xyz]` into
+`game/setup/pickup_positions.json`. The first vector is the original camera
+position's X/Y on the board plane; the second is the full corrected X/Y/Z grasp
+target sent to the adjustment service. All coordinates are in world metres.
+The file is a list of these pairs. Saving requires a successfully reached target.
+If an existing board position is within 1 cm in 2D, the window asks before
+replacing the nearest entry; declining leaves the file unchanged. A new
+**Move robot to** resets the offsets to zero. Saved corrections are not yet
+applied automatically to future moves.
+
+Offset adjustment leaves the gripper opening and scene pieces unchanged, and
+requires the gripper to point down. Collisions between scene pieces and robot
+links are ignored during adjustment only. Board and robot self-collision checks
+remain active; original collision permissions are restored after success or failure.
 
 The **open** and **close** buttons command the existing gripper controller action
-using the configured `piece_open` and `close` targets. These currently correspond
-to nominal pad gaps of 15 mm and 8 mm. The window reports completion or failure;
+using the configured `piece_open` and `close` targets. The window reports completion or failure;
 other robot requests wait until the active request finishes.
 
 In `game/game.py`, `RECORDING = True` saves raw frames to
@@ -138,10 +149,9 @@ Move requests are rejected whenever the robot is already holding a piece,
 including requests for that same ID. If a stage fails while a piece is held,
 restart the full simulation before making another move request.
 
-`/jog_grasp` (`ludo_player/srv/JogGrasp`) accepts a nonzero world-coordinate
-`delta` vector in metres, up to 2 mm per request. It uses current joint feedback
-to compute the grasp position, then reuses the existing downward IK and arm
-planning. It rejects invalid displacements or requests while holding a piece.
+`/jog_grasp` (`ludo_player/srv/JogGrasp`) accepts an absolute world-coordinate
+`target` point in metres. It reuses the existing downward IK and arm planning,
+and rejects non-finite or unreachable targets, and requests while holding a piece.
 
 ArUco coordinates, the camera preview's XYZ values, and sent positions all use
 ROS world coordinates: X forward, Y left, Z up, in metres relative to the robot

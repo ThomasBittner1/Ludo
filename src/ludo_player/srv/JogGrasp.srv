@@ -1,0 +1,5 @@
+# Absolute target for piece_grasp_frame in world coordinates, in metres.
+geometry_msgs/Point target
+---
+bool success
+string message

@@ -20,13 +20,10 @@ import ros_scene
 
 BOARD_JSON = pathlib.Path(__file__).resolve().parent / "captures" / "board.json"
 CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
+PICKUP_POSITIONS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "pickup_positions.json"
+OFFSET_MATCH_DISTANCE = 0.01  # metres
 WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
-JOG_OFFSETS = {
-    "Left": (0.0, 0.002, 0.0), "Right": (0.0, -0.002, 0.0),
-    "Up": (0.002, 0.0, 0.0), "Down": (-0.002, 0.0, 0.0),
-    "PgUp": (0.0, 0.0, 0.002), "PgDown": (0.0, 0.0, -0.002),
-}
 
 DO_RECORD = False
 PLAY_FROM_RECORDING = True
@@ -379,6 +376,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.scaled = True
         self.paused = False
         self.menu_open = False
+        self.last_move_position = None
         self.preview_dirty = False
         self.last_frame_time = time.perf_counter()
         self.fps = 0.0
@@ -389,13 +387,40 @@ class GameWindow(QtWidgets.QMainWindow):
         self.legend = QtWidgets.QLabel()
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | T: 40%/100% | M: mask | F: fields | "
-                                   "A: ArUco | P: pieces | Arrows: 2 mm XY | PgUp/PgDown: 2 mm Z | "
+                                   "A: ArUco | P: pieces | "
                                    "Right-click: Send / Move robot to / Move to | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
         content = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 0, 0)
+        offsets = QtWidgets.QHBoxLayout()
+        self.move_position_label = QtWidgets.QLabel("Last move to position: —")
+        offsets.addWidget(self.move_position_label, 1)
+        self.offset_timer = QtCore.QTimer(self)
+        self.offset_timer.setSingleShot(True)
+        self.offset_timer.setInterval(350)
+        self.offset_timer.timeout.connect(self.apply_offsets)
+        self.offset_edits = []
+        for axis in "XYZ":
+            offsets.addWidget(QtWidgets.QLabel(f"{axis} offset (mm)"))
+            edit = QtWidgets.QLineEdit("0")
+            edit.setObjectName(f"offset_{axis.lower()}")
+            edit.setMaximumWidth(90)
+            validator = QtGui.QDoubleValidator(edit)
+            validator.setDecimals(3)
+            validator.setNotation(QtGui.QDoubleValidator.StandardNotation)
+            validator.setLocale(QtCore.QLocale.c())
+            edit.setValidator(validator)
+            edit.setEnabled(False)
+            edit.textChanged.connect(lambda _text: self.offset_timer.start())
+            offsets.addWidget(edit)
+            self.offset_edits.append(edit)
+        self.save_offsets_button = QtWidgets.QPushButton("save offsets")
+        self.save_offsets_button.setEnabled(False)
+        self.save_offsets_button.clicked.connect(self.save_offsets)
+        offsets.addWidget(self.save_offsets_button)
+        layout.addLayout(offsets)
         layout.addWidget(self.legend)
         layout.addWidget(controls)
         gripper_controls = QtWidgets.QHBoxLayout()
@@ -413,7 +438,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.setWindowTitle("Game")
         self.statusBar().showMessage(sender.error or "Right-click a piece to Send it or Move robot to it.")
         self.shortcuts = []
-        for key in ("Space", "T", "M", "F", "A", "P", "Q", "Esc", *JOG_OFFSETS):
+        for key in ("Space", "T", "M", "F", "A", "P", "Q", "Esc"):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(lambda key=key: self.handle_key(key))
@@ -432,10 +457,6 @@ class GameWindow(QtWidgets.QMainWindow):
             f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'}")
 
     def handle_key(self, key):
-        if key in JOG_OFFSETS:
-            if not self.menu_open:
-                self.statusBar().showMessage(self.sender.jog(JOG_OFFSETS[key]))
-            return
         if key in ("Q", "Esc"):
             self.close()
             return
@@ -449,6 +470,87 @@ class GameWindow(QtWidgets.QMainWindow):
                 setattr(self, attribute, not getattr(self, attribute))
                 self.preview_dirty = True
         self.update_legend()
+
+    def offset_target(self):
+        if self.last_move_position is None or not all(edit.hasAcceptableInput() for edit in self.offset_edits):
+            return None
+        try:
+            values = numpy.array([float(edit.text()) for edit in self.offset_edits]) / 1000.0
+        except ValueError:
+            return None
+        return self.last_move_position + values if numpy.isfinite(values).all() else None
+
+    def update_offsets(self):
+        if self.last_move_position is not self.sender.last_move_position:
+            self.last_move_position = self.sender.last_move_position
+            self.offset_timer.stop()
+            for edit in self.offset_edits:
+                edit.blockSignals(True)
+                edit.setText("0")
+                edit.blockSignals(False)
+                edit.setEnabled(self.last_move_position is not None)
+            text = "Last move to position: —"
+            if self.last_move_position is not None:
+                x, y, z = self.last_move_position * 1000.0
+                text = f"Last move to position (mm): X={x:.2f} Y={y:.2f} Z={z:.2f}"
+            self.move_position_label.setText(text)
+        target = self.offset_target()
+        confirmed = self.sender.offset_position
+        self.save_offsets_button.setEnabled(
+            self.sender.pending is None and not self.offset_timer.isActive()
+            and target is not None and confirmed is not None
+            and numpy.allclose(target, confirmed, rtol=0, atol=1e-9))
+
+    def apply_offsets(self):
+        target = self.offset_target()
+        if target is None or self.last_move_position is not self.sender.last_move_position:
+            return
+        if self.sender.pending is not None or self.menu_open:
+            self.offset_timer.start()
+            return
+        if self.sender.offset_position is not None and numpy.allclose(
+                target, self.sender.offset_position, rtol=0, atol=1e-9):
+            return
+        self.statusBar().showMessage(self.sender.adjust(target))
+        self.update_offsets()
+
+    def save_offsets(self):
+        self.update_offsets()
+        if not self.save_offsets_button.isEnabled():
+            self.statusBar().showMessage("Wait for the requested offset position to be reached before saving.")
+            return
+        measured = self.last_move_position[:2].copy()
+        corrected = self.sender.offset_position.copy()
+        try:
+            pairs = json.loads(PICKUP_POSITIONS_JSON.read_text()) if PICKUP_POSITIONS_JSON.exists() else []
+            if not isinstance(pairs, list):
+                raise ValueError("Expected a list of [board_xy, commanded_xyz] pairs.")
+            for saved in pairs:
+                if not isinstance(saved, list) or len(saved) != 2:
+                    raise ValueError("Expected [board_xy, commanded_xyz] pairs.")
+                xy, xyz = numpy.asarray(saved[0], dtype=float), numpy.asarray(saved[1], dtype=float)
+                if (xy.shape != (2,) or xyz.shape != (3,)
+                        or not numpy.isfinite(xy).all() or not numpy.isfinite(xyz).all()):
+                    raise ValueError("Each pair must contain finite board XY and commanded XYZ coordinates.")
+            distances = [numpy.linalg.norm(numpy.asarray(pair[0], dtype=float) - measured) for pair in pairs]
+            nearest = int(numpy.argmin(distances)) if distances else None
+            pair = [measured.tolist(), corrected.tolist()]
+            if nearest is not None and distances[nearest] <= OFFSET_MATCH_DISTANCE:
+                answer = QtWidgets.QMessageBox.question(
+                    self, "Overwrite offsets?",
+                    f"A saved position is {distances[nearest] * 1000:.1f} mm away. Overwrite it?",
+                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+                if answer != QtWidgets.QMessageBox.Yes:
+                    return
+                pairs[nearest] = pair
+            else:
+                pairs.append(pair)
+            temporary = PICKUP_POSITIONS_JSON.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps(pairs, indent=2, allow_nan=False) + "\n")
+            temporary.replace(PICKUP_POSITIONS_JSON)
+            self.statusBar().showMessage(f"Saved offsets to {PICKUP_POSITIONS_JSON.name}.")
+        except (OSError, ValueError, TypeError) as error:
+            self.statusBar().showMessage(f"Could not save offsets: {error}")
 
     def show_context_menu(self, piece, image_position, global_position):
         # Pin the displayed snapshot while the menu's nested event loop runs.
@@ -494,6 +596,7 @@ class GameWindow(QtWidgets.QMainWindow):
             message = self.sender.check_updates()
             if message:
                 self.statusBar().showMessage(message)
+            self.update_offsets()
             if self.menu_open:
                 return
             if not self.paused:
