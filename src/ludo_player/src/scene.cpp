@@ -95,7 +95,7 @@ srv::AddPiece::Response Scene::add(const srv::AddPiece::Request& request)
     object.header = request.base.header;
     object.operation = object.ADD;
     object.pose.position = point;
-    object.pose.position.z += PIECE_HEIGHT / 2;
+    object.pose.position.z += 0.02; //PIECE_HEIGHT / 2;
     object.pose.orientation.w = 1.0;
     object.primitives.resize(1);
     object.primitives[0].type = shape_msgs::msg::SolidPrimitive::CYLINDER;
@@ -139,8 +139,15 @@ std::optional<std::int32_t> Scene::held_piece() const
 
 void Scene::allow_contact(std::int32_t id, const std::vector<std::string>& object_names)
 {
+    allow_contact(std::vector<std::int32_t>{id}, object_names);
+}
+
+void Scene::allow_contact(const std::vector<std::int32_t>& ids, const std::vector<std::string>& object_names)
+{
     if (saved_collision_matrix_)
         throw std::runtime_error("Contact permissions have not been restored.");
+    if (ids.empty())
+        return;
     auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     request->components.components = moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX;
     auto future = scene_client_->async_send_request(request);
@@ -151,7 +158,8 @@ void Scene::allow_contact(std::int32_t id, const std::vector<std::string>& objec
     }
     const auto original_matrix = future.get()->scene.allowed_collision_matrix;
     collision_detection::AllowedCollisionMatrix editable_matrix(original_matrix);
-    editable_matrix.setEntry(piece(id).id, object_names, true);
+    for (const auto id : ids)
+        editable_matrix.setEntry(piece(id).id, object_names, true);
     moveit_msgs::msg::PlanningScene scene_update;
     scene_update.is_diff = true;
     editable_matrix.getMessage(scene_update.allowed_collision_matrix);

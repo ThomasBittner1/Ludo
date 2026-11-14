@@ -22,6 +22,11 @@ BOARD_JSON = pathlib.Path(__file__).resolve().parent / "captures" / "board.json"
 CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
 WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
+JOG_OFFSETS = {
+    "Left": (0.0, 0.002, 0.0), "Right": (0.0, -0.002, 0.0),
+    "Up": (0.002, 0.0, 0.0), "Down": (-0.002, 0.0, 0.0),
+    "PgUp": (0.0, 0.0, 0.002), "PgDown": (0.0, 0.0, -0.002),
+}
 
 DO_RECORD = False
 PLAY_FROM_RECORDING = True
@@ -384,7 +389,8 @@ class GameWindow(QtWidgets.QMainWindow):
         self.legend = QtWidgets.QLabel()
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | T: 40%/100% | M: mask | F: fields | "
-                                   "A: ArUco | P: pieces | Right-click: Send / Move robot to / Move to | Q / Esc: quit")
+                                   "A: ArUco | P: pieces | Arrows: 2 mm XY | PgUp/PgDown: 2 mm Z | "
+                                   "Right-click: Send / Move robot to / Move to | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
         content = QtWidgets.QWidget()
@@ -398,7 +404,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.setWindowTitle("Game")
         self.statusBar().showMessage(sender.error or "Right-click a piece to Send it or Move robot to it.")
         self.shortcuts = []
-        for key in ("Space", "T", "M", "F", "A", "P", "Q", "Esc"):
+        for key in ("Space", "T", "M", "F", "A", "P", "Q", "Esc", *JOG_OFFSETS):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(lambda key=key: self.handle_key(key))
@@ -417,6 +423,10 @@ class GameWindow(QtWidgets.QMainWindow):
             f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'}")
 
     def handle_key(self, key):
+        if key in JOG_OFFSETS:
+            if not self.menu_open:
+                self.statusBar().showMessage(self.sender.jog(JOG_OFFSETS[key]))
+            return
         if key in ("Q", "Esc"):
             self.close()
             return

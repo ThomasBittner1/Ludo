@@ -64,7 +64,20 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), requests);
-        RCLCPP_INFO(node->get_logger(), "Ready: /add_piece, /get_pieces, /move_piece and /move_robot_to_piece.");
+        auto jog_service = node->create_service<ludo_player::srv::JogGrasp>(
+            "jog_grasp", [&](const std::shared_ptr<ludo_player::srv::JogGrasp::Request> request,
+                             std::shared_ptr<ludo_player::srv::JogGrasp::Response> response) {
+                try
+                {
+                    *response = mover.jog(*request);
+                }
+                catch (const std::exception& error)
+                {
+                    response->success = false;
+                    response->message = error.what();
+                }
+            }, rclcpp::ServicesQoS(), requests);
+        RCLCPP_INFO(node->get_logger(), "Ready: /add_piece, /get_pieces, /move_piece, /move_robot_to_piece and /jog_grasp.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
         executor.add_node(node);
         executor.spin();

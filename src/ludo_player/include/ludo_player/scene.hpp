@@ -30,6 +30,7 @@ public:
     moveit_msgs::msg::CollisionObject piece(std::int32_t id) const;
     std::optional<std::int32_t> held_piece() const;
     void allow_contact(std::int32_t id, const std::vector<std::string>& object_names);
+    void allow_contact(const std::vector<std::int32_t>& ids, const std::vector<std::string>& object_names);
     void restore_collisions();
     void attach(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose,
                 const std::vector<std::string>& touch_link_names);

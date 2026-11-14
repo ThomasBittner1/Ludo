@@ -86,7 +86,17 @@ without ROS; the status bar explains when scene requests are unavailable.
 gripper, approaches 4 cm above its center, lowers to the center, and stops there.
 The piece remains on the board; the gripper stays open. No prior **Send** is
 needed. This works in both launches and is the first step toward calibration;
-position adjustment, recording and calibration corrections are not implemented yet.
+recording and calibration corrections are not implemented yet.
+
+After **Move robot to**, use the arrow keys to adjust the grasp position by
+2 mm per press in world coordinates: Up/Down = +X/-X, Left/Right = +Y/-Y
+(left/right from the robot's perspective). Page Up/Page Down (Bild Up/Bild Down)
+move +Z/-Z. Held keys do not repeat, and another request is accepted after the
+current request finishes. The gripper must already point down; jogging leaves
+its opening and the scene pieces unchanged. During jogging only, collisions
+between every scene piece and all robot links are ignored. Board and robot
+self-collision checks remain active. Original collision permissions are restored
+after each jog, including failed moves.
 
 In `game/game.py`, `RECORDING = True` saves raw frames to
 `game/captures/recording.mp4`, replacing the previous recording.
@@ -123,12 +133,17 @@ Move requests are rejected whenever the robot is already holding a piece,
 including requests for that same ID. If a stage fails while a piece is held,
 restart the full simulation before making another move request.
 
+`/jog_grasp` (`ludo_player/srv/JogGrasp`) accepts a nonzero world-coordinate
+`delta` vector in metres, up to 2 mm per request. It uses current joint feedback
+to compute the grasp position, then reuses the existing downward IK and arm
+planning. It rejects invalid displacements or requests while holding a piece.
+
 ArUco coordinates, the camera preview's XYZ values, and sent positions all use
 ROS world coordinates: X forward, Y left, Z up, in metres relative to the robot
 base origin. The marker/board plane is at Z=0.001 m.
 The cylinder center is raised by half its height above the supplied contact point.
 
-`ludo_player_node.cpp` starts ROS and registers the four services.
+`ludo_player_node.cpp` starts ROS and registers the five services.
 `scene.cpp` manages the board, cylinders, IDs, labels, attachments, and
 temporary contact permissions. `piece_mover.cpp` handles arm/gripper planning and
 execution. It derives top-down grasp joint targets from the installed arm model

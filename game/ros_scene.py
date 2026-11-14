@@ -32,6 +32,7 @@ class PieceSender:
         self.executor.add_node(self.node)
         self.client = self.node.create_client(ludo_player.srv.AddPiece, "/add_piece")
         self.robot_client = self.node.create_client(ludo_player.srv.AddPiece, "/move_robot_to_piece")
+        self.jog_client = self.node.create_client(ludo_player.srv.JogGrasp, "/jog_grasp")
         self.move_client = self.node.create_client(ludo_player.srv.MovePiece, "/move_piece")
         self.pieces_client = self.node.create_client(ludo_player.srv.GetPieces, "/get_pieces")
 
@@ -90,8 +91,24 @@ class PieceSender:
         self.deadline = time.monotonic() + 120.0
         return f"Moving piece {piece_id}…"
 
+    def jog(self, delta):
+        if self.node is None:
+            return self.error
+        error = self.request_error(self.jog_client)
+        if error:
+            return error
+        import ludo_player.srv
+
+        request = ludo_player.srv.JogGrasp.Request()
+        request.delta.x, request.delta.y, request.delta.z = map(float, delta)
+        self.pending = self.jog_client.call_async(request)
+        self.pending_client = self.jog_client
+        self.pending_kind = "Jog"
+        self.deadline = time.monotonic() + 120.0
+        return "Adjusting grasp position…"
+
     def refresh_pieces(self):
-        if self.pending is not None and self.pending_client in (self.move_client, self.robot_client):
+        if self.pending is not None and self.pending_client in (self.move_client, self.robot_client, self.jog_client):
             return
         if not self.pieces_client.service_is_ready():
             self.available_ids = []

@@ -6,6 +6,7 @@
 
 #include <ludo_player/scene.hpp>
 #include <ludo_player/srv/move_piece.hpp>
+#include <ludo_player/srv/jog_grasp.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
 
 namespace ludo_player
@@ -16,6 +17,7 @@ public:
     PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene);
     srv::AddPiece::Response move_to_piece(const srv::AddPiece::Request& request);
     srv::MovePiece::Response move(const srv::MovePiece::Request& request);
+    srv::JogGrasp::Response jog(const srv::JogGrasp::Request& request);
 
 private:
     std::map<std::string, double> arm_target(const geometry_msgs::msg::Point& point) const;

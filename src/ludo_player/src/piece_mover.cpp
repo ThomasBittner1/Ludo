@@ -99,6 +99,42 @@ void PieceMover::move_gripper(const std::string& posture_name)
         throw std::runtime_error("Could not move the gripper to " + posture_name + ".");
 }
 
+srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
+{
+    const auto& delta = request.delta;
+    const double distance = std::hypot(delta.x, delta.y, delta.z);
+    if (!std::isfinite(distance) || distance <= 0.0 || distance > 0.002 + 1e-9)
+        throw std::invalid_argument("Jog displacement must be finite and at most 2 mm.");
+    if (scene_.held_piece())
+        throw std::invalid_argument("Cannot jog while holding a piece.");
+    const auto state = arm_interface_.getCurrentState(2.0);
+    if (!state)
+        throw std::runtime_error("Current robot state is unavailable.");
+    const auto& grasp = state->getGlobalLinkTransform("piece_grasp_frame");
+    if (grasp.linear().col(0).dot(-Eigen::Vector3d::UnitZ()) < std::cos(0.035))
+        throw std::invalid_argument("Use Move robot to first so the gripper points down.");
+    geometry_msgs::msg::Point target;
+    target.x = grasp.translation().x() + delta.x;
+    target.y = grasp.translation().y() + delta.y;
+    target.z = grasp.translation().z() + delta.z;
+    const auto joints = arm_target(target);
+    scene_.allow_contact(scene_.ids(), arm_interface_.getRobotModel()->getLinkModelNames());
+    try
+    {
+        move_arm(joints, "Jog grasp");
+    }
+    catch (...)
+    {
+        scene_.restore_collisions();
+        throw;
+    }
+    scene_.restore_collisions();
+    srv::JogGrasp::Response response;
+    response.success = true;
+    response.message = "Grasp position adjusted.";
+    return response;
+}
+
 srv::AddPiece::Response PieceMover::move_to_piece(const srv::AddPiece::Request& request)
 {
     if (scene_.held_piece())
