@@ -113,6 +113,7 @@ def launch_robot(context):
                 launch_arguments={
                     "port_name": launch.substitutions.LaunchConfiguration("port_name"),
                     "init_position": launch.substitutions.LaunchConfiguration("init_position"),
+                    "init_position_file": str(config / "initial_positions.yaml"),
                     "start_rviz": "false",
                 }.items(),
             ),
@@ -139,6 +140,6 @@ def generate_launch_description():
         launch.actions.DeclareLaunchArgument("port_name", default_value="/dev/ttyUSB0",
                                             description="Serial port for the real robot."),
         launch.actions.DeclareLaunchArgument("init_position", default_value="true", choices=["true", "false"],
-                                            description="Run the vendor's default startup pose for the real arm."),
+                                            description="Run the configured startup pose for the real arm."),
         launch.actions.OpaqueFunction(function=launch_robot),
     ])

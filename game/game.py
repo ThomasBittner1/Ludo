@@ -26,7 +26,7 @@ WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = True
+PLAY_FROM_RECORDING = False
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "captures" / "recording.mp4"
 
 BASE_FRONT = 0.02325
