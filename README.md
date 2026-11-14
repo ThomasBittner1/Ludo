@@ -39,10 +39,31 @@ source install/setup.bash
 ros2 launch ludo_player real_robot.launch.py port_name:=/dev/ttyUSB0
 ```
 
-Run one robot launch at a time. The real launch uses the DYNAMIXEL hardware
-interface with the same padded gripper and grasp frame as the simulation. It
-enables position holding at the measured joint positions without sending a home
-trajectory. Camera menu actions command the physical robot when this launch is running.
+Run one robot launch at a time. The real launch includes the original
+`open_manipulator_bringup/open_manipulator_x.launch.py`, which owns the hardware,
+controllers and default startup pose (`[0.0, -1.0, 1.0, 0.0]` radians in the
+installed vendor configuration). Use `init_position:=false` to skip that motion.
+Ludo supplies MoveIt, the scene services and the padded gripper model. The stock
+bringup's description/TF topics are scoped under `/bringup` so the custom model
+publishes the visible robot transforms. Do not start another bringup alongside it.
+Camera menu actions command the physical robot when this launch is running.
+
+For a U2D2/FTDI adapter, set the USB latency timer to 1 ms as recommended in the
+[ROBOTIS setup guide](https://docs.robotis.com/docs/systems/openmanipulator_x/quick_start_guide/).
+The default 16 ms can cause DYNAMIXEL receive timeouts (`-3001`). With the robot
+launch stopped, apply the setting and verify it:
+
+```bash
+echo 1 | sudo tee /sys/bus/usb-serial/devices/ttyUSB0/latency_timer
+cat /sys/bus/usb-serial/devices/ttyUSB0/latency_timer
+```
+
+To apply the setting automatically after reconnecting the adapter, install the
+vendor's udev rules once:
+
+```bash
+ros2 run open_manipulator_bringup om_create_udev_rules
+```
 
 Second terminal:
 
@@ -115,8 +136,8 @@ and checks their joint limits and forward kinematics. The launch loads
 kinematics, joint limits, OMPL and MoveIt controller
 defaults directly from `open_manipulator_moveit_config`, and ros2_control defaults
 from `open_manipulator_bringup`. No local YAML copies or tuning overrides are
-needed for adding pieces to the scene. The two launch entry points select mock
-or real hardware through the shared `robot.launch.py` setup; both enable
+needed for adding pieces to the scene. The shared `robot.launch.py` starts mock
+controllers for simulation or includes the original ROBOTIS bringup for hardware; both enable
 trajectory execution and robot/scene publication.
 
 ## Robot model
@@ -131,8 +152,8 @@ Only the customizations remain local:
 - `gripper.xacro`: replacement pads, their geometry and grasp point, and gripper
   opening/closing values.
 - `ludo_robot.urdf.xacro`: assembles the shared arm and pads, anchors the
-  robot to `world`, defines mock hardware and initial joint positions, or loads
-  the stock DYNAMIXEL ros2_control configuration for real hardware.
+  robot to `world`, and defines mock hardware and initial joint positions.
+  Real hardware is configured entirely by the original ROBOTIS bringup.
 - `open_manipulator_x_overrides.srdf.xacro`: a small overlay for the padded gripper group,
   end effector, gripper poses and pad-to-palm collision exclusions.
 

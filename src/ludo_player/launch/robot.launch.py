@@ -9,18 +9,17 @@ import launch.actions
 import launch.conditions
 import launch.event_handlers
 import launch.events
+import launch.launch_description_sources
 import launch.substitutions
 import launch_ros.actions
 import xacro
 import yaml
 
 
-def robot_descriptions(config, robot_config, use_mock_hardware, port_name):
+def robot_descriptions(config, robot_config):
     """Prepare the URDF and SRDF descriptions for the Ludo robot."""
     robot = xml.etree.ElementTree.fromstring(
-        xacro.process_file(str(config / "ludo_robot.urdf.xacro"), mappings={
-            "use_mock_hardware": use_mock_hardware, "port_name": port_name,
-        }).toxml())
+        xacro.process_file(str(config / "ludo_robot.urdf.xacro")).toxml())
     for side in ("left", "right"):
         for mesh in robot.findall(f"link[@name='gripper_{side}_link']/*/geometry/mesh"):
             mesh.set("filename", f"package://ludo_player/config/meshes/gripper_{side}_palm_bare.stl")
@@ -46,14 +45,14 @@ def launch_robot(context):
     moveit_config = pathlib.Path(
         ament_index_python.packages.get_package_share_directory("open_manipulator_moveit_config")) / "config"
     robot_config = moveit_config / "open_manipulator_x"
-    controller_config = pathlib.Path(
+    bringup_config = pathlib.Path(
         ament_index_python.packages.get_package_share_directory("open_manipulator_bringup")
-    ) / "config" / "open_manipulator_x" / "hardware_controller_manager.yaml"
+    ) / "config" / "open_manipulator_x"
+    use_mock_hardware = launch.substitutions.LaunchConfiguration(
+        "use_mock_hardware", default="true").perform(context)
 
     descriptions = {
-        **robot_descriptions(config, robot_config,
-                             launch.substitutions.LaunchConfiguration("use_mock_hardware", default="true").perform(context),
-                             launch.substitutions.LaunchConfiguration("port_name").perform(context)),
+        **robot_descriptions(config, robot_config),
         "robot_description_kinematics": yaml.safe_load((robot_config / "kinematics.yaml").read_text()),
     }
     configuration = {
@@ -66,11 +65,12 @@ def launch_robot(context):
     }
     state_publisher = launch_ros.actions.Node(
         package="robot_state_publisher", executable="robot_state_publisher", output="screen",
+        name="ludo_robot_state_publisher",
         parameters=[{"robot_description": descriptions["robot_description"]}],
     )
     control = launch_ros.actions.Node(
         package="controller_manager", executable="ros2_control_node", output="screen",
-        parameters=[str(controller_config)],
+        parameters=[str(bringup_config / "hardware_controller_manager.yaml")],
         remappings=[("~/robot_description", "/robot_description")],
     )
     spawner = launch_ros.actions.Node(
@@ -99,6 +99,26 @@ def launch_robot(context):
         condition=launch.conditions.IfCondition(launch.substitutions.LaunchConfiguration("rviz")),
     )
 
+    if use_mock_hardware == "false":
+        # The vendor launch owns hardware, controllers and the startup pose.
+        # Keep its stock model/TF separate from our padded gripper model.
+        bringup = launch.actions.GroupAction([
+            launch_ros.actions.SetRemap(src="robot_state_publisher:/robot_description", dst="/bringup/robot_description"),
+            launch_ros.actions.SetRemap(src="controller_manager:/robot_description", dst="/bringup/robot_description"),
+            launch_ros.actions.SetRemap(src="robot_state_publisher:/tf", dst="/bringup/tf"),
+            launch_ros.actions.SetRemap(src="robot_state_publisher:/tf_static", dst="/bringup/tf_static"),
+            launch.actions.IncludeLaunchDescription(
+                launch.launch_description_sources.PythonLaunchDescriptionSource(
+                    str(bringup_config.parents[1] / "launch" / "open_manipulator_x.launch.py")),
+                launch_arguments={
+                    "port_name": launch.substitutions.LaunchConfiguration("port_name"),
+                    "init_position": launch.substitutions.LaunchConfiguration("init_position"),
+                    "start_rviz": "false",
+                }.items(),
+            ),
+        ], scoped=False)
+        return [bringup, state_publisher, move_group, player, rviz]
+
     def controllers_ready(event, context):
         if event.returncode != 0:
             return [launch.actions.EmitEvent(event=launch.events.Shutdown(reason="Robot controllers failed"))]
@@ -118,5 +138,7 @@ def generate_launch_description():
         launch.actions.DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),
         launch.actions.DeclareLaunchArgument("port_name", default_value="/dev/ttyUSB0",
                                             description="Serial port for the real robot."),
+        launch.actions.DeclareLaunchArgument("init_position", default_value="true", choices=["true", "false"],
+                                            description="Run the vendor's default startup pose for the real arm."),
         launch.actions.OpaqueFunction(function=launch_robot),
     ])

@@ -1,4 +1,4 @@
-"""Launch the Ludo robot with real DYNAMIXEL hardware, holding its current pose."""
+"""Launch the Ludo robot with real DYNAMIXEL hardware and move to its home pose."""
 
 import pathlib
 
