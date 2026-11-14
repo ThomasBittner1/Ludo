@@ -158,7 +158,7 @@ Only the customizations remain local:
   end effector, gripper poses and pad-to-palm collision exclusions.
 
 The launch applies that overlay to the shared SRDF. It also replaces the four
-palm mesh references (visual and collision, left and right) with our bare-palm
+palm mesh references (visual and collision, left and right) with our no-pads
 meshes, so the stock thin pads are not duplicated beneath the replacement pads.
 These changes happen in memory; the installed ROBOTIS files are not edited.
 

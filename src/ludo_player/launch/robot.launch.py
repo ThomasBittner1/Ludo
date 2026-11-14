@@ -22,7 +22,7 @@ def robot_descriptions(config, robot_config):
         xacro.process_file(str(config / "ludo_robot.urdf.xacro")).toxml())
     for side in ("left", "right"):
         for mesh in robot.findall(f"link[@name='gripper_{side}_link']/*/geometry/mesh"):
-            mesh.set("filename", f"package://ludo_player/config/meshes/gripper_{side}_palm_bare.stl")
+            mesh.set("filename", f"package://ludo_player/config/meshes/gripper_{side}_palm_no_pads.stl")
 
     semantic = xml.etree.ElementTree.parse(robot_config / "open_manipulator_x.srdf").getroot()
     for end_effector in semantic.findall("end_effector"):

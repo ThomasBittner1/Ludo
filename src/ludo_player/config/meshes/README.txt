@@ -1,5 +1,5 @@
-Bare stock palm meshes for Ludo player
-=====================================
+Stock palm meshes without pads for Ludo player
+=============================================
 
 Provenance
 ----------
@@ -53,7 +53,7 @@ source left:
   fb4dfabe68712bbba34deb9f8469f9187009c07579dccd5401b82d08de425267
 source right:
   a5bfc10a067c806a19062e2fcb58989623a09edc0e9bbc4fd735a56d83f99752
-bare left:
+no_pads left:
   650fc2c485142da525cfa126266d7955dc023cfdd23b85af7309e74fdfbab5f7
-bare right:
+no_pads right:
   af50ef381af4dd8ca75073689228d1af3ee20a5ee4a24acac1577c606196dcef
