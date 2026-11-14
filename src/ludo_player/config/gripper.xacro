@@ -2,6 +2,7 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
     <!-- Fixed dimensions in metres. Shared by the URDF and SRDF. -->
     <xacro:property name="pad_thickness" value="0.015"/>
+    <xacro:property name="pad_recess" value="0.002"/>
     <xacro:property name="pad_extension" value="0.010"/>
     <xacro:property name="closing_gap" value="0.0"/>
     <xacro:property name="opening_gap" value="0.01"/>
@@ -10,7 +11,7 @@
     <xacro:property name="pad_center_x" value="0.0447"/>
     <xacro:property name="thin_pad_thickness" value="0.005"/>
     <xacro:property name="grasp_offset_x" value="${0.012 + pad_extension}"/>
-    <!-- The full pad stack extends inward from each gripper-link origin. -->
+    <!-- Joint targets intentionally stay unchanged when adjusting pad_recess. -->
     <xacro:property name="piece_open_joint" value="${opening_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness}"/>
     <xacro:property name="piece_close_joint" value="${closing_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness}"/>
 
@@ -24,7 +25,7 @@
         <joint name="gripper_${side}_pad_joint" type="fixed">
             <parent link="gripper_${side}_link"/>
             <child link="gripper_${side}_pad"/>
-            <origin xyz="${pad_center_x} ${-direction * pad_thickness / 2} 0"/>
+            <origin xyz="${pad_center_x} ${direction * (pad_recess - pad_thickness / 2)} 0"/>
         </joint>
         <link name="gripper_${side}_pad">
             <visual name="thick_pad">
