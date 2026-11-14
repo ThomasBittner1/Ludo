@@ -4,7 +4,7 @@
     <xacro:property name="pad_thickness" value="0.015"/>
     <xacro:property name="pad_recess" value="0.002"/>
     <xacro:property name="pad_extension" value="0.010"/>
-    <xacro:property name="closing_gap" value="0.0"/>
+    <xacro:property name="closing_gap" value="0.005"/>
     <xacro:property name="opening_gap" value="0.01"/>
     <xacro:property name="pad_length" value="0.037"/>
     <xacro:property name="pad_width" value="0.015"/>
@@ -12,8 +12,9 @@
     <xacro:property name="thin_pad_thickness" value="0.005"/>
     <xacro:property name="grasp_offset_x" value="${0.012 + pad_extension}"/>
     <!-- Joint targets intentionally stay unchanged when adjusting pad_recess. -->
-    <xacro:property name="piece_open_joint" value="${opening_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness}"/>
-    <xacro:property name="piece_close_joint" value="${closing_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness}"/>
+    <xacro:property name="piece_open_joint" value="${opening_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness - 0.0025}"/>
+    <!-- Measured closing adjustment: 1.5 mm farther inward per finger. -->
+    <xacro:property name="piece_close_joint" value="${closing_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness - 0.0015}"/>
 
     <xacro:macro name="rubber_pad" params="side direction">
         <xacro:property name="thin_y" value="${-direction * (pad_thickness + thin_pad_thickness) / 2}"/>
