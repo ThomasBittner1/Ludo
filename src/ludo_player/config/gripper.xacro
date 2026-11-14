@@ -8,11 +8,11 @@
     <xacro:property name="pad_length" value="0.037"/>
     <xacro:property name="pad_width" value="0.015"/>
     <xacro:property name="pad_center_x" value="0.0447"/>
-    <xacro:property name="thin_pad_thickness" value="0.0031"/>
+    <xacro:property name="thin_pad_thickness" value="0.005"/>
     <xacro:property name="grasp_offset_x" value="${0.012 + pad_extension}"/>
-    <!-- Stock thin pads cancel the 3.1 mm offset from the rigid palm seats. -->
-    <xacro:property name="piece_open_joint" value="${opening_gap / 2 - 0.021 + pad_thickness}"/>
-    <xacro:property name="piece_close_joint" value="${closing_gap / 2 - 0.021 + pad_thickness}"/>
+    <!-- The full pad stack extends inward from each gripper-link origin. -->
+    <xacro:property name="piece_open_joint" value="${opening_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness}"/>
+    <xacro:property name="piece_close_joint" value="${closing_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness}"/>
 
     <xacro:macro name="rubber_pad" params="side direction">
         <xacro:property name="thin_y" value="${-direction * (pad_thickness + thin_pad_thickness) / 2}"/>
@@ -24,7 +24,7 @@
         <joint name="gripper_${side}_pad_joint" type="fixed">
             <parent link="gripper_${side}_link"/>
             <child link="gripper_${side}_pad"/>
-            <origin xyz="${pad_center_x} ${direction * (0.0031 - pad_thickness / 2)} 0"/>
+            <origin xyz="${pad_center_x} ${-direction * pad_thickness / 2} 0"/>
         </joint>
         <link name="gripper_${side}_pad">
             <visual name="thick_pad">
