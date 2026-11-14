@@ -3,8 +3,8 @@
     <!-- Fixed dimensions in metres. Shared by the URDF and SRDF. -->
     <xacro:property name="pad_thickness" value="0.015"/>
     <xacro:property name="pad_extension" value="0.010"/>
-    <xacro:property name="closing_gap" value="0.008"/>
-    <xacro:property name="opening_gap" value="0.015"/>
+    <xacro:property name="closing_gap" value="0.0"/>
+    <xacro:property name="opening_gap" value="0.01"/>
     <xacro:property name="pad_length" value="0.037"/>
     <xacro:property name="pad_width" value="0.015"/>
     <xacro:property name="pad_center_x" value="0.0447"/>

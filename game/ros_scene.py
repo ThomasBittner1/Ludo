@@ -1,6 +1,9 @@
 """Send camera snapshots in ROS world coordinates to the robot's MoveIt scene."""
 
 import time
+import pathlib
+import types
+import xml.etree.ElementTree
 
 import numpy
 
@@ -12,6 +15,7 @@ class PieceSender:
         self.pending = None
         self.pending_client = None
         self.pending_kind = "Request"
+        self.gripper_goal = None
         self.available_ids = []
         self.ids_pending = None
         self.refresh_at = 0.0
@@ -21,6 +25,9 @@ class PieceSender:
             import rclpy.context
             import rclpy.executors
             import rclpy.node
+            import rclpy.action
+            import rclpy.task
+            import control_msgs.action
             import ludo_player.srv
         except ImportError:
             self.error = "ROS scene unavailable. Source ludo_ws/install/setup.bash before starting the game."
@@ -33,6 +40,8 @@ class PieceSender:
         self.client = self.node.create_client(ludo_player.srv.AddPiece, "/add_piece")
         self.robot_client = self.node.create_client(ludo_player.srv.AddPiece, "/move_robot_to_piece")
         self.jog_client = self.node.create_client(ludo_player.srv.JogGrasp, "/jog_grasp")
+        self.gripper_client = rclpy.action.ActionClient(
+            self.node, control_msgs.action.GripperCommand, "/gripper_controller/gripper_cmd")
         self.move_client = self.node.create_client(ludo_player.srv.MovePiece, "/move_piece")
         self.pieces_client = self.node.create_client(ludo_player.srv.GetPieces, "/get_pieces")
 
@@ -107,8 +116,76 @@ class PieceSender:
         self.deadline = time.monotonic() + 120.0
         return "Adjusting grasp position…"
 
+    def gripper(self, posture):
+        if self.node is None:
+            return self.error
+        if self.pending is not None:
+            return "Waiting for the previous robot request."
+        if not self.gripper_client.server_is_ready():
+            return "Gripper controller unavailable. Start the robot launch."
+        import ament_index_python.packages
+        import control_msgs.action
+        import rclpy.task
+        import xacro
+
+        try:
+            config = pathlib.Path(ament_index_python.packages.get_package_share_directory("ludo_player")) / "config"
+            semantic = xml.etree.ElementTree.fromstring(
+                xacro.process_file(str(config / "open_manipulator_x_overrides.srdf.xacro")).toxml())
+            joint = semantic.find(f"group_state[@name='{posture}'][@group='gripper']/joint")
+            goal = control_msgs.action.GripperCommand.Goal()
+            goal.command.position = float(joint.get("value"))
+        except Exception as error:
+            return f"Cannot read gripper target: {error}"
+        pending = rclpy.task.Future()
+        self.pending, self.pending_client = pending, self.gripper_client
+        self.pending_kind = "Gripper"
+        self.deadline = time.monotonic() + 30.0
+        self.gripper_client.send_goal_async(goal).add_done_callback(
+            lambda future: self.gripper_sent(future, pending))
+        return f"Moving gripper to {posture}…"
+
+    def gripper_sent(self, future, pending):
+        try:
+            handle = future.result()
+            if pending.done() or pending.cancelled():
+                if handle.accepted:
+                    handle.cancel_goal_async()
+                return
+            if not handle.accepted:
+                raise RuntimeError("Gripper command was rejected.")
+            self.gripper_goal = handle
+            handle.get_result_async().add_done_callback(lambda future: self.gripper_finished(future, pending))
+        except Exception as error:
+            if not pending.done() and not pending.cancelled():
+                pending.set_exception(error)
+
+    def gripper_finished(self, future, pending):
+        if pending.done() or pending.cancelled():
+            return
+        self.gripper_goal = None
+        try:
+            import action_msgs.msg
+
+            result = future.result()
+            success = result.status == action_msgs.msg.GoalStatus.STATUS_SUCCEEDED and result.result.reached_goal
+            pending.set_result(types.SimpleNamespace(
+                success=success, message="Gripper target reached." if success else "Gripper target was not reached."))
+        except Exception as error:
+            pending.set_exception(error)
+
+    def cancel_pending(self):
+        if self.pending_client == self.gripper_client:
+            if self.gripper_goal is not None:
+                self.gripper_goal.cancel_goal_async()
+                self.gripper_goal = None
+        else:
+            self.pending_client.remove_pending_request(self.pending)
+        self.pending.cancel()
+        self.pending = None
+
     def refresh_pieces(self):
-        if self.pending is not None and self.pending_client in (self.move_client, self.robot_client, self.jog_client):
+        if self.pending is not None and self.pending_client != self.client:
             return
         if not self.pieces_client.service_is_ready():
             self.available_ids = []
@@ -149,20 +226,18 @@ class PieceSender:
             except Exception as error:
                 return f"{self.pending_kind} failed: {error}"
         if time.monotonic() >= self.deadline:
-            self.pending_client.remove_pending_request(self.pending)
-            self.pending.cancel()
-            self.pending = None
+            self.cancel_pending()
             return "Scene request timed out. Check the robot; a requested move may still be running."
         return None
 
     def close(self):
         if self.node is not None:
             if self.pending is not None:
-                self.pending_client.remove_pending_request(self.pending)
-                self.pending.cancel()
+                self.cancel_pending()
             if self.ids_pending is not None:
                 self.pieces_client.remove_pending_request(self.ids_pending)
                 self.ids_pending.cancel()
             self.executor.shutdown()
+            self.gripper_client.destroy()
             self.node.destroy_node()
             self.context.try_shutdown()

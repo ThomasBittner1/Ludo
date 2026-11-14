@@ -98,6 +98,11 @@ between every scene piece and all robot links are ignored. Board and robot
 self-collision checks remain active. Original collision permissions are restored
 after each jog, including failed moves.
 
+The **open** and **close** buttons command the existing gripper controller action
+using the configured `piece_open` and `close` targets. These currently correspond
+to nominal pad gaps of 15 mm and 8 mm. The window reports completion or failure;
+other robot requests wait until the active request finishes.
+
 In `game/game.py`, `RECORDING = True` saves raw frames to
 `game/captures/recording.mp4`, replacing the previous recording.
 `PLAY_FROM_RECORDING = True` loops that file instead of using the camera.

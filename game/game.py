@@ -398,6 +398,15 @@ class GameWindow(QtWidgets.QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.legend)
         layout.addWidget(controls)
+        gripper_controls = QtWidgets.QHBoxLayout()
+        for label, posture in (("open", "piece_open"), ("close", "close")):
+            button = QtWidgets.QPushButton(label)
+            button.setFocusPolicy(QtCore.Qt.NoFocus)
+            button.clicked.connect(lambda checked=False, posture=posture:
+                                   self.statusBar().showMessage(self.sender.gripper(posture)))
+            gripper_controls.addWidget(button)
+        gripper_controls.addStretch()
+        layout.addLayout(gripper_controls)
         layout.addWidget(scroll)
         self.setCentralWidget(content)
         self.resize(1600, 1000)
