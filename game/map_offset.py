@@ -7,6 +7,8 @@ import scipy.spatial
 ARM_JOINTS = ("joint1", "joint2", "joint3", "joint4")
 
 FORCE_CLOSEST = True
+
+
 class OffsetMap:
     """Cache interpolation geometry; rebuild when saved offset records change."""
 
@@ -56,7 +58,8 @@ class OffsetMap:
 def interpolate(position, offset_map):
     """Return four degree offsets for board XY (or XYZ), clamped to the saved area.
 
-    Zero markers return zeros, one returns its saved offsets, two use the closest
+    FORCE_CLOSEST returns the nearest marker's saved offsets using board XY.
+    Otherwise, zero markers return zeros, one returns its saved offsets, two use the closest
     point on their segment, and triangles use barycentric coordinates. Outside a
     triangulation, use the closest outer edge. Collinear markers form a chain.
     """
@@ -71,7 +74,7 @@ def interpolate(position, offset_map):
         return offset_map.values[0].copy()
     distances = numpy.sum((offset_map.points - point) ** 2, axis=1)
     nearest = int(numpy.argmin(distances))
-    if distances[nearest] <= 1e-24:
+    if FORCE_CLOSEST or distances[nearest] <= 1e-24:
         return offset_map.values[nearest].copy()
     if len(offset_map.triangles):
         origins = offset_map.points[offset_map.triangles[:, 0]]
