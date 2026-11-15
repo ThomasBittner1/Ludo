@@ -20,9 +20,10 @@ import ros_scene
 
 BOARD_JSON = pathlib.Path(__file__).resolve().parent / "captures" / "board.json"
 CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
-PICKUP_POSITIONS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "pickup_positions.json"
+JOINT_OFFSETS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "joint_offsets.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = ("joint1", "joint2", "joint3", "joint4")
+OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 
@@ -56,6 +57,29 @@ ARUCOS = {43: [(BASE_FRONT + 0.056, BASE_LEFT + 0.092, BOARD_HEIGHT), # left clo
                (BASE_FRONT + 0.247, BASE_RIGHT - 0.089, BOARD_HEIGHT),
                (BASE_FRONT + 0.247, BASE_RIGHT - 0.112, BOARD_HEIGHT)]}
 
+
+
+def load_joint_offsets():
+    records = json.loads(JOINT_OFFSETS_JSON.read_text()) if JOINT_OFFSETS_JSON.exists() else []
+    if not isinstance(records, list):
+        raise ValueError("Expected a list of board_xy and joint_offsets_deg records.")
+    for record in records:
+        if (not isinstance(record, dict) or "board_xy" not in record
+                or not isinstance(record.get("joint_offsets_deg"), dict)
+                or any(joint not in record["joint_offsets_deg"] for joint in ARM_JOINTS)):
+            raise ValueError("Expected board_xy and joint_offsets_deg records for joint1 through joint4.")
+        xy = numpy.asarray(record["board_xy"], dtype=float)
+        angles = numpy.asarray([record["joint_offsets_deg"][joint] for joint in ARM_JOINTS], dtype=float)
+        if (xy.shape != (2,) or angles.shape != (4,)
+                or not numpy.isfinite(xy).all() or not numpy.isfinite(angles).all()):
+            raise ValueError("Each record needs finite board XY and four joint offsets in degrees.")
+    return records
+
+
+def write_joint_offsets(records):
+    temporary = JOINT_OFFSETS_JSON.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(records, indent=2, allow_nan=False) + "\n")
+    temporary.replace(JOINT_OFFSETS_JSON)
 
 
 def load_camera_model(image_size, path=CALIBRATION_JSON):
@@ -216,6 +240,12 @@ class PieceView:
 
 
 @dataclasses.dataclass(frozen=True)
+class OffsetMarker:
+    record: dict
+    center: numpy.ndarray
+
+
+@dataclasses.dataclass(frozen=True)
 class BoardProjection:
     pose: tuple | None
     camera_matrix: numpy.ndarray
@@ -232,10 +262,25 @@ class BoardProjection:
                  (y + 0.5) * height / preview_height - 0.5)
         return position_on_board(pixel, self.pose, self.camera_matrix, self.distortion)
 
+    def preview_at(self, position):
+        """Project a world position onto the displayed camera frame."""
+        if self.pose is None:
+            return None
+        rotation, translation, _error = self.pose
+        position = numpy.asarray(position, dtype=float).reshape(3)
+        rotation_matrix, _ = cv2.Rodrigues(rotation)
+        camera_position = rotation_matrix @ position + numpy.asarray(translation).reshape(3)
+        if not numpy.isfinite(camera_position).all() or camera_position[2] <= 0:
+            return None
+        pixel, _ = cv2.projectPoints(position.reshape(1, 3), rotation, translation,
+                                     self.camera_matrix, self.distortion)
+        point = (pixel.reshape(2) + 0.5) * (numpy.asarray(self.preview_size) / self.frame_size) - 0.5
+        return point if numpy.isfinite(point).all() else None
+
 
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
                  *, mask_enabled=True, show_fields=True, show_arucos=True, scaled=True,
-                 show_pieces=True, piece_views=None):
+                 show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None):
     mapping = mapper.map_to_frame(matches)
     pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
               if show_pieces else [])
@@ -311,6 +356,17 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
                                    preview_points([piece.center], frame, preview)[0], position)
                          for index, (piece, position) in enumerate(zip(pieces, board_positions))]
     projection = BoardProjection(pose, camera_matrix, distortion, frame.shape[1::-1], preview.shape[1::-1])
+    markers = []
+    for record in saved_offsets:
+        point = projection.preview_at([*record["board_xy"], BOARD_HEIGHT])
+        if point is None or not (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
+            continue
+        x, y = point.round().astype(int)
+        size = OFFSET_MARKER_HALF_SIZE
+        cv2.rectangle(preview, (x - size, y - size), (x + size, y + size), (0, 0, 0), cv2.FILLED)
+        markers.append(OffsetMarker(record, numpy.array([x, y])))
+    if offset_markers is not None:
+        offset_markers[:] = markers
     return preview, title, projection
 
 
@@ -333,16 +389,18 @@ class ImagePreview(QtWidgets.QLabel):
     def __init__(self):
         super().__init__()
         self.pieces = []
+        self.offset_markers = []
         self.projection = None
         self.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
         self.setStyleSheet("background: black;")
 
-    def show_frame(self, frame, pieces, projection):
+    def show_frame(self, frame, pieces, projection, offset_markers=()):
         height, width = frame.shape[:2]
         image = QtGui.QImage(frame.data, width, height, frame.strides[0], QtGui.QImage.Format_BGR888)
         self.setPixmap(QtGui.QPixmap.fromImage(image.copy()))
         self.resize(width, height)
         self.pieces = list(pieces)
+        self.offset_markers = list(offset_markers)
         self.projection = projection
 
     def piece_at(self, position):
@@ -352,6 +410,13 @@ class ImagePreview(QtWidgets.QLabel):
             if (cv2.pointPolygonTest(contour, point, False) >= 0
                     or numpy.linalg.norm(piece.center - point) <= 10):
                 return piece
+        return None
+
+    def marker_at(self, position):
+        point = numpy.array([position.x(), position.y()], dtype=float)
+        for marker in reversed(self.offset_markers):
+            if numpy.max(numpy.abs(marker.center - point)) <= OFFSET_MARKER_HALF_SIZE + 2:
+                return marker
         return None
 
     def contextMenuEvent(self, event):
@@ -368,6 +433,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.sender = sender
         self.detectors = load_detectors()
         self.mapper = board_mapping.BoardMapping(BOARD_JSON)
+        self.saved_offsets = load_joint_offsets()
         self.camera_model = None
         self.camera_size = None
         self.sequence = 0
@@ -389,7 +455,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | T: 40%/100% | M: mask | F: fields | "
                                    "A: ArUco | P: pieces | "
-                                   "Right-click: Send / Move robot to / Move to | Q / Esc: quit")
+                                   "Right-click: Send / Move robot to / Move to / delete marker | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
         content = QtWidgets.QWidget()
@@ -529,17 +595,7 @@ class GameWindow(QtWidgets.QMainWindow):
         measured = self.last_move_position[:2].copy()
         offsets = self.sender.joint_offsets.copy()
         try:
-            pairs = json.loads(PICKUP_POSITIONS_JSON.read_text()) if PICKUP_POSITIONS_JSON.exists() else []
-            if not isinstance(pairs, list):
-                raise ValueError("Expected a list of board_xy and joint_offsets_deg records.")
-            for saved in pairs:
-                if not isinstance(saved, dict):
-                    raise ValueError("Expected board_xy and joint_offsets_deg records.")
-                xy = numpy.asarray(saved["board_xy"], dtype=float)
-                angles = numpy.asarray([saved["joint_offsets_deg"][joint] for joint in ARM_JOINTS], dtype=float)
-                if (xy.shape != (2,) or angles.shape != (4,)
-                        or not numpy.isfinite(xy).all() or not numpy.isfinite(angles).all()):
-                    raise ValueError("Each record needs finite board XY and four joint offsets in degrees.")
+            pairs = load_joint_offsets()
             distances = [numpy.linalg.norm(numpy.asarray(pair["board_xy"], dtype=float) - measured)
                          for pair in pairs]
             nearest = int(numpy.argmin(distances)) if distances else None
@@ -555,18 +611,37 @@ class GameWindow(QtWidgets.QMainWindow):
                 pairs[nearest] = pair
             else:
                 pairs.append(pair)
-            temporary = PICKUP_POSITIONS_JSON.with_suffix(".json.tmp")
-            temporary.write_text(json.dumps(pairs, indent=2, allow_nan=False) + "\n")
-            temporary.replace(PICKUP_POSITIONS_JSON)
-            self.statusBar().showMessage(f"Saved offsets to {PICKUP_POSITIONS_JSON.name}.")
+            write_joint_offsets(pairs)
+            self.saved_offsets = pairs
+            self.preview_dirty = True
+            self.statusBar().showMessage(f"Saved offsets to {JOINT_OFFSETS_JSON.name}.")
         except (OSError, ValueError, TypeError, KeyError) as error:
             self.statusBar().showMessage(f"Could not save offsets: {error}")
+
+    def delete_marker(self, marker):
+        try:
+            records = load_joint_offsets()
+            if marker.record not in records:
+                self.saved_offsets = records
+                self.preview_dirty = True
+                raise ValueError("This marker is no longer in the saved joint offsets.")
+            records.remove(marker.record)
+            write_joint_offsets(records)
+            self.saved_offsets = records
+            self.preview_dirty = True
+            self.statusBar().showMessage("Deleted marker and its saved joint offsets.")
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            self.statusBar().showMessage(f"Could not delete marker: {error}")
 
     def show_context_menu(self, piece, image_position, global_position):
         # Pin the displayed snapshot while the menu's nested event loop runs.
         self.menu_open = True
         try:
             menu = QtWidgets.QMenu(self)
+            marker = self.image.marker_at(image_position)
+            delete = menu.addAction("delete marker") if marker is not None else None
+            if delete is not None:
+                menu.addSeparator()
             projection = self.image.projection
             target = (projection.position_at((image_position.x(), image_position.y()))
                       if projection is not None else None)
@@ -592,7 +667,9 @@ class GameWindow(QtWidgets.QMainWindow):
             if not move_actions:
                 move_to.addAction("No pieces in the scene").setEnabled(False)
             selected = menu.exec_(global_position)
-            if send is not None and selected == send:
+            if delete is not None and selected == delete:
+                self.delete_marker(marker)
+            elif send is not None and selected == send:
                 self.statusBar().showMessage(self.sender.send(piece))
             elif move_robot is not None and selected == move_robot:
                 target = numpy.asarray(piece.board_position, dtype=float).copy()
@@ -650,12 +727,13 @@ class GameWindow(QtWidgets.QMainWindow):
                 self.camera_model = load_camera_model(size)
                 print(f"{'Approximate' if self.camera_model[2] else 'Calibrated'} camera for {size[0]}x{size[1]} frames.")
             views = []
+            markers = []
             preview, title, projection = make_preview(
                 self.frame, detect_markers(self.frame, self.detectors), self.mapper, *self.camera_model,
                 mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                 show_arucos=self.show_arucos, scaled=self.scaled, show_pieces=self.show_pieces,
-                piece_views=views)
-            self.image.show_frame(preview, views, projection)
+                piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers)
+            self.image.show_frame(preview, views, projection, markers)
             self.setWindowTitle(title + (" | PAUSED" if self.paused else ""))
             self.preview_dirty = False
             self.update_legend()

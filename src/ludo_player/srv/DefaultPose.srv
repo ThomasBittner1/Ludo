@@ -1,0 +1,4 @@
+# Return the arm to the startup pose configured in initial_positions.yaml.
+---
+bool success
+string message
