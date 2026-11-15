@@ -13,6 +13,15 @@ namespace ludo_player
 PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     : scene_(scene), arm_interface_(node, "arm"), gripper_interface_(node, "gripper")
 {
+    if (node->has_parameter("default_joint_positions"))
+    {
+        const auto positions = node->get_parameter("default_joint_positions").as_double_array();
+        if (positions.size() != 4 ||
+            !std::all_of(positions.begin(), positions.end(), [](double value) { return std::isfinite(value); }))
+            throw std::invalid_argument("The startup pose must contain four finite joint angles in radians.");
+        for (std::size_t index = 0; index < positions.size(); ++index)
+            default_joints_["joint" + std::to_string(index + 1)] = positions[index];
+    }
     auto arm_controller = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
         node, "arm_controller/follow_joint_trajectory");
     auto gripper_controller = rclcpp_action::create_client<control_msgs::action::GripperCommand>(
@@ -30,8 +39,12 @@ PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     gripper_interface_.setMaxAccelerationScalingFactor(0.3);
 }
 
-std::map<std::string, double> PieceMover::arm_target(const geometry_msgs::msg::Point& point) const
+std::map<std::string, double> PieceMover::arm_target(
+    const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets) const
 {
+    if (!std::all_of(joint_offsets.begin(), joint_offsets.end(),
+                     [](double value) { return std::isfinite(value); }))
+        throw std::invalid_argument("Joint offsets must contain four finite angles in radians.");
     // Solve this four-axis arm with the grasp frame pointing down. The vendor's
     // position-only IK does not constrain the finger orientation above the board.
     moveit::core::RobotState state(arm_interface_.getRobotModel());
@@ -68,7 +81,15 @@ std::map<std::string, double> PieceMover::arm_target(const geometry_msgs::msg::P
         const Eigen::Vector3d expected(point.x, point.y, point.z);
         if (state.satisfiesBounds(state.getJointModelGroup("arm")) &&
             (state.getGlobalLinkTransform("piece_grasp_frame").translation() - expected).norm() < 1e-6)
+        {
+            for (std::size_t index = 0; index < joint_offsets.size(); ++index)
+                target.at("joint" + std::to_string(index + 1)) += joint_offsets[index];
+            state.setVariablePositions(target);
+            state.update();
+            if (!state.satisfiesBounds(state.getJointModelGroup("arm")))
+                throw std::invalid_argument("Joint offsets put the requested position outside the arm joint limits.");
             return target;
+        }
     }
     throw std::invalid_argument("The robot cannot reach that position with the gripper pointing down.");
 }
@@ -108,7 +129,7 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
         throw std::invalid_argument("Cannot jog while holding a piece.");
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
-    const auto joints = arm_target(target);
+    const auto joints = arm_target(target, request.joint_offsets);
     scene_.allow_contact(scene_.ids(), arm_interface_.getRobotModel()->getLinkModelNames());
     try
     {
@@ -123,6 +144,21 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
     srv::JogGrasp::Response response;
     response.success = true;
     response.message = "Grasp position adjusted.";
+    return response;
+}
+
+srv::DefaultPose::Response PieceMover::default_pose()
+{
+    if (scene_.held_piece())
+        throw std::invalid_argument("Cannot return to the default pose while holding a piece.");
+    if (default_joints_.empty())
+        throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
+    if (!arm_interface_.getCurrentState(2.0))
+        throw std::runtime_error("Current robot state is unavailable.");
+    move_arm(default_joints_, "Default pose");
+    srv::DefaultPose::Response response;
+    response.success = true;
+    response.message = "Robot returned to its initial position.";
     return response;
 }
 
@@ -150,13 +186,13 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
     target.z += PIECE_HEIGHT / 2;
     auto above_target = target;
     above_target.z += 0.04;
-    const auto place_joints = arm_target(target);
-    const auto above_place_joints = arm_target(above_target);
+    const auto place_joints = arm_target(target, request.joint_offsets);
+    const auto above_place_joints = arm_target(above_target, request.joint_offsets);
     auto source = object.pose.position;
     auto above_source = source;
     above_source.z += 0.04;
-    const auto grasp_joints = arm_target(source);
-    const auto above_grasp_joints = arm_target(above_source);
+    const auto grasp_joints = arm_target(source, request.joint_offsets);
+    const auto above_grasp_joints = arm_target(above_source, request.joint_offsets);
     srv::MovePiece::Response response;
     try
     {

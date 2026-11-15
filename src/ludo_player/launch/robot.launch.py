@@ -90,8 +90,11 @@ def launch_robot(context):
             "publish_transforms_updates": True,
         }],
     )
+    initial_positions = yaml.safe_load((config / "initial_positions.yaml").read_text())
+    default_positions = initial_positions["joint_trajectory_executor"]["ros__parameters"]["home"]
     player = launch_ros.actions.Node(
-        package="ludo_player", executable="ludo_player_node", output="screen", parameters=[configuration],
+        package="ludo_player", executable="ludo_player_node", output="screen",
+        parameters=[configuration, {"default_joint_positions": default_positions}],
     )
     rviz = launch_ros.actions.Node(
         package="rviz2", executable="rviz2", output="screen",

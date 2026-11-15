@@ -22,6 +22,7 @@ BOARD_JSON = pathlib.Path(__file__).resolve().parent / "captures" / "board.json"
 CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
 PICKUP_POSITIONS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "pickup_positions.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
+ARM_JOINTS = ("joint1", "joint2", "joint3", "joint4")
 WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 
@@ -38,19 +39,19 @@ PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact poi
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
 # Left and right are from the robot's perspective (opposite to us).
-ARUCOS = {44: [(BASE_FRONT + 0.056, BASE_LEFT + 0.092, BOARD_HEIGHT), # left closer
+ARUCOS = {43: [(BASE_FRONT + 0.056, BASE_LEFT + 0.092, BOARD_HEIGHT), # left closer
                (BASE_FRONT + 0.056, BASE_LEFT + 0.115, BOARD_HEIGHT),
                (BASE_FRONT + 0.033, BASE_LEFT + 0.115, BOARD_HEIGHT),
                (BASE_FRONT + 0.033, BASE_LEFT + 0.092, BOARD_HEIGHT)],
-          43: [(BASE_FRONT + 0.052, BASE_RIGHT - 0.111, BOARD_HEIGHT), # right closer
+          44: [(BASE_FRONT + 0.052, BASE_RIGHT - 0.111, BOARD_HEIGHT), # right closer
                (BASE_FRONT + 0.052, BASE_RIGHT - 0.088, BOARD_HEIGHT),
                (BASE_FRONT + 0.029, BASE_RIGHT - 0.088, BOARD_HEIGHT),
                (BASE_FRONT + 0.029, BASE_RIGHT - 0.111, BOARD_HEIGHT)],
-          42: [(BASE_FRONT + 0.287, BASE_LEFT + 0.088, BOARD_HEIGHT), # left further
+          41: [(BASE_FRONT + 0.287, BASE_LEFT + 0.088, BOARD_HEIGHT), # left further
                (BASE_FRONT + 0.287, BASE_LEFT + 0.112, BOARD_HEIGHT),
                (BASE_FRONT + 0.264, BASE_LEFT + 0.112, BOARD_HEIGHT),
                (BASE_FRONT + 0.264, BASE_LEFT + 0.088, BOARD_HEIGHT)],
-          41: [(BASE_FRONT + 0.271, BASE_RIGHT - 0.112, BOARD_HEIGHT), # right further
+          42: [(BASE_FRONT + 0.271, BASE_RIGHT - 0.112, BOARD_HEIGHT), # right further
                (BASE_FRONT + 0.271, BASE_RIGHT - 0.089, BOARD_HEIGHT),
                (BASE_FRONT + 0.247, BASE_RIGHT - 0.089, BOARD_HEIGHT),
                (BASE_FRONT + 0.247, BASE_RIGHT - 0.112, BOARD_HEIGHT)]}
@@ -402,10 +403,10 @@ class GameWindow(QtWidgets.QMainWindow):
         self.offset_timer.setInterval(350)
         self.offset_timer.timeout.connect(self.apply_offsets)
         self.offset_edits = []
-        for axis in "XYZ":
-            offsets.addWidget(QtWidgets.QLabel(f"{axis} offset (mm)"))
+        for joint in ARM_JOINTS:
+            offsets.addWidget(QtWidgets.QLabel(f"{joint} offset (°)"))
             edit = QtWidgets.QLineEdit("0")
-            edit.setObjectName(f"offset_{axis.lower()}")
+            edit.setObjectName(f"offset_{joint}")
             edit.setMaximumWidth(90)
             validator = QtGui.QDoubleValidator(edit)
             validator.setDecimals(3)
@@ -424,6 +425,11 @@ class GameWindow(QtWidgets.QMainWindow):
         layout.addWidget(self.legend)
         layout.addWidget(controls)
         gripper_controls = QtWidgets.QHBoxLayout()
+        default_button = QtWidgets.QPushButton("default")
+        default_button.setFocusPolicy(QtCore.Qt.NoFocus)
+        default_button.clicked.connect(
+            lambda checked=False: self.statusBar().showMessage(self.sender.default_pose()))
+        gripper_controls.addWidget(default_button)
         for label, posture in (("open", "piece_open"), ("close", "close")):
             button = QtWidgets.QPushButton(label)
             button.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -471,22 +477,23 @@ class GameWindow(QtWidgets.QMainWindow):
                 self.preview_dirty = True
         self.update_legend()
 
-    def offset_target(self):
+    def joint_offsets(self):
         if self.last_move_position is None or not all(edit.hasAcceptableInput() for edit in self.offset_edits):
             return None
         try:
-            values = numpy.array([float(edit.text()) for edit in self.offset_edits]) / 1000.0
+            values = numpy.array([float(edit.text()) for edit in self.offset_edits])
         except ValueError:
             return None
-        return self.last_move_position + values if numpy.isfinite(values).all() else None
+        return values if numpy.isfinite(values).all() else None
 
     def update_offsets(self):
         if self.last_move_position is not self.sender.last_move_position:
             self.last_move_position = self.sender.last_move_position
             self.offset_timer.stop()
-            for edit in self.offset_edits:
+            values = self.sender.joint_offsets
+            for index, edit in enumerate(self.offset_edits):
                 edit.blockSignals(True)
-                edit.setText("0")
+                edit.setText("0" if values is None else f"{values[index]:.3f}")
                 edit.blockSignals(False)
                 edit.setEnabled(self.last_move_position is not None)
             text = "Last move to position: —"
@@ -494,24 +501,24 @@ class GameWindow(QtWidgets.QMainWindow):
                 x, y, z = self.last_move_position * 1000.0
                 text = f"Last move to position (mm): X={x:.2f} Y={y:.2f} Z={z:.2f}"
             self.move_position_label.setText(text)
-        target = self.offset_target()
-        confirmed = self.sender.offset_position
+        offsets = self.joint_offsets()
+        confirmed = self.sender.joint_offsets
         self.save_offsets_button.setEnabled(
             self.sender.pending is None and not self.offset_timer.isActive()
-            and target is not None and confirmed is not None
-            and numpy.allclose(target, confirmed, rtol=0, atol=1e-9))
+            and offsets is not None and confirmed is not None
+            and numpy.allclose(offsets, confirmed, rtol=0, atol=1e-9))
 
     def apply_offsets(self):
-        target = self.offset_target()
-        if target is None or self.last_move_position is not self.sender.last_move_position:
+        offsets = self.joint_offsets()
+        if offsets is None or self.last_move_position is not self.sender.last_move_position:
             return
         if self.sender.pending is not None or self.menu_open:
             self.offset_timer.start()
             return
-        if self.sender.offset_position is not None and numpy.allclose(
-                target, self.sender.offset_position, rtol=0, atol=1e-9):
+        if self.sender.joint_offsets is not None and numpy.allclose(
+                offsets, self.sender.joint_offsets, rtol=0, atol=1e-9):
             return
-        self.statusBar().showMessage(self.sender.adjust(target))
+        self.statusBar().showMessage(self.sender.adjust(self.last_move_position, joint_offsets=offsets))
         self.update_offsets()
 
     def save_offsets(self):
@@ -520,21 +527,24 @@ class GameWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage("Wait for the requested offset position to be reached before saving.")
             return
         measured = self.last_move_position[:2].copy()
-        corrected = self.sender.offset_position.copy()
+        offsets = self.sender.joint_offsets.copy()
         try:
             pairs = json.loads(PICKUP_POSITIONS_JSON.read_text()) if PICKUP_POSITIONS_JSON.exists() else []
             if not isinstance(pairs, list):
-                raise ValueError("Expected a list of [board_xy, commanded_xyz] pairs.")
+                raise ValueError("Expected a list of board_xy and joint_offsets_deg records.")
             for saved in pairs:
-                if not isinstance(saved, list) or len(saved) != 2:
-                    raise ValueError("Expected [board_xy, commanded_xyz] pairs.")
-                xy, xyz = numpy.asarray(saved[0], dtype=float), numpy.asarray(saved[1], dtype=float)
-                if (xy.shape != (2,) or xyz.shape != (3,)
-                        or not numpy.isfinite(xy).all() or not numpy.isfinite(xyz).all()):
-                    raise ValueError("Each pair must contain finite board XY and commanded XYZ coordinates.")
-            distances = [numpy.linalg.norm(numpy.asarray(pair[0], dtype=float) - measured) for pair in pairs]
+                if not isinstance(saved, dict):
+                    raise ValueError("Expected board_xy and joint_offsets_deg records.")
+                xy = numpy.asarray(saved["board_xy"], dtype=float)
+                angles = numpy.asarray([saved["joint_offsets_deg"][joint] for joint in ARM_JOINTS], dtype=float)
+                if (xy.shape != (2,) or angles.shape != (4,)
+                        or not numpy.isfinite(xy).all() or not numpy.isfinite(angles).all()):
+                    raise ValueError("Each record needs finite board XY and four joint offsets in degrees.")
+            distances = [numpy.linalg.norm(numpy.asarray(pair["board_xy"], dtype=float) - measured)
+                         for pair in pairs]
             nearest = int(numpy.argmin(distances)) if distances else None
-            pair = [measured.tolist(), corrected.tolist()]
+            pair = {"board_xy": measured.tolist(),
+                    "joint_offsets_deg": dict(zip(ARM_JOINTS, offsets.tolist()))}
             if nearest is not None and distances[nearest] <= OFFSET_MATCH_DISTANCE:
                 answer = QtWidgets.QMessageBox.question(
                     self, "Overwrite offsets?",
@@ -549,7 +559,7 @@ class GameWindow(QtWidgets.QMainWindow):
             temporary.write_text(json.dumps(pairs, indent=2, allow_nan=False) + "\n")
             temporary.replace(PICKUP_POSITIONS_JSON)
             self.statusBar().showMessage(f"Saved offsets to {PICKUP_POSITIONS_JSON.name}.")
-        except (OSError, ValueError, TypeError) as error:
+        except (OSError, ValueError, TypeError, KeyError) as error:
             self.statusBar().showMessage(f"Could not save offsets: {error}")
 
     def show_context_menu(self, piece, image_position, global_position):
@@ -589,7 +599,7 @@ class GameWindow(QtWidgets.QMainWindow):
                 target[2] += PICKUP_HEIGHT
                 self.statusBar().showMessage(self.sender.adjust(target, new_reference=True))
             elif selected in move_actions:
-                self.statusBar().showMessage(self.sender.move(move_actions[selected], target))
+                self.statusBar().showMessage(self.sender.move(move_actions[selected], target, joint_offsets=self.joint_offsets()))
         finally:
             self.menu_open = False
 

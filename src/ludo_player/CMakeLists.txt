@@ -16,6 +16,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/MovePiece.srv"
   "srv/GetPieces.srv"
   "srv/JogGrasp.srv"
+  "srv/DefaultPose.srv"
   DEPENDENCIES geometry_msgs
 )
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)

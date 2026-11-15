@@ -1,4 +1,4 @@
-"""Send camera snapshots in ROS world coordinates to the robot's MoveIt scene."""
+"""Send world positions in metres and convert arm offsets from degrees to ROS radians."""
 
 import time
 import pathlib
@@ -17,7 +17,7 @@ class PieceSender:
         self.pending_kind = "Request"
         self.gripper_goal = None
         self.last_move_position = None
-        self.offset_position = None
+        self.joint_offsets = None
         self.available_ids = []
         self.ids_pending = None
         self.refresh_at = 0.0
@@ -43,6 +43,7 @@ class PieceSender:
         self.jog_client = self.node.create_client(ludo_player.srv.JogGrasp, "/jog_grasp")
         self.gripper_client = rclpy.action.ActionClient(
             self.node, control_msgs.action.GripperCommand, "/gripper_controller/gripper_cmd")
+        self.default_client = self.node.create_client(ludo_player.srv.DefaultPose, "/default_pose")
         self.move_client = self.node.create_client(ludo_player.srv.MovePiece, "/move_piece")
         self.pieces_client = self.node.create_client(ludo_player.srv.GetPieces, "/get_pieces")
 
@@ -79,7 +80,7 @@ class PieceSender:
         self.deadline = time.monotonic() + 5.0
         return f"Sending piece {piece.index}…"
 
-    def move(self, piece_id, target):
+    def move(self, piece_id, target, *, joint_offsets=None):
         if target is None:
             return "Target has no valid 3D position. Keep the ArUco markers visible."
         if self.node is None:
@@ -92,19 +93,24 @@ class PieceSender:
         position = numpy.asarray(target, dtype=numpy.float64)
         if position.shape != (3,) or not numpy.isfinite(position).all():
             raise ValueError("Target position must contain three finite coordinates.")
+        offsets = numpy.zeros(4) if joint_offsets is None else numpy.asarray(joint_offsets, dtype=float)
+        if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
+            return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.MovePiece.Request()
+        request.joint_offsets = numpy.deg2rad(offsets).tolist()
         request.id = piece_id
         request.base.header.frame_id = "world"
         request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
-        self.last_move_position = self.offset_position = None
-        print(f"sending service /move_piece: id={piece_id}, target={position.tolist()} (world m)", flush=True)
+        self.last_move_position = self.joint_offsets = None
+        print(f"sending service /move_piece: id={piece_id}, target={position.tolist()} (world m), "
+              f"joint_offsets_deg={offsets.tolist()}", flush=True)
         self.pending = self.move_client.call_async(request)
         self.pending_client = self.move_client
         self.pending_kind = "Move"
         self.deadline = time.monotonic() + 120.0
         return f"Moving piece {piece_id}…"
 
-    def adjust(self, target, *, new_reference=False):
+    def adjust(self, target, *, joint_offsets=None, new_reference=False):
         if self.node is None:
             return self.error
         error = self.request_error(self.jog_client)
@@ -115,19 +121,39 @@ class PieceSender:
         position = numpy.asarray(target, dtype=numpy.float64)
         if position.shape != (3,) or not numpy.isfinite(position).all():
             return "Grasp target must contain three finite coordinates."
+        offsets = numpy.zeros(4) if joint_offsets is None else numpy.asarray(joint_offsets, dtype=float)
+        if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
+            return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.JogGrasp.Request()
+        request.joint_offsets = numpy.deg2rad(offsets).tolist()
+        self.pending_joint_offsets = offsets.copy()
         request.target.x, request.target.y, request.target.z = map(float, position)
         self.pending_target = position.copy()
         if new_reference:
             self.last_move_position = None
-        self.offset_position = None
+        self.joint_offsets = None
         print(f"sending service /jog_grasp: target={position.tolist()} (world m), "
-              f"new_reference={new_reference}", flush=True)
+              f"joint_offsets_deg={offsets.tolist()}, new_reference={new_reference}", flush=True)
         self.pending = self.jog_client.call_async(request)
         self.pending_client = self.jog_client
         self.pending_kind = "Move robot" if new_reference else "Offset"
         self.deadline = time.monotonic() + 120.0
-        return "Moving robot to position…" if new_reference else "Adjusting grasp position…"
+        return "Moving robot to position…" if new_reference else "Adjusting joint offsets…"
+
+    def default_pose(self):
+        if self.node is None:
+            return self.error
+        error = self.request_error(self.default_client)
+        if error:
+            return error
+        import ludo_player.srv
+
+        print("sending service /default_pose", flush=True)
+        self.pending = self.default_client.call_async(ludo_player.srv.DefaultPose.Request())
+        self.pending_client = self.default_client
+        self.pending_kind = "Default"
+        self.deadline = time.monotonic() + 120.0
+        return "Moving robot to its initial position…"
 
     def gripper(self, posture):
         if self.node is None:
@@ -242,9 +268,11 @@ class PieceSender:
                 self.refresh_at = 0.0
                 if response.success and self.pending_kind == "Move robot":
                     self.last_move_position = self.pending_target.copy()
-                    self.offset_position = self.last_move_position.copy()
+                    self.joint_offsets = self.pending_joint_offsets.copy()
                 elif response.success and self.pending_kind == "Offset":
-                    self.offset_position = self.pending_target.copy()
+                    self.joint_offsets = self.pending_joint_offsets.copy()
+                elif response.success and self.pending_kind == "Default":
+                    self.last_move_position = self.joint_offsets = None
                 return response.message if response.success else self.pending_kind + " failed: " + response.message
             except Exception as error:
                 return f"{self.pending_kind} failed: {error}"
