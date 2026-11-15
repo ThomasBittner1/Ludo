@@ -6,7 +6,7 @@ import scipy.spatial
 
 ARM_JOINTS = ("joint1", "joint2", "joint3", "joint4")
 
-FORCE_CLOSEST = True
+FORCE_CLOSEST = False
 
 
 class OffsetMap:

@@ -1,5 +1,5 @@
-now we have BASE_FRONT, BASE_BACK, .. and ARUCOS
+when opening game.py, open a separate dialog that shows the joint states what you get with ros2 topic echo /joint_states
 
-do a solvePnP with those arucos, and show
-1) axis of origin
-2) outlines of the rectangle of BASE_
+it shows them on a graph. the whole graph should show the last 10 seconds. I just want to see if I can see the little steps happening after completing an action, because when looking at values, I can't see it
+
+

@@ -32,8 +32,8 @@ PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     arm_interface_.setEndEffectorLink("piece_grasp_frame");
     arm_interface_.setPoseReferenceFrame("world");
     arm_interface_.setPlanningTime(5.0);
-    arm_interface_.setMaxVelocityScalingFactor(0.3);
-    arm_interface_.setMaxAccelerationScalingFactor(0.3);
+    arm_interface_.setMaxVelocityScalingFactor(0.025);
+    arm_interface_.setMaxAccelerationScalingFactor(0.025);
     gripper_interface_.setPlanningTime(5.0);
     gripper_interface_.setMaxVelocityScalingFactor(0.3);
     gripper_interface_.setMaxAccelerationScalingFactor(0.3);
