@@ -200,7 +200,7 @@ def draw_label(image, text, position):
 def preview_points(points, frame, preview):
     points = numpy.asarray(points, dtype=numpy.float32).reshape(-1, 2).copy()
     scale_x, scale_y = preview.shape[1] / frame.shape[1], preview.shape[0] / frame.shape[0]
-    points[:, 0] = (frame.shape[1] - 1 - points[:, 0] + 0.5) * scale_x - 0.5
+    points[:, 0] = (points[:, 0] + 0.5) * scale_x - 0.5
     points[:, 1] = (points[:, 1] + 0.5) * scale_y - 0.5
     return points
 
@@ -223,11 +223,11 @@ class BoardProjection:
     preview_size: tuple
 
     def position_at(self, point):
-        """Undo preview scaling and mirroring before intersecting the board plane."""
+        """Undo preview scaling before intersecting the board plane."""
         width, height = self.frame_size
         preview_width, preview_height = self.preview_size
         x, y = point
-        pixel = (width - 0.5 - (x + 0.5) * width / preview_width,
+        pixel = ((x + 0.5) * width / preview_width - 0.5,
                  (y + 0.5) * height / preview_height - 0.5)
         return position_on_board(pixel, self.pose, self.camera_matrix, self.distortion)
 
@@ -242,9 +242,8 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
     annotated = frame.copy()
     if show_arucos and pose is not None:
         draw_pose_overlay(annotated, pose, camera_matrix, distortion)
-    # Match the mirrored image used by capture_board.py and annotate_board.py.
-    # Recognition happens on the original frame so marker bit patterns aren't reflected.
-    preview = cv2.flip(annotated, 1)
+    # Keep the camera orientation for both recognition and display.
+    preview = annotated
     if show_arucos:
         for _name, marker_id, corners in matches:
             points = preview_points(corners, frame, preview)
