@@ -2,3 +2,4 @@ opencv-python
 numpy
 PyQt5
 PyYAML
+scipy

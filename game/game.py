@@ -16,13 +16,14 @@ from PyQt5 import QtWidgets
 import board_mapping
 import detect_pieces
 import iphone_camera
+import map_offset
 import ros_scene
 
 BOARD_JSON = pathlib.Path(__file__).resolve().parent / "captures" / "board.json"
 CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
 JOINT_OFFSETS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "joint_offsets.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
-ARM_JOINTS = ("joint1", "joint2", "joint3", "joint4")
+ARM_JOINTS = map_offset.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
@@ -280,7 +281,7 @@ class BoardProjection:
 
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
                  *, mask_enabled=True, show_fields=True, show_arucos=True, scaled=True,
-                 show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None):
+                 show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None):
     mapping = mapper.map_to_frame(matches)
     pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
               if show_pieces else [])
@@ -356,6 +357,9 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
                                    preview_points([piece.center], frame, preview)[0], position)
                          for index, (piece, position) in enumerate(zip(pieces, board_positions))]
     projection = BoardProjection(pose, camera_matrix, distortion, frame.shape[1::-1], preview.shape[1::-1])
+    if offset_mapping is None:
+        offset_mapping = map_offset.OffsetMap(saved_offsets)
+    map_offset.draw(preview, offset_mapping, projection.preview_at, BOARD_HEIGHT)
     markers = []
     for record in saved_offsets:
         point = projection.preview_at([*record["board_xy"], BOARD_HEIGHT])
@@ -433,7 +437,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.sender = sender
         self.detectors = load_detectors()
         self.mapper = board_mapping.BoardMapping(BOARD_JSON)
-        self.saved_offsets = load_joint_offsets()
+        self.set_saved_offsets(load_joint_offsets())
         self.camera_model = None
         self.camera_size = None
         self.sequence = 0
@@ -587,6 +591,29 @@ class GameWindow(QtWidgets.QMainWindow):
         self.statusBar().showMessage(self.sender.adjust(self.last_move_position, joint_offsets=offsets))
         self.update_offsets()
 
+    def set_saved_offsets(self, records, *, persist=False):
+        mapping = map_offset.OffsetMap(records)
+        if persist:
+            write_joint_offsets(records)
+        self.offset_mapping = mapping
+        self.saved_offsets = records
+        self.preview_dirty = True
+
+    def move_robot_to(self, position):
+        target = numpy.asarray(position, dtype=float).copy()
+        target[2] += PICKUP_HEIGHT
+        # Match the three decimals displayed by the degree controls.
+        offsets = numpy.round(map_offset.interpolate(target, self.offset_mapping), 3)
+        previous = self.sender.pending
+        message = self.sender.adjust(target, joint_offsets=offsets, new_reference=True)
+        self.statusBar().showMessage(message)
+        if self.sender.pending is not previous:
+            self.update_offsets()
+            for edit, value in zip(self.offset_edits, offsets):
+                edit.blockSignals(True)
+                edit.setText(f"{value:.3f}")
+                edit.blockSignals(False)
+
     def save_offsets(self):
         self.update_offsets()
         if not self.save_offsets_button.isEnabled():
@@ -611,9 +638,7 @@ class GameWindow(QtWidgets.QMainWindow):
                 pairs[nearest] = pair
             else:
                 pairs.append(pair)
-            write_joint_offsets(pairs)
-            self.saved_offsets = pairs
-            self.preview_dirty = True
+            self.set_saved_offsets(pairs, persist=True)
             self.statusBar().showMessage(f"Saved offsets to {JOINT_OFFSETS_JSON.name}.")
         except (OSError, ValueError, TypeError, KeyError) as error:
             self.statusBar().showMessage(f"Could not save offsets: {error}")
@@ -622,13 +647,10 @@ class GameWindow(QtWidgets.QMainWindow):
         try:
             records = load_joint_offsets()
             if marker.record not in records:
-                self.saved_offsets = records
-                self.preview_dirty = True
+                self.set_saved_offsets(records)
                 raise ValueError("This marker is no longer in the saved joint offsets.")
             records.remove(marker.record)
-            write_joint_offsets(records)
-            self.saved_offsets = records
-            self.preview_dirty = True
+            self.set_saved_offsets(records, persist=True)
             self.statusBar().showMessage("Deleted marker and its saved joint offsets.")
         except (OSError, ValueError, TypeError, KeyError) as error:
             self.statusBar().showMessage(f"Could not delete marker: {error}")
@@ -672,9 +694,7 @@ class GameWindow(QtWidgets.QMainWindow):
             elif send is not None and selected == send:
                 self.statusBar().showMessage(self.sender.send(piece))
             elif move_robot is not None and selected == move_robot:
-                target = numpy.asarray(piece.board_position, dtype=float).copy()
-                target[2] += PICKUP_HEIGHT
-                self.statusBar().showMessage(self.sender.adjust(target, new_reference=True))
+                self.move_robot_to(piece.board_position)
             elif selected in move_actions:
                 self.statusBar().showMessage(self.sender.move(move_actions[selected], target, joint_offsets=self.joint_offsets()))
         finally:
@@ -732,7 +752,8 @@ class GameWindow(QtWidgets.QMainWindow):
                 self.frame, detect_markers(self.frame, self.detectors), self.mapper, *self.camera_model,
                 mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                 show_arucos=self.show_arucos, scaled=self.scaled, show_pieces=self.show_pieces,
-                piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers)
+                piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
+                offset_mapping=self.offset_mapping)
             self.image.show_frame(preview, views, projection, markers)
             self.setWindowTitle(title + (" | PAUSED" if self.paused else ""))
             self.preview_dirty = False
