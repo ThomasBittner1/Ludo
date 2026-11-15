@@ -1,0 +1,26 @@
+#
+# iPhone Camera
+#
+
+# Release the file manager's photo connection. If already unmounted, continue.
+gio mount -u 'gphoto2://Apple_Inc._iPhone_0000810100060C8C0C28001E/'
+
+# Restart the iPhone USB service, then verify that a device ID appears.
+sudo systemctl restart usbmuxd
+idevice_id -l
+
+# Test it:
+.venv/bin/python iphone_camera.py
+
+
+
+
+#
+# Run the game
+#
+
+cd ludo_ws
+source install/setup.bash
+.venv/bin/python game.py
+
+

@@ -5,3 +5,4 @@
 - Do not import individual names, use wildcard imports, or alias modules.
 - The only exception is PyQt5: import its modules using `from PyQt5 import QtCore`, `from PyQt5 import QtGui`, and `from PyQt5 import QtWidgets`.
 - Qualify PyQt5 members too: use `QtCore.Qt`, `QtGui.QPainter`, and `QtWidgets.QWidget` instead of importing those names directly.
+- Don't change commands.txt
