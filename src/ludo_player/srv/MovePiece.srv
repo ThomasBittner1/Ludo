@@ -1,12 +1,11 @@
-# ID of a piece already added to the scene.
-int32 id
-# New base contact point on the board, in ROS world metres.
-geometry_msgs/PointStamped base
-# Gripper bend from vertically down at every arm waypoint, in radians.
-float64 bend
-# Additive offsets at every arm waypoint, joint1 through joint4, in radians.
+# Grasp-frame positions in world coordinates, in metres. Lift vertically above pickup.
+geometry_msgs/Point pickup_position
+geometry_msgs/Point lifted_position
+# Gripper bend from vertically down at each position, in radians.
+float64 pickup_bend
+float64 lifted_bend
+# Additive offsets at both positions, joint1 through joint4, in radians.
 float64[4] joint_offsets
 ---
 bool success
 string message
-geometry_msgs/Pose center

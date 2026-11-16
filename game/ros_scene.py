@@ -174,9 +174,7 @@ class PieceSender:
         self.deadline = time.monotonic() + 5.0
         return f"Sending piece {piece.index}…"
 
-    def move(self, piece_id, target, *, bend, joint_offsets=None):
-        if target is None:
-            return "Target has no valid 3D position. Keep the ArUco markers visible."
+    def move(self, pickup_position, lifted_position, *, pickup_bend, lifted_bend, joint_offsets=None):
         if self.node is None:
             return self.error
         error = self.request_error(self.move_client)
@@ -184,28 +182,30 @@ class PieceSender:
             return error
         import ludo_player.srv
 
-        position = numpy.asarray(target, dtype=numpy.float64)
-        if position.shape != (3,) or not numpy.isfinite(position).all():
-            raise ValueError("Target position must contain three finite coordinates.")
-        if not numpy.isfinite(bend):
-            return "Supply a finite bend angle in degrees."
+        pickup = numpy.asarray(pickup_position, dtype=numpy.float64)
+        lifted = numpy.asarray(lifted_position, dtype=numpy.float64)
+        if any(position.shape != (3,) or not numpy.isfinite(position).all() for position in (pickup, lifted)):
+            return "Pickup and lifted positions must contain three finite world coordinates."
+        if not numpy.isfinite([pickup_bend, lifted_bend]).all():
+            return "Supply finite pickup and lifted bend angles in degrees."
         offsets = numpy.zeros(4) if joint_offsets is None else numpy.asarray(joint_offsets, dtype=float)
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.MovePiece.Request()
-        request.bend = float(numpy.deg2rad(bend))
+        request.pickup_bend = float(numpy.deg2rad(pickup_bend))
+        request.lifted_bend = float(numpy.deg2rad(lifted_bend))
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
-        request.id = piece_id
-        request.base.header.frame_id = "world"
-        request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
+        request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, pickup)
+        request.lifted_position.x, request.lifted_position.y, request.lifted_position.z = map(float, lifted)
         self.last_move_position = self.joint_offsets = None
-        print(f"sending service /move_piece: id={piece_id}, target={position.tolist()} (world m), "
-              f"bend_deg={bend}, joint_offsets_deg={offsets.tolist()}", flush=True)
+        print(f"sending service /move_piece: pickup={pickup.tolist()}, lifted={lifted.tolist()} (world m), "
+              f"pickup_bend_deg={pickup_bend}, lifted_bend_deg={lifted_bend}, "
+              f"joint_offsets_deg={offsets.tolist()}", flush=True)
         self.pending = self.move_client.call_async(request)
         self.pending_client = self.move_client
-        self.pending_kind = "Move"
-        self.deadline = time.monotonic() + 120.0
-        return f"Moving piece {piece_id}…"
+        self.pending_kind = "Move piece"
+        self.deadline = time.monotonic() + 180.0
+        return "Running pickup-and-return motion…"
 
     def adjust(self, target, *, bend, joint_offsets=None, new_reference=False):
         if self.node is None:

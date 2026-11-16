@@ -24,6 +24,8 @@ public:
     srv::GetBendRanges::Response bend_ranges(const srv::GetBendRanges::Request& request) const;
 
 private:
+    static constexpr double SLOW_ARM_SCALING = 0.025;
+    static constexpr double FAST_ARM_SCALING = 0.10;
     struct ArmGeometry
     {
         Eigen::Vector3d shoulder;
@@ -42,7 +44,8 @@ private:
     std::map<std::string, double> arm_target(
         const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
         double bend) const;
-    void move_arm(const std::map<std::string, double>& target, const std::string& stage_name);
+    void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
+                  double scaling = SLOW_ARM_SCALING);
     void move_gripper(const std::string& posture_name);
 
     std::map<std::string, double> default_joints_;
@@ -51,7 +54,5 @@ private:
     moveit::planning_interface::MoveGroupInterface arm_interface_;
     moveit::planning_interface::MoveGroupInterface gripper_interface_;
     ArmGeometry geometry_;
-    const std::vector<std::string> touch_link_names_ = {
-        "gripper_left_link", "gripper_right_link", "gripper_left_pad", "gripper_right_pad"};
 };
 }  // namespace ludo_player

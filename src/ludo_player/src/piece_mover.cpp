@@ -32,8 +32,8 @@ PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     arm_interface_.setEndEffectorLink("piece_grasp_frame");
     arm_interface_.setPoseReferenceFrame("world");
     arm_interface_.setPlanningTime(5.0);
-    arm_interface_.setMaxVelocityScalingFactor(0.025);
-    arm_interface_.setMaxAccelerationScalingFactor(0.025);
+    arm_interface_.setMaxVelocityScalingFactor(SLOW_ARM_SCALING);
+    arm_interface_.setMaxAccelerationScalingFactor(SLOW_ARM_SCALING);
     gripper_interface_.setPlanningTime(5.0);
     gripper_interface_.setMaxVelocityScalingFactor(0.3);
     gripper_interface_.setMaxAccelerationScalingFactor(0.3);
@@ -173,8 +173,12 @@ srv::GetBendRanges::Response PieceMover::bend_ranges(const srv::GetBendRanges::R
     return response;
 }
 
-void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage_name)
+void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
+                          double scaling)
 {
+    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "%s (arm scaling %.3f).", stage_name.c_str(), scaling);
+    arm_interface_.setMaxVelocityScalingFactor(scaling);
+    arm_interface_.setMaxAccelerationScalingFactor(scaling);
     arm_interface_.setStartStateToCurrentState();
     if (!arm_interface_.setJointValueTarget(target))
         throw std::runtime_error(stage_name + ": invalid joint target.");
@@ -189,6 +193,7 @@ void PieceMover::move_arm(const std::map<std::string, double>& target, const std
 
 void PieceMover::move_gripper(const std::string& posture_name)
 {
+    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Gripper: %s.", posture_name.c_str());
     gripper_interface_.setStartStateToCurrentState();
     if (!gripper_interface_.setNamedTarget(posture_name))
         throw std::runtime_error("Unknown gripper posture: " + posture_name);
@@ -234,7 +239,7 @@ srv::DefaultPose::Response PieceMover::default_pose()
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
-    move_arm(default_joints_, "Default pose");
+    move_arm(default_joints_, "Default pose", 1.0);
     srv::DefaultPose::Response response;
     response.success = true;
     response.message = "Robot returned to its initial position.";
@@ -243,72 +248,34 @@ srv::DefaultPose::Response PieceMover::default_pose()
 
 srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request)
 {
-    if (const auto held_id = scene_.held_piece())
-        throw std::invalid_argument("The robot is already holding piece " + std::to_string(*held_id) +
-                                    ". Restart the simulation before moving another piece.");
-    Scene::validate_position(request.base);
-    const auto object = scene_.piece(request.id);
-    const auto& destination = request.base.point;
-    if (destination.x < BOARD_FRONT_X + PIECE_RADIUS ||
-        destination.x > BOARD_FRONT_X + BOARD_SIZE - PIECE_RADIUS ||
-        std::abs(destination.y) > BOARD_SIZE / 2 - PIECE_RADIUS)
-        throw std::invalid_argument("The target must be inside the board.");
-    for (const auto id : scene_.ids())
+    const auto& pickup = request.pickup_position;
+    const auto& lifted = request.lifted_position;
+    for (const auto& point : {pickup, lifted})
     {
-        if (id == request.id)
-            continue;
-        const auto other = scene_.piece(id).pose.position;
-        if (std::hypot(other.x - destination.x, other.y - destination.y) < 2 * PIECE_RADIUS + 0.001)
-            throw std::invalid_argument("Another piece occupies that target.");
+        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+            throw std::invalid_argument("Pickup and lifted positions must contain finite world coordinates.");
     }
-    auto target = destination;
-    target.z += PIECE_HEIGHT / 2;
-    auto above_target = target;
-    above_target.z += 0.04;
-    const auto place_joints = arm_target(target, request.joint_offsets, request.bend);
-    const auto above_place_joints = arm_target(above_target, request.joint_offsets, request.bend);
-    auto source = object.pose.position;
-    auto above_source = source;
-    above_source.z += 0.04;
-    const auto grasp_joints = arm_target(source, request.joint_offsets, request.bend);
-    const auto above_grasp_joints = arm_target(above_source, request.joint_offsets, request.bend);
+    if (std::hypot(pickup.x - lifted.x, pickup.y - lifted.y) > 1e-9 || lifted.z <= pickup.z)
+        throw std::invalid_argument("The lifted position must be vertically above the pickup position.");
+    if (!arm_interface_.getCurrentState(2.0))
+        throw std::runtime_error("Current robot state is unavailable.");
+    // Validate both poses before the first gripper or arm motion.
+    const auto pickup_joints = arm_target(pickup, request.joint_offsets, request.pickup_bend);
+    const auto lifted_joints = arm_target(lifted, request.joint_offsets, request.lifted_bend);
+    move_gripper("piece_open");
+    move_arm(lifted_joints, "Approach pickup", FAST_ARM_SCALING);
+    move_arm(pickup_joints, "Lower to pickup", SLOW_ARM_SCALING);
+    move_gripper("close");
+    move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
+    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Hold at lifted position for 5 seconds.");
+    if (!rclcpp::sleep_for(std::chrono::seconds(5)))
+        throw std::runtime_error("Pickup sequence interrupted during the lifted hold.");
+    move_arm(pickup_joints, "Return to pickup", SLOW_ARM_SCALING);
+    move_gripper("piece_open");
+    move_arm(pickup_joints, "Reposition at pickup after opening", SLOW_ARM_SCALING);
     srv::MovePiece::Response response;
-    try
-    {
-        auto grasp_contact_names = touch_link_names_;
-        grasp_contact_names.push_back("ludo_board");
-        scene_.allow_contact(request.id, grasp_contact_names);
-        move_gripper("piece_open");
-        move_arm(above_grasp_joints, "Approach piece");
-        move_arm(grasp_joints, "Lower to piece");
-        move_gripper("close");
-        scene_.attach(request.id, arm_interface_.getCurrentPose().pose, touch_link_names_);
-        move_arm(above_grasp_joints, "Lift piece");
-        scene_.restore_collisions();
-        move_arm(above_place_joints, "Carry piece");
-        scene_.restore_collisions();
-        scene_.allow_contact(request.id, {"ludo_board"});
-        move_arm(place_joints, "Lower to target");
-        move_gripper("piece_open");
-        response.center = scene_.place(request.id, arm_interface_.getCurrentPose().pose);
-        scene_.restore_collisions();
-        // Allow the open fingers to retreat from the piece just released.
-        scene_.allow_contact(request.id, touch_link_names_);
-        move_arm(above_place_joints, "Retract gripper");
-        scene_.restore_collisions();
-        response.success = true;
-        response.message = "Moved piece " + std::to_string(request.id) + ".";
-    }
-    catch (const std::exception& error)
-    {
-        response.success = false;
-        response.message = error.what();
-        if (scene_.held_piece())
-            response.message += " The robot is still holding the piece; restart the simulation before moving another piece.";
-        else if (response.center.position.z != 0.0)
-            response.message += " The piece was placed, but the gripper did not finish retracting.";
-        scene_.restore_collisions();
-    }
+    response.success = true;
+    response.message = "Pickup-and-return motion sequence completed.";
     return response;
 }
 }  // namespace ludo_player
