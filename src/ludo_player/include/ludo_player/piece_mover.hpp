@@ -9,6 +9,7 @@
 #include <ludo_player/srv/move_piece.hpp>
 #include <ludo_player/srv/jog_grasp.hpp>
 #include <ludo_player/srv/default_pose.hpp>
+#include <ludo_player/srv/get_bend_ranges.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
 
 namespace ludo_player
@@ -20,8 +21,23 @@ public:
     srv::MovePiece::Response move(const srv::MovePiece::Request& request);
     srv::JogGrasp::Response jog(const srv::JogGrasp::Request& request);
     srv::DefaultPose::Response default_pose();
+    srv::GetBendRanges::Response bend_ranges(const srv::GetBendRanges::Request& request) const;
 
 private:
+    struct ArmGeometry
+    {
+        Eigen::Vector3d shoulder;
+        double upper;
+        double lower;
+        double tool;
+        double upper_angle;
+    };
+    void initialize_arm_geometry();
+    std::map<std::string, double> nominal_arm_target(
+        const geometry_msgs::msg::Point& point, double bend, moveit::core::RobotState& state) const;
+    msg::BendRange bend_intervals(
+        const geometry_msgs::msg::Point& point, double min_bend, double max_bend,
+        moveit::core::RobotState& state) const;
     // Bend from vertically down, in radians; negative values tilt forward.
     std::map<std::string, double> arm_target(
         const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
@@ -34,6 +50,7 @@ private:
     // MoveIt interfaces for planning and executing arm and gripper motions.
     moveit::planning_interface::MoveGroupInterface arm_interface_;
     moveit::planning_interface::MoveGroupInterface gripper_interface_;
+    ArmGeometry geometry_;
     const std::vector<std::string> touch_link_names_ = {
         "gripper_left_link", "gripper_right_link", "gripper_left_pad", "gripper_right_pad"};
 };

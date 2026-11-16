@@ -1,0 +1,7 @@
+# Absolute world Z values for the two tables, in metres.
+float64[2] heights
+---
+bool success
+string message
+geometry_msgs/Point shoulder
+ludo_player/BendRange[] ranges

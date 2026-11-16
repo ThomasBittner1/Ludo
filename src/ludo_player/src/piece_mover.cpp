@@ -37,19 +37,11 @@ PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     gripper_interface_.setPlanningTime(5.0);
     gripper_interface_.setMaxVelocityScalingFactor(0.3);
     gripper_interface_.setMaxAccelerationScalingFactor(0.3);
+    initialize_arm_geometry();
 }
 
-std::map<std::string, double> PieceMover::arm_target(
-    const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
-    double bend) const
+void PieceMover::initialize_arm_geometry()
 {
-    if (!std::isfinite(bend))
-        throw std::invalid_argument("Gripper bend must be a finite angle in radians.");
-    if (!std::all_of(joint_offsets.begin(), joint_offsets.end(),
-                     [](double value) { return std::isfinite(value); }))
-        throw std::invalid_argument("Joint offsets must contain four finite angles in radians.");
-    // Solve this four-axis arm with the requested grasp-frame bend. The vendor's
-    // position-only IK does not constrain the finger orientation above the board.
     moveit::core::RobotState state(arm_interface_.getRobotModel());
     state.setToDefaultValues();
     state.setVariablePositions(std::map<std::string, double>{
@@ -59,10 +51,15 @@ std::map<std::string, double> PieceMover::arm_target(
     const Eigen::Vector3d elbow = state.getGlobalLinkTransform("link4").translation();
     const Eigen::Vector3d wrist = state.getGlobalLinkTransform("link5").translation();
     const Eigen::Vector3d grasp = state.getGlobalLinkTransform("piece_grasp_frame").translation();
-    const double upper = (elbow - shoulder).norm();
-    const double lower = (wrist - elbow).norm();
-    const double tool = (grasp - wrist).norm();
-    const double upper_angle = std::atan2((elbow - shoulder).z(), (elbow - shoulder).x());
+    geometry_ = {shoulder, (elbow - shoulder).norm(), (wrist - elbow).norm(), (grasp - wrist).norm(),
+                 std::atan2((elbow - shoulder).z(), (elbow - shoulder).x())};
+}
+
+std::map<std::string, double> PieceMover::nominal_arm_target(
+    const geometry_msgs::msg::Point& point, double bend, moveit::core::RobotState& state) const
+{
+    // The vendor's position-only IK does not constrain the grasp-frame orientation.
+    const auto& [shoulder, upper, lower, tool, upper_angle] = geometry_;
     const double radial = std::hypot(point.x - shoulder.x(), point.y - shoulder.y()) + tool * std::sin(bend);
     const double height = point.z + tool * std::cos(bend) - shoulder.z();
     const double cosine = (radial * radial + height * height - upper * upper - lower * lower) /
@@ -84,17 +81,96 @@ std::map<std::string, double> PieceMover::arm_target(
         const Eigen::Vector3d expected(point.x, point.y, point.z);
         if (state.satisfiesBounds(state.getJointModelGroup("arm")) &&
             (state.getGlobalLinkTransform("piece_grasp_frame").translation() - expected).norm() < 1e-6)
-        {
-            for (std::size_t index = 0; index < joint_offsets.size(); ++index)
-                target.at("joint" + std::to_string(index + 1)) += joint_offsets[index];
-            state.setVariablePositions(target);
-            state.update();
-            if (!state.satisfiesBounds(state.getJointModelGroup("arm")))
-                throw std::invalid_argument("Joint offsets put the requested position outside the arm joint limits.");
             return target;
-        }
     }
     throw std::invalid_argument("The robot cannot reach that position with the requested gripper bend.");
+}
+
+std::map<std::string, double> PieceMover::arm_target(
+    const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
+    double bend) const
+{
+    if (!std::isfinite(bend))
+        throw std::invalid_argument("Gripper bend must be a finite angle in radians.");
+    if (!std::all_of(joint_offsets.begin(), joint_offsets.end(),
+                     [](double value) { return std::isfinite(value); }))
+        throw std::invalid_argument("Joint offsets must contain four finite angles in radians.");
+    moveit::core::RobotState state(arm_interface_.getRobotModel());
+    state.setToDefaultValues();
+    auto target = nominal_arm_target(point, bend, state);
+    for (std::size_t index = 0; index < joint_offsets.size(); ++index)
+        target.at("joint" + std::to_string(index + 1)) += joint_offsets[index];
+    state.setVariablePositions(target);
+    // Saturate the calibrated joint positions using the loaded robot model's limits.
+    state.enforceBounds(state.getJointModelGroup("arm"));
+    for (auto& [name, value] : target)
+        value = state.getVariablePosition(name);
+    return target;
+}
+
+msg::BendRange PieceMover::bend_intervals(
+    const geometry_msgs::msg::Point& point, double min_bend, double max_bend,
+    moveit::core::RobotState& state) const
+{
+    msg::BendRange result;
+    result.distance = std::hypot(point.x - geometry_.shoulder.x(), point.y - geometry_.shoulder.y());
+    result.height = point.z;
+    const int steps = static_cast<int>(std::ceil((max_bend - min_bend) / (std::acos(-1.0) / 1800)));
+    bool in_interval = false;
+    for (int index = 0; index <= steps; ++index)
+    {
+        const double bend = min_bend + (max_bend - min_bend) * index / steps;
+        try
+        {
+            nominal_arm_target(point, bend, state);
+            if (!in_interval)
+            {
+                result.min_bends.push_back(bend);
+                result.max_bends.push_back(bend);
+            }
+            result.max_bends.back() = bend;
+            in_interval = true;
+        }
+        catch (const std::invalid_argument&)
+        {
+            in_interval = false;
+        }
+    }
+    return result;
+}
+
+srv::GetBendRanges::Response PieceMover::bend_ranges(const srv::GetBendRanges::Request& request) const
+{
+    if (!std::all_of(request.heights.begin(), request.heights.end(),
+                     [](double value) { return std::isfinite(value); }))
+        throw std::invalid_argument("Bend table heights must be finite world Z coordinates in metres.");
+    auto model = arm_interface_.getRobotModel();
+    double min_bend = -std::acos(-1.0) / 2;
+    double max_bend = min_bend;
+    for (const auto* name : {"joint2", "joint3", "joint4"})
+    {
+        const auto& bounds = model->getVariableBounds(name);
+        min_bend += bounds.min_position_;
+        max_bend += bounds.max_position_;
+    }
+    moveit::core::RobotState state(model);
+    state.setToDefaultValues();
+    srv::GetBendRanges::Response response;
+    response.shoulder.x = geometry_.shoulder.x();
+    response.shoulder.y = geometry_.shoulder.y();
+    response.shoulder.z = geometry_.shoulder.z();
+    response.ranges.reserve(2 * 381);
+    for (const double height : request.heights)
+        for (int millimetres = 20; millimetres <= 400; ++millimetres)
+        {
+            auto point = response.shoulder;
+            point.x += millimetres / 1000.0;
+            point.z = height;
+            response.ranges.push_back(bend_intervals(point, min_bend, max_bend, state));
+        }
+    response.success = true;
+    response.message = "Calculated nominal bend ranges at 1 mm distance and 0.1 degree angular resolution.";
+    return response;
 }
 
 void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage_name)

@@ -1,3 +1,4 @@
+#include <chrono>
 #include <exception>
 #include <memory>
 
@@ -77,7 +78,24 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), requests);
-        RCLCPP_INFO(node->get_logger(), "Ready: /add_piece, /get_pieces, /move_piece, /jog_grasp and /default_pose.");
+        auto bend_service = node->create_service<ludo_player::srv::GetBendRanges>(
+            "get_bend_ranges", [&](const std::shared_ptr<ludo_player::srv::GetBendRanges::Request> request,
+                                   std::shared_ptr<ludo_player::srv::GetBendRanges::Response> response) {
+                const auto start = std::chrono::steady_clock::now();
+                try
+                {
+                    *response = mover.bend_ranges(*request);
+                }
+                catch (const std::exception& error)
+                {
+                    response->success = false;
+                    response->message = error.what();
+                }
+                const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                RCLCPP_INFO(node->get_logger(), "Bend range calculation took %.3f seconds.", seconds);
+            }, rclcpp::ServicesQoS(), requests);
+        RCLCPP_INFO(node->get_logger(),
+                    "Ready: /add_piece, /get_pieces, /move_piece, /jog_grasp, /default_pose and /get_bend_ranges.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
         executor.add_node(node);
         executor.spin();

@@ -38,6 +38,8 @@ BASE_LEFT = 0.01425
 BASE_RIGHT = -0.01425
 BOARD_HEIGHT = 0.001
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
+LIFT_HEIGHT = 0.030  # Vertical lift in metres.
+BEND_TABLE_HEIGHTS = (BOARD_HEIGHT, BOARD_HEIGHT + LIFT_HEIGHT)
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
 # Left and right are from the robot's perspective (opposite to us).
@@ -435,6 +437,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.source = source
         self.writer = None
         self.sender = sender
+        self.sender.prepare_bend_ranges(BEND_TABLE_HEIGHTS)
         self.detectors = load_detectors()
         self.mapper = board_mapping.BoardMapping(BOARD_JSON)
         self.set_saved_offsets(load_joint_offsets())
@@ -702,6 +705,10 @@ class GameWindow(QtWidgets.QMainWindow):
                 x, y, z = target * 1000.0
                 move_position = menu.addAction(f"Move robot to X={x:.1f} Y={y:.1f} Z={z:.1f} mm")
             move_position.setEnabled(target is not None)
+            range_position = piece.board_position if piece is not None else target
+            for label, height in zip(("board", "lifted"), BEND_TABLE_HEIGHTS):
+                bend_range = self.sender.bend_range_text(range_position, height)
+                menu.addAction(f"Bend range ({label}, Z={height * 1000:g} mm): {bend_range}").setEnabled(False)
             menu.addSeparator()
             send = move_robot = None
             if piece is not None:

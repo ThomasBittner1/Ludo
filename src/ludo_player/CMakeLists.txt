@@ -12,11 +12,13 @@ find_package(geometry_msgs REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
+  "msg/BendRange.msg"
   "srv/AddPiece.srv"
   "srv/MovePiece.srv"
   "srv/GetPieces.srv"
   "srv/JogGrasp.srv"
   "srv/DefaultPose.srv"
+  "srv/GetBendRanges.srv"
   DEPENDENCIES geometry_msgs
 )
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)

@@ -18,6 +18,10 @@ class PieceSender:
         self.gripper_goal = None
         self.last_move_position = None
         self.joint_offsets = None
+        self.bend_heights = None
+        self.bend_ranges = None
+        self.bend_pending = None
+        self.bend_error = "waiting for the robot"
         self.available_ids = []
         self.ids_pending = None
         self.refresh_at = 0.0
@@ -46,6 +50,66 @@ class PieceSender:
         self.default_client = self.node.create_client(ludo_player.srv.DefaultPose, "/default_pose")
         self.move_client = self.node.create_client(ludo_player.srv.MovePiece, "/move_piece")
         self.pieces_client = self.node.create_client(ludo_player.srv.GetPieces, "/get_pieces")
+        self.bend_client = self.node.create_client(ludo_player.srv.GetBendRanges, "/get_bend_ranges")
+
+    def prepare_bend_ranges(self, heights):
+        self.bend_heights = tuple(heights)
+        self.bend_ranges = None
+        self.bend_error = "waiting for the robot"
+
+    def refresh_bend_ranges(self):
+        if self.bend_heights is None or self.bend_ranges is not None:
+            return None
+        if self.bend_pending is None:
+            if not self.bend_client.service_is_ready():
+                return None
+            import ludo_player.srv
+
+            request = ludo_player.srv.GetBendRanges.Request()
+            request.heights = self.bend_heights
+            print(f"sending service /get_bend_ranges: heights={list(self.bend_heights)} (world m)", flush=True)
+            self.bend_pending = self.bend_client.call_async(request)
+            self.bend_deadline = time.monotonic() + 120.0
+            self.bend_error = "calculating…"
+        if self.bend_pending.done():
+            future, self.bend_pending = self.bend_pending, None
+            try:
+                response = future.result()
+                if not response.success:
+                    raise RuntimeError(response.message)
+                self.bend_ranges = response
+                return "Bend ranges ready."
+            except Exception as error:
+                self.bend_error = f"unavailable: {error}"
+                self.bend_heights = None
+                return "Bend range calculation failed: " + str(error)
+        if time.monotonic() >= self.bend_deadline:
+            self.bend_client.remove_pending_request(self.bend_pending)
+            self.bend_pending.cancel()
+            self.bend_pending = self.bend_heights = None
+            self.bend_error = "calculation timed out"
+            return "Bend range calculation timed out."
+        return None
+
+    def bend_range_text(self, position, height):
+        if position is None:
+            return "position unavailable"
+        if self.bend_ranges is None:
+            return self.bend_error if self.node is not None else self.error
+        if not self.bend_ranges.ranges:
+            return "no ranges available"
+        shoulder = self.bend_ranges.shoulder
+        distance = numpy.hypot(position[0] - shoulder.x, position[1] - shoulder.y)
+        rows = [row for row in self.bend_ranges.ranges if abs(row.height - height) < 1e-9]
+        if not rows:
+            return "height unavailable"
+        if distance < rows[0].distance - 1e-9 or distance > rows[-1].distance + 1e-9:
+            return "outside the 20–400 mm table"
+        row = min(rows, key=lambda entry: abs(entry.distance - distance))
+        if not row.min_bends:
+            return "unreachable"
+        return " or ".join(f"{numpy.rad2deg(low):.1f}° to {numpy.rad2deg(high):.1f}°"
+                           for low, high in zip(row.min_bends, row.max_bends))
 
     def request_error(self, client):
         if self.pending is not None:
@@ -264,9 +328,10 @@ class PieceSender:
         if self.node is None:
             return None
         self.executor.spin_once(timeout_sec=0.0)
+        bend_message = self.refresh_bend_ranges()
         self.refresh_pieces()
         if self.pending is None:
-            return None
+            return bend_message
         if self.pending.done():
             future, self.pending = self.pending, None
             try:
@@ -289,6 +354,9 @@ class PieceSender:
 
     def close(self):
         if self.node is not None:
+            if self.bend_pending is not None:
+                self.bend_client.remove_pending_request(self.bend_pending)
+                self.bend_pending.cancel()
             if self.pending is not None:
                 self.cancel_pending()
             if self.ids_pending is not None:
