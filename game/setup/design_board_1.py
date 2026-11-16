@@ -1,4 +1,4 @@
-"""Preview and export the annotated Ludo board as 280 mm SVG and vector PDF."""
+"""Preview and export a neutral Ludo board with colored start arrows on a 297 mm page."""
 
 import json
 import os
@@ -17,10 +17,15 @@ from PyQt5 import QtWidgets
 SETUP_DIR = pathlib.Path(__file__).resolve().parent
 BOARD_JSON = SETUP_DIR / "board.json"
 BOARD_SIZE_MM = 280.0
+PAGE_SIZE_MM = 297.0
+PAGE_MARGIN_MM = (PAGE_SIZE_MM - BOARD_SIZE_MM) / 2
 MARKER_SIZE_MM = 23.0
-PLAYER_COLORS = ("#168bd2", "#d74440", "#e0ad15", "#3f4752")
-PLAYER_TINTS = ("#edf7ff", "#fff0ee", "#fff9e8", "#f0f2f5")
+PLAYER_COLORS = ("#168bd2", "#d74440", "#e0ad15", "#24965b")
+FIELD_OUTLINE_COLOR = "#858585"
+PLAYER_OUTLINE_COLOR = "#555555"
 FIELD_DIAMETER_MM = 15.0
+START_ARROW_GAP_MM = 4.0
+START_ARROW_LENGTH_MM = 12.0
 
 
 class BoardLayout:
@@ -105,19 +110,19 @@ def draw_tracks(root, fields):
     if len(fields) >= 40:
         xml.etree.ElementTree.SubElement(root, "polygon", {
             "points": polygon_points(fields[:40]), "fill": "none",
-            "stroke": "#b7c1cc", "stroke-width": "0.8", "stroke-linejoin": "round"})
-    for player, color in enumerate(PLAYER_COLORS):
+            "stroke": "#b7b7b7", "stroke-width": "0.8", "stroke-linejoin": "round"})
+    for player in range(len(PLAYER_COLORS)):
         home = fields[40 + player * 4:44 + player * 4]
         if len(home) == 4:
             low, high = home.min(axis=0) - 9, home.max(axis=0) + 9
             xml.etree.ElementTree.SubElement(root, "rect", {
                 "x": str(low[0]), "y": str(low[1]), "width": str(high[0] - low[0]),
-                "height": str(high[1] - low[1]), "rx": "5", "fill": PLAYER_TINTS[player],
-                "stroke": color, "stroke-width": "0.45"})
+                "height": str(high[1] - low[1]), "rx": "5", "fill": "none",
+                "stroke": PLAYER_OUTLINE_COLOR, "stroke-width": "0.45"})
         finish = fields[56 + player * 4:60 + player * 4]
         if len(finish) == 4:
             xml.etree.ElementTree.SubElement(root, "polyline", {
-                "points": polygon_points(finish), "fill": "none", "stroke": color,
+                "points": polygon_points(finish), "fill": "none", "stroke": PLAYER_OUTLINE_COLOR,
                 "stroke-width": "0.8", "stroke-linecap": "round"})
 
 
@@ -133,9 +138,29 @@ def draw_fields(root, fields):
             player, radius = (index - 56) // 4, 6.0
         xml.etree.ElementTree.SubElement(root, "circle", {
             "cx": f"{x:.6f}", "cy": f"{y:.6f}", "r": str(radius),
-            "fill": "white" if player is None else PLAYER_TINTS[player],
-            "stroke": "#536171" if player is None else PLAYER_COLORS[player],
+            "fill": "white",
+            "stroke": FIELD_OUTLINE_COLOR if player is None else PLAYER_OUTLINE_COLOR,
             "stroke-width": "0.5" if player is None else "0.9"})
+
+
+def draw_start_arrows(root, fields):
+    for player, index in enumerate((0, 10, 20, 30)):
+        if index >= len(fields):
+            continue
+        center = fields[index]
+        x, y = center
+        side = numpy.argmin((x, y, BOARD_SIZE_MM - x, BOARD_SIZE_MM - y))
+        outward = numpy.array(((-1, 0), (0, -1), (1, 0), (0, 1)))[side]
+        across = numpy.array((-outward[1], outward[0]))
+        # Include half the 0.9 mm field stroke when measuring the clear gap.
+        tip = center + outward * (FIELD_DIAMETER_MM / 2 + 0.45 + START_ARROW_GAP_MM)
+        shoulder = tip + outward * 4
+        tail = tip + outward * START_ARROW_LENGTH_MM
+        points = (tip, shoulder + across * 3, shoulder + across * 0.8,
+                  tail + across * 0.8, tail - across * 0.8,
+                  shoulder - across * 0.8, shoulder - across * 3)
+        xml.etree.ElementTree.SubElement(root, "polygon", {
+            "points": polygon_points(points), "fill": PLAYER_COLORS[player]})
 
 
 def draw_markers(root, layout):
@@ -157,17 +182,20 @@ def draw_markers(root, layout):
 
 
 def make_svg(layout):
-    size = BOARD_SIZE_MM
+    size = PAGE_SIZE_MM
     root = xml.etree.ElementTree.Element("svg", {
         "xmlns": "http://www.w3.org/2000/svg", "width": f"{size:g}mm", "height": f"{size:g}mm",
         "viewBox": f"0 0 {size:g} {size:g}"})
     xml.etree.ElementTree.SubElement(root, "rect", {"width": str(size), "height": str(size), "fill": "white"})
-    xml.etree.ElementTree.SubElement(root, "rect", {
-        "x": "1.5", "y": "1.5", "width": str(size - 3), "height": str(size - 3),
-        "rx": "2", "fill": "none", "stroke": "#697786", "stroke-width": "0.4"})
-    draw_tracks(root, layout.fields)
-    draw_fields(root, layout.fields)
-    draw_markers(root, layout)
+    artwork = xml.etree.ElementTree.SubElement(root, "g", {
+        "transform": f"translate({PAGE_MARGIN_MM:g},{PAGE_MARGIN_MM:g})"})
+    xml.etree.ElementTree.SubElement(artwork, "rect", {
+        "x": "1.5", "y": "1.5", "width": str(BOARD_SIZE_MM - 3), "height": str(BOARD_SIZE_MM - 3),
+        "rx": "2", "fill": "none", "stroke": FIELD_OUTLINE_COLOR, "stroke-width": "0.4"})
+    draw_tracks(artwork, layout.fields)
+    draw_fields(artwork, layout.fields)
+    draw_start_arrows(artwork, layout.fields)
+    draw_markers(artwork, layout)
     return xml.etree.ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
@@ -177,9 +205,9 @@ def save_pdf(path, svg):
     if not renderer.isValid():
         raise ValueError("The board SVG could not be rendered.")
     writer = QtGui.QPdfWriter(str(path))
-    writer.setTitle("Ludo board — 280 × 280 mm")
+    writer.setTitle(f"Ludo board — {PAGE_SIZE_MM:g} × {PAGE_SIZE_MM:g} mm")
     writer.setCreator("Ludo Board Designer")
-    size = BOARD_SIZE_MM
+    size = PAGE_SIZE_MM
     writer.setPageSize(QtGui.QPageSize(QtCore.QSizeF(size, size), QtGui.QPageSize.Millimeter))
     writer.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0), QtGui.QPageLayout.Millimeter)
     writer.setResolution(254)
@@ -233,7 +261,8 @@ class BoardPreview(QtWidgets.QWidget):
         if self.show_info:
             painter.setRenderHint(QtGui.QPainter.Antialiasing)
             painter.translate(paper.topLeft())
-            painter.scale(side / BOARD_SIZE_MM, side / BOARD_SIZE_MM)
+            painter.scale(side / PAGE_SIZE_MM, side / PAGE_SIZE_MM)
+            painter.translate(PAGE_MARGIN_MM, PAGE_MARGIN_MM)
             self.draw_info(painter)
 
     def draw_info(self, painter):
@@ -260,7 +289,7 @@ class DesignWindow(QtWidgets.QMainWindow):
         super().__init__()
         self.svg = make_svg(layout)
         self.preview = BoardPreview(layout, self.svg)
-        self.setWindowTitle("Ludo Board Designer — 280 × 280 mm")
+        self.setWindowTitle(f"Ludo Board Designer 1 — {PAGE_SIZE_MM:g} × {PAGE_SIZE_MM:g} mm")
         content = QtWidgets.QWidget()
         column = QtWidgets.QVBoxLayout(content)
         column.setContentsMargins(16, 16, 16, 12)
@@ -278,7 +307,8 @@ class DesignWindow(QtWidgets.QMainWindow):
         self.info_button.toggled.connect(self.toggle_info)
         toolbar.addWidget(self.info_button)
         column.addLayout(toolbar)
-        summary = QtWidgets.QLabel(f"280 × 280 mm   ·   {len(layout.fields)} fields   ·   {len(layout.marker_corners)} markers")
+        summary = QtWidgets.QLabel(f"{PAGE_SIZE_MM:g} × {PAGE_SIZE_MM:g} mm   ·   {PAGE_MARGIN_MM:g} mm white border"
+                                  f"   ·   {len(layout.fields)} fields   ·   {len(layout.marker_corners)} markers")
         column.addWidget(summary)
         column.addWidget(self.preview, 1)
         note = QtWidgets.QLabel("SVG and PDF contain the clean board. Print at 100% / Actual size on A3 or larger paper.")
@@ -286,6 +316,8 @@ class DesignWindow(QtWidgets.QMainWindow):
         column.addWidget(note)
         self.setCentralWidget(content)
         self.resize(920, 1000)
+        self.close_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Q"), self)
+        self.close_shortcut.activated.connect(self.close)
         self.statusBar().showMessage("Ready to export. Information overlays are preview-only.")
 
     def toggle_info(self, visible):
@@ -293,8 +325,10 @@ class DesignWindow(QtWidgets.QMainWindow):
         self.info_button.setText("Hide info" if visible else "Show info")
 
     def save(self, extension):
+        location = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DownloadLocation)
+        downloads = pathlib.Path(location) if location else pathlib.Path.home() / "Downloads"
         dialog = QtWidgets.QFileDialog(self, f"Save board as {extension.upper()}",
-            str(SETUP_DIR / f"board_design.{extension}"), f"{extension.upper()} files (*.{extension})")
+            str(downloads / f"board_design_1.{extension}"), f"{extension.upper()} files (*.{extension})")
         dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
         dialog.setDefaultSuffix(extension)
         if dialog.exec_() != QtWidgets.QDialog.Accepted:
@@ -305,7 +339,7 @@ class DesignWindow(QtWidgets.QMainWindow):
                 path.write_bytes(self.svg)
             else:
                 save_pdf(path, self.svg)
-            self.statusBar().showMessage(f"Saved {path.name} — 280 × 280 mm, without information overlays.")
+            self.statusBar().showMessage(f"Saved {path.name} — {PAGE_SIZE_MM:g} × {PAGE_SIZE_MM:g} mm, without information overlays.")
         except (OSError, ValueError, RuntimeError) as error:
             QtWidgets.QMessageBox.critical(self, "Export failed", str(error))
 

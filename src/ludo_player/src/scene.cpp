@@ -84,7 +84,7 @@ srv::AddPiece::Response Scene::add(const srv::AddPiece::Request& request)
     if (request.color == "blue") color.b = 1.0;
     else if (request.color == "red") color.r = 1.0;
     else if (request.color == "yellow") color.r = color.g = 1.0;
-    else if (request.color == "black") color.r = color.g = color.b = 0.08;
+    else if (request.color == "green") color.g = 1.0;
     else throw std::invalid_argument("Unknown piece color.");
 
     const std::string object_name = "ludo_piece_" + std::to_string(request.id);

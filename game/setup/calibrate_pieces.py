@@ -21,7 +21,7 @@ import iphone_camera
 
 SETTINGS_FILE = pathlib.Path(__file__).resolve().with_name("pieces.json")
 PREVIEW_WINDOW = "Pieces (symmetry) - Original / detection blend"
-COLORS = ("yellow", "blue", "black", "red")
+COLORS = ("yellow", "blue", "green", "red")
 
 
 def create_application():
@@ -121,7 +121,7 @@ def default_settings():
     hsv_ranges = {
         "yellow": (20, 40, 80, 255, 70, 255),
         "blue": (95, 130, 70, 255, 50, 255),
-        "black": (0, 179, 0, 255, 0, 65),
+        "green": (45, 85, 70, 255, 50, 255),
         "red": (170, 10, 100, 255, 70, 255),
     }
     for color, bounds in hsv_ranges.items():
