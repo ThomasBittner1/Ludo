@@ -39,7 +39,8 @@ BASE_RIGHT = -0.01425
 BOARD_HEIGHT = 0.001
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
 LIFT_HEIGHT = 0.030  # Vertical lift in metres.
-BEND_TABLE_HEIGHTS = (BOARD_HEIGHT, BOARD_HEIGHT + LIFT_HEIGHT)
+BEND_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
+                     BOARD_HEIGHT + PICKUP_HEIGHT + LIFT_HEIGHT)
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
 # Left and right are from the robot's perspective (opposite to us).
@@ -376,6 +377,24 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
     return preview, title, projection
 
 
+def draw_bend_circle(image, projection, shoulder, radius):
+    angles = numpy.linspace(0, 2 * numpy.pi, 181)
+    points = [projection.preview_at([shoulder.x + radius * numpy.cos(angle),
+                                     shoulder.y + radius * numpy.sin(angle), BOARD_HEIGHT])
+              for angle in angles]
+    height, width = image.shape[:2]
+    for start, end in zip(points, points[1:]):
+        if start is None or end is None:
+            continue
+        segment = numpy.asarray([start, end])
+        if not numpy.isfinite(segment).all() or numpy.abs(segment).max() > 1e8:
+            continue
+        start, end = (tuple(map(int, point)) for point in segment.round())
+        visible, start, end = cv2.clipLine((0, 0, width, height), start, end)
+        if visible:
+            cv2.line(image, start, end, (0, 0, 0), 2, cv2.LINE_AA)
+
+
 def create_application():
     # OpenCV wheels can select an incompatible Qt plugin; use PyQt's own plugin.
     plugin_path = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH")
@@ -499,17 +518,6 @@ class GameWindow(QtWidgets.QMainWindow):
         layout.addWidget(self.legend)
         layout.addWidget(controls)
         gripper_controls = QtWidgets.QHBoxLayout()
-        gripper_controls.addWidget(QtWidgets.QLabel("Bend (°)"))
-        self.bend_edit = QtWidgets.QLineEdit("-30")
-        self.bend_edit.setObjectName("bend")
-        self.bend_edit.setMaximumWidth(90)
-        self.bend_edit.setToolTip("Bend from vertically down; negative angles tilt forward. Applied on the next move.")
-        bend_validator = QtGui.QDoubleValidator(self.bend_edit)
-        bend_validator.setDecimals(3)
-        bend_validator.setNotation(QtGui.QDoubleValidator.StandardNotation)
-        bend_validator.setLocale(QtCore.QLocale.c())
-        self.bend_edit.setValidator(bend_validator)
-        gripper_controls.addWidget(self.bend_edit)
         default_button = QtWidgets.QPushButton("default")
         default_button.setFocusPolicy(QtCore.Qt.NoFocus)
         default_button.clicked.connect(
@@ -562,16 +570,12 @@ class GameWindow(QtWidgets.QMainWindow):
                 self.preview_dirty = True
         self.update_legend()
 
-    def bend_degrees(self):
-        if self.bend_edit.hasAcceptableInput():
-            try:
-                value = float(self.bend_edit.text())
-                if numpy.isfinite(value):
-                    return value
-            except ValueError:
-                pass
-        self.statusBar().showMessage("Enter a finite bend angle in degrees.")
-        return None
+    def automatic_bend(self, position):
+        try:
+            return self.sender.automatic_bend_degrees(position, BEND_TABLE_HEIGHTS[0])
+        except ValueError as error:
+            self.statusBar().showMessage(f"Cannot move robot: {error}.")
+            return None
 
     def joint_offsets(self):
         if self.last_move_position is None or not all(edit.hasAcceptableInput() for edit in self.offset_edits):
@@ -614,7 +618,7 @@ class GameWindow(QtWidgets.QMainWindow):
         if self.sender.joint_offsets is not None and numpy.allclose(
                 offsets, self.sender.joint_offsets, rtol=0, atol=1e-9):
             return
-        bend = self.bend_degrees()
+        bend = self.automatic_bend(self.last_move_position)
         if bend is None:
             return
         self.statusBar().showMessage(self.sender.adjust(self.last_move_position, bend=bend, joint_offsets=offsets))
@@ -629,7 +633,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.preview_dirty = True
 
     def move_robot_to(self, position):
-        bend = self.bend_degrees()
+        bend = self.automatic_bend(position)
         if bend is None:
             return
         target = numpy.asarray(position, dtype=float).copy()
@@ -733,7 +737,10 @@ class GameWindow(QtWidgets.QMainWindow):
 
     def tick(self):
         try:
+            previous_ranges = self.sender.bend_ranges
             message = self.sender.check_updates()
+            if self.sender.bend_ranges is not previous_ranges:
+                self.preview_dirty = True
             if message:
                 self.statusBar().showMessage(message)
             self.update_offsets()
@@ -785,6 +792,9 @@ class GameWindow(QtWidgets.QMainWindow):
                 show_arucos=self.show_arucos, scaled=self.scaled, show_pieces=self.show_pieces,
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
                 offset_mapping=self.offset_mapping)
+            radius = self.sender.zero_bend_distances.get(BEND_TABLE_HEIGHTS[0])
+            if radius is not None:
+                draw_bend_circle(preview, projection, self.sender.bend_ranges.shoulder, radius)
             self.image.show_frame(preview, views, projection, markers)
             self.setWindowTitle(title + (" | PAUSED" if self.paused else ""))
             self.preview_dirty = False

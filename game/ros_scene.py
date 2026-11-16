@@ -7,6 +7,8 @@ import xml.etree.ElementTree
 
 import numpy
 
+BEND_MARGIN_DEGREES = 0.1
+
 
 class PieceSender:
     def __init__(self):
@@ -20,6 +22,7 @@ class PieceSender:
         self.joint_offsets = None
         self.bend_heights = None
         self.bend_ranges = None
+        self.zero_bend_distances = {}
         self.bend_pending = None
         self.bend_error = "waiting for the robot"
         self.available_ids = []
@@ -55,6 +58,7 @@ class PieceSender:
     def prepare_bend_ranges(self, heights):
         self.bend_heights = tuple(heights)
         self.bend_ranges = None
+        self.zero_bend_distances = {}
         self.bend_error = "waiting for the robot"
 
     def refresh_bend_ranges(self):
@@ -78,6 +82,10 @@ class PieceSender:
                 if not response.success:
                     raise RuntimeError(response.message)
                 self.bend_ranges = response
+                for row in response.ranges:
+                    if any(low <= 0 <= high for low, high in zip(row.min_bends, row.max_bends)):
+                        self.zero_bend_distances[row.height] = max(
+                            self.zero_bend_distances.get(row.height, 0.0), row.distance)
                 return "Bend ranges ready."
             except Exception as error:
                 self.bend_error = f"unavailable: {error}"
@@ -97,20 +105,37 @@ class PieceSender:
         shoulder = self.bend_ranges.shoulder
         return float(numpy.hypot(position[0] - shoulder.x, position[1] - shoulder.y))
 
-    def bend_range_text(self, position, height):
+    def bend_range_row(self, position, height):
         if position is None:
-            return "position unavailable"
+            raise ValueError("position unavailable")
         if self.bend_ranges is None:
-            return self.bend_error if self.node is not None else self.error
-        if not self.bend_ranges.ranges:
-            return "no ranges available"
+            raise ValueError(self.bend_error if self.node is not None else self.error)
         distance = self.robot_distance(position)
         rows = [row for row in self.bend_ranges.ranges if abs(row.height - height) < 1e-9]
         if not rows:
-            return "height unavailable"
+            raise ValueError("height unavailable")
         if distance < rows[0].distance - 1e-9 or distance > rows[-1].distance + 1e-9:
-            return "outside the 20–400 mm table"
-        row = min(rows, key=lambda entry: abs(entry.distance - distance))
+            raise ValueError("outside the 20–400 mm table")
+        # Round up to the next sampled distance, tolerating floating-point noise at grid points.
+        return next(row for row in rows if row.distance >= distance - 1e-9)
+
+    def automatic_bend_degrees(self, position, height):
+        row = self.bend_range_row(position, height)
+        if self.robot_distance(position) <= self.zero_bend_distances.get(height, 0.0) + 1e-9:
+            return 0.0
+        if not row.min_bends:
+            raise ValueError("position is unreachable")
+        candidates = []
+        for low, high in zip(row.min_bends, row.max_bends):
+            margin = min(numpy.deg2rad(BEND_MARGIN_DEGREES), (high - low) / 2)
+            candidates.append(numpy.clip(0.0, low + margin, high - margin))
+        return float(numpy.rad2deg(min(candidates, key=abs)))
+
+    def bend_range_text(self, position, height):
+        try:
+            row = self.bend_range_row(position, height)
+        except ValueError as error:
+            return str(error)
         if not row.min_bends:
             return "unreachable"
         return " or ".join(f"{numpy.rad2deg(low):.1f}° to {numpy.rad2deg(high):.1f}°"
