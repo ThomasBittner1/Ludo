@@ -1,5 +1,7 @@
 # Absolute target for piece_grasp_frame in world coordinates, in metres.
 geometry_msgs/Point target
+# Gripper bend from vertically down, in radians; negative values tilt forward.
+float64 bend
 # Additive offsets after inverse kinematics, joint1 through joint4, in radians.
 float64[4] joint_offsets
 ---

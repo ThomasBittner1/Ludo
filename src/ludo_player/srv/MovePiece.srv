@@ -2,6 +2,8 @@
 int32 id
 # New base contact point on the board, in ROS world metres.
 geometry_msgs/PointStamped base
+# Gripper bend from vertically down at every arm waypoint, in radians.
+float64 bend
 # Additive offsets at every arm waypoint, joint1 through joint4, in radians.
 float64[4] joint_offsets
 ---

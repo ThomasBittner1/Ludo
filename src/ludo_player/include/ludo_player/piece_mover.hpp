@@ -25,7 +25,7 @@ private:
     // Bend from vertically down, in radians; negative values tilt forward.
     std::map<std::string, double> arm_target(
         const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
-        double bend = -0.5235987755982988) const;  // -30 degrees.
+        double bend) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name);
     void move_gripper(const std::string& posture_name);
 

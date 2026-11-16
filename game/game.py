@@ -496,6 +496,17 @@ class GameWindow(QtWidgets.QMainWindow):
         layout.addWidget(self.legend)
         layout.addWidget(controls)
         gripper_controls = QtWidgets.QHBoxLayout()
+        gripper_controls.addWidget(QtWidgets.QLabel("Bend (°)"))
+        self.bend_edit = QtWidgets.QLineEdit("-30")
+        self.bend_edit.setObjectName("bend")
+        self.bend_edit.setMaximumWidth(90)
+        self.bend_edit.setToolTip("Bend from vertically down; negative angles tilt forward. Applied on the next move.")
+        bend_validator = QtGui.QDoubleValidator(self.bend_edit)
+        bend_validator.setDecimals(3)
+        bend_validator.setNotation(QtGui.QDoubleValidator.StandardNotation)
+        bend_validator.setLocale(QtCore.QLocale.c())
+        self.bend_edit.setValidator(bend_validator)
+        gripper_controls.addWidget(self.bend_edit)
         default_button = QtWidgets.QPushButton("default")
         default_button.setFocusPolicy(QtCore.Qt.NoFocus)
         default_button.clicked.connect(
@@ -548,6 +559,17 @@ class GameWindow(QtWidgets.QMainWindow):
                 self.preview_dirty = True
         self.update_legend()
 
+    def bend_degrees(self):
+        if self.bend_edit.hasAcceptableInput():
+            try:
+                value = float(self.bend_edit.text())
+                if numpy.isfinite(value):
+                    return value
+            except ValueError:
+                pass
+        self.statusBar().showMessage("Enter a finite bend angle in degrees.")
+        return None
+
     def joint_offsets(self):
         if self.last_move_position is None or not all(edit.hasAcceptableInput() for edit in self.offset_edits):
             return None
@@ -589,7 +611,10 @@ class GameWindow(QtWidgets.QMainWindow):
         if self.sender.joint_offsets is not None and numpy.allclose(
                 offsets, self.sender.joint_offsets, rtol=0, atol=1e-9):
             return
-        self.statusBar().showMessage(self.sender.adjust(self.last_move_position, joint_offsets=offsets))
+        bend = self.bend_degrees()
+        if bend is None:
+            return
+        self.statusBar().showMessage(self.sender.adjust(self.last_move_position, bend=bend, joint_offsets=offsets))
         self.update_offsets()
 
     def set_saved_offsets(self, records, *, persist=False):
@@ -601,12 +626,15 @@ class GameWindow(QtWidgets.QMainWindow):
         self.preview_dirty = True
 
     def move_robot_to(self, position):
+        bend = self.bend_degrees()
+        if bend is None:
+            return
         target = numpy.asarray(position, dtype=float).copy()
         target[2] += PICKUP_HEIGHT
         # Match the three decimals displayed by the degree controls.
         offsets = numpy.round(map_offset.interpolate(target, self.offset_mapping), 3)
         previous = self.sender.pending
-        message = self.sender.adjust(target, joint_offsets=offsets, new_reference=True)
+        message = self.sender.adjust(target, bend=bend, joint_offsets=offsets, new_reference=True)
         self.statusBar().showMessage(message)
         if self.sender.pending is not previous:
             self.update_offsets()

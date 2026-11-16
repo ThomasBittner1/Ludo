@@ -132,7 +132,7 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
         throw std::invalid_argument("Cannot jog while holding a piece.");
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
-    const auto joints = arm_target(target, request.joint_offsets);
+    const auto joints = arm_target(target, request.joint_offsets, request.bend);
     scene_.allow_contact(scene_.ids(), arm_interface_.getRobotModel()->getLinkModelNames());
     try
     {
@@ -189,13 +189,13 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
     target.z += PIECE_HEIGHT / 2;
     auto above_target = target;
     above_target.z += 0.04;
-    const auto place_joints = arm_target(target, request.joint_offsets);
-    const auto above_place_joints = arm_target(above_target, request.joint_offsets);
+    const auto place_joints = arm_target(target, request.joint_offsets, request.bend);
+    const auto above_place_joints = arm_target(above_target, request.joint_offsets, request.bend);
     auto source = object.pose.position;
     auto above_source = source;
     above_source.z += 0.04;
-    const auto grasp_joints = arm_target(source, request.joint_offsets);
-    const auto above_grasp_joints = arm_target(above_source, request.joint_offsets);
+    const auto grasp_joints = arm_target(source, request.joint_offsets, request.bend);
+    const auto above_grasp_joints = arm_target(above_source, request.joint_offsets, request.bend);
     srv::MovePiece::Response response;
     try
     {

@@ -1,4 +1,4 @@
-"""Send world positions in metres and convert arm offsets from degrees to ROS radians."""
+"""Send world positions in metres and convert bend and arm offsets to ROS radians."""
 
 import time
 import pathlib
@@ -80,7 +80,7 @@ class PieceSender:
         self.deadline = time.monotonic() + 5.0
         return f"Sending piece {piece.index}…"
 
-    def move(self, piece_id, target, *, joint_offsets=None):
+    def move(self, piece_id, target, *, bend, joint_offsets=None):
         if target is None:
             return "Target has no valid 3D position. Keep the ArUco markers visible."
         if self.node is None:
@@ -93,24 +93,27 @@ class PieceSender:
         position = numpy.asarray(target, dtype=numpy.float64)
         if position.shape != (3,) or not numpy.isfinite(position).all():
             raise ValueError("Target position must contain three finite coordinates.")
+        if not numpy.isfinite(bend):
+            return "Supply a finite bend angle in degrees."
         offsets = numpy.zeros(4) if joint_offsets is None else numpy.asarray(joint_offsets, dtype=float)
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.MovePiece.Request()
+        request.bend = float(numpy.deg2rad(bend))
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
         request.id = piece_id
         request.base.header.frame_id = "world"
         request.base.point.x, request.base.point.y, request.base.point.z = map(float, position)
         self.last_move_position = self.joint_offsets = None
         print(f"sending service /move_piece: id={piece_id}, target={position.tolist()} (world m), "
-              f"joint_offsets_deg={offsets.tolist()}", flush=True)
+              f"bend_deg={bend}, joint_offsets_deg={offsets.tolist()}", flush=True)
         self.pending = self.move_client.call_async(request)
         self.pending_client = self.move_client
         self.pending_kind = "Move"
         self.deadline = time.monotonic() + 120.0
         return f"Moving piece {piece_id}…"
 
-    def adjust(self, target, *, joint_offsets=None, new_reference=False):
+    def adjust(self, target, *, bend, joint_offsets=None, new_reference=False):
         if self.node is None:
             return self.error
         error = self.request_error(self.jog_client)
@@ -121,10 +124,13 @@ class PieceSender:
         position = numpy.asarray(target, dtype=numpy.float64)
         if position.shape != (3,) or not numpy.isfinite(position).all():
             return "Grasp target must contain three finite coordinates."
+        if not numpy.isfinite(bend):
+            return "Supply a finite bend angle in degrees."
         offsets = numpy.zeros(4) if joint_offsets is None else numpy.asarray(joint_offsets, dtype=float)
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.JogGrasp.Request()
+        request.bend = float(numpy.deg2rad(bend))
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
         self.pending_joint_offsets = offsets.copy()
         request.target.x, request.target.y, request.target.z = map(float, position)
@@ -133,7 +139,7 @@ class PieceSender:
             self.last_move_position = None
         self.joint_offsets = None
         print(f"sending service /jog_grasp: target={position.tolist()} (world m), "
-              f"joint_offsets_deg={offsets.tolist()}, new_reference={new_reference}", flush=True)
+              f"bend_deg={bend}, joint_offsets_deg={offsets.tolist()}, new_reference={new_reference}", flush=True)
         self.pending = self.jog_client.call_async(request)
         self.pending_client = self.jog_client
         self.pending_kind = "Move robot" if new_reference else "Offset"
