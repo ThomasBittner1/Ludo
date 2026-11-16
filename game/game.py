@@ -459,7 +459,8 @@ class GameWindow(QtWidgets.QMainWindow):
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | T: 40%/100% | M: mask | F: fields | "
                                    "A: ArUco | P: pieces | "
-                                   "Right-click: Send / Move robot to / Move to / delete marker | Q / Esc: quit")
+                                   "Right-click: Send / Move robot to piece / Move robot to position / delete marker | "
+                                   "Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
         content = QtWidgets.QWidget()
@@ -512,7 +513,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.setCentralWidget(content)
         self.resize(1600, 1000)
         self.setWindowTitle("Game")
-        self.statusBar().showMessage(sender.error or "Right-click a piece to Send it or Move robot to it.")
+        self.statusBar().showMessage(sender.error or "Right-click to Send a piece or move the robot to a piece or position.")
         self.shortcuts = []
         for key in ("Space", "T", "M", "F", "A", "P", "Q", "Esc"):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
@@ -668,35 +669,27 @@ class GameWindow(QtWidgets.QMainWindow):
             target = (projection.position_at((image_position.x(), image_position.y()))
                       if projection is not None else None)
             if target is None:
-                coordinates = menu.addAction("Position unavailable — keep the ArUco markers visible")
+                move_position = menu.addAction("Position unavailable — keep the ArUco markers visible")
             else:
                 x, y, z = target * 1000.0
-                coordinates = menu.addAction(f"X={x:.1f} Y={y:.1f} Z={z:.1f} mm")
-            coordinates.setEnabled(False)
+                move_position = menu.addAction(f"Move robot to X={x:.1f} Y={y:.1f} Z={z:.1f} mm")
+            move_position.setEnabled(target is not None)
             menu.addSeparator()
             send = move_robot = None
             if piece is not None:
                 send = menu.addAction("Send")
                 send.setEnabled(piece.board_position is not None)
-                move_robot = menu.addAction("Move robot to")
+                move_robot = menu.addAction("Move robot to piece")
                 move_robot.setEnabled(piece.board_position is not None)
-            move_to = menu.addMenu("Move to")
-            move_actions = {}
-            for piece_id in self.sender.available_ids:
-                action = move_to.addAction(str(piece_id))
-                action.setEnabled(target is not None)
-                move_actions[action] = piece_id
-            if not move_actions:
-                move_to.addAction("No pieces in the scene").setEnabled(False)
             selected = menu.exec_(global_position)
             if delete is not None and selected == delete:
                 self.delete_marker(marker)
+            elif target is not None and selected == move_position:
+                self.move_robot_to(target)
             elif send is not None and selected == send:
                 self.statusBar().showMessage(self.sender.send(piece))
             elif move_robot is not None and selected == move_robot:
                 self.move_robot_to(piece.board_position)
-            elif selected in move_actions:
-                self.statusBar().showMessage(self.sender.move(move_actions[selected], target, joint_offsets=self.joint_offsets()))
         finally:
             self.menu_open = False
 

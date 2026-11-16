@@ -11,6 +11,16 @@ Visualization Manager:
     Plane Cell Count: 12
     Color: 120; 120; 120
     Value: true
+  - Class: rviz_default_plugins/TF
+    Name: TF
+    Enabled: true
+    Marker Scale: 0.1
+    Frames:
+      All Enabled: true
+    Show Arrows: true
+    Show Axes: true
+    Show Names: true
+    Value: true
   - Class: rviz_default_plugins/MarkerArray
     Name: Sent pieces
     Enabled: true
