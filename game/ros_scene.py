@@ -91,6 +91,12 @@ class PieceSender:
             return "Bend range calculation timed out."
         return None
 
+    def robot_distance(self, position):
+        if position is None or self.bend_ranges is None:
+            return None
+        shoulder = self.bend_ranges.shoulder
+        return float(numpy.hypot(position[0] - shoulder.x, position[1] - shoulder.y))
+
     def bend_range_text(self, position, height):
         if position is None:
             return "position unavailable"
@@ -98,8 +104,7 @@ class PieceSender:
             return self.bend_error if self.node is not None else self.error
         if not self.bend_ranges.ranges:
             return "no ranges available"
-        shoulder = self.bend_ranges.shoulder
-        distance = numpy.hypot(position[0] - shoulder.x, position[1] - shoulder.y)
+        distance = self.robot_distance(position)
         rows = [row for row in self.bend_ranges.ranges if abs(row.height - height) < 1e-9]
         if not rows:
             return "height unavailable"

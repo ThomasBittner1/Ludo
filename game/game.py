@@ -706,6 +706,9 @@ class GameWindow(QtWidgets.QMainWindow):
                 move_position = menu.addAction(f"Move robot to X={x:.1f} Y={y:.1f} Z={z:.1f} mm")
             move_position.setEnabled(target is not None)
             range_position = piece.board_position if piece is not None else target
+            distance = self.sender.robot_distance(range_position)
+            distance_text = "unavailable" if distance is None else f"{distance * 1000:.1f} mm"
+            menu.addAction(f"Distance to robot: {distance_text}").setEnabled(False)
             for label, height in zip(("board", "lifted"), BEND_TABLE_HEIGHTS):
                 bend_range = self.sender.bend_range_text(range_position, height)
                 menu.addAction(f"Bend range ({label}, Z={height * 1000:g} mm): {bend_range}").setEnabled(False)
