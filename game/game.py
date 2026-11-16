@@ -316,7 +316,7 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
                 position = tuple(point.round().astype(int))
                 cv2.circle(preview, position, 4, (0, 255, 0), 1, cv2.LINE_AA)
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1, cv2.LINE_AA)
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.05, (0, 255, 0), 3, cv2.LINE_AA)
     board_positions = []
     for index, piece in enumerate(pieces):
         contour = preview_points(piece.contour, frame, preview).round().astype(numpy.int32)
