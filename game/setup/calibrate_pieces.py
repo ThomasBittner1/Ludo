@@ -790,7 +790,7 @@ class CameraPreview(QtCore.QObject):
                         raise RuntimeError("HTTP 401: check credentials in iphone_camera.py")
                     if self.frame is None:
                         if time.monotonic() >= self.startup_deadline:
-                            raise RuntimeError(f"No iPhone camera frame: {error or 'stream stalled'}")
+                            raise RuntimeError(f"No GuardianEyeWebCamera frame: {error or 'stream stalled'}")
                         return
                 else:
                     self.sequence, self.frame = sample.sequence, sample.image

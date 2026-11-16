@@ -1,29 +1,27 @@
-# iproxy starts automatically for localhost:8081.
-# To run it yourself: iproxy 8081 8081
-# Run: python iphone_camera.py
+"""GuardianEyeWebCamera MJPEG stream over Wi-Fi.
+
+Run: python iphone_camera.py
+"""
 
 import base64
-from dataclasses import dataclass
-from http.client import HTTPException
+import dataclasses
+import http.client
 import logging
 import math
 import os
-import socket
-import subprocess
 import threading
 import time
-import urllib
+import urllib.error
+import urllib.parse
 import urllib.request
 
 import cv2
-import numpy as np
+import numpy
 
 LOG = logging.getLogger(__name__)
-LOCAL_PORT = 8081
-DEVICE_PORT = 8081
-DEFAULT_URL = f"http://127.0.0.1:{LOCAL_PORT}/video"
-CAMERA_USERNAME = "admin"
-CAMERA_PASSWORD = "aber"
+DEFAULT_URL = "http://192.168.178.101:8080/mjpeg"
+CAMERA_USERNAME = "tbittner"
+CAMERA_PASSWORD = "eben55555"
 AUTH_MODE = "basic"
 EXPECTED_FPS = None
 IO_TIMEOUT = 5.0
@@ -31,15 +29,14 @@ RECONNECT_DELAY = 0.5
 MAX_FRAME_AGE = 0.5
 REPORT_INTERVAL = 5.0
 MAX_FRAME_BYTES = 8 * 1024 * 1024
-AUTO_IPROXY = True
 NATIVE_SIZE = False
 STARTUP_TIMEOUT = 15.0
-WINDOW_NAME = "iPhone camera"
+WINDOW_NAME = "GuardianEyeWebCamera"
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class CameraFrame:
-    image: np.ndarray
+    image: numpy.ndarray
     sequence: int
     received_at: float
     decoded_at: float
@@ -60,53 +57,12 @@ def _connection_failure(error):
     if isinstance(error, urllib.error.URLError):
         error = error.reason
     if isinstance(error, ConnectionRefusedError):
-        return "Connection refused: check iproxy"
+        return "Connection refused: check GuardianEyeWebCamera and the Wi-Fi connection"
     if isinstance(error, ConnectionResetError):
-        return "Connection reset: check the iPhone server"
+        return "Connection reset: check GuardianEyeWebCamera and the Wi-Fi connection"
     if isinstance(error, _MJPEGError):
         return str(error)
     return type(error).__name__ if isinstance(error, BaseException) else "Connection failed"
-
-
-def _port_open(host, port):
-    try:
-        with socket.create_connection((host, port), timeout=0.1):
-            return True
-    except OSError:
-        return False
-
-
-def _stop_proxy(process):
-    if process is not None and process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-
-
-def _start_proxy(url):
-    address = urllib.parse.urlsplit(url)
-    if address.hostname not in ("localhost", "127.0.0.1", "::1") or address.port != LOCAL_PORT:
-        return None
-    if _port_open(address.hostname, LOCAL_PORT):
-        return None
-    process = subprocess.Popen(["iproxy", str(LOCAL_PORT), str(DEVICE_PORT)], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                raise RuntimeError(f"iproxy exited before opening port {LOCAL_PORT}")
-            if _port_open(address.hostname, LOCAL_PORT):
-                LOG.info("Started iproxy on port %d", LOCAL_PORT)
-                return process
-            time.sleep(0.05)
-        raise TimeoutError(f"iproxy did not open port {LOCAL_PORT}")
-    except BaseException:
-        _stop_proxy(process)
-        raise
 
 
 class _MultipartJPEG:
@@ -174,7 +130,9 @@ class _MultipartJPEG:
 
 
 class IPhoneCamera:
-    """Example:
+    """Access GuardianEyeWebCamera using the existing camera interface.
+
+    Example:
         with IPhoneCamera() as camera:
             ok, image = camera.read(timeout=1)
     """
@@ -182,7 +140,7 @@ class IPhoneCamera:
     def __init__(self, url=None, *, username=None, password=None, expected_fps=EXPECTED_FPS,
                  io_timeout=IO_TIMEOUT, reconnect_delay=RECONNECT_DELAY, max_frame_age=MAX_FRAME_AGE,
                  report_interval=REPORT_INTERVAL, max_frame_bytes=MAX_FRAME_BYTES,
-                 auth=AUTH_MODE, auto_iproxy=AUTO_IPROXY):
+                 auth=AUTH_MODE):
         self._url = url if url is not None else DEFAULT_URL
         address = urllib.parse.urlsplit(self._url)
         if address.scheme not in ("http", "https") or not address.hostname or address.username is not None:
@@ -200,7 +158,7 @@ class IPhoneCamera:
         self.expected_fps, self.io_timeout = expected_fps, io_timeout
         self.reconnect_delay, self.max_frame_age = reconnect_delay, max_frame_age
         self.report_interval, self.max_frame_bytes = report_interval, max_frame_bytes
-        self._auto_iproxy, self._proxy, self._authorization = auto_iproxy, None, None
+        self._authorization = None
         handlers = [urllib.request.ProxyHandler({}), _NoRedirect()]
         if username is not None:
             manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
@@ -225,15 +183,10 @@ class IPhoneCamera:
         if self._stop.is_set():
             raise RuntimeError("Create a new camera after close()")
         if not self._threads:
-            try:
-                self._proxy = _start_proxy(self._url) if self._auto_iproxy else None
-                self._threads = tuple(threading.Thread(target=target, daemon=True)
-                                      for target in (self._receive, self._decode))
-                for worker in self._threads:
-                    worker.start()
-            except BaseException:
-                _stop_proxy(self._proxy)
-                raise
+            self._threads = tuple(threading.Thread(target=target, daemon=True)
+                                  for target in (self._receive, self._decode))
+            for worker in self._threads:
+                worker.start()
         return self
 
     def close(self):
@@ -241,7 +194,6 @@ class IPhoneCamera:
         with self._condition:
             self._pending = self._latest = None
             self._condition.notify_all()
-        _stop_proxy(self._proxy)
         deadline = time.monotonic() + self.io_timeout + 1
         for worker in self._threads:
             worker.join(max(0, deadline - time.monotonic()))
@@ -296,7 +248,7 @@ class IPhoneCamera:
             if error == "HTTP 401":
                 raise RuntimeError("HTTP 401: check CAMERA_USERNAME and CAMERA_PASSWORD in iphone_camera.py")
             if sequence == 0 and time.monotonic() >= deadline:
-                raise RuntimeError(f"No iPhone camera frame: {error or 'stream stalled'}")
+                raise RuntimeError(f"No GuardianEyeWebCamera frame: {error or 'stream stalled'}")
             if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
                 return
 
@@ -347,7 +299,7 @@ class IPhoneCamera:
                             if self.expected_fps and rate < self.expected_fps * 0.95:
                                 self._warn("capture", "Capture receives %.1f FPS, below expected %.1f", rate, self.expected_fps)
                             started, frames = now, 0
-            except (OSError, EOFError, HTTPException, ValueError) as error:
+            except (OSError, EOFError, http.client.HTTPException, ValueError) as error:
                 reason = _connection_failure(error)
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
@@ -378,7 +330,7 @@ class IPhoneCamera:
             image = None
             try:
                 if started - received_at <= self.max_frame_age:
-                    image = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+                    image = cv2.imdecode(numpy.frombuffer(jpeg, numpy.uint8), cv2.IMREAD_COLOR)
             except cv2.error:
                 pass
             finished = time.monotonic()

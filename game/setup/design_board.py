@@ -1,0 +1,334 @@
+"""Preview and export the annotated Ludo board as 280 mm SVG and vector PDF."""
+
+import json
+import os
+import pathlib
+import re
+import sys
+import xml.etree.ElementTree
+
+import cv2
+import numpy
+import PyQt5.QtSvg
+from PyQt5 import QtCore
+from PyQt5 import QtGui
+from PyQt5 import QtWidgets
+
+SETUP_DIR = pathlib.Path(__file__).resolve().parent
+BOARD_JSON = SETUP_DIR / "board.json"
+BOARD_SIZE_MM = 280.0
+MARKER_SIZE_MM = 23.0
+PLAYER_COLORS = ("#168bd2", "#d74440", "#e0ad15", "#3f4752")
+PLAYER_TINTS = ("#edf7ff", "#fff0ee", "#fff9e8", "#f0f2f5")
+FIELD_DIAMETER_MM = 15.0
+
+
+class BoardLayout:
+    """Rectify the board.json photo coordinates into a printable millimetre layout."""
+
+    def __init__(self, path=BOARD_JSON):
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        self.image_size = data["image_size"]
+        self.mirrored = data.get("image_mirrored", True)
+        rectangle = self.reference_points(data["rectangle_points"])
+        if rectangle.shape != (4, 2) or not cv2.isContourConvex(rectangle.astype(numpy.float32)):
+            raise ValueError("Board outline needs four corners in perimeter order.")
+        destination = numpy.array([[1, 1], [1, 0], [0, 0], [0, 1]], dtype=numpy.float32) * BOARD_SIZE_MM
+        self.transform = cv2.getPerspectiveTransform(rectangle.astype(numpy.float32), destination)
+        self.fields = self.project(data["field_points"])
+        self.marker_corners = {}
+        for marker in data["aruco_markers"]:
+            key = (marker["dictionary"], marker["id"])
+            if key in self.marker_corners:
+                raise ValueError(f"Duplicate marker: {key}.")
+            self.marker_corners[key] = self.square_marker(self.project(marker["corners"]))
+        self.symmetrize_markers()
+        self.validate()
+
+    def symmetrize_markers(self):
+        if not self.marker_corners:
+            return
+        insets = [numpy.minimum(corners.min(axis=0), BOARD_SIZE_MM - corners.max(axis=0))
+                  for corners in self.marker_corners.values()]
+        self.marker_inset_mm = float(numpy.mean(insets))
+        near_center = self.marker_inset_mm + MARKER_SIZE_MM / 2
+        for key, corners in self.marker_corners.items():
+            center = corners.mean(axis=0)
+            target = numpy.where(center < BOARD_SIZE_MM / 2, near_center, BOARD_SIZE_MM - near_center)
+            self.marker_corners[key] = corners + target - center
+
+    def reference_points(self, points):
+        points = numpy.asarray(points, dtype=numpy.float64).reshape(-1, 2).copy()
+        if not numpy.isfinite(points).all():
+            raise ValueError("Board annotation coordinates must be finite.")
+        if self.mirrored:
+            points[:, 0] = self.image_size[0] - 1 - points[:, 0]
+        return points
+
+    def project(self, points):
+        result = cv2.perspectiveTransform(self.reference_points(points).reshape(-1, 1, 2),
+                                          self.transform).reshape(-1, 2)
+        if not numpy.isfinite(result).all():
+            raise ValueError("Board rectification produced invalid coordinates.")
+        return result
+
+    @staticmethod
+    def square_marker(corners):
+        if cv2.contourArea(corners.astype(numpy.float32), oriented=True) <= 0:
+            raise ValueError("The board corner order would mirror the ArUco patterns.")
+        direction = corners[1] - corners[0]
+        angle = numpy.round(numpy.arctan2(direction[1], direction[0]) / (numpy.pi / 2)) * numpy.pi / 2
+        right = numpy.array([numpy.cos(angle), numpy.sin(angle)])
+        down = numpy.array([-right[1], right[0]])
+        offsets = numpy.array([-right - down, right - down, right + down, -right + down])
+        return corners.mean(axis=0) + offsets * MARKER_SIZE_MM / 2
+
+    def validate(self):
+        if not len(self.fields) or not self.marker_corners:
+            raise ValueError("The board needs annotated fields and ArUco markers.")
+        for points in (self.fields, *self.marker_corners.values()):
+            if numpy.any(points < 0) or numpy.any(points > BOARD_SIZE_MM):
+                raise ValueError("An annotated field or marker lies outside the 280 mm board.")
+        for name, marker_id in self.marker_corners:
+            if not name.startswith("DICT_") or not hasattr(cv2.aruco, name):
+                raise ValueError(f"Unknown marker dictionary: {name}.")
+            dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, name))
+            if not 0 <= marker_id < len(dictionary.bytesList):
+                raise ValueError(f"Invalid marker ID: {marker_id}.")
+
+
+def polygon_points(points):
+    return " ".join(f"{x:.6f},{y:.6f}" for x, y in points)
+
+
+def draw_tracks(root, fields):
+    if len(fields) >= 40:
+        xml.etree.ElementTree.SubElement(root, "polygon", {
+            "points": polygon_points(fields[:40]), "fill": "none",
+            "stroke": "#b7c1cc", "stroke-width": "0.8", "stroke-linejoin": "round"})
+    for player, color in enumerate(PLAYER_COLORS):
+        home = fields[40 + player * 4:44 + player * 4]
+        if len(home) == 4:
+            low, high = home.min(axis=0) - 9, home.max(axis=0) + 9
+            xml.etree.ElementTree.SubElement(root, "rect", {
+                "x": str(low[0]), "y": str(low[1]), "width": str(high[0] - low[0]),
+                "height": str(high[1] - low[1]), "rx": "5", "fill": PLAYER_TINTS[player],
+                "stroke": color, "stroke-width": "0.45"})
+        finish = fields[56 + player * 4:60 + player * 4]
+        if len(finish) == 4:
+            xml.etree.ElementTree.SubElement(root, "polyline", {
+                "points": polygon_points(finish), "fill": "none", "stroke": color,
+                "stroke-width": "0.8", "stroke-linecap": "round"})
+
+
+def draw_fields(root, fields):
+    for index, (x, y) in enumerate(fields):
+        player = None
+        radius = FIELD_DIAMETER_MM / 2
+        if index < 40 and index % 10 == 0:
+            player = index // 10
+        elif 40 <= index < 56:
+            player, radius = (index - 40) // 4, 6.0
+        elif 56 <= index < 72:
+            player, radius = (index - 56) // 4, 6.0
+        xml.etree.ElementTree.SubElement(root, "circle", {
+            "cx": f"{x:.6f}", "cy": f"{y:.6f}", "r": str(radius),
+            "fill": "white" if player is None else PLAYER_TINTS[player],
+            "stroke": "#536171" if player is None else PLAYER_COLORS[player],
+            "stroke-width": "0.5" if player is None else "0.9"})
+
+
+def draw_markers(root, layout):
+    for (name, marker_id), corners in layout.marker_corners.items():
+        dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, name))
+        count = dictionary.markerSize + 2
+        bits = cv2.aruco.generateImageMarker(dictionary, marker_id, count)
+        right, down = (corners[1] - corners[0]) / count, (corners[3] - corners[0]) / count
+        quiet_zone = numpy.array([corners[0] - right - down, corners[1] + right - down,
+                                  corners[2] + right + down, corners[3] - right + down])
+        xml.etree.ElementTree.SubElement(root, "polygon", {
+            "points": polygon_points(quiet_zone), "fill": "white"})
+        cells = []
+        for row, column in numpy.argwhere(bits == 0):
+            origin = corners[0] + column * right + row * down
+            points = [origin, origin + right, origin + right + down, origin + down]
+            cells.append("M " + " L ".join(f"{x:.6f},{y:.6f}" for x, y in points) + " Z")
+        xml.etree.ElementTree.SubElement(root, "path", {"d": " ".join(cells), "fill": "black"})
+
+
+def make_svg(layout):
+    size = BOARD_SIZE_MM
+    root = xml.etree.ElementTree.Element("svg", {
+        "xmlns": "http://www.w3.org/2000/svg", "width": f"{size:g}mm", "height": f"{size:g}mm",
+        "viewBox": f"0 0 {size:g} {size:g}"})
+    xml.etree.ElementTree.SubElement(root, "rect", {"width": str(size), "height": str(size), "fill": "white"})
+    xml.etree.ElementTree.SubElement(root, "rect", {
+        "x": "1.5", "y": "1.5", "width": str(size - 3), "height": str(size - 3),
+        "rx": "2", "fill": "none", "stroke": "#697786", "stroke-width": "0.4"})
+    draw_tracks(root, layout.fields)
+    draw_fields(root, layout.fields)
+    draw_markers(root, layout)
+    return xml.etree.ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def save_pdf(path, svg):
+    path = pathlib.Path(path)
+    renderer = PyQt5.QtSvg.QSvgRenderer(QtCore.QByteArray(svg))
+    if not renderer.isValid():
+        raise ValueError("The board SVG could not be rendered.")
+    writer = QtGui.QPdfWriter(str(path))
+    writer.setTitle("Ludo board — 280 × 280 mm")
+    writer.setCreator("Ludo Board Designer")
+    size = BOARD_SIZE_MM
+    writer.setPageSize(QtGui.QPageSize(QtCore.QSizeF(size, size), QtGui.QPageSize.Millimeter))
+    writer.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0), QtGui.QPageLayout.Millimeter)
+    writer.setResolution(254)
+    painter = QtGui.QPainter()
+    if not painter.begin(writer):
+        raise OSError(f"Could not write {path}.")
+    try:
+        # Qt 5 rounds the page to integer points; retain exact millimetres in the artwork.
+        points = size * 72 / 25.4
+        rounded_height = writer.pageLayout().fullRect(QtGui.QPageLayout.Point).height()
+        painter.translate(0, (rounded_height - points) * writer.resolution() / 72)
+        side = size * writer.resolution() / 25.4
+        renderer.render(painter, QtCore.QRectF(0, 0, side, side))
+    finally:
+        painter.end()
+    del writer
+    exact_pdf_page(path, points)
+
+
+def exact_pdf_page(path, points):
+    # Correct Qt's rounded MediaBox without moving any PDF objects or xref offsets.
+    data = path.read_bytes()
+    boxes = list(re.finditer(rb"/MediaBox \[0 0 [0-9.]+ [0-9.]+\]", data))
+    replacement = f"/MediaBox [0 0 {points:.6f} {points:.6f}]".encode("ascii")
+    if len(boxes) != 1 or len(boxes[0].group()) != len(replacement):
+        raise RuntimeError("Unexpected Qt PDF page format; cannot guarantee the print dimensions.")
+    box = boxes[0]
+    path.write_bytes(data[:box.start()] + replacement + data[box.end():])
+
+
+class BoardPreview(QtWidgets.QWidget):
+    def __init__(self, layout, svg):
+        super().__init__()
+        self.layout = layout
+        self.renderer = PyQt5.QtSvg.QSvgRenderer(QtCore.QByteArray(svg), self)
+        self.show_info = False
+        self.setMinimumSize(360, 360)
+
+    def set_info_visible(self, visible):
+        self.show_info = visible
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.fillRect(self.rect(), QtGui.QColor("#e9edf2"))
+        side = min(self.width(), self.height()) - 48
+        paper = QtCore.QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
+        painter.setPen(QtGui.QPen(QtGui.QColor("#c1c9d4"), 1))
+        painter.drawRect(paper.adjusted(-1, -1, 1, 1))
+        self.renderer.render(painter, paper)
+        if self.show_info:
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            painter.translate(paper.topLeft())
+            painter.scale(side / BOARD_SIZE_MM, side / BOARD_SIZE_MM)
+            self.draw_info(painter)
+
+    def draw_info(self, painter):
+        font = QtGui.QFont("DejaVu Sans")
+        font.setPixelSize(3)
+        painter.setFont(font)
+        painter.setPen(QtGui.QColor("#075c88"))
+        for index, (x, y) in enumerate(self.layout.fields):
+            painter.drawText(QtCore.QRectF(x - 7, y - 4, 14, 8), QtCore.Qt.AlignCenter, str(index))
+        for (name, marker_id), corners in self.layout.marker_corners.items():
+            painter.setPen(QtGui.QPen(QtGui.QColor("#0087b8"), 0.35))
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in corners]))
+            for index, (x, y) in enumerate(corners):
+                painter.drawText(QtCore.QPointF(x + 0.8, y - 0.8), str(index))
+            center = corners.mean(axis=0)
+            bottom = corners[:, 1].max() + 4
+            text = f"ArUco {marker_id} · {name.removeprefix('DICT_')}\n{MARKER_SIZE_MM:g} mm"
+            painter.drawText(QtCore.QRectF(center[0] - 24, bottom, 48, 9), QtCore.Qt.AlignCenter, text)
+
+
+class DesignWindow(QtWidgets.QMainWindow):
+    def __init__(self, layout):
+        super().__init__()
+        self.svg = make_svg(layout)
+        self.preview = BoardPreview(layout, self.svg)
+        self.setWindowTitle("Ludo Board Designer — 280 × 280 mm")
+        content = QtWidgets.QWidget()
+        column = QtWidgets.QVBoxLayout(content)
+        column.setContentsMargins(16, 16, 16, 12)
+        toolbar = QtWidgets.QHBoxLayout()
+        for extension in ("svg", "pdf"):
+            button = QtWidgets.QPushButton(f"Save {extension.upper()}…")
+            button.setMinimumHeight(36)
+            button.clicked.connect(lambda checked=False, extension=extension: self.save(extension))
+            toolbar.addWidget(button)
+        toolbar.addStretch()
+        self.info_button = QtWidgets.QPushButton("Show info")
+        self.info_button.setCheckable(True)
+        self.info_button.setMinimumHeight(36)
+        self.info_button.setToolTip("Field IDs, marker IDs, corner indices and marker sizes. Preview only.")
+        self.info_button.toggled.connect(self.toggle_info)
+        toolbar.addWidget(self.info_button)
+        column.addLayout(toolbar)
+        summary = QtWidgets.QLabel(f"280 × 280 mm   ·   {len(layout.fields)} fields   ·   {len(layout.marker_corners)} markers")
+        column.addWidget(summary)
+        column.addWidget(self.preview, 1)
+        note = QtWidgets.QLabel("SVG and PDF contain the clean board. Print at 100% / Actual size on A3 or larger paper.")
+        note.setWordWrap(True)
+        column.addWidget(note)
+        self.setCentralWidget(content)
+        self.resize(920, 1000)
+        self.statusBar().showMessage("Ready to export. Information overlays are preview-only.")
+
+    def toggle_info(self, visible):
+        self.preview.set_info_visible(visible)
+        self.info_button.setText("Hide info" if visible else "Show info")
+
+    def save(self, extension):
+        dialog = QtWidgets.QFileDialog(self, f"Save board as {extension.upper()}",
+            str(SETUP_DIR / f"board_design.{extension}"), f"{extension.upper()} files (*.{extension})")
+        dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
+        dialog.setDefaultSuffix(extension)
+        if dialog.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        path = pathlib.Path(dialog.selectedFiles()[0])
+        try:
+            if extension == "svg":
+                path.write_bytes(self.svg)
+            else:
+                save_pdf(path, self.svg)
+            self.statusBar().showMessage(f"Saved {path.name} — 280 × 280 mm, without information overlays.")
+        except (OSError, ValueError, RuntimeError) as error:
+            QtWidgets.QMessageBox.critical(self, "Export failed", str(error))
+
+
+def main():
+    previous = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH")
+    os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = QtCore.QLibraryInfo.location(QtCore.QLibraryInfo.PluginsPath)
+    try:
+        app = QtWidgets.QApplication([])
+    finally:
+        if previous is None:
+            os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
+        else:
+            os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = previous
+    app.setStyle("Fusion")
+    try:
+        window = DesignWindow(BoardLayout())
+    except (OSError, ValueError, KeyError, cv2.error) as error:
+        QtWidgets.QMessageBox.critical(None, "Cannot load board", str(error))
+        return 1
+    window.show()
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

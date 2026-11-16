@@ -19,7 +19,7 @@ import iphone_camera
 import map_offset
 import ros_scene
 
-BOARD_JSON = pathlib.Path(__file__).resolve().parent / "captures" / "board.json"
+BOARD_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "board.json"
 CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
 JOINT_OFFSETS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "joint_offsets.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
@@ -29,8 +29,8 @@ WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = True
-RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "captures" / "recording.mp4"
+PLAY_FROM_RECORDING = False
+RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 
 BASE_FRONT = 0.02325
 BASE_BACK = -0.02325
@@ -800,7 +800,7 @@ class GameWindow(QtWidgets.QMainWindow):
                     if error == "HTTP 401":
                         raise RuntimeError("HTTP 401: check credentials in iphone_camera.py")
                     if self.frame is None and time.monotonic() >= self.startup_deadline:
-                        raise RuntimeError(f"No iPhone camera frame: {error or 'stream stalled'}")
+                        raise RuntimeError(f"No GuardianEyeWebCamera frame: {error or 'stream stalled'}")
             if self.frame is None or not self.preview_dirty:
                 return
             size = (self.frame.shape[1], self.frame.shape[0])

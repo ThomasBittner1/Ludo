@@ -10,7 +10,7 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 WINDOW_NAME = "Point Annotation"
-CAPTURES_DIR = pathlib.Path(__file__).resolve().parents[1] / "captures"
+SETUP_DIR = pathlib.Path(__file__).resolve().parent
 ARUCO_DICTIONARY = "DICT_5X5_50"
 CAPTURE_IS_MIRRORED = True  # capture_board.py mirrors the clean saved image.
 POINT_RADIUS = 6
@@ -32,8 +32,8 @@ def create_application():
 
 class AnnotationTool:
     def __init__(self, capture_name="board"):
-        self.image_path = CAPTURES_DIR / f"{capture_name}.png"
-        self.json_path = CAPTURES_DIR / f"{capture_name}.json"
+        self.image_path = SETUP_DIR / f"{capture_name}.png"
+        self.json_path = SETUP_DIR / f"{capture_name}.json"
         self.image = cv2.imread(str(self.image_path))
         if self.image is None:
             raise FileNotFoundError(f"Could not open image: {self.image_path}")
@@ -336,7 +336,7 @@ class AnnotationWindow(QtWidgets.QWidget):
 
 
 def main():
-    CAPTURES_DIR.mkdir(exist_ok=True)
+    SETUP_DIR.mkdir(exist_ok=True)
     app = create_application()
     window = AnnotationWindow(AnnotationTool())
     window.show()

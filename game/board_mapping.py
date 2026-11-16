@@ -1,15 +1,15 @@
 """Map the mirrored board annotations onto an original, unmirrored camera frame."""
 
 import json
-from pathlib import Path
+import pathlib
 
 import cv2
-import numpy as np
+import numpy
 
 
 class BoardMapping:
     def __init__(self, path):
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
         self.reference_width = data["image_size"][0]
         self.field_points = self._unmirror(data["field_points"])
         self.rectangle_points = self._unmirror(data["rectangle_points"])
@@ -23,8 +23,8 @@ class BoardMapping:
             self.marker_corners[(marker["dictionary"], marker["id"])] = corners
 
     def _unmirror(self, points):
-        points = np.asarray(points, dtype=np.float32).reshape(-1, 2).copy()
-        if not np.isfinite(points).all():
+        points = numpy.asarray(points, dtype=numpy.float32).reshape(-1, 2).copy()
+        if not numpy.isfinite(points).all():
             raise ValueError("Board coordinates must be finite.")
         points[:, 0] = self.reference_width - 1 - points[:, 0]
         return points
@@ -40,18 +40,18 @@ class BoardMapping:
         if not reference:
             return None
         transform, inliers = cv2.findHomography(
-            np.concatenate(reference), np.concatenate(live), cv2.RANSAC, 3.0)
-        if transform is None or not np.isfinite(transform).all() or inliers.sum() < 4:
+            numpy.concatenate(reference), numpy.concatenate(live), cv2.RANSAC, 3.0)
+        if transform is None or not numpy.isfinite(transform).all() or inliers.sum() < 4:
             return None
 
-        points = np.vstack((self.field_points, self.rectangle_points))
+        points = numpy.vstack((self.field_points, self.rectangle_points))
         # A board crossing the transform's horizon cannot form a finite rectangle.
         depth = points @ transform[2, :2] + transform[2, 2]
-        if not (np.all(depth > 1e-6) or np.all(depth < -1e-6)):
+        if not (numpy.all(depth > 1e-6) or numpy.all(depth < -1e-6)):
             return None
         mapped = cv2.perspectiveTransform(points.reshape(-1, 1, 2), transform).reshape(-1, 2)
         rectangle = mapped[-4:]
-        if (not np.isfinite(mapped).all() or np.abs(mapped).max() > 1e7
+        if (not numpy.isfinite(mapped).all() or numpy.abs(mapped).max() > 1e7
                 or not cv2.isContourConvex(rectangle) or cv2.contourArea(rectangle) < 1):
             return None
         return mapped[:-4], rectangle
@@ -59,7 +59,7 @@ class BoardMapping:
 
 def mask_rectangle(image, rectangle):
     """Keep only the mapped rectangle, including clipping any overlays at its boundary."""
-    mask = np.zeros(image.shape[:2], dtype=np.uint8)
+    mask = numpy.zeros(image.shape[:2], dtype=numpy.uint8)
     if rectangle is not None:
-        cv2.fillConvexPoly(mask, np.asarray(rectangle).round().astype(np.int32), 255)
+        cv2.fillConvexPoly(mask, numpy.asarray(rectangle).round().astype(numpy.int32), 255)
     return cv2.bitwise_and(image, image, mask=mask)

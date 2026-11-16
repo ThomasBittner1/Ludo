@@ -7,7 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import iphone_camera
 
 WINDOW_NAME = "Record Image"
-OUTPUT_DIR = pathlib.Path(__file__).resolve().parents[1] / "captures"
+OUTPUT_DIR = pathlib.Path(__file__).resolve().parent
 ARUCO_DICTIONARIES = (
     "DICT_5X5_50",
 )
