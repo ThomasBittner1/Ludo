@@ -40,12 +40,15 @@ PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
 }
 
 std::map<std::string, double> PieceMover::arm_target(
-    const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets) const
+    const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
+    double bend) const
 {
+    if (!std::isfinite(bend))
+        throw std::invalid_argument("Gripper bend must be a finite angle in radians.");
     if (!std::all_of(joint_offsets.begin(), joint_offsets.end(),
                      [](double value) { return std::isfinite(value); }))
         throw std::invalid_argument("Joint offsets must contain four finite angles in radians.");
-    // Solve this four-axis arm with the grasp frame pointing down. The vendor's
+    // Solve this four-axis arm with the requested grasp-frame bend. The vendor's
     // position-only IK does not constrain the finger orientation above the board.
     moveit::core::RobotState state(arm_interface_.getRobotModel());
     state.setToDefaultValues();
@@ -60,22 +63,22 @@ std::map<std::string, double> PieceMover::arm_target(
     const double lower = (wrist - elbow).norm();
     const double tool = (grasp - wrist).norm();
     const double upper_angle = std::atan2((elbow - shoulder).z(), (elbow - shoulder).x());
-    const double radial = std::hypot(point.x - shoulder.x(), point.y - shoulder.y());
-    const double height = point.z + tool - shoulder.z();
+    const double radial = std::hypot(point.x - shoulder.x(), point.y - shoulder.y()) + tool * std::sin(bend);
+    const double height = point.z + tool * std::cos(bend) - shoulder.z();
     const double cosine = (radial * radial + height * height - upper * upper - lower * lower) /
                           (2 * upper * lower);
     if (std::abs(cosine) > 1.0 + 1e-9)
         throw std::invalid_argument("That position is outside the robot's reach.");
-    for (const double bend : {-std::acos(std::clamp(cosine, -1.0, 1.0)),
-                              std::acos(std::clamp(cosine, -1.0, 1.0))})
+    for (const double elbow_bend : {-std::acos(std::clamp(cosine, -1.0, 1.0)),
+                                    std::acos(std::clamp(cosine, -1.0, 1.0))})
     {
         const double shoulder_angle = std::atan2(height, radial) -
-                                      std::atan2(lower * std::sin(bend), upper + lower * std::cos(bend));
+                                      std::atan2(lower * std::sin(elbow_bend), upper + lower * std::cos(elbow_bend));
         const double joint2 = upper_angle - shoulder_angle;
-        const double joint3 = -bend - upper_angle;
+        const double joint3 = -elbow_bend - upper_angle;
         std::map<std::string, double> target = {
             {"joint1", std::atan2(point.y - shoulder.y(), point.x - shoulder.x())},
-            {"joint2", joint2}, {"joint3", joint3}, {"joint4", std::acos(-1.0) / 2 - joint2 - joint3}};
+            {"joint2", joint2}, {"joint3", joint3}, {"joint4", std::acos(-1.0) / 2 + bend - joint2 - joint3}};
         state.setVariablePositions(target);
         state.update();
         const Eigen::Vector3d expected(point.x, point.y, point.z);
@@ -91,7 +94,7 @@ std::map<std::string, double> PieceMover::arm_target(
             return target;
         }
     }
-    throw std::invalid_argument("The robot cannot reach that position with the gripper pointing down.");
+    throw std::invalid_argument("The robot cannot reach that position with the requested gripper bend.");
 }
 
 void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage_name)
