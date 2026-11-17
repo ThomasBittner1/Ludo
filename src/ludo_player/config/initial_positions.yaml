@@ -7,7 +7,7 @@ joint_trajectory_executor:
       - joint4
 
     step_names: [home]
-    home: [0.0, -1.0, -0.35, 1.5]  # joint1 through joint4, in radians.
+    home: [0.0, -1.0, -0.35, 1.97]  # joint1 through joint4; wrist at its downward limit, in radians.
 
     duration: 3.0
     epsilon: 0.01

@@ -45,18 +45,28 @@ Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
 
 void Scene::initialize()
 {
-    moveit_msgs::msg::CollisionObject board;
-    board.id = "ludo_board";
-    board.header.frame_id = "world";
-    board.operation = board.ADD;
-    board.pose.position.x = BOARD_FRONT_X + BOARD_SIZE / 2;
-    board.pose.position.z = BOARD_SURFACE_Z - 0.001;
-    board.pose.orientation.w = 1.0;
-    board.primitives.resize(1);
-    board.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
-    board.primitives[0].dimensions = {BOARD_SIZE, BOARD_SIZE, 0.002};
-    if (!interface_.applyCollisionObject(board))
-        throw std::runtime_error("Could not initialize the Ludo board.");
+    moveit_msgs::msg::CollisionObject ceiling;
+    ceiling.id = "ludo_ceiling";
+    ceiling.header.frame_id = "world";
+    ceiling.operation = ceiling.ADD;
+    ceiling.pose.position.z = CEILING_Z;
+    ceiling.pose.orientation.w = 1.0;
+    ceiling.planes.resize(1);
+    ceiling.planes[0].coef = {0.0, 0.0, 1.0, 0.0};
+    ceiling.plane_poses.resize(1);
+    ceiling.plane_poses[0].orientation.w = 1.0;
+    std::vector<moveit_msgs::msg::CollisionObject> objects{ceiling};
+    if (!interface_.getObjects({"ludo_board"}).empty())
+    {
+        moveit_msgs::msg::CollisionObject board;
+        board.id = "ludo_board";
+        board.header.frame_id = "world";
+        board.operation = board.REMOVE;
+        objects.push_back(board);
+    }
+    if (!interface_.applyCollisionObjects(objects))
+        throw std::runtime_error("Could not initialize the collision ceiling.");
+    publish_labels();
 }
 
 void Scene::validate_position(const geometry_msgs::msg::PointStamped& base)
@@ -219,6 +229,23 @@ geometry_msgs::msg::Pose Scene::place(std::int32_t id, const geometry_msgs::msg:
 void Scene::publish_labels()
 {
     visualization_msgs::msg::MarkerArray labels;
+    // RViz does not draw infinite collision planes; show a translucent ceiling patch.
+    visualization_msgs::msg::Marker ceiling;
+    ceiling.header.frame_id = "world";
+    ceiling.header.stamp = node_->now();
+    ceiling.ns = "ceiling";
+    ceiling.id = 0;
+    ceiling.type = ceiling.CUBE;
+    ceiling.action = ceiling.ADD;
+    ceiling.pose.position.z = CEILING_Z + 0.001;
+    ceiling.pose.orientation.w = 1.0;
+    ceiling.scale.x = ceiling.scale.y = 1.0;
+    ceiling.scale.z = 0.002;
+    ceiling.color.r = 0.3;
+    ceiling.color.g = 0.6;
+    ceiling.color.b = 1.0;
+    ceiling.color.a = 0.2;
+    labels.markers.push_back(ceiling);
     for (const auto& [id, object] : pieces_)
     {
         visualization_msgs::msg::Marker label;

@@ -32,7 +32,7 @@ AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = False
+PLAY_FROM_RECORDING = True
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 
 BASE_CORNERS = numpy.asarray(BOARD_DATA["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
@@ -79,6 +79,8 @@ def estimate_pose(matches, camera_matrix, distortion):
     if not known:
         return None
     object_points = numpy.concatenate([numpy.asarray(points, dtype=numpy.float64) for points, _ in known])
+    # Express marker coordinates in robot space before solving the pose.
+    object_points[:, 0] += BOARD_X_OFFSET
     image_points = numpy.concatenate([corners.reshape(4, 2) for _, corners in known]).astype(numpy.float64)
     try:
         success, rotation, translation = cv2.solvePnP(
@@ -92,10 +94,6 @@ def estimate_pose(matches, camera_matrix, distortion):
         return None
     projected, _ = cv2.projectPoints(object_points, rotation, translation, camera_matrix, distortion)
     error = numpy.sqrt(numpy.mean(numpy.sum((projected.reshape(-1, 2) - image_points) ** 2, axis=1)))
-    # Keep the solver's geometry unchanged; convert the solved pose to robot space.
-    # p_robot = p_board + [BOARD_X_OFFSET, 0, 0], so t_robot = t_board - R * offset.
-    if BOARD_X_OFFSET:
-        translation = translation - rotation_matrix[:, :1] * BOARD_X_OFFSET
     return rotation, translation, float(error)
 
 
