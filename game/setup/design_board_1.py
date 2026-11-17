@@ -1,24 +1,24 @@
 """Preview and export a neutral Ludo board with colored start arrows on a 297 mm page."""
 
-import ast
-import json
 import os
 import pathlib
 import re
 import sys
-import tempfile
 import xml.etree.ElementTree
 
 import cv2
 import numpy
-import PyQt5.QtSvg
 from PyQt5 import QtCore
 from PyQt5 import QtGui
+from PyQt5 import QtSvg
 from PyQt5 import QtWidgets
 
 SETUP_DIR = pathlib.Path(__file__).resolve().parent
-BOARD_JSON = SETUP_DIR / "board.json"
-GAME_PY = SETUP_DIR.parent / "game.py"
+sys.path.insert(0, str(SETUP_DIR.parent))
+
+import board_config
+
+BOARD_YAML = SETUP_DIR / "board.yaml"
 BOARD_SIZE_MM = 280.0
 PAGE_SIZE_MM = 297.0
 PAGE_MARGIN_MM = (PAGE_SIZE_MM - BOARD_SIZE_MM) / 2
@@ -34,10 +34,10 @@ BOARD_HEIGHT_MM = 1.0
 
 
 class BoardLayout:
-    """Rectify the board.json photo coordinates into a printable millimetre layout."""
+    """Rectify the board.yaml photo coordinates into a printable millimetre layout."""
 
-    def __init__(self, path=BOARD_JSON):
-        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    def __init__(self, path=BOARD_YAML):
+        data = board_config.load(path)
         self.image_size = data["image_size"]
         self.mirrored = data.get("image_mirrored", True)
         rectangle = self.reference_points(data["rectangle_points"])
@@ -129,7 +129,7 @@ def calculate_robot_coordinates(layout):
     marker_ids = set()
     for (name, marker_id), corners in sorted(layout.marker_corners.items()):
         if marker_id in marker_ids:
-            raise ValueError(f"game.py ARUCOS requires unique marker IDs across dictionaries: {marker_id}.")
+            raise ValueError(f"Robot coordinates require unique marker IDs across dictionaries: {marker_id}.")
         marker_ids.add(marker_id)
         markers.append({"dictionary": name, "id": marker_id,
                         "corners": positions(corners),
@@ -148,64 +148,13 @@ def calculate_robot_coordinates(layout):
     }
 
 
-def update_robot_coordinates(layout, board_path=BOARD_JSON, game_path=GAME_PY):
-    """Save generated robot geometry and replace only game.py's ARUCOS assignment."""
+def update_robot_coordinates(layout, board_path=BOARD_YAML):
+    """Save generated robot geometry alongside the board's photo annotations."""
     coordinates = calculate_robot_coordinates(layout)
-    board_path, game_path = pathlib.Path(board_path), pathlib.Path(game_path)
-    board_source = board_path.read_text(encoding="utf-8")
-    data = json.loads(board_source)
+    data = board_config.load(board_path)
     # Keep the original photo annotations so reloading the designer is stable.
     data["robot_coordinates"] = coordinates
-    board_text = json.dumps(data, indent=2, allow_nan=False) + "\n"
-    game_source = game_path.read_text(encoding="utf-8")
-    tree = ast.parse(game_source)
-    assignments = [node for node in tree.body
-                   if isinstance(node, ast.Assign)
-                   and any(isinstance(target, ast.Name) and target.id == "ARUCOS" for target in node.targets)]
-    if len(assignments) != 1 or len(assignments[0].targets) != 1:
-        raise ValueError("Expected one standalone ARUCOS assignment in game.py.")
-    height = [node.value for node in tree.body
-              if isinstance(node, ast.Assign)
-              and any(isinstance(target, ast.Name) and target.id == "BOARD_HEIGHT" for target in node.targets)]
-    if (len(height) != 1 or not isinstance(height[0], ast.Constant)
-            or not isinstance(height[0].value, (int, float))
-            or not numpy.isclose(height[0].value, BOARD_HEIGHT_MM / 1000)):
-        raise ValueError(f"game.py BOARD_HEIGHT must match the designer's {BOARD_HEIGHT_MM:g} mm board height.")
-    lines = ["ARUCOS = {"]
-    for marker in coordinates["aruco_markers"]:
-        lines.append(f"    {marker['id']}: [")
-        for x, y, z in marker["corners"]:
-            lines.append(f"        ({x:.9f}, {y:.9f}, {z:.9f}),")
-        lines.append("    ],")
-    lines.append("}")
-    # AST columns are UTF-8 byte offsets, including for non-ASCII source text.
-    source_lines = game_source.encode("utf-8").splitlines(keepends=True)
-    assignment = assignments[0]
-    start = sum(map(len, source_lines[:assignment.lineno - 1])) + assignment.col_offset
-    end = sum(map(len, source_lines[:assignment.end_lineno - 1])) + assignment.end_col_offset
-    source = game_source.encode("utf-8")
-    game_text = (source[:start] + "\n".join(lines).encode("utf-8") + source[end:]).decode("utf-8")
-    ast.parse(game_text)
-
-    staged = []
-    try:
-        # Prepare both files before replacing either; restore JSON if the second replace fails.
-        for path, text in ((board_path, board_text), (game_path, game_text)):
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                             prefix=f".{path.name}.", suffix=".tmp", delete=False) as file:
-                temporary = pathlib.Path(file.name)
-                staged.append(temporary)
-                file.write(text)
-            temporary.chmod(path.stat().st_mode & 0o777)
-        staged[0].replace(board_path)
-        try:
-            staged[1].replace(game_path)
-        except OSError:
-            board_path.write_text(board_source, encoding="utf-8")
-            raise
-    finally:
-        for temporary in staged:
-            temporary.unlink(missing_ok=True)
+    board_config.save(board_path, data)
     return coordinates
 
 
@@ -308,7 +257,7 @@ def make_svg(layout):
 
 def save_pdf(path, svg):
     path = pathlib.Path(path)
-    renderer = PyQt5.QtSvg.QSvgRenderer(QtCore.QByteArray(svg))
+    renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(svg))
     if not renderer.isValid():
         raise ValueError("The board SVG could not be rendered.")
     writer = QtGui.QPdfWriter(str(path))
@@ -349,7 +298,7 @@ class BoardPreview(QtWidgets.QWidget):
     def __init__(self, layout, svg):
         super().__init__()
         self.layout = layout
-        self.renderer = PyQt5.QtSvg.QSvgRenderer(QtCore.QByteArray(svg), self)
+        self.renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(svg), self)
         self.show_info = False
         self.setMinimumSize(360, 360)
 
@@ -437,7 +386,7 @@ class DesignWindow(QtWidgets.QMainWindow):
             toolbar.addWidget(button)
         self.update_button = QtWidgets.QPushButton("Update robot coordinates")
         self.update_button.setMinimumHeight(36)
-        self.update_button.setToolTip("Save robot-relative fields and markers to board.json and update ARUCOS in game.py.")
+        self.update_button.setToolTip("Save robot-relative fields and markers to board.yaml.")
         self.update_button.clicked.connect(self.update_coordinates)
         toolbar.addWidget(self.update_button)
         toolbar.addStretch()
@@ -479,9 +428,9 @@ class DesignWindow(QtWidgets.QMainWindow):
         try:
             coordinates = update_robot_coordinates(self.preview.layout)
             self.statusBar().showMessage(
-                f"Updated board.json and game.py: {len(coordinates['field_positions'])} fields, "
+                f"Updated board.yaml: {len(coordinates['field_positions'])} fields, "
                 f"{len(coordinates['aruco_markers'])} ArUco markers in robot metres. Restart game.py to load them.")
-        except (OSError, ValueError, KeyError, SyntaxError, cv2.error) as error:
+        except (OSError, ValueError, KeyError, cv2.error) as error:
             QtWidgets.QMessageBox.critical(self, "Coordinate update failed", str(error))
 
     def save(self, extension):

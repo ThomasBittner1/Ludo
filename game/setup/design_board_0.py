@@ -1,6 +1,5 @@
 """Preview and export 280 mm board artwork centred on a 297 mm white page."""
 
-import json
 import os
 import pathlib
 import re
@@ -15,7 +14,10 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 SETUP_DIR = pathlib.Path(__file__).resolve().parent
-BOARD_JSON = SETUP_DIR / "board.json"
+sys.path.insert(0, str(SETUP_DIR.parent))
+import board_config
+
+BOARD_YAML = SETUP_DIR / "board.yaml"
 BOARD_SIZE_MM = 280.0
 PAGE_SIZE_MM = 297.0
 PAGE_MARGIN_MM = (PAGE_SIZE_MM - BOARD_SIZE_MM) / 2
@@ -26,10 +28,10 @@ FIELD_DIAMETER_MM = 15.0
 
 
 class BoardLayout:
-    """Rectify the board.json photo coordinates into a printable millimetre layout."""
+    """Rectify the board.yaml photo coordinates into a printable millimetre layout."""
 
-    def __init__(self, path=BOARD_JSON):
-        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    def __init__(self, path=BOARD_YAML):
+        data = board_config.load(path)
         self.image_size = data["image_size"]
         self.mirrored = data.get("image_mirrored", True)
         rectangle = self.reference_points(data["rectangle_points"])

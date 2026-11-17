@@ -1,15 +1,14 @@
 """Map saved board geometry onto an original, unmirrored camera frame."""
 
-import json
-import pathlib
-
 import cv2
 import numpy
+
+import board_config
 
 
 class BoardMapping:
     def __init__(self, path):
-        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        data = board_config.load(path)
         self.reference_width = data["image_size"][0]
         robot_coordinates = data.get("robot_coordinates")
         if robot_coordinates is None:

@@ -13,13 +13,15 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
+import board_config
 import board_mapping
 import detect_pieces
 import iphone_camera
 import map_offset
 import ros_scene
 
-BOARD_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "board.json"
+BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
+BOARD_DATA = board_config.load(BOARD_YAML)
 CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
 JOINT_OFFSETS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "joint_offsets.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
@@ -36,7 +38,7 @@ BASE_FRONT = 0.02325
 BASE_BACK = -0.02325
 BASE_LEFT = 0.01425
 BASE_RIGHT = -0.01425
-BOARD_HEIGHT = 0.001
+BOARD_HEIGHT = BOARD_DATA["robot_coordinates"]["board_height_mm"] / 1000
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
 LIFT_HEIGHT = 0.030  # Vertical lift in metres.
 BEND_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
@@ -44,32 +46,8 @@ BEND_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
 # Left and right are from the robot's perspective (opposite to us).
-ARUCOS = {
-    41: [
-        (0.046215772, 0.125534228, 0.001000000),
-        (0.069215772, 0.125534228, 0.001000000),
-        (0.069215772, 0.102534228, 0.001000000),
-        (0.046215772, 0.102534228, 0.001000000),
-    ],
-    42: [
-        (0.274284228, 0.125534228, 0.001000000),
-        (0.297284228, 0.125534228, 0.001000000),
-        (0.297284228, 0.102534228, 0.001000000),
-        (0.274284228, 0.102534228, 0.001000000),
-    ],
-    43: [
-        (0.046215772, -0.102534228, 0.001000000),
-        (0.069215772, -0.102534228, 0.001000000),
-        (0.069215772, -0.125534228, 0.001000000),
-        (0.046215772, -0.125534228, 0.001000000),
-    ],
-    44: [
-        (0.274284228, -0.102534228, 0.001000000),
-        (0.297284228, -0.102534228, 0.001000000),
-        (0.297284228, -0.125534228, 0.001000000),
-        (0.274284228, -0.125534228, 0.001000000),
-    ],
-}
+ARUCOS = {marker["id"]: marker["corners"]
+          for marker in BOARD_DATA["robot_coordinates"]["aruco_markers"]}
 
 
 
@@ -193,9 +171,9 @@ def draw_pose_overlay(image, pose, camera_matrix, distortion):
     cv2.drawFrameAxes(image, camera_matrix, distortion, rotation, translation, AXIS_LENGTH, 3)
 
 
-def load_detectors(path=BOARD_JSON):
-    data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
-    markers = data.get("aruco_markers") if isinstance(data, dict) else None
+def load_detectors(path=BOARD_YAML):
+    data = board_config.load(path)
+    markers = data.get("robot_coordinates", data).get("aruco_markers")
     if not isinstance(markers, list) or not markers:
         raise ValueError(f"No saved ArUco markers in {path}. Save the board annotations first.")
     groups = {}
@@ -464,7 +442,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.sender = sender
         self.sender.prepare_bend_ranges(BEND_TABLE_HEIGHTS)
         self.detectors = load_detectors()
-        self.mapper = board_mapping.BoardMapping(BOARD_JSON)
+        self.mapper = board_mapping.BoardMapping(BOARD_YAML)
         self.set_saved_offsets(load_joint_offsets())
         self.camera_model = None
         self.camera_size = None

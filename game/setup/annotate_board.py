@@ -1,4 +1,3 @@
-import json
 import math
 import os
 import sys
@@ -9,8 +8,11 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-WINDOW_NAME = "Point Annotation"
 SETUP_DIR = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(SETUP_DIR.parent))
+import board_config
+
+WINDOW_NAME = "Point Annotation"
 ARUCO_DICTIONARY = "DICT_5X5_50"
 CAPTURE_IS_MIRRORED = True  # capture_board.py mirrors the clean saved image.
 POINT_RADIUS = 6
@@ -33,7 +35,7 @@ def create_application():
 class AnnotationTool:
     def __init__(self, capture_name="board"):
         self.image_path = SETUP_DIR / f"{capture_name}.png"
-        self.json_path = SETUP_DIR / f"{capture_name}.json"
+        self.yaml_path = SETUP_DIR / f"{capture_name}.yaml"
         self.image = cv2.imread(str(self.image_path))
         if self.image is None:
             raise FileNotFoundError(f"Could not open image: {self.image_path}")
@@ -67,10 +69,10 @@ class AnnotationTool:
         return sorted(markers, key=lambda marker: marker["id"])
 
     def load_annotations(self):
-        if not self.json_path.exists():
+        if not self.yaml_path.exists():
             return
         try:
-            data = json.loads(self.json_path.read_text(encoding="utf-8"))
+            data = board_config.load(self.yaml_path)
             for key, points in (("field_points", self.field_points), ("rectangle_points", self.rectangle_points)):
                 for point in data.get(key, []):
                     if (isinstance(point, (list, tuple)) and len(point) == 2
@@ -85,20 +87,21 @@ class AnnotationTool:
     def save_annotations(self):
         payload = {
             "image_size": [self.image.shape[1], self.image.shape[0]],
+            "image_mirrored": CAPTURE_IS_MIRRORED,
             "field_points": [list(point) for point in self.field_points],
             "rectangle_points": [list(point) for point in self.rectangle_points],
             # All coordinates refer to the original saved image, not the resized preview.
             # Corner indices 0..3 retain the detector's order after the mirror mapping.
             "aruco_markers": self.aruco_markers,
         }
-        temporary = self.json_path.with_suffix(".json.tmp")
         try:
-            temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-            temporary.replace(self.json_path)
-        except OSError as error:
+            data = board_config.load(self.yaml_path) if self.yaml_path.exists() else {}
+            data.update(payload)
+            board_config.save(self.yaml_path, data)
+        except (OSError, ValueError) as error:
             self.status = f"Could not save annotations: {error}"
             return False
-        self.status = f"Saved {self.json_path.name}"
+        self.status = f"Saved {self.yaml_path.name}"
         return True
 
     @property
