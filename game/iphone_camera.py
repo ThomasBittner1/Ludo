@@ -29,7 +29,6 @@ RECONNECT_DELAY = 0.5
 MAX_FRAME_AGE = 0.5
 REPORT_INTERVAL = 5.0
 MAX_FRAME_BYTES = 8 * 1024 * 1024
-NATIVE_SIZE = False
 STARTUP_TIMEOUT = 15.0
 WINDOW_NAME = "GuardianEyeWebCamera"
 
@@ -366,7 +365,7 @@ def main():
             size = None
             for frame in camera.frames():
                 if not window_open:
-                    cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_AUTOSIZE if NATIVE_SIZE else cv2.WINDOW_NORMAL)
+                    cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_AUTOSIZE)
                     window_open = True
                 height, width = frame.shape[:2]
                 if size != (width, height):

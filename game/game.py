@@ -293,7 +293,7 @@ class BoardProjection:
 
 
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
-                 *, mask_enabled=True, show_fields=True, show_arucos=True, scaled=True,
+                 *, mask_enabled=True, show_fields=True, show_arucos=True,
                  show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None):
     mapping = mapper.map_to_frame(matches)
     pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
@@ -352,18 +352,14 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
     else:
         status += " | Calibrated camera"
     mapping_status = "Board mapped" if mapping is not None else "Board mapping unavailable"
-    title = (f"Game | {mapping_status}{status} | M: mask {'on' if mask_enabled else 'off'}"
+    title = (f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
+             f" | M: mask {'on' if mask_enabled else 'off'}"
              f" | F: fields {'on' if show_fields else 'off'}"
              f" | A: ArUco/pose {'on' if show_arucos else 'off'}"
              f" | P: pieces {'on' if show_pieces else 'off'}"
-             f" | T: preview {'40%' if scaled else '100%'} | Q: quit")
+             f" | Q: quit")
     if mask_enabled:
         preview = board_mapping.mask_rectangle(preview, rectangle)
-    # Scale the completed image so overlays shrink with the camera frame.
-    if scaled:
-        preview_scale = 0.4
-        preview = cv2.resize(preview, None, fx=preview_scale, fy=preview_scale,
-                             interpolation=cv2.INTER_AREA)
     if piece_views is not None:
         piece_views[:] = [PieceView(index, piece.color,
                                    preview_points(piece.contour, frame, preview),
@@ -476,7 +472,6 @@ class GameWindow(QtWidgets.QMainWindow):
         self.frame = None
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
         self.mask_enabled = self.show_fields = self.show_arucos = self.show_pieces = True
-        self.scaled = True
         self.paused = False
         self.menu_open = False
         self.last_move_position = None
@@ -489,7 +484,7 @@ class GameWindow(QtWidgets.QMainWindow):
         scroll.setWidget(self.image)
         self.legend = QtWidgets.QLabel()
         self.legend.setMargin(8)
-        controls = QtWidgets.QLabel("Space: pause/resume | T: 40%/100% | M: mask | F: fields | "
+        controls = QtWidgets.QLabel("Space: pause/resume | M: mask | F: fields | "
                                    "A: ArUco | P: pieces | "
                                    "Right-click: Send / Move piece / Move robot to piece / Move robot to position / delete marker | "
                                    "Q / Esc: quit")
@@ -547,7 +542,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.setWindowTitle("Game")
         self.statusBar().showMessage(sender.error or "Right-click to Send a piece or move the robot to a piece or position.")
         self.shortcuts = []
-        for key in ("Space", "T", "M", "F", "A", "P", "Q", "Esc"):
+        for key in ("Space", "M", "F", "A", "P", "Q", "Esc"):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(lambda key=key: self.handle_key(key))
@@ -561,7 +556,6 @@ class GameWindow(QtWidgets.QMainWindow):
     def update_legend(self):
         self.legend.setText(
             f"{'PAUSED' if self.paused else 'LIVE'} | FPS: {self.fps:.1f} | "
-            f"Preview: {'40%' if self.scaled else '100%'} | "
             f"Mask: {'on' if self.mask_enabled else 'off'} | Fields: {'on' if self.show_fields else 'off'} | "
             f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'}")
 
@@ -573,7 +567,7 @@ class GameWindow(QtWidgets.QMainWindow):
             self.paused = not self.paused
             self.last_frame_time = time.perf_counter()
         else:
-            attribute = {"T": "scaled", "M": "mask_enabled", "F": "show_fields",
+            attribute = {"M": "mask_enabled", "F": "show_fields",
                          "A": "show_arucos", "P": "show_pieces"}.get(key)
             if attribute is not None:
                 setattr(self, attribute, not getattr(self, attribute))
@@ -823,7 +817,7 @@ class GameWindow(QtWidgets.QMainWindow):
             preview, title, projection = make_preview(
                 self.frame, detect_markers(self.frame, self.detectors), self.mapper, *self.camera_model,
                 mask_enabled=self.mask_enabled, show_fields=self.show_fields,
-                show_arucos=self.show_arucos, scaled=self.scaled, show_pieces=self.show_pieces,
+                show_arucos=self.show_arucos, show_pieces=self.show_pieces,
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
                 offset_mapping=self.offset_mapping)
             radius = self.sender.zero_bend_distances.get(BEND_TABLE_HEIGHTS[0])
