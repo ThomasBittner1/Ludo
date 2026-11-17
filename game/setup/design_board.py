@@ -30,7 +30,7 @@ FIELD_DIAMETER_MM = 15.0
 START_ARROW_GAP_MM = 4.0
 START_ARROW_LENGTH_MM = 12.0
 ROBOT_FRONT_MM = 23.25
-BOARD_HEIGHT_MM = 1.0
+BOARD_HEIGHT_MM = 0.0
 
 
 class BoardLayout:
@@ -374,7 +374,7 @@ class DesignWindow(QtWidgets.QMainWindow):
         super().__init__()
         self.svg = make_svg(layout)
         self.preview = BoardPreview(layout, self.svg)
-        self.setWindowTitle(f"Ludo Board Designer 1 — {PAGE_SIZE_MM:g} × {PAGE_SIZE_MM:g} mm")
+        self.setWindowTitle(f"Ludo Board Designer — {PAGE_SIZE_MM:g} × {PAGE_SIZE_MM:g} mm")
         content = QtWidgets.QWidget()
         column = QtWidgets.QVBoxLayout(content)
         column.setContentsMargins(16, 16, 16, 12)
@@ -437,7 +437,7 @@ class DesignWindow(QtWidgets.QMainWindow):
         location = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DownloadLocation)
         downloads = pathlib.Path(location) if location else pathlib.Path.home() / "Downloads"
         dialog = QtWidgets.QFileDialog(self, f"Save board as {extension.upper()}",
-            str(downloads / f"board_design_1.{extension}"), f"{extension.upper()} files (*.{extension})")
+            str(downloads / f"board_design.{extension}"), f"{extension.upper()} files (*.{extension})")
         dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
         dialog.setDefaultSuffix(extension)
         if dialog.exec_() != QtWidgets.QDialog.Accepted:
