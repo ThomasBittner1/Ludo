@@ -10,7 +10,7 @@ import numpy
 
 
 COLOR_SETTINGS = json.loads(
-    pathlib.Path(__file__).resolve().parent.joinpath("setup", "pieces.json").read_text(encoding="utf-8")
+    pathlib.Path(__file__).resolve().parent.joinpath("setup", "pieces_colors.json").read_text(encoding="utf-8")
 )["colors"]
 
 

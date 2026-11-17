@@ -19,7 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import iphone_camera
 
 
-SETTINGS_FILE = pathlib.Path(__file__).resolve().with_name("pieces.json")
+SETTINGS_FILE = pathlib.Path(__file__).resolve().with_name("pieces_colors.json")
 PREVIEW_WINDOW = "Pieces (symmetry) - Original / detection blend"
 COLORS = ("yellow", "blue", "green", "red")
 
