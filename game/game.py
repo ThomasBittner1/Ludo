@@ -22,16 +22,17 @@ import ros_scene
 
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
 BOARD_DATA = board_config.load(BOARD_YAML)
-CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
+CALIBRATION_JSON = None # pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
 JOINT_OFFSETS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "joint_offsets.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = map_offset.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
+BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = True
+PLAY_FROM_RECORDING = False
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 
 BASE_CORNERS = numpy.asarray(BOARD_DATA["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
@@ -71,41 +72,6 @@ def write_joint_offsets(records):
     temporary.replace(JOINT_OFFSETS_JSON)
 
 
-def load_camera_model(image_size, path=CALIBRATION_JSON):
-    width, height = image_size
-    if path is None or not path.is_file():
-        # Approximation until this camera has been calibrated at the capture resolution.
-        focal_length = float(max(width, height))
-        matrix = numpy.array([[focal_length, 0, (width - 1) / 2],
-                           [0, focal_length, (height - 1) / 2],
-                           [0, 0, 1]], dtype=numpy.float64)
-        return matrix, numpy.zeros(5), True
-
-    # JSON keys: camera_matrix, distortion_coefficients, image_size: [width, height].
-    data = json.loads(path.read_text(encoding="utf-8"))
-    try:
-        matrix = numpy.asarray(data["camera_matrix"], dtype=numpy.float64)
-        distortion = numpy.asarray(data["distortion_coefficients"], dtype=numpy.float64).ravel()
-        calibration_size = numpy.asarray(data["image_size"], dtype=numpy.float64)
-    except (KeyError, TypeError, ValueError) as error:
-        raise ValueError(f"Invalid camera calibration in {path}.") from error
-    if (matrix.shape != (3, 3) or not numpy.isfinite(matrix).all()
-            or matrix[0, 0] <= 0 or matrix[1, 1] <= 0
-            or distortion.size not in (4, 5, 8, 12, 14) or not numpy.isfinite(distortion).all()
-            or calibration_size.shape != (2,) or not numpy.isfinite(calibration_size).all()
-            or numpy.any(calibration_size <= 0)):
-        raise ValueError(f"Invalid camera calibration in {path}.")
-    matrix = matrix.copy()
-    if data.get("image_mirrored", False):
-        # Calibration used a horizontal flip; detection uses the original image.
-        matrix[0, 2] = calibration_size[0] - 1 - matrix[0, 2]
-        distortion = distortion.copy()
-        distortion[3] *= -1  # Horizontal tangential distortion (p2).
-    matrix[0, :] *= width / calibration_size[0]
-    matrix[1, :] *= height / calibration_size[1]
-    return matrix, distortion, False
-
-
 def estimate_pose(matches, camera_matrix, distortion):
     # Each ARUCOS entry follows the detector's corner order (0, 1, 2, 3).
     known = [(ARUCOS[marker_id], corners) for _name, marker_id, corners in matches
@@ -126,6 +92,10 @@ def estimate_pose(matches, camera_matrix, distortion):
         return None
     projected, _ = cv2.projectPoints(object_points, rotation, translation, camera_matrix, distortion)
     error = numpy.sqrt(numpy.mean(numpy.sum((projected.reshape(-1, 2) - image_points) ** 2, axis=1)))
+    # Keep the solver's geometry unchanged; convert the solved pose to robot space.
+    # p_robot = p_board + [BOARD_X_OFFSET, 0, 0], so t_robot = t_board - R * offset.
+    if BOARD_X_OFFSET:
+        translation = translation - rotation_matrix[:, :1] * BOARD_X_OFFSET
     return rotation, translation, float(error)
 
 
@@ -783,8 +753,21 @@ class GameWindow(QtWidgets.QMainWindow):
                 return
             size = (self.frame.shape[1], self.frame.shape[0])
             if self.camera_size != size:
+                if CALIBRATION_JSON is None:
+                    width, height = size
+                    focal_length = float(max(size))
+                    matrix = numpy.array([[focal_length, 0, (width - 1) / 2],
+                                          [0, focal_length, (height - 1) / 2],
+                                          [0, 0, 1]], dtype=numpy.float64)
+                    self.camera_model = matrix, numpy.zeros(5), True
+                else:
+                    # Calibration must match the raw frame's resolution and orientation.
+                    calibration = json.loads(CALIBRATION_JSON.read_text(encoding="utf-8"))
+                    self.camera_model = (
+                        numpy.asarray(calibration["camera_matrix"], dtype=numpy.float64),
+                        numpy.asarray(calibration["distortion_coefficients"], dtype=numpy.float64).ravel(),
+                        False)
                 self.camera_size = size
-                self.camera_model = load_camera_model(size)
                 print(f"{'Approximate' if self.camera_model[2] else 'Calibrated'} camera for {size[0]}x{size[1]} frames.")
             views = []
             markers = []
