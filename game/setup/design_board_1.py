@@ -1,10 +1,12 @@
 """Preview and export a neutral Ludo board with colored start arrows on a 297 mm page."""
 
+import ast
 import json
 import os
 import pathlib
 import re
 import sys
+import tempfile
 import xml.etree.ElementTree
 
 import cv2
@@ -16,6 +18,7 @@ from PyQt5 import QtWidgets
 
 SETUP_DIR = pathlib.Path(__file__).resolve().parent
 BOARD_JSON = SETUP_DIR / "board.json"
+GAME_PY = SETUP_DIR.parent / "game.py"
 BOARD_SIZE_MM = 280.0
 PAGE_SIZE_MM = 297.0
 PAGE_MARGIN_MM = (PAGE_SIZE_MM - BOARD_SIZE_MM) / 2
@@ -26,6 +29,8 @@ PLAYER_OUTLINE_COLOR = "#555555"
 FIELD_DIAMETER_MM = 15.0
 START_ARROW_GAP_MM = 4.0
 START_ARROW_LENGTH_MM = 12.0
+ROBOT_FRONT_MM = 23.25
+BOARD_HEIGHT_MM = 1.0
 
 
 class BoardLayout:
@@ -100,6 +105,108 @@ class BoardLayout:
             dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, name))
             if not 0 <= marker_id < len(dictionary.bytesList):
                 raise ValueError(f"Invalid marker ID: {marker_id}.")
+
+
+def calculate_robot_coordinates(layout):
+    """Return printed fields and detector-ordered marker corners in ROS robot metres.
+
+    The robot faces page-right with its front at the midpoint of the left page
+    edge. Its origin is 23.25 mm outside that edge; page-up is robot +Y.
+    Field IDs are the indices in field_positions, as in the photo annotations.
+    """
+    layout.validate()
+
+    def positions(points):
+        points = numpy.asarray(points, dtype=numpy.float64).reshape(-1, 2)
+        xyz = numpy.column_stack((
+            points[:, 0] + PAGE_MARGIN_MM + ROBOT_FRONT_MM,
+            PAGE_SIZE_MM / 2 - PAGE_MARGIN_MM - points[:, 1],
+            numpy.full(len(points), BOARD_HEIGHT_MM),
+        )) / 1000
+        return xyz.round(9).tolist()
+
+    markers = []
+    marker_ids = set()
+    for (name, marker_id), corners in sorted(layout.marker_corners.items()):
+        if marker_id in marker_ids:
+            raise ValueError(f"game.py ARUCOS requires unique marker IDs across dictionaries: {marker_id}.")
+        marker_ids.add(marker_id)
+        markers.append({"dictionary": name, "id": marker_id,
+                        "corners": positions(corners),
+                        "center": positions([corners.mean(axis=0)])[0]})
+    return {
+        "units": "m",
+        "axes": {"+X": "forward / page right", "+Y": "left / page up", "+Z": "up"},
+        "page_size_mm": [PAGE_SIZE_MM, PAGE_SIZE_MM],
+        "robot_origin_page_mm": [-ROBOT_FRONT_MM, PAGE_SIZE_MM / 2, 0.0],
+        "robot_front_page_mm": [0.0, PAGE_SIZE_MM / 2, 0.0],
+        "board_height_mm": BOARD_HEIGHT_MM,
+        "field_positions": positions(layout.fields),
+        "rectangle_points": positions([[BOARD_SIZE_MM, BOARD_SIZE_MM], [BOARD_SIZE_MM, 0],
+                                       [0, 0], [0, BOARD_SIZE_MM]]),
+        "aruco_markers": markers,
+    }
+
+
+def update_robot_coordinates(layout, board_path=BOARD_JSON, game_path=GAME_PY):
+    """Save generated robot geometry and replace only game.py's ARUCOS assignment."""
+    coordinates = calculate_robot_coordinates(layout)
+    board_path, game_path = pathlib.Path(board_path), pathlib.Path(game_path)
+    board_source = board_path.read_text(encoding="utf-8")
+    data = json.loads(board_source)
+    # Keep the original photo annotations so reloading the designer is stable.
+    data["robot_coordinates"] = coordinates
+    board_text = json.dumps(data, indent=2, allow_nan=False) + "\n"
+    game_source = game_path.read_text(encoding="utf-8")
+    tree = ast.parse(game_source)
+    assignments = [node for node in tree.body
+                   if isinstance(node, ast.Assign)
+                   and any(isinstance(target, ast.Name) and target.id == "ARUCOS" for target in node.targets)]
+    if len(assignments) != 1 or len(assignments[0].targets) != 1:
+        raise ValueError("Expected one standalone ARUCOS assignment in game.py.")
+    height = [node.value for node in tree.body
+              if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == "BOARD_HEIGHT" for target in node.targets)]
+    if (len(height) != 1 or not isinstance(height[0], ast.Constant)
+            or not isinstance(height[0].value, (int, float))
+            or not numpy.isclose(height[0].value, BOARD_HEIGHT_MM / 1000)):
+        raise ValueError(f"game.py BOARD_HEIGHT must match the designer's {BOARD_HEIGHT_MM:g} mm board height.")
+    lines = ["ARUCOS = {"]
+    for marker in coordinates["aruco_markers"]:
+        lines.append(f"    {marker['id']}: [")
+        for x, y, z in marker["corners"]:
+            lines.append(f"        ({x:.9f}, {y:.9f}, {z:.9f}),")
+        lines.append("    ],")
+    lines.append("}")
+    # AST columns are UTF-8 byte offsets, including for non-ASCII source text.
+    source_lines = game_source.encode("utf-8").splitlines(keepends=True)
+    assignment = assignments[0]
+    start = sum(map(len, source_lines[:assignment.lineno - 1])) + assignment.col_offset
+    end = sum(map(len, source_lines[:assignment.end_lineno - 1])) + assignment.end_col_offset
+    source = game_source.encode("utf-8")
+    game_text = (source[:start] + "\n".join(lines).encode("utf-8") + source[end:]).decode("utf-8")
+    ast.parse(game_text)
+
+    staged = []
+    try:
+        # Prepare both files before replacing either; restore JSON if the second replace fails.
+        for path, text in ((board_path, board_text), (game_path, game_text)):
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                             prefix=f".{path.name}.", suffix=".tmp", delete=False) as file:
+                temporary = pathlib.Path(file.name)
+                staged.append(temporary)
+                file.write(text)
+            temporary.chmod(path.stat().st_mode & 0o777)
+        staged[0].replace(board_path)
+        try:
+            staged[1].replace(game_path)
+        except OSError:
+            board_path.write_text(board_source, encoding="utf-8")
+            raise
+    finally:
+        for temporary in staged:
+            temporary.unlink(missing_ok=True)
+    return coordinates
 
 
 def polygon_points(points):
@@ -253,8 +360,12 @@ class BoardPreview(QtWidgets.QWidget):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtGui.QColor("#e9edf2"))
-        side = min(self.width(), self.height()) - 48
-        paper = QtCore.QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
+        robot_margin = ROBOT_FRONT_MM + 30 if self.show_info else 0
+        scale = min((self.width() - 48) / (PAGE_SIZE_MM + robot_margin),
+                    (self.height() - 48) / PAGE_SIZE_MM)
+        side = scale * PAGE_SIZE_MM
+        left = (self.width() - scale * (PAGE_SIZE_MM + robot_margin)) / 2 + scale * robot_margin
+        paper = QtCore.QRectF(left, (self.height() - side) / 2, side, side)
         painter.setPen(QtGui.QPen(QtGui.QColor("#c1c9d4"), 1))
         painter.drawRect(paper.adjusted(-1, -1, 1, 1))
         self.renderer.render(painter, paper)
@@ -282,6 +393,31 @@ class BoardPreview(QtWidgets.QWidget):
             bottom = corners[:, 1].max() + 4
             text = f"ArUco {marker_id} · {name.removeprefix('DICT_')}\n{MARKER_SIZE_MM:g} mm"
             painter.drawText(QtCore.QRectF(center[0] - 24, bottom, 48, 9), QtCore.Qt.AlignCenter, text)
+        self.draw_robot_info(painter)
+
+    @staticmethod
+    def draw_robot_info(painter):
+        origin = QtCore.QPointF(-PAGE_MARGIN_MM - ROBOT_FRONT_MM, BOARD_SIZE_MM / 2)
+        front = QtCore.QPointF(-PAGE_MARGIN_MM, BOARD_SIZE_MM / 2)
+        for direction, color, label in ((QtCore.QPointF(43, 0), "#d74440", "+X forward"),
+                                        (QtCore.QPointF(0, -30), "#24965b", "+Y left")):
+            tip = origin + direction
+            unit = direction / numpy.hypot(direction.x(), direction.y())
+            across = QtCore.QPointF(-unit.y(), unit.x())
+            painter.setPen(QtGui.QPen(QtGui.QColor(color), 0.6))
+            painter.drawLine(origin, tip)
+            painter.drawLine(tip, tip - unit * 3 + across * 1.5)
+            painter.drawLine(tip, tip - unit * 3 - across * 1.5)
+            painter.drawText(tip + QtCore.QPointF(1, -2), label)
+        painter.setPen(QtGui.QPen(QtGui.QColor("#075c88"), 0.5))
+        painter.setBrush(QtGui.QColor("white"))
+        painter.drawEllipse(origin, 1.8, 1.8)
+        painter.setBrush(QtGui.QColor("#075c88"))
+        painter.drawEllipse(origin, 0.5, 0.5)
+        painter.drawEllipse(front, 1, 1)
+        painter.drawText(origin + QtCore.QPointF(-19, 8), "OpenMANIPULATOR-X")
+        painter.drawText(origin + QtCore.QPointF(-19, 13), "Origin (0, 0, 0) · +Z up")
+        painter.drawText(front + QtCore.QPointF(2, 5), f"Front ({ROBOT_FRONT_MM:g}, 0, 0) mm")
 
 
 class DesignWindow(QtWidgets.QMainWindow):
@@ -299,17 +435,31 @@ class DesignWindow(QtWidgets.QMainWindow):
             button.setMinimumHeight(36)
             button.clicked.connect(lambda checked=False, extension=extension: self.save(extension))
             toolbar.addWidget(button)
+        self.update_button = QtWidgets.QPushButton("Update robot coordinates")
+        self.update_button.setMinimumHeight(36)
+        self.update_button.setToolTip("Save robot-relative fields and markers to board.json and update ARUCOS in game.py.")
+        self.update_button.clicked.connect(self.update_coordinates)
+        toolbar.addWidget(self.update_button)
         toolbar.addStretch()
         self.info_button = QtWidgets.QPushButton("Show info")
         self.info_button.setCheckable(True)
         self.info_button.setMinimumHeight(36)
-        self.info_button.setToolTip("Field IDs, marker IDs, corner indices and marker sizes. Preview only.")
+        self.info_button.setToolTip("Field IDs, markers, and robot origin and directions. Preview only.")
         self.info_button.toggled.connect(self.toggle_info)
         toolbar.addWidget(self.info_button)
         column.addLayout(toolbar)
         summary = QtWidgets.QLabel(f"{PAGE_SIZE_MM:g} × {PAGE_SIZE_MM:g} mm   ·   {PAGE_MARGIN_MM:g} mm white border"
                                   f"   ·   {len(layout.fields)} fields   ·   {len(layout.marker_corners)} markers")
         column.addWidget(summary)
+        self.robot_info = QtWidgets.QLabel(
+            f"OpenMANIPULATOR-X: origin on page (−{ROBOT_FRONT_MM:g}, {PAGE_SIZE_MM / 2:g}) mm; "
+            f"front touches the left edge at (0, {PAGE_SIZE_MM / 2:g}) mm.\n"
+            f"Robot front: ({ROBOT_FRONT_MM:g}, 0, 0) mm. "
+            f"+X → page right / center; +Y ↑ page up; +Z up from the page. Board Z = {BOARD_HEIGHT_MM:g} mm.")
+        self.robot_info.setWordWrap(True)
+        self.robot_info.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self.robot_info.setVisible(False)
+        column.addWidget(self.robot_info)
         column.addWidget(self.preview, 1)
         note = QtWidgets.QLabel("SVG and PDF contain the clean board. Print at 100% / Actual size on A3 or larger paper.")
         note.setWordWrap(True)
@@ -322,7 +472,17 @@ class DesignWindow(QtWidgets.QMainWindow):
 
     def toggle_info(self, visible):
         self.preview.set_info_visible(visible)
+        self.robot_info.setVisible(visible)
         self.info_button.setText("Hide info" if visible else "Show info")
+
+    def update_coordinates(self):
+        try:
+            coordinates = update_robot_coordinates(self.preview.layout)
+            self.statusBar().showMessage(
+                f"Updated board.json and game.py: {len(coordinates['field_positions'])} fields, "
+                f"{len(coordinates['aruco_markers'])} ArUco markers in robot metres. Restart game.py to load them.")
+        except (OSError, ValueError, KeyError, SyntaxError, cv2.error) as error:
+            QtWidgets.QMessageBox.critical(self, "Coordinate update failed", str(error))
 
     def save(self, extension):
         location = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.DownloadLocation)

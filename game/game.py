@@ -44,22 +44,32 @@ BEND_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
 # Left and right are from the robot's perspective (opposite to us).
-ARUCOS = {43: [(BASE_FRONT + 0.056, BASE_LEFT + 0.092, BOARD_HEIGHT), # left closer
-               (BASE_FRONT + 0.056, BASE_LEFT + 0.115, BOARD_HEIGHT),
-               (BASE_FRONT + 0.033, BASE_LEFT + 0.115, BOARD_HEIGHT),
-               (BASE_FRONT + 0.033, BASE_LEFT + 0.092, BOARD_HEIGHT)],
-          44: [(BASE_FRONT + 0.052, BASE_RIGHT - 0.111, BOARD_HEIGHT), # right closer
-               (BASE_FRONT + 0.052, BASE_RIGHT - 0.088, BOARD_HEIGHT),
-               (BASE_FRONT + 0.029, BASE_RIGHT - 0.088, BOARD_HEIGHT),
-               (BASE_FRONT + 0.029, BASE_RIGHT - 0.111, BOARD_HEIGHT)],
-          41: [(BASE_FRONT + 0.287, BASE_LEFT + 0.088, BOARD_HEIGHT), # left further
-               (BASE_FRONT + 0.287, BASE_LEFT + 0.112, BOARD_HEIGHT),
-               (BASE_FRONT + 0.264, BASE_LEFT + 0.112, BOARD_HEIGHT),
-               (BASE_FRONT + 0.264, BASE_LEFT + 0.088, BOARD_HEIGHT)],
-          42: [(BASE_FRONT + 0.271, BASE_RIGHT - 0.112, BOARD_HEIGHT), # right further
-               (BASE_FRONT + 0.271, BASE_RIGHT - 0.089, BOARD_HEIGHT),
-               (BASE_FRONT + 0.247, BASE_RIGHT - 0.089, BOARD_HEIGHT),
-               (BASE_FRONT + 0.247, BASE_RIGHT - 0.112, BOARD_HEIGHT)]}
+ARUCOS = {
+    41: [
+        (0.046215772, 0.125534228, 0.001000000),
+        (0.069215772, 0.125534228, 0.001000000),
+        (0.069215772, 0.102534228, 0.001000000),
+        (0.046215772, 0.102534228, 0.001000000),
+    ],
+    42: [
+        (0.274284228, 0.125534228, 0.001000000),
+        (0.297284228, 0.125534228, 0.001000000),
+        (0.297284228, 0.102534228, 0.001000000),
+        (0.274284228, 0.102534228, 0.001000000),
+    ],
+    43: [
+        (0.046215772, -0.102534228, 0.001000000),
+        (0.069215772, -0.102534228, 0.001000000),
+        (0.069215772, -0.125534228, 0.001000000),
+        (0.046215772, -0.125534228, 0.001000000),
+    ],
+    44: [
+        (0.274284228, -0.102534228, 0.001000000),
+        (0.297284228, -0.102534228, 0.001000000),
+        (0.297284228, -0.125534228, 0.001000000),
+        (0.274284228, -0.125534228, 0.001000000),
+    ],
+}
 
 
 

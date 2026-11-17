@@ -1,4 +1,4 @@
-"""Map the mirrored board annotations onto an original, unmirrored camera frame."""
+"""Map saved board geometry onto an original, unmirrored camera frame."""
 
 import json
 import pathlib
@@ -11,16 +11,35 @@ class BoardMapping:
     def __init__(self, path):
         data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
         self.reference_width = data["image_size"][0]
-        self.field_points = self._unmirror(data["field_points"])
-        self.rectangle_points = self._unmirror(data["rectangle_points"])
+        robot_coordinates = data.get("robot_coordinates")
+        if robot_coordinates is None:
+            self.field_points = self._unmirror(data["field_points"])
+            self.rectangle_points = self._unmirror(data["rectangle_points"])
+            markers = data["aruco_markers"]
+            marker_points = self._unmirror
+        else:
+            if not isinstance(robot_coordinates, dict) or robot_coordinates.get("units") != "m":
+                raise ValueError("Robot board coordinates must use metres.")
+            self.field_points = self._robot_xy(robot_coordinates["field_positions"])
+            self.rectangle_points = self._robot_xy(robot_coordinates["rectangle_points"])
+            markers = robot_coordinates["aruco_markers"]
+            marker_points = self._robot_xy
         if self.rectangle_points.shape != (4, 2) or not cv2.isContourConvex(self.rectangle_points):
             raise ValueError("Board rectangle needs four corners in perimeter order.")
         self.marker_corners = {}
-        for marker in data["aruco_markers"]:
-            corners = self._unmirror(marker["corners"])
+        for marker in markers:
+            corners = marker_points(marker["corners"])
             if corners.shape != (4, 2):
                 raise ValueError("Each saved ArUco marker needs four corners.")
             self.marker_corners[(marker["dictionary"], marker["id"])] = corners
+
+    @staticmethod
+    def _robot_xy(points):
+        points = numpy.asarray(points, dtype=numpy.float32)
+        if (points.ndim != 2 or points.shape[1] != 3 or not len(points)
+                or not numpy.isfinite(points).all()):
+            raise ValueError("Robot board coordinates need finite XYZ positions in metres.")
+        return points[:, :2].copy()
 
     def _unmirror(self, points):
         points = numpy.asarray(points, dtype=numpy.float32).reshape(-1, 2).copy()
