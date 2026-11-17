@@ -34,10 +34,7 @@ DO_RECORD = False
 PLAY_FROM_RECORDING = False
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 
-BASE_FRONT = 0.02325
-BASE_BACK = -0.02325
-BASE_LEFT = 0.01425
-BASE_RIGHT = -0.01425
+BASE_CORNERS = numpy.asarray(BOARD_DATA["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
 BOARD_HEIGHT = BOARD_DATA["robot_coordinates"]["board_height_mm"] / 1000
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
 LIFT_HEIGHT = 0.030  # Vertical lift in metres.
@@ -157,8 +154,7 @@ def position_on_board(center, pose, camera_matrix, distortion):
 
 def draw_pose_overlay(image, pose, camera_matrix, distortion):
     rotation, translation, _error = pose
-    rectangle = numpy.array([(BASE_FRONT, BASE_LEFT, 0), (BASE_FRONT, BASE_RIGHT, 0),
-                          (BASE_BACK, BASE_RIGHT, 0), (BASE_BACK, BASE_LEFT, 0)], dtype=numpy.float64)
+    rectangle = BASE_CORNERS
     # Skip the overlay if the base or any axis endpoint is behind the camera.
     axes = numpy.array([(0, 0, 0), (AXIS_LENGTH, 0, 0), (0, AXIS_LENGTH, 0),
                      (0, 0, AXIS_LENGTH)], dtype=numpy.float64)
@@ -167,7 +163,7 @@ def draw_pose_overlay(image, pose, camera_matrix, distortion):
         return
     points, _ = cv2.projectPoints(rectangle, rotation, translation, camera_matrix, distortion)
     cv2.polylines(image, [points.reshape(4, 2).round().astype(numpy.int32)],
-                  True, (0, 255, 255), 3, cv2.LINE_AA)
+                  True, (0, 255, 0), 3, cv2.LINE_AA)
     cv2.drawFrameAxes(image, camera_matrix, distortion, rotation, translation, AXIS_LENGTH, 3)
 
 

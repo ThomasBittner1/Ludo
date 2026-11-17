@@ -119,6 +119,11 @@ robot_coordinates:
   page_size_mm: [297.0, 297.0]
   robot_origin_page_mm: [-23.25, 148.5, 0.0]
   robot_front_page_mm: [0.0, 148.5, 0.0]
+  robot_base_corners:
+    - [0.02325, 0.01425, 0.0]
+    - [0.02325, -0.01425, 0.0]
+    - [-0.02325, -0.01425, 0.0]
+    - [-0.02325, 0.01425, 0.0]
   board_height_mm: 0.0
   field_positions:
     - [0.239370068, -0.109921411, 0.0]

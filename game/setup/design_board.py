@@ -150,9 +150,11 @@ def calculate_robot_coordinates(layout):
 
 def update_robot_coordinates(layout, board_path=BOARD_YAML):
     """Save generated robot geometry alongside the board's photo annotations."""
-    coordinates = calculate_robot_coordinates(layout)
+    generated = calculate_robot_coordinates(layout)
     data = board_config.load(board_path)
-    # Keep the original photo annotations so reloading the designer is stable.
+    # Keep photo annotations and manually configured geometry such as the robot base.
+    coordinates = data.get("robot_coordinates", {}).copy()
+    coordinates.update(generated)
     data["robot_coordinates"] = coordinates
     board_config.save(board_path, data)
     return coordinates
