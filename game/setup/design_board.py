@@ -300,6 +300,9 @@ class BoardPreview(QtWidgets.QWidget):
     def __init__(self, layout, svg):
         super().__init__()
         self.layout = layout
+        self.robot_marker_corners = {
+            (marker["dictionary"], marker["id"]): marker["corners"]
+            for marker in calculate_robot_coordinates(layout)["aruco_markers"]}
         self.renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(svg), self)
         self.show_info = False
         self.setMinimumSize(360, 360)
@@ -312,8 +315,9 @@ class BoardPreview(QtWidgets.QWidget):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtGui.QColor("#e9edf2"))
         robot_margin = ROBOT_FRONT_MM + 30 if self.show_info else 0
-        scale = min((self.width() - 48) / (PAGE_SIZE_MM + robot_margin),
-                    (self.height() - 48) / PAGE_SIZE_MM)
+        ruler_margin = 9 if self.show_info else 0
+        scale = min((self.width() - 48) / (PAGE_SIZE_MM + robot_margin + 2 * ruler_margin),
+                    (self.height() - 48) / (PAGE_SIZE_MM + 2 * ruler_margin))
         side = scale * PAGE_SIZE_MM
         left = (self.width() - scale * (PAGE_SIZE_MM + robot_margin)) / 2 + scale * robot_margin
         paper = QtCore.QRectF(left, (self.height() - side) / 2, side, side)
@@ -324,8 +328,40 @@ class BoardPreview(QtWidgets.QWidget):
             painter.setRenderHint(QtGui.QPainter.Antialiasing)
             painter.translate(paper.topLeft())
             painter.scale(side / PAGE_SIZE_MM, side / PAGE_SIZE_MM)
+            self.draw_rulers(painter)
             painter.translate(PAGE_MARGIN_MM, PAGE_MARGIN_MM)
             self.draw_info(painter)
+
+    @staticmethod
+    def draw_rulers(painter):
+        """Draw millimetre rulers outside all four page edges, in preview only."""
+        painter.save()
+        font = QtGui.QFont("DejaVu Sans")
+        font.setPixelSize(3)
+        painter.setFont(font)
+        color = QtGui.QColor("#555555")
+        for x, y, angle, direction in (
+                (0, -0.8, 0, -1), (0, PAGE_SIZE_MM + 0.8, 0, 1),
+                (-0.8, 0, 90, 1), (PAGE_SIZE_MM + 0.8, 0, 90, -1)):
+            painter.save()
+            painter.translate(x, y)
+            painter.rotate(angle)
+            painter.setPen(QtGui.QPen(color, 0.15))
+            painter.drawLine(QtCore.QPointF(0, 0), QtCore.QPointF(PAGE_SIZE_MM, 0))
+            label_y = 3.6 if direction > 0 else -7.6
+            for millimetre in range(int(PAGE_SIZE_MM) + 1):
+                centimetre = millimetre % 10 == 0
+                length = 3 if centimetre else 2 if millimetre % 5 == 0 else 1
+                painter.setPen(QtGui.QPen(color, 0.25 if centimetre else 0.15))
+                painter.drawLine(QtCore.QPointF(millimetre, 0),
+                                 QtCore.QPointF(millimetre, direction * length))
+                if centimetre:
+                    painter.drawText(QtCore.QRectF(millimetre - 4, label_y, 8, 4),
+                                     QtCore.Qt.AlignCenter, str(millimetre // 10))
+            painter.drawText(QtCore.QRectF(PAGE_SIZE_MM - 4, label_y, 8, 4),
+                             QtCore.Qt.AlignCenter, "cm")
+            painter.restore()
+        painter.restore()
 
     def draw_info(self, painter):
         font = QtGui.QFont("DejaVu Sans")
@@ -338,12 +374,18 @@ class BoardPreview(QtWidgets.QWidget):
             painter.setPen(QtGui.QPen(QtGui.QColor("#0087b8"), 0.35))
             painter.setBrush(QtCore.Qt.NoBrush)
             painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in corners]))
-            for index, (x, y) in enumerate(corners):
-                painter.drawText(QtCore.QPointF(x + 0.8, y - 0.8), str(index))
             center = corners.mean(axis=0)
-            bottom = corners[:, 1].max() + 4
+            robot_corners = self.robot_marker_corners[(name, marker_id)]
+            for index, ((x, y), position) in enumerate(zip(corners, robot_corners)):
+                robot_x, robot_y, robot_z = numpy.asarray(position) * 1000
+                text = f"{index}: X={robot_x:.2f}\nY={robot_y:.2f}\nZ={robot_z:.2f} mm"
+                left_corner = x < center[0]
+                rectangle = QtCore.QRectF(x - 21 if left_corner else x + 1, y - 6, 20, 12)
+                alignment = QtCore.Qt.AlignRight if left_corner else QtCore.Qt.AlignLeft
+                painter.drawText(rectangle, alignment | QtCore.Qt.AlignVCenter, text)
+            bottom = corners[:, 1].max() + 6
             text = f"ArUco {marker_id} · {name.removeprefix('DICT_')}\n{MARKER_SIZE_MM:g} mm"
-            painter.drawText(QtCore.QRectF(center[0] - 24, bottom, 48, 9), QtCore.Qt.AlignCenter, text)
+            painter.drawText(QtCore.QRectF(center[0] - 24, bottom, 48, 8), QtCore.Qt.AlignCenter, text)
         self.draw_robot_info(painter)
 
     @staticmethod
@@ -395,7 +437,7 @@ class DesignWindow(QtWidgets.QMainWindow):
         self.info_button = QtWidgets.QPushButton("Show info")
         self.info_button.setCheckable(True)
         self.info_button.setMinimumHeight(36)
-        self.info_button.setToolTip("Field IDs, markers, and robot origin and directions. Preview only.")
+        self.info_button.setToolTip("Rulers, field IDs, marker coordinates, and robot axes. Preview only.")
         self.info_button.toggled.connect(self.toggle_info)
         toolbar.addWidget(self.info_button)
         column.addLayout(toolbar)
