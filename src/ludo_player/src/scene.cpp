@@ -12,6 +12,12 @@ namespace ludo_player
 {
 namespace
 {
+constexpr bool disable_ceiling_collisions = false;
+constexpr double CEILING_START_X = 0.02325;  // Front edge of the robot base, in metres.
+constexpr double CEILING_SIZE_X = 1.0;
+constexpr double CEILING_SIZE_Y = 1.0;
+constexpr double CEILING_THICKNESS = 0.002;
+
 Eigen::Isometry3d transform(const geometry_msgs::msg::Pose& pose)
 {
     Eigen::Isometry3d result = Eigen::Isometry3d::Identity();
@@ -48,14 +54,16 @@ void Scene::initialize()
     moveit_msgs::msg::CollisionObject ceiling;
     ceiling.id = "ludo_ceiling";
     ceiling.header.frame_id = "world";
-    ceiling.operation = ceiling.ADD;
-    ceiling.pose.position.z = CEILING_Z;
+    ceiling.operation = disable_ceiling_collisions ? ceiling.REMOVE : ceiling.ADD;
+    ceiling.pose.position.x = CEILING_START_X + CEILING_SIZE_X / 2;
+    ceiling.pose.position.z = CEILING_Z + CEILING_THICKNESS / 2;
     ceiling.pose.orientation.w = 1.0;
-    ceiling.planes.resize(1);
-    ceiling.planes[0].coef = {0.0, 0.0, 1.0, 0.0};
-    ceiling.plane_poses.resize(1);
-    ceiling.plane_poses[0].orientation.w = 1.0;
-    std::vector<moveit_msgs::msg::CollisionObject> objects{ceiling};
+    ceiling.primitives.resize(1);
+    ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
+    ceiling.primitives[0].dimensions = {CEILING_SIZE_X, CEILING_SIZE_Y, CEILING_THICKNESS};
+    std::vector<moveit_msgs::msg::CollisionObject> objects;
+    if (!disable_ceiling_collisions || !interface_.getObjects({ceiling.id}).empty())
+        objects.push_back(ceiling);
     if (!interface_.getObjects({"ludo_board"}).empty())
     {
         moveit_msgs::msg::CollisionObject board;
@@ -64,7 +72,7 @@ void Scene::initialize()
         board.operation = board.REMOVE;
         objects.push_back(board);
     }
-    if (!interface_.applyCollisionObjects(objects))
+    if (!objects.empty() && !interface_.applyCollisionObjects(objects))
         throw std::runtime_error("Could not initialize the collision ceiling.");
     publish_labels();
 }
@@ -229,7 +237,7 @@ geometry_msgs::msg::Pose Scene::place(std::int32_t id, const geometry_msgs::msg:
 void Scene::publish_labels()
 {
     visualization_msgs::msg::MarkerArray labels;
-    // RViz does not draw infinite collision planes; show a translucent ceiling patch.
+    // Show the same finite ceiling used by collision checking.
     visualization_msgs::msg::Marker ceiling;
     ceiling.header.frame_id = "world";
     ceiling.header.stamp = node_->now();
@@ -237,10 +245,12 @@ void Scene::publish_labels()
     ceiling.id = 0;
     ceiling.type = ceiling.CUBE;
     ceiling.action = ceiling.ADD;
-    ceiling.pose.position.z = CEILING_Z + 0.001;
+    ceiling.pose.position.x = CEILING_START_X + CEILING_SIZE_X / 2;
+    ceiling.pose.position.z = CEILING_Z + CEILING_THICKNESS / 2;
     ceiling.pose.orientation.w = 1.0;
-    ceiling.scale.x = ceiling.scale.y = 1.0;
-    ceiling.scale.z = 0.002;
+    ceiling.scale.x = CEILING_SIZE_X;
+    ceiling.scale.y = CEILING_SIZE_Y;
+    ceiling.scale.z = CEILING_THICKNESS;
     ceiling.color.r = 0.3;
     ceiling.color.g = 0.6;
     ceiling.color.b = 1.0;

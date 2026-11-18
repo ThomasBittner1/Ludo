@@ -32,7 +32,7 @@ AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = True
+PLAY_FROM_RECORDING = False
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 
 BASE_CORNERS = numpy.asarray(BOARD_DATA["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
@@ -235,14 +235,14 @@ class BoardProjection:
 
 
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
-                 *, mask_enabled=True, show_fields=True, show_arucos=True,
+                 *, mask_enabled=False, show_fields=True, show_arucos=True,
                  show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None):
     mapping = mapper.map_to_frame(matches)
     pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
               if show_pieces else [])
     pose = estimate_pose(matches, camera_matrix, distortion)
     annotated = frame.copy()
-    if show_arucos and pose is not None:
+    if pose is not None:
         draw_pose_overlay(annotated, pose, camera_matrix, distortion)
     # Keep the camera orientation for both recognition and display.
     preview = annotated
@@ -297,7 +297,7 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
     title = (f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
              f" | M: mask {'on' if mask_enabled else 'off'}"
              f" | F: fields {'on' if show_fields else 'off'}"
-             f" | A: ArUco/pose {'on' if show_arucos else 'off'}"
+             f" | A: ArUco {'on' if show_arucos else 'off'}"
              f" | P: pieces {'on' if show_pieces else 'off'}"
              f" | Q: quit")
     if mask_enabled:
@@ -413,7 +413,8 @@ class GameWindow(QtWidgets.QMainWindow):
         self.sequence = 0
         self.frame = None
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
-        self.mask_enabled = self.show_fields = self.show_arucos = self.show_pieces = True
+        self.mask_enabled = False
+        self.show_fields = self.show_arucos = self.show_pieces = True
         self.paused = False
         self.menu_open = False
         self.last_move_position = None
