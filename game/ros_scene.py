@@ -17,6 +17,11 @@ class PieceSender:
         self.pending = None
         self.pending_client = None
         self.pending_kind = "Request"
+        self.attempt_logger = None
+        self.pending_attempt = None
+        self.pending_started = None
+        self.joint_state = None
+        self.joint_state_received = None
         self.gripper_goal = None
         self.last_move_position = None
         self.joint_offsets = None
@@ -36,6 +41,8 @@ class PieceSender:
             import rclpy.node
             import rclpy.action
             import rclpy.task
+            import rclpy.qos
+            import sensor_msgs.msg
             import control_msgs.action
             import ludo_player.srv
         except ImportError:
@@ -46,6 +53,9 @@ class PieceSender:
         self.node = rclpy.node.Node("ludo_camera", context=self.context)
         self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
         self.executor.add_node(self.node)
+        self.joint_subscription = self.node.create_subscription(
+            sensor_msgs.msg.JointState, "/joint_states", self.update_joint_state,
+            rclpy.qos.qos_profile_sensor_data)
         self.client = self.node.create_client(ludo_player.srv.AddPiece, "/add_piece")
         self.jog_client = self.node.create_client(ludo_player.srv.JogGrasp, "/jog_grasp")
         self.gripper_client = rclpy.action.ActionClient(
@@ -54,6 +64,43 @@ class PieceSender:
         self.move_client = self.node.create_client(ludo_player.srv.MovePiece, "/move_piece")
         self.pieces_client = self.node.create_client(ludo_player.srv.GetPieces, "/get_pieces")
         self.bend_client = self.node.create_client(ludo_player.srv.GetBendRanges, "/get_bend_ranges")
+
+    def update_joint_state(self, message):
+        self.joint_state = {
+            "stamp": {"sec": message.header.stamp.sec, "nanosec": message.header.stamp.nanosec},
+            "positions_rad": {name: float(value) if numpy.isfinite(value) else None
+                              for name, value in zip(message.name, message.position)},
+        }
+        self.joint_state_received = time.monotonic()
+
+    def begin_attempt(self, command, request):
+        self.pending_started = time.monotonic()
+        self.pending_attempt = None
+        if self.attempt_logger is not None:
+            import rosidl_runtime_py.convert
+
+            state = None if self.joint_state is None else dict(
+                self.joint_state, age_seconds=self.pending_started - self.joint_state_received)
+            self.pending_attempt = self.attempt_logger.start_attempt(
+                command, rosidl_runtime_py.convert.message_to_ordereddict(request), state)
+
+    def finish_attempt(self, success, message):
+        if self.pending_attempt is not None:
+            self.attempt_logger.finish_attempt(
+                self.pending_attempt, success, message, time.monotonic() - self.pending_started)
+            self.pending_attempt = None
+
+    def submit_request(self, client, request, kind, timeout):
+        self.pending_kind = kind
+        self.begin_attempt(f"{kind}: {client.srv_name}", request)
+        try:
+            self.pending = client.call_async(request)
+        except Exception as error:
+            self.finish_attempt(False, str(error))
+            return f"{kind} failed: {error}"
+        self.pending_client = client
+        self.deadline = time.monotonic() + timeout
+        return None
 
     def prepare_bend_ranges(self, heights):
         self.bend_heights = tuple(heights)
@@ -168,11 +215,8 @@ class PieceSender:
         request.id = piece.index
         print(f"sending service /add_piece: id={request.id}, color={request.color}, "
               f"position={position.tolist()} (world m)", flush=True)
-        self.pending = self.client.call_async(request)
-        self.pending_client = self.client
-        self.pending_kind = "Send"
-        self.deadline = time.monotonic() + 5.0
-        return f"Sending piece {piece.index}…"
+        error = self.submit_request(self.client, request, "Send", 5.0)
+        return error or f"Sending piece {piece.index}…"
 
     def move(self, pickup_position, lifted_position, *, pickup_bend, lifted_bend, joint_offsets=None):
         if self.node is None:
@@ -201,11 +245,8 @@ class PieceSender:
         print(f"sending service /move_piece: pickup={pickup.tolist()}, lifted={lifted.tolist()} (world m), "
               f"pickup_bend_deg={pickup_bend}, lifted_bend_deg={lifted_bend}, "
               f"joint_offsets_deg={offsets.tolist()}", flush=True)
-        self.pending = self.move_client.call_async(request)
-        self.pending_client = self.move_client
-        self.pending_kind = "Move piece"
-        self.deadline = time.monotonic() + 180.0
-        return "Running pickup-and-return motion…"
+        error = self.submit_request(self.move_client, request, "Move piece", 180.0)
+        return error or "Running pickup-and-return motion…"
 
     def adjust(self, target, *, bend, joint_offsets=None, new_reference=False):
         if self.node is None:
@@ -234,11 +275,8 @@ class PieceSender:
         self.joint_offsets = None
         print(f"sending service /jog_grasp: target={position.tolist()} (world m), "
               f"bend_deg={bend}, joint_offsets_deg={offsets.tolist()}, new_reference={new_reference}", flush=True)
-        self.pending = self.jog_client.call_async(request)
-        self.pending_client = self.jog_client
-        self.pending_kind = "Move robot" if new_reference else "Offset"
-        self.deadline = time.monotonic() + 120.0
-        return "Moving robot to position…" if new_reference else "Adjusting joint offsets…"
+        error = self.submit_request(self.jog_client, request, "Move robot" if new_reference else "Offset", 120.0)
+        return error or ("Moving robot to position…" if new_reference else "Adjusting joint offsets…")
 
     def default_pose(self):
         if self.node is None:
@@ -248,12 +286,10 @@ class PieceSender:
             return error
         import ludo_player.srv
 
+        request = ludo_player.srv.DefaultPose.Request()
         print("sending service /default_pose", flush=True)
-        self.pending = self.default_client.call_async(ludo_player.srv.DefaultPose.Request())
-        self.pending_client = self.default_client
-        self.pending_kind = "Default"
-        self.deadline = time.monotonic() + 120.0
-        return "Moving robot to its initial position…"
+        error = self.submit_request(self.default_client, request, "Default", 120.0)
+        return error or "Moving robot to its initial position…"
 
     def gripper(self, posture):
         if self.node is None:
@@ -279,11 +315,15 @@ class PieceSender:
         pending = rclpy.task.Future()
         self.pending, self.pending_client = pending, self.gripper_client
         self.pending_kind = "Gripper"
+        self.begin_attempt(f"Gripper {posture}: /gripper_controller/gripper_cmd", goal)
         self.deadline = time.monotonic() + 30.0
         print(f"sending action /gripper_controller/gripper_cmd: posture={posture}, "
               f"position={goal.command.position} m", flush=True)
-        self.gripper_client.send_goal_async(goal).add_done_callback(
-            lambda future: self.gripper_sent(future, pending))
+        try:
+            self.gripper_client.send_goal_async(goal).add_done_callback(
+                lambda future: self.gripper_sent(future, pending))
+        except Exception as error:
+            pending.set_exception(error)
         return f"Moving gripper to {posture}…"
 
     def gripper_sent(self, future, pending):
@@ -316,7 +356,7 @@ class PieceSender:
         except Exception as error:
             pending.set_exception(error)
 
-    def cancel_pending(self):
+    def cancel_pending(self, message="Request cancelled locally; robot outcome unknown."):
         if self.pending_client == self.gripper_client:
             if self.gripper_goal is not None:
                 print("sending action cancellation /gripper_controller/gripper_cmd", flush=True)
@@ -326,6 +366,7 @@ class PieceSender:
             self.pending_client.remove_pending_request(self.pending)
         self.pending.cancel()
         self.pending = None
+        self.finish_attempt(None, message)
 
     def refresh_pieces(self):
         if self.pending is not None and self.pending_client != self.client:
@@ -366,6 +407,7 @@ class PieceSender:
             future, self.pending = self.pending, None
             try:
                 response = future.result()
+                self.finish_attempt(bool(response.success), response.message)
                 self.refresh_at = 0.0
                 if response.success and self.pending_kind == "Move robot":
                     self.last_move_position = self.pending_target.copy()
@@ -376,10 +418,12 @@ class PieceSender:
                     self.last_move_position = self.joint_offsets = None
                 return response.message if response.success else self.pending_kind + " failed: " + response.message
             except Exception as error:
+                self.finish_attempt(False, str(error))
                 return f"{self.pending_kind} failed: {error}"
         if time.monotonic() >= self.deadline:
-            self.cancel_pending()
-            return "Scene request timed out. Check the robot; a requested move may still be running."
+            message = "Scene request timed out. Check the robot; a requested move may still be running."
+            self.cancel_pending(message)
+            return message
         return None
 
     def close(self):

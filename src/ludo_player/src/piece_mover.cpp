@@ -31,7 +31,8 @@ PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
         throw std::runtime_error("Arm or gripper controller is unavailable.");
     arm_interface_.setEndEffectorLink("piece_grasp_frame");
     arm_interface_.setPoseReferenceFrame("world");
-    arm_interface_.setPlanningTime(5.0);
+    arm_interface_.setPlanningTime(10.0);
+    arm_interface_.setNumPlanningAttempts(10);
     arm_interface_.setMaxVelocityScalingFactor(SLOW_ARM_SCALING);
     arm_interface_.setMaxAccelerationScalingFactor(SLOW_ARM_SCALING);
     gripper_interface_.setPlanningTime(5.0);

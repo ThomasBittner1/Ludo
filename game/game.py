@@ -16,6 +16,7 @@ from PyQt5 import QtWidgets
 import board_config
 import board_mapping
 import detect_pieces
+import debug_dialog
 import iphone_camera
 import map_offset
 import ros_scene
@@ -32,7 +33,8 @@ AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = False
+PLAY_FROM_RECORDING = True
+
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 
 BASE_CORNERS = numpy.asarray(BOARD_DATA["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
@@ -404,6 +406,8 @@ class GameWindow(QtWidgets.QMainWindow):
         self.source = source
         self.writer = None
         self.sender = sender
+        self.debug_dialog = debug_dialog.DebugDialog(self)
+        self.sender.attempt_logger = self.debug_dialog
         self.sender.prepare_bend_ranges(BEND_TABLE_HEIGHTS)
         self.detectors = load_detectors()
         self.mapper = board_mapping.BoardMapping(BOARD_YAML)
@@ -477,6 +481,10 @@ class GameWindow(QtWidgets.QMainWindow):
             button.clicked.connect(lambda checked=False, posture=posture:
                                    self.statusBar().showMessage(self.sender.gripper(posture)))
             gripper_controls.addWidget(button)
+        attempts_button = QtWidgets.QPushButton("Attempts")
+        attempts_button.setFocusPolicy(QtCore.Qt.NoFocus)
+        attempts_button.clicked.connect(self.show_attempts)
+        gripper_controls.addWidget(attempts_button)
         gripper_controls.addStretch()
         layout.addLayout(gripper_controls)
         layout.addWidget(scroll)
@@ -495,6 +503,11 @@ class GameWindow(QtWidgets.QMainWindow):
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.update_legend()
+
+    def show_attempts(self):
+        self.debug_dialog.show()
+        self.debug_dialog.raise_()
+        self.debug_dialog.activateWindow()
 
     def update_legend(self):
         self.legend.setText(
@@ -790,6 +803,7 @@ class GameWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
+        self.debug_dialog.close()
         super().closeEvent(event)
 
 
