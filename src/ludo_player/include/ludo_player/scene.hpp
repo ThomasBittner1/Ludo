@@ -15,7 +15,6 @@
 namespace ludo_player
 {
 inline constexpr double BOARD_SURFACE_Z = 0.001;
-inline constexpr double CEILING_Z = 0.31;
 inline constexpr double PIECE_HEIGHT = 0.024;
 inline constexpr double PIECE_RADIUS = 0.004;
 

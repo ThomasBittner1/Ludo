@@ -12,11 +12,8 @@ namespace ludo_player
 {
 namespace
 {
-constexpr bool disable_ceiling_collisions = false;
-constexpr double CEILING_START_X = 0.02325;  // Front edge of the robot base, in metres.
-constexpr double CEILING_SIZE_X = 1.0;
-constexpr double CEILING_SIZE_Y = 1.0;
-constexpr double CEILING_THICKNESS = 0.002;
+constexpr bool DISABLE_CEILING_COLLISIONS = false;
+constexpr double CEILING_HEIGHT = 0.31;
 
 Eigen::Isometry3d transform(const geometry_msgs::msg::Pose& pose)
 {
@@ -54,15 +51,15 @@ void Scene::initialize()
     moveit_msgs::msg::CollisionObject ceiling;
     ceiling.id = "ludo_ceiling";
     ceiling.header.frame_id = "world";
-    ceiling.operation = disable_ceiling_collisions ? ceiling.REMOVE : ceiling.ADD;
-    ceiling.pose.position.x = CEILING_START_X + CEILING_SIZE_X / 2;
-    ceiling.pose.position.z = CEILING_Z + CEILING_THICKNESS / 2;
+    ceiling.operation = DISABLE_CEILING_COLLISIONS ? ceiling.REMOVE : ceiling.ADD;
+    ceiling.pose.position.x = 0.02325 + 1.0 / 2;
+    ceiling.pose.position.z = CEILING_HEIGHT + 0.001;
     ceiling.pose.orientation.w = 1.0;
     ceiling.primitives.resize(1);
     ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
-    ceiling.primitives[0].dimensions = {CEILING_SIZE_X, CEILING_SIZE_Y, CEILING_THICKNESS};
+    ceiling.primitives[0].dimensions = {1.0, 1.0, 0.002};
     std::vector<moveit_msgs::msg::CollisionObject> objects;
-    if (!disable_ceiling_collisions || !interface_.getObjects({ceiling.id}).empty())
+    if (!DISABLE_CEILING_COLLISIONS || !interface_.getObjects({ceiling.id}).empty())
         objects.push_back(ceiling);
     if (!interface_.getObjects({"ludo_board"}).empty())
     {
@@ -245,12 +242,12 @@ void Scene::publish_labels()
     ceiling.id = 0;
     ceiling.type = ceiling.CUBE;
     ceiling.action = ceiling.ADD;
-    ceiling.pose.position.x = CEILING_START_X + CEILING_SIZE_X / 2;
-    ceiling.pose.position.z = CEILING_Z + CEILING_THICKNESS / 2;
+    ceiling.pose.position.x = 0.02325 + 1.0 / 2;
+    ceiling.pose.position.z = CEILING_HEIGHT + 0.001;
     ceiling.pose.orientation.w = 1.0;
-    ceiling.scale.x = CEILING_SIZE_X;
-    ceiling.scale.y = CEILING_SIZE_Y;
-    ceiling.scale.z = CEILING_THICKNESS;
+    ceiling.scale.x = 1.0;
+    ceiling.scale.y = 1.0;
+    ceiling.scale.z = 0.002;
     ceiling.color.r = 0.3;
     ceiling.color.g = 0.6;
     ceiling.color.b = 1.0;
