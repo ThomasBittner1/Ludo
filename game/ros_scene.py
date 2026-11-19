@@ -80,7 +80,9 @@ class PieceSender:
             self.pending_attempt = None
 
     def submit_move(self, request, kind="Move piece"):
-        jog = kind != "Move piece"
+        import ludo_player.srv
+
+        jog = isinstance(request, ludo_player.srv.JogGrasp.Request)
         client = self.jog_client if jog else self.move_client
         self.pending_kind = kind
         if not jog:
@@ -119,11 +121,13 @@ class PieceSender:
             rosidl_runtime_py.set_message.set_message_fields(request, record["parameters"])
         except Exception as error:
             return f"Cannot repeat attempt: {error}"
-        if jog:
-            self.pending_target = numpy.array([request.target.x, request.target.y, request.target.z])
+        just_move_to = not jog and request.just_move_to
+        if jog or just_move_to:
+            target = request.target if jog else request.pickup_position
+            self.pending_target = numpy.array([target.x, target.y, target.z])
             self.pending_joint_offsets = numpy.rad2deg(request.joint_offsets)
             self.last_move_position = self.joint_offsets = None
-        error = self.submit_move(request, "Move robot" if jog else "Move piece")
+        error = self.submit_move(request, "Move robot" if jog or just_move_to else "Move piece")
         return error or "Running saved movement attempt…"
 
     def prepare_bend_ranges(self, heights):
@@ -245,7 +249,8 @@ class PieceSender:
         self.deadline = time.monotonic() + 5.0
         return f"Sending piece {piece.index}…"
 
-    def move(self, pickup_position, lifted_position, *, pickup_bend, lifted_bend, joint_offsets=None):
+    def move(self, pickup_position, lifted_position, *, pickup_bend, lifted_bend, joint_offsets=None,
+             just_move_to=False):
         if self.node is None:
             return self.error
         error = self.request_error(self.move_client)
@@ -263,6 +268,7 @@ class PieceSender:
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.MovePiece.Request()
+        request.just_move_to = just_move_to
         request.pickup_bend = float(numpy.deg2rad(pickup_bend))
         request.lifted_bend = float(numpy.deg2rad(lifted_bend))
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
@@ -270,9 +276,12 @@ class PieceSender:
         request.lifted_position.x, request.lifted_position.y, request.lifted_position.z = map(float, lifted)
         print(f"sending service /move_piece: pickup={pickup.tolist()}, lifted={lifted.tolist()} (world m), "
               f"pickup_bend_deg={pickup_bend}, lifted_bend_deg={lifted_bend}, "
-              f"joint_offsets_deg={offsets.tolist()}", flush=True)
-        error = self.submit_move(request)
-        return error or "Running pickup-and-return motion…"
+              f"joint_offsets_deg={offsets.tolist()}, just_move_to={just_move_to}", flush=True)
+        if just_move_to:
+            self.pending_target = pickup.copy()
+            self.pending_joint_offsets = offsets.copy()
+        error = self.submit_move(request, "Move robot" if just_move_to else "Move piece")
+        return error or ("Moving robot to position…" if just_move_to else "Running pickup-and-return motion…")
 
     def adjust(self, target, *, bend, joint_offsets=None, new_reference=False):
         if self.node is None:

@@ -71,7 +71,8 @@ class DebugDialog(QtWidgets.QDialog):
                     not isinstance(record, dict) or not required.issubset(record) for record in records):
                 raise ValueError("Expected a list of attempt records.")
             self.records = [record for record in records if record["command"] in
-                            ("Move piece: /move_piece", "Move robot: /jog_grasp", "Offset: /jog_grasp")]
+                            ("Move piece: /move_piece", "Move robot: /move_piece",
+                             "Move robot: /jog_grasp", "Offset: /jog_grasp")]
             for record in self.records:
                 if record["status"] == "Pending":
                     record["status"] = "Unknown"

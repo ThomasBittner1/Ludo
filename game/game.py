@@ -25,6 +25,7 @@ BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
 BOARD_DATA = board_config.load(BOARD_YAML)
 CALIBRATION_JSON = None # pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
 JOINT_OFFSETS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "joint_offsets.json"
+GAME_JSON = pathlib.Path(__file__).resolve().parent / "_game.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = map_offset.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
@@ -33,7 +34,7 @@ AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = True
+PLAY_FROM_RECORDING = False
 
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 
@@ -238,7 +239,8 @@ class BoardProjection:
 
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
                  *, mask_enabled=False, show_fields=True, show_arucos=True,
-                 show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None):
+                 show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
+                 field_points=None):
     mapping = mapper.map_to_frame(matches)
     pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
               if show_pieces else [])
@@ -262,11 +264,16 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
                 draw_label(preview, str(corner_id), (x, y))
             draw_label(preview, f"ID {marker_id}", center)
     rectangle = None
+    if field_points is not None:
+        field_points.clear()
     if mapping is not None:
         fields, rectangle = mapping
         rectangle = preview_points(rectangle, frame, preview)
         if show_fields:
-            for index, point in enumerate(preview_points(fields, frame, preview)):
+            points = preview_points(fields, frame, preview)
+            if field_points is not None:
+                field_points.extend(points)
+            for index, point in enumerate(points):
                 position = tuple(point.round().astype(int))
                 cv2.circle(preview, position, 4, (0, 255, 0), 1, cv2.LINE_AA)
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
@@ -281,12 +288,6 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
         cv2.circle(preview, position, 4, (255, 255, 255), -1, cv2.LINE_AA)
         board_position = position_on_board(piece.center, pose, camera_matrix, distortion)
         board_positions.append(board_position)
-        if board_position is None:
-            label = f"{index}: XYZ unavailable"
-        else:
-            x, y, z = board_position * 1000.0
-            label = f"{index}: X={x:.1f} Y={y:.1f} Z={z:.1f} mm"
-        draw_label(preview, label, (position[0] + 10, position[1] - 10))
     status = f" | {len(pieces)} pieces" if show_pieces else ""
     if show_arucos:
         pose_status = "Pose: unavailable" if pose is None else f"Pose RMS: {pose[2]:.1f} px"
@@ -365,18 +366,35 @@ class ImagePreview(QtWidgets.QLabel):
         super().__init__()
         self.pieces = []
         self.offset_markers = []
+        self.field_points = []
         self.projection = None
+        self.display_scale = (1.0, 1.0)
         self.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
         self.setStyleSheet("background: black;")
 
-    def show_frame(self, frame, pieces, projection, offset_markers=()):
+    def show_frame(self, frame, pieces, projection, offset_markers=(), image_scale=1.0, field_points=()):
+        original_height, original_width = frame.shape[:2]
+        if image_scale != 1.0:
+            size = (max(1, round(original_width * image_scale)),
+                    max(1, round(original_height * image_scale)))
+            frame = cv2.resize(frame, size, interpolation=(
+                cv2.INTER_AREA if image_scale < 1 else cv2.INTER_LINEAR))
         height, width = frame.shape[:2]
+        self.display_scale = (width / original_width, height / original_height)
         image = QtGui.QImage(frame.data, width, height, frame.strides[0], QtGui.QImage.Format_BGR888)
         self.setPixmap(QtGui.QPixmap.fromImage(image.copy()))
         self.resize(width, height)
         self.pieces = list(pieces)
         self.offset_markers = list(offset_markers)
+        self.field_points = list(field_points)
         self.projection = projection
+
+    def field_at(self, position):
+        if not self.field_points:
+            return None
+        distances = numpy.linalg.norm(numpy.asarray(self.field_points) - [position.x(), position.y()], axis=1)
+        index = int(numpy.argmin(distances))
+        return index if distances[index] <= 12 else None
 
     def piece_at(self, position):
         point = (float(position.x()), float(position.y()))
@@ -395,8 +413,11 @@ class ImagePreview(QtWidgets.QLabel):
         return None
 
     def contextMenuEvent(self, event):
-        piece = self.piece_at(event.pos())
-        self.context_menu.emit(piece, event.pos(), event.globalPos())
+        position = QtCore.QPointF(
+            (event.pos().x() + 0.5) / self.display_scale[0] - 0.5,
+            (event.pos().y() + 0.5) / self.display_scale[1] - 0.5)
+        piece = self.piece_at(position)
+        self.context_menu.emit(piece, position, event.globalPos())
         event.accept()
 
 
@@ -426,14 +447,31 @@ class GameWindow(QtWidgets.QMainWindow):
         self.preview_dirty = False
         self.last_frame_time = time.perf_counter()
         self.fps = 0.0
+        self.image_scale = 1.0
+        self.saved_scroll = [0, 0]
+        window_size = [1600, 1000]
+        try:
+            settings = json.loads(GAME_JSON.read_text()) if GAME_JSON.exists() else {}
+            image_scale = float(settings.get("image_scale", 1.0))
+            scroll_position = [max(0, int(value)) for value in settings.get("scroll_position", [0, 0])]
+            saved_size = [int(value) for value in settings.get("window_size", window_size)]
+            if not numpy.isfinite(image_scale) or not 0.1 <= image_scale <= 4.0 or len(scroll_position) != 2:
+                raise ValueError("Invalid image size or scroll position")
+            if len(saved_size) != 2 or min(saved_size) <= 0:
+                raise ValueError("Invalid window size")
+            self.image_scale = image_scale
+            self.saved_scroll = scroll_position
+            window_size = saved_size
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError) as error:
+            print(f"Cannot load {GAME_JSON}: {error}", file=sys.stderr)
         self.image = ImagePreview()
         self.image.context_menu.connect(self.show_context_menu)
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidget(self.image)
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setWidget(self.image)
         self.legend = QtWidgets.QLabel()
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | M: mask | F: fields | "
-                                   "A: ArUco | P: pieces | "
+                                   "A: ArUco | P: pieces | Ctrl+ / Ctrl-: zoom | "
                                    "Right-click: Send / Move piece / Move robot to piece / Move robot to position / delete marker | "
                                    "Q / Esc: quit")
         controls.setWordWrap(True)
@@ -488,9 +526,9 @@ class GameWindow(QtWidgets.QMainWindow):
         gripper_controls.addWidget(attempts_button)
         gripper_controls.addStretch()
         layout.addLayout(gripper_controls)
-        layout.addWidget(scroll)
+        layout.addWidget(self.scroll)
         self.setCentralWidget(content)
-        self.resize(1600, 1000)
+        self.resize(*window_size)
         self.setWindowTitle("Game")
         self.statusBar().showMessage(sender.error or "Right-click to Send a piece or move the robot to a piece or position.")
         self.shortcuts = []
@@ -499,11 +537,25 @@ class GameWindow(QtWidgets.QMainWindow):
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(lambda key=key: self.handle_key(key))
             self.shortcuts.append(shortcut)
+        for key, factor in (("Ctrl++", 1.1), ("Ctrl+=", 1.1), ("Ctrl+-", 1 / 1.1)):
+            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
+            shortcut.activated.connect(lambda factor=factor: self.zoom_image(factor))
+            self.shortcuts.append(shortcut)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(30)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.update_legend()
+
+    def zoom_image(self, factor):
+        self.image_scale = min(4.0, max(0.1, self.image_scale * factor))
+        self.preview_dirty = True
+
+    def restore_scroll(self):
+        if self.saved_scroll is not None:
+            self.scroll.horizontalScrollBar().setValue(self.saved_scroll[0])
+            self.scroll.verticalScrollBar().setValue(self.saved_scroll[1])
+            self.saved_scroll = None
 
     def run_attempt_again(self, record):
         message = self.sender.run_again(record)
@@ -605,10 +657,18 @@ class GameWindow(QtWidgets.QMainWindow):
             return
         target = numpy.asarray(position, dtype=float).copy()
         target[2] += PICKUP_HEIGHT
+        lifted = target.copy()
+        lifted[2] += LIFT_HEIGHT
+        try:
+            lifted_bend = self.sender.automatic_bend_degrees(lifted, BEND_TABLE_HEIGHTS[1])
+        except ValueError as error:
+            self.statusBar().showMessage(f"Cannot move robot: {error}.")
+            return
         # Match the three decimals displayed by the degree controls.
         offsets = numpy.round(map_offset.interpolate(target, self.offset_mapping), 3)
         previous = self.sender.pending
-        message = self.sender.adjust(target, bend=bend, joint_offsets=offsets, new_reference=True)
+        message = self.sender.move(target, lifted, pickup_bend=bend, lifted_bend=lifted_bend,
+                                   joint_offsets=offsets, just_move_to=True)
         self.statusBar().showMessage(message)
         if self.sender.pending is not previous:
             self.update_offsets()
@@ -688,6 +748,13 @@ class GameWindow(QtWidgets.QMainWindow):
             if delete is not None:
                 menu.addSeparator()
             projection = self.image.projection
+            field = self.image.field_at(image_position)
+            field_target = (projection.position_at(self.image.field_points[field])
+                            if field is not None and projection is not None else None)
+            move_field = None
+            if field is not None:
+                move_field = menu.addAction(f"Move robot to field {field}")
+                move_field.setEnabled(field_target is not None)
             target = (projection.position_at((image_position.x(), image_position.y()))
                       if projection is not None else None)
             if target is None:
@@ -715,6 +782,8 @@ class GameWindow(QtWidgets.QMainWindow):
             selected = menu.exec_(global_position)
             if delete is not None and selected == delete:
                 self.delete_marker(marker)
+            elif move_field is not None and selected == move_field:
+                self.move_robot_to(field_target)
             elif target is not None and selected == move_position:
                 self.move_robot_to(target)
             elif send is not None and selected == send:
@@ -790,16 +859,19 @@ class GameWindow(QtWidgets.QMainWindow):
                 print(f"{'Approximate' if self.camera_model[2] else 'Calibrated'} camera for {size[0]}x{size[1]} frames.")
             views = []
             markers = []
+            fields = []
             preview, title, projection = make_preview(
                 self.frame, detect_markers(self.frame, self.detectors), self.mapper, *self.camera_model,
                 mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                 show_arucos=self.show_arucos, show_pieces=self.show_pieces,
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
-                offset_mapping=self.offset_mapping)
+                offset_mapping=self.offset_mapping, field_points=fields)
             radius = self.sender.zero_bend_distances.get(BEND_TABLE_HEIGHTS[0])
             if radius is not None:
                 draw_bend_circle(preview, projection, self.sender.bend_ranges.shoulder, radius)
-            self.image.show_frame(preview, views, projection, markers)
+            self.image.show_frame(preview, views, projection, markers, self.image_scale, fields)
+            if self.saved_scroll is not None:
+                QtCore.QTimer.singleShot(0, self.restore_scroll)
             self.setWindowTitle(title + (" | PAUSED" if self.paused else ""))
             self.preview_dirty = False
             self.update_legend()
@@ -811,6 +883,16 @@ class GameWindow(QtWidgets.QMainWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.debug_dialog.close()
+        settings = {"image_scale": self.image_scale,
+                    "window_size": [self.width(), self.height()],
+                    "scroll_position": self.saved_scroll if self.saved_scroll is not None else [
+                        self.scroll.horizontalScrollBar().value(), self.scroll.verticalScrollBar().value()]}
+        try:
+            temporary = GAME_JSON.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps(settings, indent=2) + "\n")
+            temporary.replace(GAME_JSON)
+        except OSError as error:
+            print(f"Cannot save {GAME_JSON}: {error}", file=sys.stderr)
         super().closeEvent(event)
 
 

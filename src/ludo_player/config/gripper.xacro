@@ -5,7 +5,7 @@
     <xacro:property name="pad_recess" value="0.002"/>
     <xacro:property name="pad_extension" value="0.010"/>
     <xacro:property name="closing_gap" value="0.005"/>
-    <xacro:property name="opening_gap" value="0.02"/>
+    <xacro:property name="opening_gap" value="0.012"/>
     <xacro:property name="pad_length" value="0.037"/>
     <xacro:property name="pad_width" value="0.015"/>
     <xacro:property name="pad_center_x" value="0.0447"/>

@@ -6,6 +6,8 @@ float64 pickup_bend
 float64 lifted_bend
 # Additive offsets at both positions, joint1 through joint4, in radians.
 float64[4] joint_offsets
+# Stop after approaching and lowering, leaving the gripper open.
+bool just_move_to
 ---
 bool success
 string message

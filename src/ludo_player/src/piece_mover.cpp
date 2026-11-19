@@ -266,6 +266,13 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
     move_gripper("piece_open");
     move_arm(lifted_joints, "Approach pickup", FAST_ARM_SCALING);
     move_arm(pickup_joints, "Lower to pickup", SLOW_ARM_SCALING);
+    if (request.just_move_to)
+    {
+        srv::MovePiece::Response response;
+        response.success = true;
+        response.message = "Robot moved to pickup position.";
+        return response;
+    }
     move_gripper("close");
     move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
     RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Hold at lifted position for 5 seconds.");
