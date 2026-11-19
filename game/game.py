@@ -696,17 +696,20 @@ class GameWindow(QtWidgets.QMainWindow):
         lifted[2] += LIFT_HEIGHT
         destination_args = {}
         try:
-            pickup_bend, lifted_bend = [self.sender.automatic_bend_degrees(position, height)
-                                        for position, height in zip((pickup, lifted), BEND_TABLE_HEIGHTS)]
+            destination, lifted_destination = pickup, lifted
             if field_id is not None:
                 destination = FIELD_POSITIONS[field_id].copy()
                 destination[2] += PICKUP_HEIGHT
                 lifted_destination = destination.copy()
                 lifted_destination[2] += LIFT_HEIGHT
+            pickup_bend = self.sender.common_bend_degrees(
+                [(pickup, BEND_TABLE_HEIGHTS[0]), (destination, BEND_TABLE_HEIGHTS[0])])
+            lifted_bend = self.sender.common_bend_degrees(
+                [(lifted, BEND_TABLE_HEIGHTS[1]), (lifted_destination, BEND_TABLE_HEIGHTS[1])])
+            if field_id is not None:
                 destination_args = dict(
                     destination_position=destination, lifted_destination_position=lifted_destination,
-                    destination_bend=self.sender.automatic_bend_degrees(destination, BEND_TABLE_HEIGHTS[0]),
-                    lifted_destination_bend=self.sender.automatic_bend_degrees(lifted_destination, BEND_TABLE_HEIGHTS[1]),
+                    destination_bend=pickup_bend, lifted_destination_bend=lifted_bend,
                     destination_joint_offsets=numpy.round(map_offset.interpolate(destination, self.offset_mapping), 3))
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move piece: {error}.")

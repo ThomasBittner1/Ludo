@@ -206,6 +206,21 @@ class PieceSender:
             candidates.append(numpy.clip(0.0, low + margin, high - margin))
         return float(numpy.rad2deg(min(candidates, key=abs)))
 
+    def common_bend_degrees(self, positions):
+        """Choose the bend nearest zero in the intersection of all requested ranges."""
+        if not positions:
+            raise ValueError("No positions supplied for a common bend.")
+        ranges = [(-numpy.inf, numpy.inf)]
+        for position, height in positions:
+            row = self.bend_range_row(position, height)
+            ranges = [(max(low, other_low), min(high, other_high))
+                      for low, high in ranges
+                      for other_low, other_high in zip(row.min_bends, row.max_bends)
+                      if max(low, other_low) <= min(high, other_high)]
+            if not ranges:
+                raise ValueError("No common bend is reachable at these positions.")
+        return float(numpy.rad2deg(min((numpy.clip(0.0, low, high) for low, high in ranges), key=abs)))
+
     def bend_range_text(self, position, height):
         try:
             row = self.bend_range_row(position, height)
