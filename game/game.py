@@ -40,6 +40,8 @@ RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.
 
 BASE_CORNERS = numpy.asarray(BOARD_DATA["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
 BOARD_HEIGHT = BOARD_DATA["robot_coordinates"]["board_height_mm"] / 1000
+FIELD_POSITIONS = numpy.asarray(BOARD_DATA["robot_coordinates"]["field_positions"], dtype=float).copy()
+FIELD_POSITIONS[:, 0] += BOARD_X_OFFSET
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
 LIFT_HEIGHT = 0.030  # Vertical lift in metres.
 BEND_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
@@ -55,17 +57,16 @@ ARUCOS = {marker["id"]: marker["corners"]
 def load_joint_offsets():
     records = json.loads(JOINT_OFFSETS_JSON.read_text()) if JOINT_OFFSETS_JSON.exists() else []
     if not isinstance(records, list):
-        raise ValueError("Expected a list of board_xy and joint_offsets_deg records.")
+        raise ValueError("Expected a list of field_id and joint_offsets_deg records.")
     for record in records:
-        if (not isinstance(record, dict) or "board_xy" not in record
+        if (not isinstance(record, dict) or type(record.get("field_id")) is not int
+                or not 0 <= record["field_id"] < len(FIELD_POSITIONS)
                 or not isinstance(record.get("joint_offsets_deg"), dict)
                 or any(joint not in record["joint_offsets_deg"] for joint in ARM_JOINTS)):
-            raise ValueError("Expected board_xy and joint_offsets_deg records for joint1 through joint4.")
-        xy = numpy.asarray(record["board_xy"], dtype=float)
+            raise ValueError("Expected a valid field_id and joint_offsets_deg for joint1 through joint4.")
         angles = numpy.asarray([record["joint_offsets_deg"][joint] for joint in ARM_JOINTS], dtype=float)
-        if (xy.shape != (2,) or angles.shape != (4,)
-                or not numpy.isfinite(xy).all() or not numpy.isfinite(angles).all()):
-            raise ValueError("Each record needs finite board XY and four joint offsets in degrees.")
+        if angles.shape != (4,) or not numpy.isfinite(angles).all():
+            raise ValueError("Each record needs four finite joint offsets in degrees.")
     return records
 
 
@@ -312,11 +313,11 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
                          for index, (piece, position) in enumerate(zip(pieces, board_positions))]
     projection = BoardProjection(pose, camera_matrix, distortion, frame.shape[1::-1], preview.shape[1::-1])
     if offset_mapping is None:
-        offset_mapping = map_offset.OffsetMap(saved_offsets)
+        offset_mapping = map_offset.OffsetMap(saved_offsets, FIELD_POSITIONS)
     map_offset.draw(preview, offset_mapping, projection.preview_at, BOARD_HEIGHT)
     markers = []
     for record in saved_offsets:
-        point = projection.preview_at([*record["board_xy"], BOARD_HEIGHT])
+        point = projection.preview_at(FIELD_POSITIONS[record["field_id"]])
         if point is None or not (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
             continue
         x, y = point.round().astype(int)
@@ -644,7 +645,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.update_offsets()
 
     def set_saved_offsets(self, records, *, persist=False):
-        mapping = map_offset.OffsetMap(records)
+        mapping = map_offset.OffsetMap(records, FIELD_POSITIONS)
         if persist:
             write_joint_offsets(records)
         self.offset_mapping = mapping
@@ -705,24 +706,26 @@ class GameWindow(QtWidgets.QMainWindow):
         measured = self.last_move_position[:2].copy()
         offsets = self.sender.joint_offsets.copy()
         try:
+            distances = numpy.linalg.norm(FIELD_POSITIONS[:, :2] - measured, axis=1)
+            field_id = int(numpy.argmin(distances))
+            if distances[field_id] > OFFSET_MATCH_DISTANCE:
+                raise ValueError("Move the robot to a field before saving offsets.")
             pairs = load_joint_offsets()
-            distances = [numpy.linalg.norm(numpy.asarray(pair["board_xy"], dtype=float) - measured)
-                         for pair in pairs]
-            nearest = int(numpy.argmin(distances)) if distances else None
-            pair = {"board_xy": measured.tolist(),
+            existing = next((index for index, pair in enumerate(pairs) if pair["field_id"] == field_id), None)
+            pair = {"field_id": field_id,
                     "joint_offsets_deg": dict(zip(ARM_JOINTS, offsets.tolist()))}
-            if nearest is not None and distances[nearest] <= OFFSET_MATCH_DISTANCE:
+            if existing is not None:
                 answer = QtWidgets.QMessageBox.question(
                     self, "Overwrite offsets?",
-                    f"A saved position is {distances[nearest] * 1000:.1f} mm away. Overwrite it?",
+                    f"Overwrite saved offsets for field {field_id}?",
                     QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
                 if answer != QtWidgets.QMessageBox.Yes:
                     return
-                pairs[nearest] = pair
+                pairs[existing] = pair
             else:
                 pairs.append(pair)
             self.set_saved_offsets(pairs, persist=True)
-            self.statusBar().showMessage(f"Saved offsets to {JOINT_OFFSETS_JSON.name}.")
+            self.statusBar().showMessage(f"Saved offsets for field {field_id} to {JOINT_OFFSETS_JSON.name}.")
         except (OSError, ValueError, TypeError, KeyError) as error:
             self.statusBar().showMessage(f"Could not save offsets: {error}")
 

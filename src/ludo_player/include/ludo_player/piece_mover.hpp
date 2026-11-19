@@ -18,7 +18,7 @@ class PieceMover
 {
 public:
     PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene);
-    srv::MovePiece::Response move(const srv::MovePiece::Request& request);
+    srv::MovePiece::Response move_piece(const srv::MovePiece::Request& request);
     srv::JogGrasp::Response jog(const srv::JogGrasp::Request& request);
     srv::DefaultPose::Response default_pose();
     srv::GetBendRanges::Response bend_ranges(const srv::GetBendRanges::Request& request) const;

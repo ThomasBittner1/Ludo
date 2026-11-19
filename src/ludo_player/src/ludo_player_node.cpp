@@ -44,7 +44,7 @@ int main(int argc, char** argv)
                               std::shared_ptr<ludo_player::srv::MovePiece::Response> response) {
                 try
                 {
-                    *response = mover.move(*request);
+                    *response = mover.move_piece(*request);
                 }
                 catch (const std::exception& error)
                 {

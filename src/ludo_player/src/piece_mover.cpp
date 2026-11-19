@@ -247,7 +247,7 @@ srv::DefaultPose::Response PieceMover::default_pose()
     return response;
 }
 
-srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request)
+srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& request)
 {
     const auto& pickup = request.pickup_position;
     const auto& lifted = request.lifted_position;
@@ -264,8 +264,8 @@ srv::MovePiece::Response PieceMover::move(const srv::MovePiece::Request& request
     const auto pickup_joints = arm_target(pickup, request.joint_offsets, request.pickup_bend);
     const auto lifted_joints = arm_target(lifted, request.joint_offsets, request.lifted_bend);
     move_gripper("piece_open");
-    move_arm(lifted_joints, "Approach pickup", FAST_ARM_SCALING);
-    move_arm(pickup_joints, "Lower to pickup", SLOW_ARM_SCALING);
+    move_arm(lifted_joints, "Approach pickup", 1.0);
+    move_arm(pickup_joints, "Lower to pickup", 0.01);
     if (request.just_move_to)
     {
         srv::MovePiece::Response response;

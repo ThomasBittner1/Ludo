@@ -1,4 +1,4 @@
-"""Interpolate saved board XY calibration into joint1–joint4 offsets in degrees."""
+"""Interpolate saved field calibration into joint1–joint4 offsets in degrees."""
 
 import cv2
 import numpy
@@ -12,11 +12,14 @@ FORCE_CLOSEST = False
 class OffsetMap:
     """Cache interpolation geometry; rebuild when saved offset records change."""
 
-    def __init__(self, records):
+    def __init__(self, records, field_positions):
         # The most recent record wins if a position has been saved twice.
         unique = {}
         for record in records:
-            point = numpy.asarray(record["board_xy"], dtype=float)
+            field_id = record["field_id"]
+            if type(field_id) is not int or not 0 <= field_id < len(field_positions):
+                raise ValueError("Offset markers need a valid field ID.")
+            point = numpy.asarray(field_positions[field_id], dtype=float)[:2]
             values = numpy.asarray([record["joint_offsets_deg"][joint] for joint in ARM_JOINTS], dtype=float)
             if (point.shape != (2,) or values.shape != (4,)
                     or not numpy.isfinite(point).all() or not numpy.isfinite(values).all()):
