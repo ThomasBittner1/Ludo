@@ -8,6 +8,13 @@ float64 lifted_bend
 float64[4] joint_offsets
 # Stop after approaching and lowering, leaving the gripper open.
 bool just_move_to
+# Optional destination. If false, release at the original pickup position.
+bool has_destination
+geometry_msgs/Point destination_position
+geometry_msgs/Point lifted_destination_position
+float64 destination_bend
+float64 lifted_destination_bend
+float64[4] destination_joint_offsets
 ---
 bool success
 string message

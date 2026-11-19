@@ -302,18 +302,27 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
 {
     const auto& pickup = request.pickup_position;
     const auto& lifted = request.lifted_position;
-    for (const auto& point : {pickup, lifted})
+    const auto& release = request.has_destination ? request.destination_position : pickup;
+    const auto& lifted_destination = request.has_destination ? request.lifted_destination_position : lifted;
+    for (const auto& point : {pickup, lifted, release, lifted_destination})
     {
         if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
-            throw std::invalid_argument("Pickup and lifted positions must contain finite world coordinates.");
+            throw std::invalid_argument("Pickup and destination positions must contain finite world coordinates.");
     }
     if (std::hypot(pickup.x - lifted.x, pickup.y - lifted.y) > 1e-9 || lifted.z <= pickup.z)
         throw std::invalid_argument("The lifted position must be vertically above the pickup position.");
+    if (std::hypot(release.x - lifted_destination.x, release.y - lifted_destination.y) > 1e-9 ||
+        lifted_destination.z <= release.z)
+        throw std::invalid_argument("The lifted destination must be vertically above the release position.");
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
-    // Validate both poses before the first gripper or arm motion.
+    // Validate pickup and destination poses before the first gripper or arm motion.
     const auto pickup_joints = arm_target(pickup, request.joint_offsets, request.pickup_bend);
     const auto lifted_joints = arm_target(lifted, request.joint_offsets, request.lifted_bend);
+    const auto release_joints = request.has_destination ?
+        arm_target(release, request.destination_joint_offsets, request.destination_bend) : pickup_joints;
+    const auto lifted_joints_destination = request.has_destination ?
+        arm_target(lifted_destination, request.destination_joint_offsets, request.lifted_destination_bend) : lifted_joints;
     move_gripper("piece_open");
     move_arm(lifted_joints, "Approach pickup", 1.0);
     move_arm(pickup_joints, "Lower to pickup", 0.01);
@@ -327,13 +336,15 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
     move_gripper("close");
     move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
 
-    move_arm(pickup_joints, "Return to pickup", SLOW_ARM_SCALING);
+    if (request.has_destination)
+        move_arm(lifted_joints_destination, "Move above destination", FAST_ARM_SCALING);
+    move_arm(release_joints, request.has_destination ? "Lower to destination" : "Return to pickup", SLOW_ARM_SCALING);
     move_gripper("piece_open_half", 0.05);
-    move_arm(lifted_joints, "Reposition at pickup after opening", FAST_ARM_SCALING);
+    move_arm(lifted_joints_destination, "Lift after release", FAST_ARM_SCALING);
     default_pose();
     srv::MovePiece::Response response;
     response.success = true;
-    response.message = "Pickup-and-return motion sequence completed.";
+    response.message = request.has_destination ? "Piece moved to destination." : "Pickup-and-return motion sequence completed.";
     return response;
 }
 }  // namespace ludo_player

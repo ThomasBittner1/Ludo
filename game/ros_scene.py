@@ -250,7 +250,8 @@ class PieceSender:
         return f"Sending piece {piece.index}…"
 
     def move(self, pickup_position, lifted_position, *, pickup_bend, lifted_bend, joint_offsets=None,
-             just_move_to=False):
+             just_move_to=False, destination_position=None, lifted_destination_position=None,
+             destination_bend=0.0, lifted_destination_bend=0.0, destination_joint_offsets=None):
         if self.node is None:
             return self.error
         error = self.request_error(self.move_client)
@@ -274,14 +275,34 @@ class PieceSender:
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
         request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, pickup)
         request.lifted_position.x, request.lifted_position.y, request.lifted_position.z = map(float, lifted)
+        if destination_position is not None:
+            destination = numpy.asarray(destination_position, dtype=float)
+            lifted_destination = numpy.asarray(lifted_destination_position, dtype=float)
+            destination_offsets = (numpy.zeros(4) if destination_joint_offsets is None
+                                   else numpy.asarray(destination_joint_offsets, dtype=float))
+            if any(point.shape != (3,) or not numpy.isfinite(point).all()
+                   for point in (destination, lifted_destination)):
+                return "Destination and lifted destination must contain three finite world coordinates."
+            if not numpy.isfinite([destination_bend, lifted_destination_bend]).all():
+                return "Supply finite destination bend angles in degrees."
+            if destination_offsets.shape != (4,) or not numpy.isfinite(destination_offsets).all():
+                return "Supply four finite destination joint offsets in degrees."
+            request.has_destination = True
+            request.destination_position.x, request.destination_position.y, request.destination_position.z = map(float, destination)
+            request.lifted_destination_position.x, request.lifted_destination_position.y, request.lifted_destination_position.z = map(float, lifted_destination)
+            request.destination_bend = float(numpy.deg2rad(destination_bend))
+            request.lifted_destination_bend = float(numpy.deg2rad(lifted_destination_bend))
+            request.destination_joint_offsets = numpy.deg2rad(destination_offsets).tolist()
         print(f"sending service /move_piece: pickup={pickup.tolist()}, lifted={lifted.tolist()} (world m), "
               f"pickup_bend_deg={pickup_bend}, lifted_bend_deg={lifted_bend}, "
-              f"joint_offsets_deg={offsets.tolist()}, just_move_to={just_move_to}", flush=True)
+              f"joint_offsets_deg={offsets.tolist()}, just_move_to={just_move_to}, "
+              f"destination={destination_position}", flush=True)
         if just_move_to:
             self.pending_target = pickup.copy()
             self.pending_joint_offsets = offsets.copy()
         error = self.submit_move(request, "Move robot" if just_move_to else "Move piece")
-        return error or ("Moving robot to position…" if just_move_to else "Running pickup-and-return motion…")
+        return error or ("Moving robot to position…" if just_move_to else
+                         "Moving piece to destination…" if request.has_destination else "Running pickup-and-return motion…")
 
     def adjust(self, target, *, bend, joint_offsets=None, new_reference=False):
         if self.node is None:

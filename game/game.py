@@ -474,7 +474,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | M: mask | F: fields | "
                                    "A: ArUco | P: pieces | Ctrl+ / Ctrl-: zoom | "
-                                   "Right-click: Send / Move piece / Move robot to piece / Move robot to position / delete marker | "
+                                   "Right-click: Send / Move piece to same place / Move piece to field / Move robot / delete marker | "
                                    "Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
@@ -680,7 +680,13 @@ class GameWindow(QtWidgets.QMainWindow):
                 edit.setText(f"{value:.3f}")
                 edit.blockSignals(False)
 
-    def move_piece(self, piece):
+    def move_piece_to_field(self, piece):
+        field_id, accepted = QtWidgets.QInputDialog.getInt(
+            self, "Move piece to field", "Destination field ID:", 0, 0, len(FIELD_POSITIONS) - 1)
+        if accepted:
+            self.move_piece(piece, field_id=field_id)
+
+    def move_piece(self, piece, field_id=None):
         if piece.board_position is None:
             self.statusBar().showMessage("Piece position unavailable. Keep the ArUco markers visible.")
             return
@@ -688,15 +694,26 @@ class GameWindow(QtWidgets.QMainWindow):
         pickup[2] += PICKUP_HEIGHT
         lifted = pickup.copy()
         lifted[2] += LIFT_HEIGHT
+        destination_args = {}
         try:
             pickup_bend, lifted_bend = [self.sender.automatic_bend_degrees(position, height)
                                         for position, height in zip((pickup, lifted), BEND_TABLE_HEIGHTS)]
+            if field_id is not None:
+                destination = FIELD_POSITIONS[field_id].copy()
+                destination[2] += PICKUP_HEIGHT
+                lifted_destination = destination.copy()
+                lifted_destination[2] += LIFT_HEIGHT
+                destination_args = dict(
+                    destination_position=destination, lifted_destination_position=lifted_destination,
+                    destination_bend=self.sender.automatic_bend_degrees(destination, BEND_TABLE_HEIGHTS[0]),
+                    lifted_destination_bend=self.sender.automatic_bend_degrees(lifted_destination, BEND_TABLE_HEIGHTS[1]),
+                    destination_joint_offsets=numpy.round(map_offset.interpolate(destination, self.offset_mapping), 3))
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move piece: {error}.")
             return
         offsets = numpy.round(map_offset.interpolate(pickup, self.offset_mapping), 3)
         message = self.sender.move(pickup, lifted, pickup_bend=pickup_bend,
-                                   lifted_bend=lifted_bend, joint_offsets=offsets)
+                                   lifted_bend=lifted_bend, joint_offsets=offsets, **destination_args)
         self.statusBar().showMessage(message)
         self.update_offsets()
 
@@ -776,14 +793,16 @@ class GameWindow(QtWidgets.QMainWindow):
                 bend_range = self.sender.bend_range_text(range_position, height)
                 menu.addAction(f"Bend range ({label}, Z={height * 1000:g} mm): {bend_range}").setEnabled(False)
             menu.addSeparator()
-            send = move_robot = move_piece_action = None
+            send = move_robot = move_piece_action = move_piece_field_action = None
             if piece is not None:
                 send = menu.addAction("Send")
                 send.setEnabled(piece.board_position is not None)
                 move_robot = menu.addAction("Move robot to piece")
                 move_robot.setEnabled(piece.board_position is not None)
-                move_piece_action = menu.addAction("Move piece")
+                move_piece_action = menu.addAction("Move piece to same place")
                 move_piece_action.setEnabled(piece.board_position is not None)
+                move_piece_field_action = menu.addAction("Move piece to field…")
+                move_piece_field_action.setEnabled(piece.board_position is not None)
             selected = menu.exec_(global_position)
             if delete is not None and selected == delete:
                 self.delete_marker(marker)
@@ -797,6 +816,8 @@ class GameWindow(QtWidgets.QMainWindow):
                 self.move_robot_to(piece.board_position)
             elif move_piece_action is not None and selected == move_piece_action:
                 self.move_piece(piece)
+            elif move_piece_field_action is not None and selected == move_piece_field_action:
+                self.move_piece_to_field(piece)
         finally:
             self.menu_open = False
 
