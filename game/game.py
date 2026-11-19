@@ -408,6 +408,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.sender = sender
         self.debug_dialog = debug_dialog.DebugDialog(self)
         self.sender.attempt_logger = self.debug_dialog
+        self.debug_dialog.run_again_requested.connect(self.run_attempt_again)
         self.sender.prepare_bend_ranges(BEND_TABLE_HEIGHTS)
         self.detectors = load_detectors()
         self.mapper = board_mapping.BoardMapping(BOARD_YAML)
@@ -503,6 +504,12 @@ class GameWindow(QtWidgets.QMainWindow):
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.update_legend()
+
+    def run_attempt_again(self, record):
+        message = self.sender.run_again(record)
+        self.statusBar().showMessage(message)
+        self.debug_dialog.status_label.setText(message)
+        self.update_offsets()
 
     def show_attempts(self):
         self.debug_dialog.show()
