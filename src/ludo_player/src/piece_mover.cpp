@@ -24,10 +24,10 @@ PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     }
     auto arm_controller = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
         node, "arm_controller/follow_joint_trajectory");
-    auto gripper_controller = rclcpp_action::create_client<control_msgs::action::GripperCommand>(
+    gripper_controller_ = rclcpp_action::create_client<control_msgs::action::GripperCommand>(
         node, "gripper_controller/gripper_cmd");
     if (!arm_controller->wait_for_action_server(std::chrono::seconds(10)) ||
-        !gripper_controller->wait_for_action_server(std::chrono::seconds(10)))
+        !gripper_controller_->wait_for_action_server(std::chrono::seconds(10)))
         throw std::runtime_error("Arm or gripper controller is unavailable.");
     arm_interface_.setEndEffectorLink("piece_grasp_frame");
     arm_interface_.setPoseReferenceFrame("world");
@@ -192,17 +192,68 @@ void PieceMover::move_arm(const std::map<std::string, double>& target, const std
         throw std::runtime_error(stage_name + ": execution failed (" + std::to_string(executed.val) + ").");
 }
 
-void PieceMover::move_gripper(const std::string& posture_name)
+void PieceMover::move_gripper(const std::string& posture_name, double motion_scaling)
 {
-    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Gripper: %s.", posture_name.c_str());
+    if (!std::isfinite(motion_scaling) || motion_scaling <= 0.0 || motion_scaling > 1.0)
+        throw std::invalid_argument("Gripper motion scaling must be between 0 (exclusive) and 1.");
+    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Gripper: %s (motion scaling %.3f).",
+                posture_name.c_str(), motion_scaling);
+    gripper_interface_.setMaxVelocityScalingFactor(motion_scaling);
+    gripper_interface_.setMaxAccelerationScalingFactor(motion_scaling);
     gripper_interface_.setStartStateToCurrentState();
     if (!gripper_interface_.setNamedTarget(posture_name))
         throw std::runtime_error("Unknown gripper posture: " + posture_name);
     moveit::planning_interface::MoveGroupInterface::Plan plan;
     const auto planned = gripper_interface_.plan(plan);
-    if (planned != moveit::core::MoveItErrorCode::SUCCESS ||
-        gripper_interface_.execute(plan) != moveit::core::MoveItErrorCode::SUCCESS)
+    if (planned != moveit::core::MoveItErrorCode::SUCCESS)
+        throw std::runtime_error("Could not plan gripper motion to " + posture_name + ".");
+    if (motion_scaling < 0.3)
+    {
+        const auto state = gripper_interface_.getCurrentState(2.0);
+        if (!state)
+            throw std::runtime_error("Current gripper state is unavailable.");
+        move_gripper_gradually(state->getVariablePosition("gripper_left_joint"),
+                              gripper_interface_.getNamedTargetValues(posture_name).at("gripper_left_joint"),
+                              motion_scaling);
+        return;
+    }
+    if (gripper_interface_.execute(plan) != moveit::core::MoveItErrorCode::SUCCESS)
         throw std::runtime_error("Could not move the gripper to " + posture_name + ".");
+}
+
+void PieceMover::move_gripper_gradually(double start, double target, double motion_scaling)
+{
+    // GripperCommand ignores trajectory timing. Limit finger speed by sending small
+    // position steps every 50 ms; full scaling corresponds to 20 mm/s per finger.
+    const double duration = std::abs(target - start) / (0.02 * motion_scaling);
+    const int steps = std::max(1, static_cast<int>(std::ceil(duration / 0.05)));
+    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Gradual gripper motion: %.2f seconds.", duration);
+    rclcpp_action::ClientGoalHandle<control_msgs::action::GripperCommand>::SharedPtr last_goal;
+    try
+    {
+        for (int step = 1; step <= steps; ++step)
+        {
+            if (!rclcpp::sleep_for(std::chrono::milliseconds(50)))
+                throw std::runtime_error("Gradual gripper motion interrupted.");
+            control_msgs::action::GripperCommand::Goal goal;
+            goal.command.position = start + (target - start) * step / steps;
+            auto accepted = gripper_controller_->async_send_goal(goal);
+            if (accepted.wait_for(std::chrono::seconds(2)) != std::future_status::ready ||
+                !(last_goal = accepted.get()))
+                throw std::runtime_error("Gripper controller did not accept the position step.");
+        }
+        auto completed = gripper_controller_->async_get_result(last_goal);
+        if (completed.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
+            throw std::runtime_error("Gradual gripper motion timed out.");
+        const auto result = completed.get();
+        if (result.code != rclcpp_action::ResultCode::SUCCEEDED || !result.result->reached_goal)
+            throw std::runtime_error("Gripper did not reach the requested position.");
+    }
+    catch (...)
+    {
+        gripper_controller_->async_cancel_all_goals();
+        throw;
+    }
 }
 
 srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
@@ -276,11 +327,12 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
     move_gripper("close");
     move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
     RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Hold at lifted position for 5 seconds.");
-    if (!rclcpp::sleep_for(std::chrono::seconds(5)))
+    if (!rclcpp::sleep_for(std::chrono::seconds(1)))
         throw std::runtime_error("Pickup sequence interrupted during the lifted hold.");
     move_arm(pickup_joints, "Return to pickup", SLOW_ARM_SCALING);
-    move_gripper("piece_open");
-    move_arm(pickup_joints, "Reposition at pickup after opening", SLOW_ARM_SCALING);
+    move_gripper("piece_open", 0.01);
+    move_arm(lifted_joints, "Reposition at pickup after opening", SLOW_ARM_SCALING);
+    default_pose();
     srv::MovePiece::Response response;
     response.success = true;
     response.message = "Pickup-and-return motion sequence completed.";

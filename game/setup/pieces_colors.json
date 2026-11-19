@@ -23,12 +23,12 @@
       "base_offset_percent": 50
     },
     "blue": {
-      "h_min": 95,
-      "h_max": 130,
-      "s_min": 60,
-      "s_max": 158,
-      "v_min": 104,
-      "v_max": 202,
+      "h_min": 73,
+      "h_max": 132,
+      "s_min": 73,
+      "s_max": 225,
+      "v_min": 88,
+      "v_max": 205,
       "opening_radius": 1,
       "closing_radius": 1,
       "blur_kernel": 5,

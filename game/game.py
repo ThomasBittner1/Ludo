@@ -239,13 +239,11 @@ class BoardProjection:
 
 
 def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
-                 *, mask_enabled=False, show_fields=True, show_arucos=True,
+                 *, pose, mapping, mask_enabled=False, show_fields=True, show_arucos=True,
                  show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
                  field_points=None):
-    mapping = mapper.map_to_frame(matches)
     pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
               if show_pieces else [])
-    pose = estimate_pose(matches, camera_matrix, distortion)
     annotated = frame.copy()
     if pose is not None:
         draw_pose_overlay(annotated, pose, camera_matrix, distortion)
@@ -437,6 +435,9 @@ class GameWindow(QtWidgets.QMainWindow):
         self.set_saved_offsets(load_joint_offsets())
         self.camera_model = None
         self.camera_size = None
+        self.last_four_marker_pose = None
+        self.last_four_marker_mapping = None
+        self.tracking_status = "Pose: waiting | Board: waiting"
         self.sequence = 0
         self.frame = None
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
@@ -572,6 +573,7 @@ class GameWindow(QtWidgets.QMainWindow):
     def update_legend(self):
         self.legend.setText(
             f"{'PAUSED' if self.paused else 'LIVE'} | FPS: {self.fps:.1f} | "
+            f"{self.tracking_status} | "
             f"Mask: {'on' if self.mask_enabled else 'off'} | Fields: {'on' if self.show_fields else 'off'} | "
             f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'}")
 
@@ -844,6 +846,8 @@ class GameWindow(QtWidgets.QMainWindow):
                 return
             size = (self.frame.shape[1], self.frame.shape[0])
             if self.camera_size != size:
+                self.last_four_marker_pose = None
+                self.last_four_marker_mapping = None
                 if CALIBRATION_JSON is None:
                     width, height = size
                     focal_length = float(max(size))
@@ -863,8 +867,29 @@ class GameWindow(QtWidgets.QMainWindow):
             views = []
             markers = []
             fields = []
+            matches = detect_markers(self.frame, self.detectors)
+            marker_count = len({marker_id for _name, marker_id, _corners in matches if marker_id in ARUCOS})
+            has_four_markers = marker_count >= 4
+            if not has_four_markers and self.last_four_marker_pose is not None:
+                pose = self.last_four_marker_pose
+                pose_source = "stored"
+            else:
+                pose = estimate_pose(matches, *self.camera_model[:2])
+                pose_source = "recalculated" if pose is not None else "recalculated (unavailable)"
+                if has_four_markers and pose is not None:
+                    self.last_four_marker_pose = pose
+            if not has_four_markers and self.last_four_marker_mapping is not None:
+                mapping = self.last_four_marker_mapping
+                mapping_source = "stored"
+            else:
+                mapping = self.mapper.map_to_frame(matches)
+                mapping_source = "recalculated" if mapping is not None else "recalculated (unavailable)"
+                if has_four_markers and mapping is not None:
+                    self.last_four_marker_mapping = mapping
+            self.tracking_status = (f"Pose: {pose_source} | Board: {mapping_source} | "
+                                    f"Markers: {marker_count}/4")
             preview, title, projection = make_preview(
-                self.frame, detect_markers(self.frame, self.detectors), self.mapper, *self.camera_model,
+                self.frame, matches, self.mapper, *self.camera_model, pose=pose, mapping=mapping,
                 mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                 show_arucos=self.show_arucos, show_pieces=self.show_pieces,
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,

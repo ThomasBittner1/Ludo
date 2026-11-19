@@ -4,6 +4,8 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <control_msgs/action/gripper_command.hpp>
+#include <rclcpp_action/rclcpp_action.hpp>
 
 #include <ludo_player/scene.hpp>
 #include <ludo_player/srv/move_piece.hpp>
@@ -46,13 +48,15 @@ private:
         double bend) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                   double motion_scaling = SLOW_ARM_SCALING);
-    void move_gripper(const std::string& posture_name);
+    void move_gripper(const std::string& posture_name, double motion_scaling = 0.3);
+    void move_gripper_gradually(double start, double target, double motion_scaling);
 
     std::map<std::string, double> default_joints_;
     Scene& scene_;
     // MoveIt interfaces for planning and executing arm and gripper motions.
     moveit::planning_interface::MoveGroupInterface arm_interface_;
     moveit::planning_interface::MoveGroupInterface gripper_interface_;
+    rclcpp_action::Client<control_msgs::action::GripperCommand>::SharedPtr gripper_controller_;
     ArmGeometry geometry_;
 };
 }  // namespace ludo_player
