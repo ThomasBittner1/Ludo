@@ -11,6 +11,9 @@
     <group_state name="piece_open" group="gripper">
         <joint name="gripper_left_joint" value="${piece_open_joint}"/>
     </group_state>
+    <group_state name="piece_open_half" group="gripper">
+        <joint name="gripper_left_joint" value="${(piece_close_joint + piece_open_joint) / 2}"/>
+    </group_state>
     <group_state name="close" group="gripper">
         <joint name="gripper_left_joint" value="${piece_close_joint}"/>
     </group_state>
