@@ -175,11 +175,11 @@ srv::GetBendRanges::Response PieceMover::bend_ranges(const srv::GetBendRanges::R
 }
 
 void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
-                          double scaling)
+                          double motion_scaling)
 {
-    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "%s (arm scaling %.3f).", stage_name.c_str(), scaling);
-    arm_interface_.setMaxVelocityScalingFactor(scaling);
-    arm_interface_.setMaxAccelerationScalingFactor(scaling);
+    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "%s (arm scaling %.3f).", stage_name.c_str(), motion_scaling);
+    arm_interface_.setMaxVelocityScalingFactor(motion_scaling);
+    arm_interface_.setMaxAccelerationScalingFactor(motion_scaling);
     arm_interface_.setStartStateToCurrentState();
     if (!arm_interface_.setJointValueTarget(target))
         throw std::runtime_error(stage_name + ": invalid joint target.");
@@ -218,7 +218,7 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
     scene_.allow_contact(scene_.ids(), arm_interface_.getRobotModel()->getLinkModelNames());
     try
     {
-        move_arm(joints, "Jog grasp");
+        move_arm(joints, "Jog grasp", SLOW_ARM_SCALING);
     }
     catch (...)
     {

@@ -63,6 +63,8 @@ def launch_robot(context):
         "ompl": yaml.safe_load((moveit_config / "ompl_planning.yaml").read_text()),
         **yaml.safe_load((robot_config / "moveit_controllers.yaml").read_text()),
     }
+    # without the following line, checks sometimes where too wide so that collision checking went unstable
+    configuration["ompl"].setdefault("arm", {})["longest_valid_segment_fraction"] = 0.0001
     state_publisher = launch_ros.actions.Node(
         package="robot_state_publisher", executable="robot_state_publisher", output="screen",
         name="ludo_robot_state_publisher",

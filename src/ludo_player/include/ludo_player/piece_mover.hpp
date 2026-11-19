@@ -45,7 +45,7 @@ private:
         const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
         double bend) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
-                  double scaling = SLOW_ARM_SCALING);
+                  double motion_scaling = SLOW_ARM_SCALING);
     void move_gripper(const std::string& posture_name);
 
     std::map<std::string, double> default_joints_;

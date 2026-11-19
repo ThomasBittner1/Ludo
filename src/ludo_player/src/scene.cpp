@@ -53,11 +53,11 @@ void Scene::initialize()
     ceiling.header.frame_id = "world";
     ceiling.operation = DISABLE_CEILING_COLLISIONS ? ceiling.REMOVE : ceiling.ADD;
     ceiling.pose.position.x = 0.02325 + 1.0 / 2;
-    ceiling.pose.position.z = CEILING_HEIGHT + 0.001;
+    ceiling.pose.position.z = CEILING_HEIGHT + 0.1;
     ceiling.pose.orientation.w = 1.0;
     ceiling.primitives.resize(1);
     ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
-    ceiling.primitives[0].dimensions = {1.0, 1.0, 0.002};
+    ceiling.primitives[0].dimensions = {1.0, 1.0, 0.2};
     std::vector<moveit_msgs::msg::CollisionObject> objects;
     if (!DISABLE_CEILING_COLLISIONS || !interface_.getObjects({ceiling.id}).empty())
         objects.push_back(ceiling);
@@ -243,11 +243,11 @@ void Scene::publish_labels()
     ceiling.type = ceiling.CUBE;
     ceiling.action = ceiling.ADD;
     ceiling.pose.position.x = 0.02325 + 1.0 / 2;
-    ceiling.pose.position.z = CEILING_HEIGHT + 0.001;
+    ceiling.pose.position.z = CEILING_HEIGHT + 0.1;
     ceiling.pose.orientation.w = 1.0;
     ceiling.scale.x = 1.0;
     ceiling.scale.y = 1.0;
-    ceiling.scale.z = 0.002;
+    ceiling.scale.z = 0.2;
     ceiling.color.r = 0.3;
     ceiling.color.g = 0.6;
     ceiling.color.b = 1.0;
