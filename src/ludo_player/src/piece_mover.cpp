@@ -326,9 +326,7 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
     }
     move_gripper("close");
     move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
-    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Hold at lifted position for 5 seconds.");
-    if (!rclcpp::sleep_for(std::chrono::seconds(1)))
-        throw std::runtime_error("Pickup sequence interrupted during the lifted hold.");
+
     move_arm(pickup_joints, "Return to pickup", SLOW_ARM_SCALING);
     move_gripper("piece_open_half", 0.05);
     move_arm(lifted_joints, "Reposition at pickup after opening", FAST_ARM_SCALING);
