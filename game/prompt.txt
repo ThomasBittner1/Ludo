@@ -1,5 +1,10 @@
-when opening game.py, open a separate dialog that shows the joint states what you get with ros2 topic echo /joint_states
+create a function in dice.py called roll_dice(), that takes image positions.
+For now call that function when right-click on the image in dice dialog, marking menu -> "roll dice"
 
-it shows them on a graph. the whole graph should show the last 10 seconds. I just want to see if I can see the little steps happening after completing an action, because when looking at values, I can't see it
-
-
+that calls a new ros service. It uses existing functions for calculating arm target. Joint offsets and bend value will
+be done later, so for now keep them 0.
+And then similar as for the piece move, goes to a few cm above the dice in fast, go slow to the dice, close.
+Then it moves up 15 cm and opens. And then goes back to initial.
+But the important thing is that when the robot arm moves to the piece from the front side to the back side, it should only
+rotate to the right side. It must never go from front side to back side by rotating to the left. And when he goes back,
+he should follow the same way. Because otherwise the cables get stretched and damaged

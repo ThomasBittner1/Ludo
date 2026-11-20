@@ -15,6 +15,7 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 import board_config
+import canny_preview
 import iphone_camera
 import preview_dialog
 import rectangle_preview
@@ -104,8 +105,11 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.detector = cv2.aruco.ArucoDetector(
             cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, dictionary_name)), parameters)
         self.sequence = 0
+        self.frame = None
+        iphone_camera._configure_preview_fonts()
+        self.canny = canny_preview.CannyPreview()
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
-        controls = QtWidgets.QLabel("D: draw/edit rectangles | Space: pause/resume | Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
+        controls = QtWidgets.QLabel("D: draw/edit rectangle | Space: pause/resume | Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
         self.controls_layout.addWidget(controls)
@@ -129,7 +133,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
 
     def on_drawing_mode_changed(self, enabled):
         self.drawing_controls.setText("DRAWING: click four corners in order; drag points to move them. "
-                                      "Backspace: undo unfinished corner | D: finish editing")
+                                      "Backspace: remove last corner | D: finish editing")
         self.drawing_controls.setVisible(enabled)
 
     def on_pause_changed(self, paused):
@@ -137,9 +141,18 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
 
     def tick(self):
-        if self.paused:
-            return
         try:
+            key = self.canny.poll()
+            if key in (ord("q"), ord("Q"), 27):
+                self.close()
+                return
+            if key == ord(" "):
+                self.toggle_pause()
+            if key in (ord("d"), ord("D")):
+                self.image.toggle_drawing()
+            self.canny.update(self.frame, self.image.points, self.image.reference_size)
+            if self.paused:
+                return
             sample = self.source.latest(after_sequence=self.sequence)
             if sample is None:
                 error = self.source.stats()["last_error"]
@@ -151,6 +164,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                     self.statusBar().showMessage(f"Waiting for camera: {error}")
                 return
             self.sequence = sample.sequence
+            self.frame = sample.image
             gray = cv2.cvtColor(sample.image, cv2.COLOR_BGR2GRAY)
             corners, ids, _ = self.detector.detectMarkers(gray)
             preview = sample.image.copy()
@@ -171,6 +185,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 draw_robot_base(preview, self.base_corners, pose, *model)
                 pose_status = f"Pose: {len(matches)}/4 markers, {pose[2]:.1f} px error (estimated layout)"
             self.show_frame(preview)
+            self.canny.update(self.frame, self.image.points, self.image.reference_size)
             self.statusBar().showMessage(f"Live | ArUco markers: {0 if ids is None else len(ids)} | {pose_status}")
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             logging.error("%s", error)
@@ -180,6 +195,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.image.finish_drag()
+        self.canny.close()
         super().closeEvent(event)
 
 

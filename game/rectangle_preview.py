@@ -1,4 +1,4 @@
-"""Editable four-corner image annotations for the Dice preview."""
+"""One editable four-corner rectangle for the Dice preview."""
 
 import logging
 import math
@@ -21,15 +21,13 @@ class RectanglePreview(preview_dialog.ImagePreview):
         if len(self.reference_size) != 2 or any(not math.isfinite(value) or value <= 0
                                                for value in self.reference_size):
             raise ValueError("Rectangle image size needs two positive finite dimensions.")
-        self.rectangles = []
-        for rectangle in config.get("rectangles", []):
-            if (len(rectangle) != 4 or any(len(point) != 2
-                    or not all(math.isfinite(value) for value in point) for point in rectangle)):
-                raise ValueError("Each saved rectangle needs four finite image points.")
-            self.rectangles.append([[float(value) for value in point] for point in rectangle])
+        rectangle = config.get("rectangle", [])
+        if (len(rectangle) not in (0, 4) or any(len(point) != 2
+                or not all(math.isfinite(value) for value in point) for point in rectangle)):
+            raise ValueError("The saved rectangle needs four finite image points.")
+        self.points = [[float(value) for value in point] for point in rectangle]
         self.drawing_mode = False
-        self.pending_points = []
-        self.dragged_point = None
+        self.dragged_index = None
         self.setMouseTracking(True)
 
     def view_point(self, point):
@@ -43,11 +41,10 @@ class RectanglePreview(preview_dialog.ImagePreview):
                             self.reference_size[1] - 1.0))]
 
     def point_at(self, position):
-        for points in [self.pending_points, *reversed(self.rectangles)]:
-            for index, point in enumerate(points):
-                delta = self.view_point(point) - position
-                if delta.x() ** 2 + delta.y() ** 2 <= 12 ** 2:
-                    return points, index
+        for index, point in enumerate(self.points):
+            delta = self.view_point(point) - position
+            if delta.x() ** 2 + delta.y() ** 2 <= 12 ** 2:
+                return index
         return None
 
     def toggle_drawing(self):
@@ -57,26 +54,25 @@ class RectanglePreview(preview_dialog.ImagePreview):
         self.update()
         self.drawing_mode_changed.emit(self.drawing_mode)
 
-    def save_rectangles(self):
+    def save_rectangle(self):
         try:
             config = board_config.load(self.path)
             config["rectangle_image_size"] = self.reference_size
-            config["rectangles"] = self.rectangles
+            config["rectangle"] = self.points if len(self.points) == 4 else []
             board_config.save(self.path, config)
         except (OSError, ValueError) as error:
-            logging.error("Cannot save rectangles to %s: %s", self.path, error)
+            logging.error("Cannot save rectangle to %s: %s", self.path, error)
 
     def finish_drag(self):
-        if self.dragged_point is not None:
-            points, _index = self.dragged_point
-            self.dragged_point = None
-            if any(points is rectangle for rectangle in self.rectangles):
-                self.save_rectangles()
+        if self.dragged_index is not None:
+            self.dragged_index = None
+            self.save_rectangle()
 
     def undo_corner(self):
-        if self.drawing_mode and self.pending_points:
+        if self.drawing_mode and self.points:
             self.finish_drag()
-            self.pending_points.pop()
+            self.points.pop()
+            self.save_rectangle()
             self.update()
 
     def paintEvent(self, event):
@@ -85,28 +81,26 @@ class RectanglePreview(preview_dialog.ImagePreview):
             return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        for index, points in enumerate(self.rectangles):
-            polygon = QtGui.QPolygonF([self.view_point(point) for point in points])
+        polygon = QtGui.QPolygonF([self.view_point(point) for point in self.points])
+        if len(self.points) == 4:
             painter.setPen(QtGui.QPen(QtGui.QColor("black"), 4))
             painter.drawPolygon(polygon)
             painter.setPen(QtGui.QPen(QtGui.QColor("magenta"), 2))
             painter.drawPolygon(polygon)
-            if self.drawing_mode:
-                self.draw_handles(painter, points, str(index + 1))
-        if self.drawing_mode and self.pending_points:
-            polygon = QtGui.QPolygonF([self.view_point(point) for point in self.pending_points])
+        elif self.drawing_mode:
             painter.setPen(QtGui.QPen(QtGui.QColor("magenta"), 2, QtCore.Qt.DashLine))
             painter.drawPolyline(polygon)
-            self.draw_handles(painter, self.pending_points, "new")
+        if self.drawing_mode:
+            self.draw_handles(painter)
 
-    def draw_handles(self, painter, points, label):
-        for index, point in enumerate(points):
+    def draw_handles(self, painter):
+        for index, point in enumerate(self.points):
             position = self.view_point(point)
             painter.setPen(QtGui.QPen(QtGui.QColor("black"), 1))
             painter.setBrush(QtGui.QColor("magenta"))
             painter.drawEllipse(position, 5, 5)
             painter.setBrush(QtCore.Qt.NoBrush)
-            text = f"{label}:{index}"
+            text = str(index)
             text_position = position + QtCore.QPointF(9, -9)
             path = QtGui.QPainterPath()
             path.addText(text_position, painter.font(), text)
@@ -119,15 +113,13 @@ class RectanglePreview(preview_dialog.ImagePreview):
         if not self.drawing_mode or event.button() != QtCore.Qt.LeftButton or self.pixmap() is None:
             super().mousePressEvent(event)
             return
-        self.dragged_point = self.point_at(QtCore.QPointF(event.pos()))
-        if self.dragged_point is not None:
+        self.dragged_index = self.point_at(QtCore.QPointF(event.pos()))
+        if self.dragged_index is not None:
             self.setCursor(QtCore.Qt.ClosedHandCursor)
-        else:
-            self.pending_points.append(self.image_point(event.pos()))
-            if len(self.pending_points) == 4:
-                self.rectangles.append(self.pending_points)
-                self.pending_points = []
-                self.save_rectangles()
+        elif len(self.points) < 4:
+            self.points.append(self.image_point(event.pos()))
+            if len(self.points) == 4:
+                self.save_rectangle()
         self.update()
         event.accept()
 
@@ -135,9 +127,8 @@ class RectanglePreview(preview_dialog.ImagePreview):
         if not self.drawing_mode:
             super().mouseMoveEvent(event)
             return
-        if self.dragged_point is not None:
-            points, index = self.dragged_point
-            points[index] = self.image_point(event.pos())
+        if self.dragged_index is not None:
+            self.points[self.dragged_index] = self.image_point(event.pos())
             self.update()
         else:
             hit = self.point_at(QtCore.QPointF(event.pos()))
@@ -146,9 +137,8 @@ class RectanglePreview(preview_dialog.ImagePreview):
 
     def mouseReleaseEvent(self, event):
         if self.drawing_mode and event.button() == QtCore.Qt.LeftButton:
-            if self.dragged_point is not None:
-                points, index = self.dragged_point
-                points[index] = self.image_point(event.pos())
+            if self.dragged_index is not None:
+                self.points[self.dragged_index] = self.image_point(event.pos())
                 self.update()
             self.finish_drag()
             self.setCursor(QtCore.Qt.CrossCursor)
