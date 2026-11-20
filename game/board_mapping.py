@@ -6,6 +6,28 @@ import numpy
 import board_config
 
 
+def position_on_plane(center, pose, camera_matrix, distortion, height):
+    """Intersect an original-frame pixel ray with a horizontal plane, in world metres."""
+    if pose is None:
+        return None
+    rotation, translation, _error = pose
+    rotation_matrix, _ = cv2.Rodrigues(rotation)
+    pixel = numpy.asarray(center, dtype=numpy.float64).reshape(1, 1, 2)
+    normalized = cv2.undistortPoints(pixel, camera_matrix, distortion).reshape(2)
+    camera_origin = -rotation_matrix.T @ numpy.asarray(translation).reshape(3)
+    direction = rotation_matrix.T @ numpy.array([*normalized, 1.0])
+    if not numpy.isfinite(direction).all() or abs(direction[2]) < 1e-9:
+        return None
+    distance = (height - camera_origin[2]) / direction[2]
+    if not numpy.isfinite(distance) or distance <= 0:
+        return None
+    position = camera_origin + distance * direction
+    if not numpy.isfinite(position).all():
+        return None
+    position[2] = height
+    return position
+
+
 class BoardMapping:
     def __init__(self, path):
         data = board_config.load(path)

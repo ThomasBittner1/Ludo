@@ -9,6 +9,7 @@
 
 #include <ludo_player/scene.hpp>
 #include <ludo_player/srv/move_piece.hpp>
+#include <ludo_player/srv/roll_dice.hpp>
 #include <ludo_player/srv/jog_grasp.hpp>
 #include <ludo_player/srv/default_pose.hpp>
 #include <ludo_player/srv/get_bend_ranges.hpp>
@@ -21,6 +22,7 @@ class PieceMover
 public:
     PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene);
     srv::MovePiece::Response move_piece(const srv::MovePiece::Request& request);
+    srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
     srv::JogGrasp::Response jog(const srv::JogGrasp::Request& request);
     srv::DefaultPose::Response default_pose();
     srv::GetBendRanges::Response bend_ranges(const srv::GetBendRanges::Request& request) const;

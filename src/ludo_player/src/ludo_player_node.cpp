@@ -52,6 +52,19 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), requests);
+        auto roll_service = node->create_service<ludo_player::srv::RollDice>(
+            "roll_dice", [&](const std::shared_ptr<ludo_player::srv::RollDice::Request> request,
+                             std::shared_ptr<ludo_player::srv::RollDice::Response> response) {
+                try
+                {
+                    *response = mover.roll_dice(*request);
+                }
+                catch (const std::exception& error)
+                {
+                    response->success = false;
+                    response->message = error.what();
+                }
+            }, rclcpp::ServicesQoS(), requests);
         auto jog_service = node->create_service<ludo_player::srv::JogGrasp>(
             "jog_grasp", [&](const std::shared_ptr<ludo_player::srv::JogGrasp::Request> request,
                              std::shared_ptr<ludo_player::srv::JogGrasp::Response> response) {
@@ -95,7 +108,7 @@ int main(int argc, char** argv)
                 RCLCPP_INFO(node->get_logger(), "Bend range calculation took %.3f seconds.", seconds);
             }, rclcpp::ServicesQoS(), requests);
         RCLCPP_INFO(node->get_logger(),
-                    "Ready: /add_piece, /get_pieces, /move_piece, /jog_grasp, /default_pose and /get_bend_ranges.");
+                    "Ready: /add_piece, /get_pieces, /move_piece, /roll_dice, /jog_grasp, /default_pose and /get_bend_ranges.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
         executor.add_node(node);
         executor.spin();

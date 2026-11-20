@@ -102,24 +102,7 @@ def estimate_pose(matches, camera_matrix, distortion):
 
 def position_on_board(center, pose, camera_matrix, distortion):
     """Intersect an original-frame pixel ray with the marker plane, in ROS world metres."""
-    if pose is None:
-        return None
-    rotation, translation, _error = pose
-    rotation_matrix, _ = cv2.Rodrigues(rotation)
-    pixel = numpy.asarray(center, dtype=numpy.float64).reshape(1, 1, 2)
-    normalized = cv2.undistortPoints(pixel, camera_matrix, distortion).reshape(2)
-    camera_origin = -rotation_matrix.T @ numpy.asarray(translation).reshape(3)
-    direction = rotation_matrix.T @ numpy.array([*normalized, 1.0])
-    if not numpy.isfinite(direction).all() or abs(direction[2]) < 1e-9:
-        return None
-    distance = (BOARD_HEIGHT - camera_origin[2]) / direction[2]
-    if not numpy.isfinite(distance) or distance <= 0:
-        return None
-    position = camera_origin + distance * direction
-    if not numpy.isfinite(position).all():
-        return None
-    position[2] = BOARD_HEIGHT
-    return position
+    return board_mapping.position_on_plane(center, pose, camera_matrix, distortion, BOARD_HEIGHT)
 
 
 def draw_pose_overlay(image, pose, camera_matrix, distortion):

@@ -13,6 +13,7 @@ import preview_dialog
 
 class RectanglePreview(preview_dialog.ImagePreview):
     drawing_mode_changed = QtCore.pyqtSignal(bool)
+    context_menu = QtCore.pyqtSignal(object, object)
 
     def __init__(self, path, config):
         super().__init__()
@@ -145,3 +146,11 @@ class RectanglePreview(preview_dialog.ImagePreview):
             event.accept()
         else:
             super().mouseReleaseEvent(event)
+
+    def contextMenuEvent(self, event):
+        if self.pixmap() is None or self.pixmap().isNull():
+            return
+        position = QtCore.QPointF((event.pos().x() + 0.5) / self.display_scale[0] - 0.5,
+                                 (event.pos().y() + 0.5) / self.display_scale[1] - 0.5)
+        self.context_menu.emit(position, event.globalPos())
+        event.accept()

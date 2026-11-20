@@ -1,0 +1,7 @@
+# Grasp-frame pickup position in world coordinates, in metres.
+# The server uses zero bend and joint offsets, approaches from 3 cm above,
+# lifts 3 cm, releases, and returns to the initial pose.
+geometry_msgs/Point pickup_position
+---
+bool success
+string message

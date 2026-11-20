@@ -298,6 +298,37 @@ srv::DefaultPose::Response PieceMover::default_pose()
     return response;
 }
 
+srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& request)
+{
+    const auto& pickup = request.pickup_position;
+    if (!std::isfinite(pickup.x) || !std::isfinite(pickup.y) || !std::isfinite(pickup.z))
+        throw std::invalid_argument("Dice pickup must contain finite world coordinates in metres.");
+    if (scene_.held_piece())
+        throw std::invalid_argument("Cannot roll dice while holding a piece.");
+    if (default_joints_.empty())
+        throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
+    if (!arm_interface_.getCurrentState(2.0))
+        throw std::runtime_error("Current robot state is unavailable.");
+
+    auto lifted = pickup;
+    lifted.z += 0.03;
+    // Validate both poses before the first motion; bend and offsets stay at zero.
+    const auto pickup_joints = arm_target(pickup, std::array<double, 4>{}, 0.0);
+    const auto lifted_joints = arm_target(lifted, std::array<double, 4>{}, 0.0);
+    move_gripper("piece_open");
+    move_arm(lifted_joints, "Approach dice", 1.0);
+    move_arm(pickup_joints, "Lower to dice", 0.01);
+    move_gripper("close");
+    move_arm(lifted_joints, "Lift dice 3 cm", FAST_ARM_SCALING);
+    move_gripper("piece_open");
+    default_pose();
+
+    srv::RollDice::Response response;
+    response.success = true;
+    response.message = "Dice released 3 cm above pickup; robot returned to its initial position.";
+    return response;
+}
+
 srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& request)
 {
     const auto& pickup = request.pickup_position;

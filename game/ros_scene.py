@@ -15,6 +15,7 @@ class PieceSender:
         self.node = None
         self.context = None
         self.pending = None
+        self.roll_client = None
         self.pending_client = None
         self.pending_kind = "Request"
         self.attempt_logger = None
@@ -79,11 +80,12 @@ class PieceSender:
                 self.pending_attempt, success, message, time.monotonic() - self.pending_started)
             self.pending_attempt = None
 
-    def submit_move(self, request, kind="Move piece"):
+    def submit_move(self, request, kind="Move piece", *, client=None):
         import ludo_player.srv
 
         jog = isinstance(request, ludo_player.srv.JogGrasp.Request)
-        client = self.jog_client if jog else self.move_client
+        if client is None:
+            client = self.jog_client if jog else self.move_client
         self.pending_kind = kind
         if not jog:
             self.last_move_position = self.joint_offsets = None
@@ -319,6 +321,27 @@ class PieceSender:
         return error or ("Moving robot to position…" if just_move_to else
                          "Moving piece to destination…" if request.has_destination else "Running pickup-and-return motion…")
 
+    def roll_dice(self, pickup_position):
+        if self.node is None:
+            return self.error
+        import ludo_player.srv
+
+        if not hasattr(ludo_player.srv, "RollDice"):
+            return "RollDice service interface unavailable. Rebuild ludo_player and source install/setup.bash."
+        if self.roll_client is None:
+            self.roll_client = self.node.create_client(ludo_player.srv.RollDice, "/roll_dice")
+        error = self.request_error(self.roll_client)
+        if error:
+            return error
+        position = numpy.asarray(pickup_position, dtype=numpy.float64)
+        if position.shape != (3,) or not numpy.isfinite(position).all():
+            return "Dice grasp position must contain three finite world coordinates."
+        request = ludo_player.srv.RollDice.Request()
+        request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, position)
+        print(f"sending service /roll_dice: pickup={position.tolist()} (world m), bend=0, joint_offsets=0", flush=True)
+        error = self.submit_move(request, "Roll dice", client=self.roll_client)
+        return error or "Rolling dice…"
+
     def adjust(self, target, *, bend, joint_offsets=None, new_reference=False):
         if self.node is None:
             return self.error
@@ -494,6 +517,9 @@ class PieceSender:
                 self.finish_attempt(False, str(error))
                 return f"{self.pending_kind} failed: {error}"
         if time.monotonic() >= self.deadline:
+            if self.pending_kind == "Roll dice":
+                self.deadline = time.monotonic() + 180.0
+                return "Still waiting for the dice-roll result; another roll is blocked until it finishes."
             message = "Scene request timed out. Check the robot; a requested move may still be running."
             self.cancel_pending(message)
             return message

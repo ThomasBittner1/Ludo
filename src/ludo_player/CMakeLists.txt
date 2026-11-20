@@ -15,6 +15,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/BendRange.msg"
   "srv/AddPiece.srv"
   "srv/MovePiece.srv"
+  "srv/RollDice.srv"
   "srv/GetPieces.srv"
   "srv/JogGrasp.srv"
   "srv/DefaultPose.srv"

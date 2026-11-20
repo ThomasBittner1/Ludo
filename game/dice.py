@@ -16,14 +16,17 @@ from PyQt5 import QtWidgets
 
 import board_config
 import canny_preview
+import hough_preview
 import iphone_camera
 import preview_dialog
 import rectangle_preview
+import ros_scene
 
 
 DICE_JSON = pathlib.Path(__file__).resolve().parent / "_dice.json"
 BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
 BOARD_YAML = BOX_YAML.with_name("board.yaml")
+DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
 
 
 def estimate_pose(matches, camera_matrix, distortion):
@@ -48,6 +51,31 @@ def estimate_pose(matches, camera_matrix, distortion):
     if not numpy.isfinite(error):
         return None
     return rotation, translation, float(error)
+
+
+def estimate_plane_mapping(matches):
+    """Map robot-plane XY to camera pixels using only the saved box markers."""
+    if len(matches) < 2:
+        return None
+    world = numpy.concatenate([points for points, _pixels in matches])
+    pixels = numpy.concatenate([points.reshape(4, 2) for _world, points in matches]).astype(numpy.float64)
+    if not numpy.allclose(world[:, 2], world[0, 2], atol=1e-6):
+        return None
+    transform, _ = cv2.findHomography(world[:, :2], pixels, 0)
+    if transform is None or not numpy.isfinite(transform).all():
+        return None
+    try:
+        inverse = numpy.linalg.inv(transform)
+    except numpy.linalg.LinAlgError:
+        return None
+    projected = cv2.perspectiveTransform(world[:, :2].reshape(-1, 1, 2), transform).reshape(-1, 2)
+    error = float(numpy.sqrt(numpy.mean(numpy.sum((projected - pixels) ** 2, axis=1))))
+    # Choose the sign so visible marker pixels have positive homogeneous depth.
+    depth = numpy.c_[pixels, numpy.ones(len(pixels))] @ inverse[2]
+    if not numpy.isfinite(error) or numpy.any(depth * depth.mean() <= 0):
+        return None
+    inverse *= 1 if depth.mean() > 0 else -1
+    return transform, inverse, error
 
 
 def draw_robot_base(preview, base_corners, pose, camera_matrix, distortion):
@@ -84,13 +112,23 @@ def draw_markers(preview, corners, ids):
 
 
 class DiceWindow(preview_dialog.PreviewWindow):
-    def __init__(self, source):
+    def __init__(self, source, sender=None):
         box = board_config.load(BOX_YAML)
         image = rectangle_preview.RectanglePreview(BOX_YAML, box)
         super().__init__("Dice", DICE_JSON, image=image)
         self.source = source
+        self.sender = sender if sender is not None else ros_scene.PieceSender()
+        self.pose = None
+        self.plane_mapping = None
+        self.position_status = "Waiting for 4x4 box markers 46, 47, 48, 49"
+        self.menu_open = False
+        self.robot_message = ""
+        self.startup_state = "waiting"
+        self.startup_future = None
         self.marker_positions = {marker["id"]: numpy.asarray(marker["corners"], dtype=numpy.float64)
                                  for marker in box["aruco_markers"]}
+        self.grasp_height = float(numpy.concatenate(list(self.marker_positions.values()))[:, 2].mean()) + DICE_GRASP_HEIGHT
+        self.image.context_menu.connect(self.show_context_menu)
         self.base_corners = numpy.asarray(
             board_config.load(BOARD_YAML)["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
         dictionaries = {marker["dictionary"] for marker in box["aruco_markers"]}
@@ -108,8 +146,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.frame = None
         iphone_camera._configure_preview_fonts()
         self.canny = canny_preview.CannyPreview()
+        self.hough = hough_preview.HoughPreview()
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
-        controls = QtWidgets.QLabel("D: draw/edit rectangle | Space: pause/resume | Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
+        controls = QtWidgets.QLabel("Right-click: roll dice | D: draw/edit rectangle | Space: pause/resume | "
+                                   "Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
         self.controls_layout.addWidget(controls)
@@ -140,8 +180,92 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if not paused:
             self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
 
+    def update_initial_pose(self):
+        if self.startup_state == "moving" and self.startup_future.done():
+            try:
+                response = self.startup_future.result()
+                if not response.success:
+                    raise RuntimeError(response.message)
+                self.startup_state = "ready"
+                self.robot_message = "Robot at its initial position."
+            except Exception as error:
+                self.startup_state = "failed"
+                self.robot_message = f"Initial positioning failed: {error}"
+        if self.startup_state != "waiting":
+            return
+        if self.sender.node is None:
+            self.robot_message = self.sender.error
+            return
+        if self.sender.pending is not None:
+            return
+        if not self.sender.default_client.service_is_ready():
+            self.robot_message = "Waiting for /default_pose to move the robot to its initial position…"
+            return
+        try:
+            self.robot_message = self.sender.default_pose()
+            self.startup_future = self.sender.pending
+            self.startup_state = "moving" if self.startup_future is not None else "failed"
+        except Exception as error:
+            self.startup_state = "failed"
+            self.robot_message = f"Initial positioning failed: {error}"
+
+    def dice_position(self, image_position):
+        if self.frame is None or self.plane_mapping is None:
+            return None
+        if isinstance(image_position, (QtCore.QPoint, QtCore.QPointF)):
+            image_position = (image_position.x(), image_position.y())
+        pixel = numpy.asarray(image_position, dtype=numpy.float64)
+        if pixel.shape != (2,) or not numpy.isfinite(pixel).all():
+            return None
+        height, width = self.frame.shape[:2]
+        if not (0 <= pixel[0] < width and 0 <= pixel[1] < height):
+            return None
+        point = self.plane_mapping[1] @ numpy.array([pixel[0], pixel[1], 1.0])
+        if not numpy.isfinite(point).all() or point[2] <= 1e-9:
+            return None
+        # Match Game: map the contact point on the marker plane, then add grasp height.
+        return numpy.array([point[0] / point[2], point[1] / point[2], self.grasp_height])
+
+    def roll_dice(self, image_position):
+        """Request a dice roll at an original-camera image position."""
+        if self.startup_state != "ready":
+            self.statusBar().showMessage(self.robot_message or "Waiting for the robot's initial position.")
+            return
+        position = self.dice_position(image_position)
+        if position is None:
+            self.robot_message = "Dice position unavailable: " + self.position_status
+        else:
+            self.robot_message = self.sender.roll_dice(position)
+        self.statusBar().showMessage(self.robot_message)
+
+    def show_context_menu(self, image_position, global_position):
+        self.menu_open = True
+        try:
+            menu = QtWidgets.QMenu(self)
+            action = menu.addAction("roll dice")
+            position = self.dice_position(image_position)
+            action.setEnabled(position is not None and self.startup_state == "ready" and self.sender.pending is None)
+            if self.startup_state != "ready":
+                menu.addAction(self.robot_message or "Waiting for the robot's initial position").setEnabled(False)
+            if position is None:
+                menu.addAction("Position unavailable: " + self.position_status).setEnabled(False)
+            else:
+                x, y, z = position * 1000
+                menu.addAction(f"Grasp: X={x:.1f} Y={y:.1f} Z={z:.1f} mm").setEnabled(False)
+            if menu.exec_(global_position) == action:
+                self.roll_dice(image_position)
+        finally:
+            self.menu_open = False
+
     def tick(self):
         try:
+            message = self.sender.check_updates()
+            if message:
+                self.robot_message = message
+                self.statusBar().showMessage(message)
+            self.update_initial_pose()
+            if self.robot_message:
+                self.statusBar().showMessage(self.robot_message)
             key = self.canny.poll()
             if key in (ord("q"), ord("Q"), 27):
                 self.close()
@@ -151,7 +275,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
             if key in (ord("d"), ord("D")):
                 self.image.toggle_drawing()
             self.canny.update(self.frame, self.image.points, self.image.reference_size)
-            if self.paused:
+            self.hough.update(self.frame, self.image.points, self.image.reference_size)
+            if self.paused or self.menu_open:
                 return
             sample = self.source.latest(after_sequence=self.sequence)
             if sample is None:
@@ -175,19 +300,47 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 for marker_id, points in zip(ids.flatten(), corners) if int(marker_id) in self.marker_positions]
             model = iphone_camera.approximate_camera_model(sample.image.shape[1::-1])
             pose = estimate_pose(matches, *model)
+            mapping = estimate_plane_mapping(matches)
+            limit = 5.0 * min(sample.image.shape[:2]) / 1080
+            self.plane_mapping = None
+            if len(matches) < 2:
+                self.position_status = f"4x4 box markers: {len(matches)}/4 visible (need at least 2)"
+            elif mapping is None:
+                self.position_status = "Invalid 4x4 box-marker plane geometry"
+            elif mapping[2] > limit:
+                self.position_status = f"4x4 box mapping rejected: {mapping[2]:.1f} px error (limit {limit:.1f})"
+            else:
+                self.plane_mapping = mapping
+                self.position_status = f"4x4 box mapping: {len(matches)}/4 markers, {mapping[2]:.1f} px error"
+                if self.robot_message.startswith("Dice position unavailable:"):
+                    self.robot_message = ""
+            self.pose = None
             if len(matches) < 2:
                 pose_status = f"Pose unavailable: {len(matches)}/4 known markers (need 2)"
             elif pose is None:
                 pose_status = "Pose unavailable: invalid camera geometry"
-            elif pose[2] > 5.0 * min(sample.image.shape[:2]) / 1080:
+            elif pose[2] > limit:
                 pose_status = f"Pose rejected: {pose[2]:.1f} px error"
             else:
+                self.pose = pose
                 draw_robot_base(preview, self.base_corners, pose, *model)
                 pose_status = f"Pose: {len(matches)}/4 markers, {pose[2]:.1f} px error (estimated layout)"
+            if self.pose is None and self.plane_mapping is not None:
+                points = cv2.perspectiveTransform(self.base_corners[:, :2].reshape(1, 4, 2), self.plane_mapping[0])
+                if numpy.isfinite(points).all() and numpy.abs(points).max() < 1e7:
+                    cv2.polylines(preview, [points.reshape(4, 2).round().astype(numpy.int32)],
+                                  True, (255, 200, 0), 3, cv2.LINE_AA)
             self.show_frame(preview)
             self.canny.update(self.frame, self.image.points, self.image.reference_size)
-            self.statusBar().showMessage(f"Live | ArUco markers: {0 if ids is None else len(ids)} | {pose_status}")
+            self.hough.update(self.frame, self.image.points, self.image.reference_size)
+            status = f"Live | {self.position_status} | {pose_status}"
+            if self.robot_message:
+                status += " | " + self.robot_message
+            self.statusBar().showMessage(status)
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
+            self.pose = None
+            self.plane_mapping = None
+            self.position_status = str(error)
             logging.error("%s", error)
             self.timer.stop()
             self.statusBar().showMessage(str(error))
@@ -196,6 +349,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.timer.stop()
         self.image.finish_drag()
         self.canny.close()
+        self.hough.close()
+        self.sender.close()
         super().closeEvent(event)
 
 
