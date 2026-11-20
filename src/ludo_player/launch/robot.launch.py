@@ -12,6 +12,7 @@ import launch.events
 import launch.launch_description_sources
 import launch.substitutions
 import launch_ros.actions
+import launch_ros.parameter_descriptions
 import xacro
 import yaml
 
@@ -96,7 +97,9 @@ def launch_robot(context):
     default_positions = initial_positions["joint_trajectory_executor"]["ros__parameters"]["home"]
     player = launch_ros.actions.Node(
         package="ludo_player", executable="ludo_player_node", output="screen",
-        parameters=[configuration, {"default_joint_positions": default_positions}],
+        parameters=[configuration, {"default_joint_positions": default_positions,
+                                    "box_yaml": launch_ros.parameter_descriptions.ParameterValue(
+                                        launch.substitutions.LaunchConfiguration("box_yaml"), value_type=str)}],
     )
     rviz = launch_ros.actions.Node(
         package="rviz2", executable="rviz2", output="screen",
@@ -141,6 +144,8 @@ def launch_robot(context):
 
 def generate_launch_description():
     return launch.LaunchDescription([
+        launch.actions.DeclareLaunchArgument("box_yaml", default_value="",
+                                            description="Box YAML path; empty uses the workspace setup file."),
         launch.actions.DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),
         launch.actions.DeclareLaunchArgument("port_name", default_value="/dev/ttyUSB0",
                                             description="Serial port for the real robot."),

@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.8)
 project(ludo_player)
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_index_cpp REQUIRED)
+find_package(yaml-cpp REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
 find_package(moveit_core REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -24,14 +26,18 @@ rosidl_generate_interfaces(${PROJECT_NAME}
 )
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)
 
-add_executable(ludo_player_node src/ludo_player_node.cpp src/scene.cpp src/piece_mover.cpp)
+add_executable(ludo_player_node src/ludo_player_node.cpp src/scene.cpp src/box_collision.cpp src/piece_mover.cpp)
 target_include_directories(ludo_player_node PRIVATE include)
+target_compile_definitions(ludo_player_node PRIVATE
+  LUDO_BOX_YAML="${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/box.yaml")
 target_compile_features(ludo_player_node PUBLIC cxx_std_17)
 target_compile_options(ludo_player_node PRIVATE -Wall -Wextra -Wpedantic)
 ament_target_dependencies(ludo_player_node moveit_ros_planning_interface moveit_core
-  rclcpp rclcpp_action control_msgs visualization_msgs geometry_msgs)
-target_link_libraries(ludo_player_node "${cpp_typesupport_target}")
+  rclcpp rclcpp_action control_msgs visualization_msgs geometry_msgs ament_index_cpp)
+target_link_libraries(ludo_player_node "${cpp_typesupport_target}" yaml-cpp::yaml-cpp)
 install(TARGETS ludo_player_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/box.yaml"
+  DESTINATION share/${PROJECT_NAME}/config)
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()

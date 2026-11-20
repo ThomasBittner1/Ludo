@@ -44,6 +44,7 @@ int main(int argc, char** argv)
                               std::shared_ptr<ludo_player::srv::MovePiece::Response> response) {
                 try
                 {
+                    scene.update_box();
                     *response = mover.move_piece(*request);
                 }
                 catch (const std::exception& error)
@@ -57,6 +58,7 @@ int main(int argc, char** argv)
                              std::shared_ptr<ludo_player::srv::RollDice::Response> response) {
                 try
                 {
+                    scene.update_box();
                     *response = mover.roll_dice(*request);
                 }
                 catch (const std::exception& error)
@@ -70,6 +72,7 @@ int main(int argc, char** argv)
                              std::shared_ptr<ludo_player::srv::JogGrasp::Response> response) {
                 try
                 {
+                    scene.update_box();
                     *response = mover.jog(*request);
                 }
                 catch (const std::exception& error)
@@ -83,6 +86,7 @@ int main(int argc, char** argv)
                                 std::shared_ptr<ludo_player::srv::DefaultPose::Response> response) {
                 try
                 {
+                    scene.update_box();
                     *response = mover.default_pose();
                 }
                 catch (const std::exception& error)

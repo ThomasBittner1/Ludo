@@ -1,12 +1,17 @@
 #include <ludo_player/scene.hpp>
+#include <ludo_player/box_collision.hpp>
 
+#include <array>
 #include <cmath>
 #include <chrono>
+#include <filesystem>
 #include <future>
 #include <stdexcept>
 #include <string>
 #include <Eigen/Geometry>
+#include <ament_index_cpp/get_package_share_directory.hpp>
 #include <moveit/collision_detection/collision_matrix.hpp>
+#include <yaml-cpp/yaml.h>
 
 namespace ludo_player
 {
@@ -37,10 +42,41 @@ geometry_msgs::msg::Pose pose_message(const Eigen::Isometry3d& value)
     pose.orientation.w = rotation.w();
     return pose;
 }
+
+std::array<geometry_msgs::msg::Point, 4> box_corners(const YAML::Node& points, const std::string& name,
+                                                   double height)
+{
+    if (!points.IsSequence() || points.size() != 4)
+        throw std::invalid_argument("Draw all four " + name + " corners in box.yaml before moving the robot.");
+    std::array<geometry_msgs::msg::Point, 4> result;
+    for (std::size_t index = 0; index < result.size(); ++index)
+    {
+        const auto point = points[index];
+        if (!point.IsSequence() || point.size() != 3)
+            throw std::invalid_argument(name + " needs robot XYZ corners in metres.");
+        auto& value = result[index];
+        value.x = point[0].as<double>();
+        value.y = point[1].as<double>();
+        value.z = point[2].as<double>();
+        if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z) ||
+            std::abs(value.z - height) > 1e-6)
+            throw std::invalid_argument(name + " corners must be finite and at Z=" + std::to_string(height) + " m.");
+    }
+    return result;
+}
 }  // namespace
 
 Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
 {
+    if (!node_->has_parameter("box_yaml"))
+        node_->declare_parameter("box_yaml", std::string{});
+    box_yaml_ = node_->get_parameter("box_yaml").as_string();
+    if (box_yaml_.empty())
+    {
+        box_yaml_ = LUDO_BOX_YAML;
+        if (!std::filesystem::exists(box_yaml_))
+            box_yaml_ = ament_index_cpp::get_package_share_directory("ludo_player") + "/config/box.yaml";
+    }
     label_publisher_ = node_->create_publisher<visualization_msgs::msg::MarkerArray>(
         "piece_labels", rclcpp::QoS(1).transient_local());
     scene_client_ = node_->create_client<moveit_msgs::srv::GetPlanningScene>("get_planning_scene");
@@ -71,7 +107,37 @@ void Scene::initialize()
     }
     if (!objects.empty() && !interface_.applyCollisionObjects(objects))
         throw std::runtime_error("Could not initialize the collision ceiling.");
+    try
+    {
+        update_box();
+    }
+    catch (const std::exception& error)
+    {
+        RCLCPP_WARN(node_->get_logger(), "Box collisions are not ready: %s Motion requests will retry.", error.what());
+    }
     publish_labels();
+}
+
+void Scene::update_box()
+{
+    try
+    {
+        const auto rectangles = YAML::LoadFile(box_yaml_)["rectangles"];
+        const auto base = box_corners(rectangles["box_base"], "box_base", 0.0);
+        const auto tip = box_corners(rectangles["box_tip"], "box_tip", 0.06);
+        const auto geometry = YAML::Dump(rectangles["box_base"]) + "\n" + YAML::Dump(rectangles["box_tip"]);
+        if (geometry == box_geometry_)
+            return;
+        const auto box = make_box_collision(base, tip);
+        if (!interface_.applyCollisionObject(box))
+            throw std::runtime_error("MoveIt rejected the box walls.");
+        box_geometry_ = geometry;
+        RCLCPP_INFO(node_->get_logger(), "Loaded four 10 mm box walls from %s (open top and interior).", box_yaml_.c_str());
+    }
+    catch (const YAML::Exception& error)
+    {
+        throw std::runtime_error("Cannot load box collisions from " + box_yaml_ + ": " + error.what());
+    }
 }
 
 void Scene::validate_position(const geometry_msgs::msg::PointStamped& base)

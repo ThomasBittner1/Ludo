@@ -23,6 +23,7 @@ class Scene
 public:
     explicit Scene(const rclcpp::Node::SharedPtr& node);
     void initialize();
+    void update_box();
     srv::AddPiece::Response add(const srv::AddPiece::Request& request);
     std::vector<std::int32_t> ids() const;
     moveit_msgs::msg::CollisionObject piece(std::int32_t id) const;
@@ -42,6 +43,8 @@ private:
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr label_publisher_;
     rclcpp::Client<moveit_msgs::srv::GetPlanningScene>::SharedPtr scene_client_;
     moveit::planning_interface::PlanningSceneInterface interface_;
+    std::string box_yaml_;
+    std::string box_geometry_;
     std::map<std::int32_t, moveit_msgs::msg::CollisionObject> pieces_;
     std::map<std::int32_t, moveit_msgs::msg::AttachedCollisionObject> attached_;
     std::optional<moveit_msgs::msg::AllowedCollisionMatrix> saved_collision_matrix_;
