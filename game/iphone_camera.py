@@ -19,7 +19,7 @@ import cv2
 import numpy
 
 LOG = logging.getLogger(__name__)
-DEFAULT_URL = "http://192.168.178.101:8080/mjpeg"
+DEFAULT_URL = "http://192.168.178.103:8080/mjpeg"
 CAMERA_USERNAME = "tbittner"
 CAMERA_PASSWORD = "eben55555"
 AUTH_MODE = "basic"

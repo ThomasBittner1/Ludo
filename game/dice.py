@@ -83,6 +83,32 @@ def estimate_plane_mapping(matches):
     return transform, inverse, error
 
 
+def plane_mapping_at_height(mapping, camera_matrix, marker_height, height):
+    """Shift the ArUco homography to a parallel plane at a robot Z in metres."""
+    if mapping is None:
+        return None
+    try:
+        # The inverse already has the sign that gives visible points positive depth.
+        transform = numpy.linalg.inv(mapping[1])
+        basis = numpy.linalg.solve(camera_matrix, transform)
+        scale = (numpy.linalg.norm(basis[:, 0]) + numpy.linalg.norm(basis[:, 1])) / 2
+        normal = numpy.cross(basis[:, 0], basis[:, 1])
+        length = numpy.linalg.norm(normal)
+        if not numpy.isfinite(basis).all() or scale <= 1e-12 or length <= 1e-12:
+            return None
+        normal /= length
+        camera_height = marker_height - normal @ (basis[:, 2] / scale)
+        if camera_height <= max(marker_height, height):
+            return None
+        transform[:, 2] += (height - marker_height) * scale * (camera_matrix @ normal)
+        inverse = numpy.linalg.inv(transform)
+    except numpy.linalg.LinAlgError:
+        return None
+    if not numpy.isfinite(transform).all() or not numpy.isfinite(inverse).all():
+        return None
+    return transform, inverse, mapping[2]
+
+
 def draw_robot_base(preview, base_corners, pose, camera_matrix, distortion):
     rotation, translation, _error = pose
     rotation_matrix, _ = cv2.Rodrigues(rotation)
@@ -132,8 +158,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.startup_future = None
         self.marker_positions = {marker["id"]: numpy.asarray(marker["corners"], dtype=numpy.float64)
                                  for marker in box["aruco_markers"]}
-        self.grasp_height = float(numpy.concatenate(list(self.marker_positions.values()))[:, 2].mean()) + DICE_GRASP_HEIGHT
+        self.marker_height = float(numpy.concatenate(list(self.marker_positions.values()))[:, 2].mean())
+        self.grasp_height = self.marker_height + DICE_GRASP_HEIGHT
         self.image.context_menu.connect(self.show_context_menu)
+        self.image.message.connect(self.show_robot_message)
         self.base_corners = numpy.asarray(
             board_config.load(BOARD_YAML)["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
         dictionaries = {marker["dictionary"] for marker in box["aruco_markers"]}
@@ -402,8 +430,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
             if self.robot_message:
                 self.statusBar().showMessage(self.robot_message)
             for preview in self.processing_previews:
-                preview.update(self.frame, self.image.points, self.image.reference_size)
-            if self.paused or self.menu_open:
+                preview.update(self.frame, self.image.image_points, self.image.reference_size)
+            if self.paused or self.menu_open or self.image.dragged_index is not None:
                 return
             sample = self.source.latest(after_sequence=self.sequence)
             if sample is None:
@@ -441,6 +469,9 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 self.position_status = f"4x4 box mapping: {len(matches)}/4 markers, {mapping[2]:.1f} px error"
                 if self.robot_message.startswith("Dice position unavailable:"):
                     self.robot_message = ""
+            rectangle_mapping = plane_mapping_at_height(
+                self.plane_mapping, model[0], self.marker_height, rectangle_preview.RECTANGLE_HEIGHT)
+            self.image.set_mapping(rectangle_mapping, sample.image.shape[1::-1])
             self.pose = None
             if len(matches) < 2:
                 pose_status = f"Pose unavailable: {len(matches)}/4 known markers (need 2)"
@@ -460,7 +491,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.camera_preview = preview
             self.show_offset_preview()
             for preview in self.processing_previews:
-                preview.update(self.frame, self.image.points, self.image.reference_size)
+                preview.update(self.frame, self.image.image_points, self.image.reference_size)
             status = f"Live | {self.position_status} | {pose_status}"
             if self.robot_message:
                 status += " | " + self.robot_message
@@ -468,6 +499,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.pose = None
             self.plane_mapping = None
+            if self.frame is not None:
+                self.image.set_mapping(None, self.frame.shape[1::-1])
             self.position_status = str(error)
             logging.error("%s", error)
             self.timer.stop()
