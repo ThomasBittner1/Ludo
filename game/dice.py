@@ -11,11 +11,13 @@ import time
 import cv2
 import numpy
 from PyQt5 import QtCore
+from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 import board_config
 import iphone_camera
 import preview_dialog
+import rectangle_preview
 
 
 DICE_JSON = pathlib.Path(__file__).resolve().parent / "_dice.json"
@@ -94,9 +96,10 @@ def draw_markers(preview, corners, ids):
 
 class DiceWindow(preview_dialog.PreviewWindow):
     def __init__(self, source):
-        super().__init__("Dice", DICE_JSON)
-        self.source = source
         box = board_config.load(BOX_YAML)
+        image = rectangle_preview.RectanglePreview(BOX_YAML, box)
+        super().__init__("Dice", DICE_JSON, image=image)
+        self.source = source
         self.calibration = box["camera"]
         coordinates = box["robot_coordinates"]
         self.marker_positions = {marker["id"]: numpy.asarray(marker["corners"], dtype=numpy.float64)
@@ -108,16 +111,32 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(ARUCO_DICTIONARY), parameters)
         self.sequence = 0
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
-        controls = QtWidgets.QLabel("Space: pause/resume | Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
+        controls = QtWidgets.QLabel("D: draw/edit rectangles | Space: pause/resume | Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
         self.controls_layout.addWidget(controls)
+        self.drawing_controls = QtWidgets.QLabel()
+        self.drawing_controls.setWordWrap(True)
+        self.drawing_controls.setMargin(8)
+        self.drawing_controls.hide()
+        self.controls_layout.addWidget(self.drawing_controls)
+        self.image.drawing_mode_changed.connect(self.on_drawing_mode_changed)
+        for key, action in (("D", self.image.toggle_drawing), ("Backspace", self.image.undo_corner)):
+            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(action)
+            self.shortcuts.append(shortcut)
         self.statusBar().showMessage("Waiting for iPhone camera…")
         self.pause_changed.connect(self.on_pause_changed)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(30)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
+
+    def on_drawing_mode_changed(self, enabled):
+        self.drawing_controls.setText("DRAWING: click four corners in order; drag points to move them. "
+                                      "Backspace: undo unfinished corner | D: finish editing")
+        self.drawing_controls.setVisible(enabled)
 
     def on_pause_changed(self, paused):
         if not paused:
@@ -168,6 +187,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
+        self.image.finish_drag()
         super().closeEvent(event)
 
 

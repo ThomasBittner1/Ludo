@@ -1,0 +1,131 @@
+image_size: [1080, 1920]
+marker_size_mm: 23.0
+measurement:
+  estimated: true
+  captured_at_utc: '2026-11-20T06:55:14Z'
+  source: Live raw iPhone camera feed; median corners from 12 frames
+  corner_refinement: CORNER_REFINE_SUBPIX, window size 3
+  method: Joint planar fit of camera pose and square centers/yaws, with exact 23 mm sides
+  board_reference: board.yaml
+  board_anchor_ids: [41, 43, 44]
+  board_anchor_x_offset_m: 0.012
+  plane_assumption: Box markers and board markers lie on the same flat surface at robot Z=0
+  corner_order: Decoded ArUco corners 0, 1, 2, 3; never sorted by image position
+  board_reprojection_rms_px: 2.017
+  box_reprojection_rms_px: 2.578
+  marker_reprojection_rms_px:
+    47: 1.272
+    48: 2.143
+    49: 1.917
+    46: 4.085
+  corner_jitter_rms_px:
+    47: 0.125
+    48: 0.099
+    49: 0.15
+    46: 0.107
+  accuracy_note: Approximate single-view layout using an adapted older camera calibration. Changing the board-anchor subset
+    shifted estimates by up to 19 mm; low pixel residuals do not establish millimetre accuracy. Extra decimal places preserve
+    square geometry, not measurement precision.
+camera:
+  image_size: [1080, 1920]
+  image_mirrored: false
+  camera_matrix:
+    - [1412.953202982073, 0.0, 540.1947201990127]
+    - [0.0, 1417.7150386765793, 970.1692567435242]
+    - [0.0, 0.0, 1.0]
+  distortion_coefficients: [0.14666834059079287, -0.4325572978166713, 0.0035065857703961245, -1.690043756551342e-05, 0.4630084593679328]
+  adapted_from: camera.json
+  source_image_size: [3840, 2160]
+  calibration_transform:
+    undo_horizontal_mirror: true
+    rotation_clockwise_degrees: 90
+    scale: [0.5, 0.5]
+aruco_markers:
+  - dictionary: DICT_4X4_50
+    id: 47
+    corners:
+      - [56.3824, 985.4683]
+      - [108.0913, 985.6558]
+      - [107.0575, 1032.036]
+      - [55.5346, 1032.2663]
+    center: [81.7665, 1008.8566]
+  - dictionary: DICT_4X4_50
+    id: 48
+    corners:
+      - [637.7146, 979.0015]
+      - [675.5495, 978.5086]
+      - [676.3727, 1018.264]
+      - [638.0776, 1019.2424]
+    center: [656.9286, 998.7541]
+  - dictionary: DICT_4X4_50
+    id: 49
+    corners:
+      - [47.8456, 1377.073]
+      - [100.2284, 1372.5493]
+      - [99.2623, 1419.3924]
+      - [46.6893, 1424.9855]
+    center: [73.5064, 1398.5001]
+  - dictionary: DICT_4X4_50
+    id: 46
+    corners:
+      - [640.2378, 1324.4883]
+      - [678.736, 1321.3103]
+      - [678.3401, 1361.6784]
+      - [639.5852, 1365.3093]
+    center: [659.2248, 1343.1966]
+robot_coordinates:
+  units: m
+  axes:
+    +X: forward; behind the robot is negative X
+    +Y: robot left
+    +Z: up
+  near_row_ids: [47, 48]
+  far_row_ids: [49, 46]
+  robot_base_corners:
+    - [0.02325, 0.01425, 0.0]
+    - [0.02325, -0.01425, 0.0]
+    - [-0.02325, -0.01425, 0.0]
+    - [-0.02325, 0.01425, 0.0]
+  aruco_markers:
+    - dictionary: DICT_4X4_50
+      id: 47
+      position: near_left
+      corners:
+        - [-0.027298, 0.160245, 0.0]
+        - [-0.026794, 0.137251, 0.0]
+        - [-0.049789, 0.136747, 0.0]
+        - [-0.050292, 0.159742, 0.0]
+      center: [-0.038543, 0.148496, 0.0]
+    - dictionary: DICT_4X4_50
+      id: 48
+      position: near_right
+      corners:
+        - [-0.016718, -0.134791, 0.0]
+        - [-0.01628, -0.157787, 0.0]
+        - [-0.039276, -0.158225, 0.0]
+        - [-0.039714, -0.13523, 0.0]
+      center: [-0.027997, -0.146508, 0.0]
+    - dictionary: DICT_4X4_50
+      id: 49
+      position: far_left
+      corners:
+        - [-0.212367, 0.15519, 0.0]
+        - [-0.211249, 0.132218, 0.0]
+        - [-0.234222, 0.131099, 0.0]
+        - [-0.23534, 0.154072, 0.0]
+      center: [-0.223295, 0.143145, 0.0]
+    - dictionary: DICT_4X4_50
+      id: 46
+      position: far_right
+      corners:
+        - [-0.194776, -0.13236, 0.0]
+        - [-0.194372, -0.155356, 0.0]
+        - [-0.217368, -0.155761, 0.0]
+        - [-0.217773, -0.132765, 0.0]
+      center: [-0.206072, -0.14406, 0.0]
+rectangle_image_size: [1080, 1920]
+rectangles:
+  - - [370.1044376434583, 1033.8865690916919]
+    - [624.6109410864575, 1042.1517434352131]
+    - [618.0003825554705, 1262.00538097288]
+    - [363.4938791124713, 1264.4849332759363]
