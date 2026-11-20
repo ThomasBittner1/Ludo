@@ -31,7 +31,7 @@ BOARD_YAML = BOX_YAML.with_name("board.yaml")
 DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 ENABLE_CANNY = False
-ENABLE_HOUGH_CIRCLES = True
+ENABLE_HOUGH_CIRCLES = False
 
 
 def estimate_pose(matches, camera_matrix, distortion):
@@ -186,13 +186,22 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if ENABLE_HOUGH_CIRCLES:
             self.processing_previews.append(hough_preview.HoughPreview(self))
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
+        drawing_buttons = QtWidgets.QHBoxLayout()
+        self.draw_button = QtWidgets.QPushButton("draw")
+        self.draw_button.setCheckable(True)
+        self.draw_button.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.draw_button.setToolTip("Choose a rectangle to draw or edit; click again to finish.")
+        self.draw_button.clicked.connect(self.choose_drawing)
+        drawing_buttons.addWidget(self.draw_button)
+        drawing_buttons.addStretch()
+        self.controls_layout.addLayout(drawing_buttons)
         self.offset_controls = joint_offset_controls.JointOffsetControls(
             self.sender, bend_for_position=lambda _position: 0.0, parent=self)
         self.offset_controls.message.connect(self.show_robot_message)
         self.offset_controls.save_button.clicked.connect(self.save_offsets)
         self.controls_layout.addWidget(self.offset_controls)
         controls = QtWidgets.QLabel("Right-click: roll dice / move to dice / delete marker | "
-                                   "D: draw/edit rectangle | Space: pause/resume | "
+                                   "draw: choose rectangle | Space: pause/resume | "
                                    "Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
@@ -210,11 +219,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.drawing_controls.hide()
         self.controls_layout.addWidget(self.drawing_controls)
         self.image.drawing_mode_changed.connect(self.on_drawing_mode_changed)
-        for key, action in (("D", self.image.toggle_drawing), ("Backspace", self.image.undo_corner)):
-            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
-            shortcut.setAutoRepeat(False)
-            shortcut.activated.connect(action)
-            self.shortcuts.append(shortcut)
+        shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Backspace"), self)
+        shortcut.setAutoRepeat(False)
+        shortcut.activated.connect(self.image.undo_corner)
+        self.shortcuts.append(shortcut)
         for shortcut in self.shortcuts:
             if shortcut.key() != QtGui.QKeySequence("Backspace"):
                 shortcut.setContext(QtCore.Qt.ApplicationShortcut)
@@ -225,9 +233,28 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.timer.timeout.connect(self.tick)
         self.timer.start()
 
+    def choose_drawing(self, checked):
+        if self.image.drawing_mode:
+            self.image.stop_drawing()
+            return
+        self.draw_button.setChecked(False)
+        self.menu_open = True
+        try:
+            menu = QtWidgets.QMenu(self)
+            actions = {menu.addAction(name): name for name in rectangle_preview.RECTANGLE_HEIGHTS}
+            selected = menu.exec_(self.draw_button.mapToGlobal(self.draw_button.rect().bottomLeft()))
+            if selected in actions:
+                self.image.start_drawing(actions[selected])
+        finally:
+            self.menu_open = False
+
     def on_drawing_mode_changed(self, enabled):
-        self.drawing_controls.setText("DRAWING: click four corners in order; drag points to move them. "
-                                      "Backspace: remove last corner | D: finish editing")
+        self.draw_button.setChecked(enabled)
+        name = self.image.active_rectangle
+        height = rectangle_preview.RECTANGLE_HEIGHTS[name] * 1000 if enabled else 0
+        self.drawing_controls.setText(
+            f"DRAWING {name} (Z = {height:g} mm): click four corners in order; drag points to move them. "
+            "Backspace: remove last corner | Click draw to finish editing")
         self.drawing_controls.setVisible(enabled)
 
     def on_pause_changed(self, paused):
@@ -430,7 +457,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             if self.robot_message:
                 self.statusBar().showMessage(self.robot_message)
             for preview in self.processing_previews:
-                preview.update(self.frame, self.image.image_points, self.image.reference_size)
+                preview.update(self.frame, self.image.image_points("dice_area"), self.image.reference_size)
             if self.paused or self.menu_open or self.image.dragged_index is not None:
                 return
             sample = self.source.latest(after_sequence=self.sequence)
@@ -469,9 +496,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 self.position_status = f"4x4 box mapping: {len(matches)}/4 markers, {mapping[2]:.1f} px error"
                 if self.robot_message.startswith("Dice position unavailable:"):
                     self.robot_message = ""
-            rectangle_mapping = plane_mapping_at_height(
-                self.plane_mapping, model[0], self.marker_height, rectangle_preview.RECTANGLE_HEIGHT)
-            self.image.set_mapping(rectangle_mapping, sample.image.shape[1::-1])
+            rectangle_mappings = {
+                name: plane_mapping_at_height(self.plane_mapping, model[0], self.marker_height, height)
+                for name, height in rectangle_preview.RECTANGLE_HEIGHTS.items()}
+            self.image.set_mappings(rectangle_mappings, sample.image.shape[1::-1])
             self.pose = None
             if len(matches) < 2:
                 pose_status = f"Pose unavailable: {len(matches)}/4 known markers (need 2)"
@@ -491,7 +519,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.camera_preview = preview
             self.show_offset_preview()
             for preview in self.processing_previews:
-                preview.update(self.frame, self.image.image_points, self.image.reference_size)
+                preview.update(self.frame, self.image.image_points("dice_area"), self.image.reference_size)
             status = f"Live | {self.position_status} | {pose_status}"
             if self.robot_message:
                 status += " | " + self.robot_message
@@ -500,7 +528,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.pose = None
             self.plane_mapping = None
             if self.frame is not None:
-                self.image.set_mapping(None, self.frame.shape[1::-1])
+                self.image.set_mappings({}, self.frame.shape[1::-1])
             self.position_status = str(error)
             logging.error("%s", error)
             self.timer.stop()
