@@ -310,22 +310,26 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
 
+    auto approach = pickup;
+    approach.z += 0.03;
     auto lifted = pickup;
-    lifted.z += 0.03;
-    // Validate both poses before the first motion; bend and offsets stay at zero.
+    lifted.z += 0.15;
+    const double release_bend = -std::acos(-1.0) / 2;  // Tilt 90 degrees outward from vertically down.
+    // Validate all poses before the first motion; joint offsets stay at zero.
     const auto pickup_joints = arm_target(pickup, std::array<double, 4>{}, 0.0);
-    const auto lifted_joints = arm_target(lifted, std::array<double, 4>{}, 0.0);
+    const auto approach_joints = arm_target(approach, std::array<double, 4>{}, 0.0);
+    const auto lifted_joints = arm_target(lifted, std::array<double, 4>{}, release_bend);
     move_gripper("piece_open");
-    move_arm(lifted_joints, "Approach dice", 1.0);
+    move_arm(approach_joints, "Approach dice", 1.0);
     move_arm(pickup_joints, "Lower to dice", 0.01);
     move_gripper("close");
-    move_arm(lifted_joints, "Lift dice 3 cm", FAST_ARM_SCALING);
+    move_arm(lifted_joints, "Lift dice 15 cm with 90-degree outward bend", FAST_ARM_SCALING);
     move_gripper("piece_open");
     default_pose();
 
     srv::RollDice::Response response;
     response.success = true;
-    response.message = "Dice released 3 cm above pickup; robot returned to its initial position.";
+    response.message = "Dice released 15 cm above pickup with a 90-degree outward bend; robot returned to its initial position.";
     return response;
 }
 

@@ -338,7 +338,7 @@ class PieceSender:
             return "Dice grasp position must contain three finite world coordinates."
         request = ludo_player.srv.RollDice.Request()
         request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, position)
-        print(f"sending service /roll_dice: pickup={position.tolist()} (world m), bend=0, joint_offsets=0", flush=True)
+        print(f"sending service /roll_dice: pickup={position.tolist()} (world m), joint_offsets=0", flush=True)
         error = self.submit_move(request, "Roll dice", client=self.roll_client)
         return error or "Rolling dice…"
 

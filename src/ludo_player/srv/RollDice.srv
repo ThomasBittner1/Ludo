@@ -1,6 +1,7 @@
 # Grasp-frame pickup position in world coordinates, in metres.
-# The server uses zero bend and joint offsets, approaches from 3 cm above,
-# lifts 3 cm, releases, and returns to the initial pose.
+# The server approaches from 3 cm above with zero bend, grasps, then lifts 15 cm
+# with a 90-degree outward bend, releases, and returns to the initial pose.
+# Joint offsets remain zero throughout.
 geometry_msgs/Point pickup_position
 ---
 bool success
