@@ -17,7 +17,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
     def __init__(self, path, config):
         super().__init__()
         self.path = pathlib.Path(path)
-        self.reference_size = list(config.get("rectangle_image_size", config["image_size"]))
+        self.reference_size = list(config["rectangle_image_size"])
         if len(self.reference_size) != 2 or any(not math.isfinite(value) or value <= 0
                                                for value in self.reference_size):
             raise ValueError("Rectangle image size needs two positive finite dimensions.")

@@ -3,6 +3,7 @@
 Run: python game/dice.py
 """
 
+import json
 import logging
 import pathlib
 import sys
@@ -22,19 +23,30 @@ import rectangle_preview
 
 DICE_JSON = pathlib.Path(__file__).resolve().parent / "_dice.json"
 BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
-ARUCO_DICTIONARY = cv2.aruco.DICT_4X4_50
+BOARD_YAML = BOX_YAML.with_name("board.yaml")
+CAMERA_JSON = BOX_YAML.with_name("camera.json")
 
 
 def camera_model(calibration, image_size):
-    """Scale the saved raw-frame calibration without stretching its aspect ratio."""
-    scale = numpy.asarray(image_size, dtype=float) / calibration["image_size"]
-    if not numpy.isclose(scale[0], scale[1], rtol=0.001):
-        return None
+    """Adapt mirrored landscape calibration to raw frames, including CW portrait rotation."""
+    width, height = calibration["image_size"]
     matrix = numpy.asarray(calibration["camera_matrix"], dtype=numpy.float64).copy()
+    distortion = numpy.asarray(calibration["distortion_coefficients"], dtype=numpy.float64).copy()
+    if calibration.get("image_mirrored", False):
+        matrix[0, 2] = width - 1 - matrix[0, 2]
+        distortion[3] *= -1
+    if not numpy.isclose(image_size[0] / image_size[1], width / height, rtol=0.001):
+        if not numpy.isclose(image_size[0] / image_size[1], height / width, rtol=0.001):
+            return None
+        matrix = numpy.array([[matrix[1, 1], 0, height - 1 - matrix[1, 2]],
+                              [0, matrix[0, 0], matrix[0, 2]], [0, 0, 1]], dtype=numpy.float64)
+        distortion[2], distortion[3] = distortion[3], -distortion[2]
+        width, height = height, width
+    scale = numpy.asarray(image_size, dtype=float) / [width, height]
     matrix[0, 0] *= scale[0]
     matrix[1, 1] *= scale[1]
     matrix[:2, 2] = (matrix[:2, 2] + 0.5) * scale - 0.5
-    return matrix, numpy.asarray(calibration["distortion_coefficients"], dtype=numpy.float64)
+    return matrix, distortion
 
 
 def estimate_pose(matches, camera_matrix, distortion):
@@ -100,15 +112,22 @@ class DiceWindow(preview_dialog.PreviewWindow):
         image = rectangle_preview.RectanglePreview(BOX_YAML, box)
         super().__init__("Dice", DICE_JSON, image=image)
         self.source = source
-        self.calibration = box["camera"]
-        coordinates = box["robot_coordinates"]
+        self.calibration = json.loads(CAMERA_JSON.read_text())
         self.marker_positions = {marker["id"]: numpy.asarray(marker["corners"], dtype=numpy.float64)
-                                 for marker in coordinates["aruco_markers"]}
-        self.base_corners = numpy.asarray(coordinates["robot_base_corners"], dtype=numpy.float64)
+                                 for marker in box["aruco_markers"]}
+        self.base_corners = numpy.asarray(
+            board_config.load(BOARD_YAML)["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
+        dictionaries = {marker["dictionary"] for marker in box["aruco_markers"]}
+        if len(dictionaries) != 1:
+            raise ValueError("Box markers must use one ArUco dictionary.")
+        dictionary_name = dictionaries.pop()
+        if not dictionary_name.startswith("DICT_") or not hasattr(cv2.aruco, dictionary_name):
+            raise ValueError(f"Unknown ArUco dictionary: {dictionary_name!r}")
         parameters = cv2.aruco.DetectorParameters()
         parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
         parameters.cornerRefinementWinSize = 3
-        self.detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(ARUCO_DICTIONARY), parameters)
+        self.detector = cv2.aruco.ArucoDetector(
+            cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, dictionary_name)), parameters)
         self.sequence = 0
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
         controls = QtWidgets.QLabel("D: draw/edit rectangles | Space: pause/resume | Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
@@ -173,7 +192,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 pose_status = f"Pose unavailable: {len(matches)}/4 known markers (need 2)"
             elif pose is None:
                 pose_status = "Pose unavailable: invalid camera geometry"
-            elif pose[2] > 5.0 * sample.image.shape[1] / self.calibration["image_size"][0]:
+            elif pose[2] > 5.0 * min(sample.image.shape[:2]) / 1080:
                 pose_status = f"Pose rejected: {pose[2]:.1f} px error"
             else:
                 draw_robot_base(preview, self.base_corners, pose, *model)
