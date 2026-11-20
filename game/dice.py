@@ -1,4 +1,4 @@
-"""Show the iPhone camera feed with detected ArUco markers.
+"""Show box ArUco markers and the estimated robot-base outline.
 
 Run: python game/dice.py
 """
@@ -9,15 +9,66 @@ import sys
 import time
 
 import cv2
+import numpy
 from PyQt5 import QtCore
 from PyQt5 import QtWidgets
 
+import board_config
 import iphone_camera
 import preview_dialog
 
 
 DICE_JSON = pathlib.Path(__file__).resolve().parent / "_dice.json"
+BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
 ARUCO_DICTIONARY = cv2.aruco.DICT_4X4_50
+
+
+def camera_model(calibration, image_size):
+    """Scale the saved raw-frame calibration without stretching its aspect ratio."""
+    scale = numpy.asarray(image_size, dtype=float) / calibration["image_size"]
+    if not numpy.isclose(scale[0], scale[1], rtol=0.001):
+        return None
+    matrix = numpy.asarray(calibration["camera_matrix"], dtype=numpy.float64).copy()
+    matrix[0, 0] *= scale[0]
+    matrix[1, 1] *= scale[1]
+    matrix[:2, 2] = (matrix[:2, 2] + 0.5) * scale - 0.5
+    return matrix, numpy.asarray(calibration["distortion_coefficients"], dtype=numpy.float64)
+
+
+def estimate_pose(matches, camera_matrix, distortion):
+    """Estimate robot-to-camera pose from at least two saved box markers."""
+    if len(matches) < 2:
+        return None
+    object_points = numpy.concatenate([world for world, _pixels in matches])
+    image_points = numpy.concatenate([pixels.reshape(4, 2) for _world, pixels in matches]).astype(numpy.float64)
+    try:
+        success, rotation, translation = cv2.solvePnP(
+            object_points, image_points, camera_matrix, distortion, flags=cv2.SOLVEPNP_ITERATIVE)
+    except cv2.error:
+        return None
+    if not success or not numpy.isfinite(rotation).all() or not numpy.isfinite(translation).all():
+        return None
+    rotation_matrix, _ = cv2.Rodrigues(rotation)
+    if (numpy.any((object_points @ rotation_matrix.T + translation.reshape(1, 3))[:, 2] <= 0)
+            or (-rotation_matrix.T @ translation)[2, 0] <= object_points[:, 2].max()):
+        return None
+    projected, _ = cv2.projectPoints(object_points, rotation, translation, camera_matrix, distortion)
+    error = numpy.sqrt(numpy.mean(numpy.sum((projected.reshape(-1, 2) - image_points) ** 2, axis=1)))
+    if not numpy.isfinite(error):
+        return None
+    return rotation, translation, float(error)
+
+
+def draw_robot_base(preview, base_corners, pose, camera_matrix, distortion):
+    rotation, translation, _error = pose
+    rotation_matrix, _ = cv2.Rodrigues(rotation)
+    if numpy.any((base_corners @ rotation_matrix.T + translation.reshape(1, 3))[:, 2] <= 0):
+        return
+    points, _ = cv2.projectPoints(base_corners, rotation, translation, camera_matrix, distortion)
+    if not numpy.isfinite(points).all() or numpy.abs(points).max() > 1e7:
+        return
+    cv2.polylines(preview, [points.reshape(4, 2).round().astype(numpy.int32)],
+                  True, (255, 200, 0), 3, cv2.LINE_AA)
 
 
 def draw_markers(preview, corners, ids):
@@ -45,7 +96,16 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def __init__(self, source):
         super().__init__("Dice", DICE_JSON)
         self.source = source
-        self.detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(ARUCO_DICTIONARY))
+        box = board_config.load(BOX_YAML)
+        self.calibration = box["camera"]
+        coordinates = box["robot_coordinates"]
+        self.marker_positions = {marker["id"]: numpy.asarray(marker["corners"], dtype=numpy.float64)
+                                 for marker in coordinates["aruco_markers"]}
+        self.base_corners = numpy.asarray(coordinates["robot_base_corners"], dtype=numpy.float64)
+        parameters = cv2.aruco.DetectorParameters()
+        parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        parameters.cornerRefinementWinSize = 3
+        self.detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(ARUCO_DICTIONARY), parameters)
         self.sequence = 0
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
         controls = QtWidgets.QLabel("Space: pause/resume | Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
@@ -83,8 +143,24 @@ class DiceWindow(preview_dialog.PreviewWindow):
             preview = sample.image.copy()
             if ids is not None:
                 draw_markers(preview, corners, ids)
+            matches = [] if ids is None else [
+                (self.marker_positions[int(marker_id)], points)
+                for marker_id, points in zip(ids.flatten(), corners) if int(marker_id) in self.marker_positions]
+            model = camera_model(self.calibration, sample.image.shape[1::-1])
+            pose = None if model is None else estimate_pose(matches, *model)
+            if model is None:
+                pose_status = "Pose unavailable: camera aspect ratio changed"
+            elif len(matches) < 2:
+                pose_status = f"Pose unavailable: {len(matches)}/4 known markers (need 2)"
+            elif pose is None:
+                pose_status = "Pose unavailable: invalid camera geometry"
+            elif pose[2] > 5.0 * sample.image.shape[1] / self.calibration["image_size"][0]:
+                pose_status = f"Pose rejected: {pose[2]:.1f} px error"
+            else:
+                draw_robot_base(preview, self.base_corners, pose, *model)
+                pose_status = f"Pose: {len(matches)}/4 markers, {pose[2]:.1f} px error (estimated layout)"
             self.show_frame(preview)
-            self.statusBar().showMessage(f"Live | ArUco markers: {0 if ids is None else len(ids)}")
+            self.statusBar().showMessage(f"Live | ArUco markers: {0 if ids is None else len(ids)} | {pose_status}")
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             logging.error("%s", error)
             self.timer.stop()
