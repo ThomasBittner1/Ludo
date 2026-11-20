@@ -41,6 +41,16 @@ class CameraFrame:
     decoded_at: float
 
 
+def approximate_camera_model(image_size):
+    """Build a pinhole camera model from frame dimensions, with zero lens distortion."""
+    width, height = image_size
+    focal_length = float(max(image_size))
+    matrix = numpy.array([[focal_length, 0, (width - 1) / 2],
+                          [0, focal_length, (height - 1) / 2],
+                          [0, 0, 1]], dtype=numpy.float64)
+    return matrix, numpy.zeros(5)
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None

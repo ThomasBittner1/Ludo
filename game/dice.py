@@ -3,7 +3,6 @@
 Run: python game/dice.py
 """
 
-import json
 import logging
 import pathlib
 import sys
@@ -24,29 +23,6 @@ import rectangle_preview
 DICE_JSON = pathlib.Path(__file__).resolve().parent / "_dice.json"
 BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
 BOARD_YAML = BOX_YAML.with_name("board.yaml")
-CAMERA_JSON = BOX_YAML.with_name("camera.json")
-
-
-def camera_model(calibration, image_size):
-    """Adapt mirrored landscape calibration to raw frames, including CW portrait rotation."""
-    width, height = calibration["image_size"]
-    matrix = numpy.asarray(calibration["camera_matrix"], dtype=numpy.float64).copy()
-    distortion = numpy.asarray(calibration["distortion_coefficients"], dtype=numpy.float64).copy()
-    if calibration.get("image_mirrored", False):
-        matrix[0, 2] = width - 1 - matrix[0, 2]
-        distortion[3] *= -1
-    if not numpy.isclose(image_size[0] / image_size[1], width / height, rtol=0.001):
-        if not numpy.isclose(image_size[0] / image_size[1], height / width, rtol=0.001):
-            return None
-        matrix = numpy.array([[matrix[1, 1], 0, height - 1 - matrix[1, 2]],
-                              [0, matrix[0, 0], matrix[0, 2]], [0, 0, 1]], dtype=numpy.float64)
-        distortion[2], distortion[3] = distortion[3], -distortion[2]
-        width, height = height, width
-    scale = numpy.asarray(image_size, dtype=float) / [width, height]
-    matrix[0, 0] *= scale[0]
-    matrix[1, 1] *= scale[1]
-    matrix[:2, 2] = (matrix[:2, 2] + 0.5) * scale - 0.5
-    return matrix, distortion
 
 
 def estimate_pose(matches, camera_matrix, distortion):
@@ -112,7 +88,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
         image = rectangle_preview.RectanglePreview(BOX_YAML, box)
         super().__init__("Dice", DICE_JSON, image=image)
         self.source = source
-        self.calibration = json.loads(CAMERA_JSON.read_text())
         self.marker_positions = {marker["id"]: numpy.asarray(marker["corners"], dtype=numpy.float64)
                                  for marker in box["aruco_markers"]}
         self.base_corners = numpy.asarray(
@@ -184,11 +159,9 @@ class DiceWindow(preview_dialog.PreviewWindow):
             matches = [] if ids is None else [
                 (self.marker_positions[int(marker_id)], points)
                 for marker_id, points in zip(ids.flatten(), corners) if int(marker_id) in self.marker_positions]
-            model = camera_model(self.calibration, sample.image.shape[1::-1])
-            pose = None if model is None else estimate_pose(matches, *model)
-            if model is None:
-                pose_status = "Pose unavailable: camera aspect ratio changed"
-            elif len(matches) < 2:
+            model = iphone_camera.approximate_camera_model(sample.image.shape[1::-1])
+            pose = estimate_pose(matches, *model)
+            if len(matches) < 2:
                 pose_status = f"Pose unavailable: {len(matches)}/4 known markers (need 2)"
             elif pose is None:
                 pose_status = "Pose unavailable: invalid camera geometry"

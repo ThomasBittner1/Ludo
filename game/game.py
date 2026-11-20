@@ -23,13 +23,11 @@ import ros_scene
 
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
 BOARD_DATA = board_config.load(BOARD_YAML)
-CALIBRATION_JSON = None # pathlib.Path(__file__).resolve().parent / "setup" / "camera.json"
 JOINT_OFFSETS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "joint_offsets.json"
 GAME_JSON = pathlib.Path(__file__).resolve().parent / "_game.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = map_offset.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
-WINDOW_NAME = "Game - saved ArUco markers"
 AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
@@ -238,7 +236,7 @@ class BoardProjection:
         return point if numpy.isfinite(point).all() else None
 
 
-def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=False,
+def make_preview(frame, matches, camera_matrix, distortion,
                  *, pose, mapping, mask_enabled=False, show_fields=True, show_arucos=True,
                  show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
                  field_points=None):
@@ -278,7 +276,7 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 1.05, (0, 255, 0), 3, cv2.LINE_AA)
     board_positions = []
-    for index, piece in enumerate(pieces):
+    for piece in pieces:
         contour = preview_points(piece.contour, frame, preview).round().astype(numpy.int32)
         cv2.polylines(preview, [contour], True, (0, 255, 0), 1, cv2.LINE_AA)
         center = preview_points([piece.center], frame, preview)[0].round().astype(int)
@@ -291,10 +289,7 @@ def make_preview(frame, matches, mapper, camera_matrix, distortion, approximate=
     if show_arucos:
         pose_status = "Pose: unavailable" if pose is None else f"Pose RMS: {pose[2]:.1f} px"
         status += f" | {len(matches)} markers | {pose_status}"
-    if approximate:
-        status += " | Approximate camera"
-    else:
-        status += " | Calibrated camera"
+    status += " | Approximate camera"
     mapping_status = "Board mapped" if mapping is not None else "Board mapping unavailable"
     title = (f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
              f" | M: mask {'on' if mask_enabled else 'off'}"
@@ -803,22 +798,9 @@ class GameWindow(preview_dialog.PreviewWindow):
             if self.camera_size != size:
                 self.last_four_marker_pose = None
                 self.last_four_marker_mapping = None
-                if CALIBRATION_JSON is None:
-                    width, height = size
-                    focal_length = float(max(size))
-                    matrix = numpy.array([[focal_length, 0, (width - 1) / 2],
-                                          [0, focal_length, (height - 1) / 2],
-                                          [0, 0, 1]], dtype=numpy.float64)
-                    self.camera_model = matrix, numpy.zeros(5), True
-                else:
-                    # Calibration must match the raw frame's resolution and orientation.
-                    calibration = json.loads(CALIBRATION_JSON.read_text(encoding="utf-8"))
-                    self.camera_model = (
-                        numpy.asarray(calibration["camera_matrix"], dtype=numpy.float64),
-                        numpy.asarray(calibration["distortion_coefficients"], dtype=numpy.float64).ravel(),
-                        False)
+                self.camera_model = iphone_camera.approximate_camera_model(size)
                 self.camera_size = size
-                print(f"{'Approximate' if self.camera_model[2] else 'Calibrated'} camera for {size[0]}x{size[1]} frames.")
+                print(f"Approximate camera for {size[0]}x{size[1]} frames.")
             views = []
             markers = []
             fields = []
@@ -829,7 +811,7 @@ class GameWindow(preview_dialog.PreviewWindow):
                 pose = self.last_four_marker_pose
                 pose_source = "stored"
             else:
-                pose = estimate_pose(matches, *self.camera_model[:2])
+                pose = estimate_pose(matches, *self.camera_model)
                 pose_source = "recalculated" if pose is not None else "recalculated (unavailable)"
                 if has_four_markers and pose is not None:
                     self.last_four_marker_pose = pose
@@ -844,7 +826,7 @@ class GameWindow(preview_dialog.PreviewWindow):
             self.tracking_status = (f"Pose: {pose_source} | Board: {mapping_source} | "
                                     f"Markers: {marker_count}/4")
             preview, title, projection = make_preview(
-                self.frame, matches, self.mapper, *self.camera_model, pose=pose, mapping=mapping,
+                self.frame, matches, *self.camera_model, pose=pose, mapping=mapping,
                 mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                 show_arucos=self.show_arucos, show_pieces=self.show_pieces,
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
