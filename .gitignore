@@ -8,5 +8,5 @@ __pycache__
 /game/setup/recording.mp4
 /game/setup/debug_attempts.json
 /game/setup/debug_attempts.json.tmp
-/game/_game.json
 /game/_game.json.tmp
+/game/_dice.json.tmp

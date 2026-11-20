@@ -2,7 +2,6 @@
 
 import dataclasses
 import json
-import os
 import sys
 import time
 import pathlib
@@ -19,6 +18,7 @@ import detect_pieces
 import debug_dialog
 import iphone_camera
 import map_offset
+import preview_window
 import ros_scene
 
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
@@ -345,20 +345,7 @@ def draw_bend_circle(image, projection, shoulder, radius):
             cv2.line(image, start, end, (0, 0, 0), 2, cv2.LINE_AA)
 
 
-def create_application():
-    # OpenCV wheels can select an incompatible Qt plugin; use PyQt's own plugin.
-    plugin_path = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH")
-    os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = QtCore.QLibraryInfo.location(QtCore.QLibraryInfo.PluginsPath)
-    try:
-        return QtWidgets.QApplication([])
-    finally:
-        if plugin_path is None:
-            os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
-        else:
-            os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = plugin_path
-
-
-class ImagePreview(QtWidgets.QLabel):
+class GameImagePreview(preview_window.ImagePreview):
     context_menu = QtCore.pyqtSignal(object, object, object)
 
     def __init__(self):
@@ -367,22 +354,8 @@ class ImagePreview(QtWidgets.QLabel):
         self.offset_markers = []
         self.field_points = []
         self.projection = None
-        self.display_scale = (1.0, 1.0)
-        self.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
-        self.setStyleSheet("background: black;")
 
-    def show_frame(self, frame, pieces, projection, offset_markers=(), image_scale=1.0, field_points=()):
-        original_height, original_width = frame.shape[:2]
-        if image_scale != 1.0:
-            size = (max(1, round(original_width * image_scale)),
-                    max(1, round(original_height * image_scale)))
-            frame = cv2.resize(frame, size, interpolation=(
-                cv2.INTER_AREA if image_scale < 1 else cv2.INTER_LINEAR))
-        height, width = frame.shape[:2]
-        self.display_scale = (width / original_width, height / original_height)
-        image = QtGui.QImage(frame.data, width, height, frame.strides[0], QtGui.QImage.Format_BGR888)
-        self.setPixmap(QtGui.QPixmap.fromImage(image.copy()))
-        self.resize(width, height)
+    def set_targets(self, pieces, projection, offset_markers=(), field_points=()):
         self.pieces = list(pieces)
         self.offset_markers = list(offset_markers)
         self.field_points = list(field_points)
@@ -420,9 +393,9 @@ class ImagePreview(QtWidgets.QLabel):
         event.accept()
 
 
-class GameWindow(QtWidgets.QMainWindow):
+class GameWindow(preview_window.PreviewWindow):
     def __init__(self, source, sender):
-        super().__init__()
+        super().__init__("Game", GAME_JSON, image=GameImagePreview())
         self.source = source
         self.writer = None
         self.sender = sender
@@ -449,27 +422,7 @@ class GameWindow(QtWidgets.QMainWindow):
         self.preview_dirty = False
         self.last_frame_time = time.perf_counter()
         self.fps = 0.0
-        self.image_scale = 1.0
-        self.saved_scroll = [0, 0]
-        window_size = [1600, 1000]
-        try:
-            settings = json.loads(GAME_JSON.read_text()) if GAME_JSON.exists() else {}
-            image_scale = float(settings.get("image_scale", 1.0))
-            scroll_position = [max(0, int(value)) for value in settings.get("scroll_position", [0, 0])]
-            saved_size = [int(value) for value in settings.get("window_size", window_size)]
-            if not numpy.isfinite(image_scale) or not 0.1 <= image_scale <= 4.0 or len(scroll_position) != 2:
-                raise ValueError("Invalid image size or scroll position")
-            if len(saved_size) != 2 or min(saved_size) <= 0:
-                raise ValueError("Invalid window size")
-            self.image_scale = image_scale
-            self.saved_scroll = scroll_position
-            window_size = saved_size
-        except (OSError, ValueError, TypeError, AttributeError, OverflowError) as error:
-            print(f"Cannot load {GAME_JSON}: {error}", file=sys.stderr)
-        self.image = ImagePreview()
         self.image.context_menu.connect(self.show_context_menu)
-        self.scroll = QtWidgets.QScrollArea()
-        self.scroll.setWidget(self.image)
         self.legend = QtWidgets.QLabel()
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | M: mask | F: fields | "
@@ -478,9 +431,7 @@ class GameWindow(QtWidgets.QMainWindow):
                                    "Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
-        content = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(content)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout = self.controls_layout
         offsets = QtWidgets.QHBoxLayout()
         self.move_position_label = QtWidgets.QLabel("Last move to position: —")
         offsets.addWidget(self.move_position_label, 1)
@@ -528,36 +479,17 @@ class GameWindow(QtWidgets.QMainWindow):
         gripper_controls.addWidget(attempts_button)
         gripper_controls.addStretch()
         layout.addLayout(gripper_controls)
-        layout.addWidget(self.scroll)
-        self.setCentralWidget(content)
-        self.resize(*window_size)
-        self.setWindowTitle("Game")
         self.statusBar().showMessage(sender.error or "Right-click to Send a piece or move the robot to a piece or position.")
-        self.shortcuts = []
-        for key in ("Space", "M", "F", "A", "P", "Q", "Esc"):
+        for key in ("Space", "M", "F", "A", "P"):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(lambda key=key: self.handle_key(key))
-            self.shortcuts.append(shortcut)
-        for key, factor in (("Ctrl++", 1.1), ("Ctrl+=", 1.1), ("Ctrl+-", 1 / 1.1)):
-            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
-            shortcut.activated.connect(lambda factor=factor: self.zoom_image(factor))
             self.shortcuts.append(shortcut)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(30)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.update_legend()
-
-    def zoom_image(self, factor):
-        self.image_scale = min(4.0, max(0.1, self.image_scale * factor))
-        self.preview_dirty = True
-
-    def restore_scroll(self):
-        if self.saved_scroll is not None:
-            self.scroll.horizontalScrollBar().setValue(self.saved_scroll[0])
-            self.scroll.verticalScrollBar().setValue(self.saved_scroll[1])
-            self.saved_scroll = None
 
     def run_attempt_again(self, record):
         message = self.sender.run_again(record)
@@ -578,9 +510,6 @@ class GameWindow(QtWidgets.QMainWindow):
             f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'}")
 
     def handle_key(self, key):
-        if key in ("Q", "Esc"):
-            self.close()
-            return
         if key == "Space":
             self.paused = not self.paused
             self.last_frame_time = time.perf_counter()
@@ -921,9 +850,8 @@ class GameWindow(QtWidgets.QMainWindow):
             radius = self.sender.zero_bend_distances.get(BEND_TABLE_HEIGHTS[0])
             if radius is not None:
                 draw_bend_circle(preview, projection, self.sender.bend_ranges.shoulder, radius)
-            self.image.show_frame(preview, views, projection, markers, self.image_scale, fields)
-            if self.saved_scroll is not None:
-                QtCore.QTimer.singleShot(0, self.restore_scroll)
+            self.image.set_targets(views, projection, markers, fields)
+            self.show_frame(preview)
             self.setWindowTitle(title + (" | PAUSED" if self.paused else ""))
             self.preview_dirty = False
             self.update_legend()
@@ -935,23 +863,13 @@ class GameWindow(QtWidgets.QMainWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.debug_dialog.close()
-        settings = {"image_scale": self.image_scale,
-                    "window_size": [self.width(), self.height()],
-                    "scroll_position": self.saved_scroll if self.saved_scroll is not None else [
-                        self.scroll.horizontalScrollBar().value(), self.scroll.verticalScrollBar().value()]}
-        try:
-            temporary = GAME_JSON.with_suffix(".json.tmp")
-            temporary.write_text(json.dumps(settings, indent=2) + "\n")
-            temporary.replace(GAME_JSON)
-        except OSError as error:
-            print(f"Cannot save {GAME_JSON}: {error}", file=sys.stderr)
         super().closeEvent(event)
 
 
 def main():
     if DO_RECORD and PLAY_FROM_RECORDING:
         raise ValueError("DO_RECORD and PLAY_FROM_RECORDING cannot both be True.")
-    app = create_application()
+    app = preview_window.create_application()
     source = cv2.VideoCapture(str(RECORDING_FILE)) if PLAY_FROM_RECORDING else iphone_camera.IPhoneCamera()
     sender = ros_scene.PieceSender()
     window = None
