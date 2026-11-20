@@ -3,6 +3,8 @@
 import cv2
 import numpy
 
+import processing_preview
+
 
 def crop_rectangle(frame, points, reference_size):
     """Rectify the selected quadrilateral, excluding everything outside it."""
@@ -35,29 +37,24 @@ class CannyPreview:
     GRAY_WINDOW = "Dice - rectangle grayscale"
     EDGE_WINDOW = "Dice - Canny edges"
 
-    def __init__(self):
+    def __init__(self, parent=None):
         self.settings = {"low": 50, "high": 150, "blur": 1, "aperture": 0}
         self.dirty = True
         self.frame = None
         self.region = None
-        self.windows = {self.GRAY_WINDOW: True, self.EDGE_WINDOW: True}
-        for name in self.windows:
-            cv2.namedWindow(name, cv2.WINDOW_NORMAL)
-            cv2.resizeWindow(name, 600, 500)
+        self.windows = {name: processing_preview.ProcessingPreview(name, parent)
+                        for name in (self.GRAY_WINDOW, self.EDGE_WINDOW)}
         for window, label, key, maximum in (
                 (self.GRAY_WINDOW, "Blur radius (0=off)", "blur", 10),
                 (self.EDGE_WINDOW, "Low threshold", "low", 500),
                 (self.EDGE_WINDOW, "High threshold", "high", 500),
                 (self.EDGE_WINDOW, "Sobel: 0=3, 1=5, 2=7", "aperture", 2)):
-            cv2.createTrackbar(label, window, self.settings[key], maximum,
-                              lambda value, key=key: self.set_setting(key, value))
+            self.windows[window].add_slider(label, self.settings[key], maximum,
+                                            lambda value, key=key: self.set_setting(key, value))
 
     def set_setting(self, key, value):
         self.settings[key] = value
         self.dirty = True
-
-    def poll(self):
-        return cv2.waitKey(1) & 0xFF
 
     def update(self, frame, points, reference_size):
         region = (tuple(tuple(point) for point in points), tuple(reference_size))
@@ -75,19 +72,8 @@ class CannyPreview:
             gray, edges = detect_edges(crop, self.settings["low"], self.settings["high"],
                                        self.settings["blur"], 3 + 2 * self.settings["aperture"])
         for name, image in ((self.GRAY_WINDOW, gray), (self.EDGE_WINDOW, edges)):
-            if self.windows[name]:
-                try:
-                    self.windows[name] = cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE) >= 1
-                except cv2.error:
-                    self.windows[name] = False
-                if self.windows[name]:
-                    cv2.imshow(name, image)
+            self.windows[name].show_image(image)
 
     def close(self):
-        for name, opened in self.windows.items():
-            if opened:
-                try:
-                    cv2.destroyWindow(name)
-                except cv2.error:
-                    pass
-        self.windows = dict.fromkeys(self.windows, False)
+        for window in self.windows.values():
+            window.close()

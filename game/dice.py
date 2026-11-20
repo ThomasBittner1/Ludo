@@ -27,6 +27,8 @@ DICE_JSON = pathlib.Path(__file__).resolve().parent / "_dice.json"
 BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
 BOARD_YAML = BOX_YAML.with_name("board.yaml")
 DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
+ENABLE_CANNY = False
+ENABLE_HOUGH_CIRCLES = True
 
 
 def estimate_pose(matches, camera_matrix, distortion):
@@ -145,14 +147,24 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.sequence = 0
         self.frame = None
         iphone_camera._configure_preview_fonts()
-        self.canny = canny_preview.CannyPreview()
-        self.hough = hough_preview.HoughPreview()
+        self.processing_previews = []
+        if ENABLE_CANNY:
+            self.processing_previews.append(canny_preview.CannyPreview(self))
+        if ENABLE_HOUGH_CIRCLES:
+            self.processing_previews.append(hough_preview.HoughPreview(self))
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
         controls = QtWidgets.QLabel("Right-click: roll dice | D: draw/edit rectangle | Space: pause/resume | "
                                    "Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
         self.controls_layout.addWidget(controls)
+        robot_controls = QtWidgets.QHBoxLayout()
+        default_button = QtWidgets.QPushButton("default")
+        default_button.setFocusPolicy(QtCore.Qt.NoFocus)
+        default_button.clicked.connect(self.go_to_default)
+        robot_controls.addWidget(default_button)
+        robot_controls.addStretch()
+        self.controls_layout.addLayout(robot_controls)
         self.drawing_controls = QtWidgets.QLabel()
         self.drawing_controls.setWordWrap(True)
         self.drawing_controls.setMargin(8)
@@ -164,6 +176,9 @@ class DiceWindow(preview_dialog.PreviewWindow):
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(action)
             self.shortcuts.append(shortcut)
+        for shortcut in self.shortcuts:
+            if shortcut.key() != QtGui.QKeySequence("Backspace"):
+                shortcut.setContext(QtCore.Qt.ApplicationShortcut)
         self.statusBar().showMessage("Waiting for iPhone camera…")
         self.pause_changed.connect(self.on_pause_changed)
         self.timer = QtCore.QTimer(self)
@@ -201,6 +216,12 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if not self.sender.default_client.service_is_ready():
             self.robot_message = "Waiting for /default_pose to move the robot to its initial position…"
             return
+        self.go_to_default()
+
+    def go_to_default(self):
+        if self.sender.pending is not None:
+            self.statusBar().showMessage("Waiting for the previous robot request.")
+            return
         try:
             self.robot_message = self.sender.default_pose()
             self.startup_future = self.sender.pending
@@ -208,6 +229,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         except Exception as error:
             self.startup_state = "failed"
             self.robot_message = f"Initial positioning failed: {error}"
+        self.statusBar().showMessage(self.robot_message)
 
     def dice_position(self, image_position):
         if self.frame is None or self.plane_mapping is None:
@@ -266,16 +288,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.update_initial_pose()
             if self.robot_message:
                 self.statusBar().showMessage(self.robot_message)
-            key = self.canny.poll()
-            if key in (ord("q"), ord("Q"), 27):
-                self.close()
-                return
-            if key == ord(" "):
-                self.toggle_pause()
-            if key in (ord("d"), ord("D")):
-                self.image.toggle_drawing()
-            self.canny.update(self.frame, self.image.points, self.image.reference_size)
-            self.hough.update(self.frame, self.image.points, self.image.reference_size)
+            for preview in self.processing_previews:
+                preview.update(self.frame, self.image.points, self.image.reference_size)
             if self.paused or self.menu_open:
                 return
             sample = self.source.latest(after_sequence=self.sequence)
@@ -331,8 +345,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
                     cv2.polylines(preview, [points.reshape(4, 2).round().astype(numpy.int32)],
                                   True, (255, 200, 0), 3, cv2.LINE_AA)
             self.show_frame(preview)
-            self.canny.update(self.frame, self.image.points, self.image.reference_size)
-            self.hough.update(self.frame, self.image.points, self.image.reference_size)
+            for preview in self.processing_previews:
+                preview.update(self.frame, self.image.points, self.image.reference_size)
             status = f"Live | {self.position_status} | {pose_status}"
             if self.robot_message:
                 status += " | " + self.robot_message
@@ -348,8 +362,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.image.finish_drag()
-        self.canny.close()
-        self.hough.close()
+        for preview in self.processing_previews:
+            preview.close()
         self.sender.close()
         super().closeEvent(event)
 

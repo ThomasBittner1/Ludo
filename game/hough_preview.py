@@ -4,6 +4,7 @@ import cv2
 import numpy
 
 import canny_preview
+import processing_preview
 
 
 def detect_circles(crop, blur, distance, edge, votes, min_radius, max_radius):
@@ -24,16 +25,14 @@ class HoughPreview:
     GRAY_WINDOW = "Dice - Hough grayscale"
     CIRCLE_WINDOW = "Dice - Hough circles"
 
-    def __init__(self):
+    def __init__(self, parent=None):
         self.settings = {"blur": 1, "distance": 8, "edge": 100, "votes": 8,
                          "min_radius": 2, "max_radius": 15}
         self.dirty = True
         self.frame = None
         self.region = None
-        self.windows = {self.GRAY_WINDOW: True, self.CIRCLE_WINDOW: True}
-        for name in self.windows:
-            cv2.namedWindow(name, cv2.WINDOW_NORMAL)
-            cv2.resizeWindow(name, 600, 500)
+        self.windows = {name: processing_preview.ProcessingPreview(name, parent)
+                        for name in (self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
         for window, label, key, maximum in (
                 (self.GRAY_WINDOW, "Blur radius (0=off)", "blur", 10),
                 (self.CIRCLE_WINDOW, "Min center distance (px)", "distance", 100),
@@ -41,8 +40,8 @@ class HoughPreview:
                 (self.CIRCLE_WINDOW, "Circle votes (lower=more)", "votes", 100),
                 (self.CIRCLE_WINDOW, "Min radius (px)", "min_radius", 100),
                 (self.CIRCLE_WINDOW, "Max radius (px)", "max_radius", 100)):
-            cv2.createTrackbar(label, window, self.settings[key], maximum,
-                              lambda value, key=key: self.set_setting(key, value))
+            self.windows[window].add_slider(label, self.settings[key], maximum,
+                                            lambda value, key=key: self.set_setting(key, value))
 
     def set_setting(self, key, value):
         self.settings[key] = value
@@ -69,23 +68,13 @@ class HoughPreview:
                 cv2.putText(overlay, str(index), (x + radius + 2, y),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1, cv2.LINE_AA)
             label = f"Circle candidates: {len(circles)}"
-            for color, thickness in (((0, 0, 0), 3), ((255, 255, 255), 1)):
-                cv2.putText(overlay, label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, color, thickness, cv2.LINE_AA)
+            (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+            cv2.rectangle(overlay, (4, 22 - height - 4), (12 + width, 26 + baseline), (0, 0, 0), -1)
+            cv2.putText(overlay, label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.55, (255, 255, 255), 1, cv2.LINE_AA)
         for name, image in ((self.GRAY_WINDOW, gray), (self.CIRCLE_WINDOW, overlay)):
-            if self.windows[name]:
-                try:
-                    self.windows[name] = cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE) >= 1
-                except cv2.error:
-                    self.windows[name] = False
-                if self.windows[name]:
-                    cv2.imshow(name, image)
+            self.windows[name].show_image(image)
 
     def close(self):
-        for name, opened in self.windows.items():
-            if opened:
-                try:
-                    cv2.destroyWindow(name)
-                except cv2.error:
-                    pass
-        self.windows = dict.fromkeys(self.windows, False)
+        for window in self.windows.values():
+            window.close()
