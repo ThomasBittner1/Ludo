@@ -1,8 +1,11 @@
 # Grasp-frame pickup position in world coordinates, in metres.
 # The server approaches from 3 cm above with zero bend, grasps, then lifts 15 cm
 # with a 90-degree outward bend, releases, and returns to the initial pose.
-# Joint offsets remain zero throughout.
 geometry_msgs/Point pickup_position
+# Additive offsets at approach, pickup and release, joint1 through joint4, in radians.
+float64[4] joint_offsets
+# Stop after approaching and lowering, leaving the gripper open.
+bool just_move_to
 ---
 bool success
 string message

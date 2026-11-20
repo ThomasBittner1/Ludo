@@ -1,7 +1,6 @@
 """Show saved ArUco markers, the robot origin axes, and the base outline."""
 
 import dataclasses
-import json
 import sys
 import time
 import pathlib
@@ -17,13 +16,13 @@ import board_mapping
 import detect_pieces
 import debug_dialog
 import iphone_camera
+import joint_offset_controls
 import map_offset
 import preview_dialog
 import ros_scene
 
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
 BOARD_DATA = board_config.load(BOARD_YAML)
-JOINT_OFFSETS_JSON = pathlib.Path(__file__).resolve().parent / "setup" / "joint_offsets.json"
 GAME_JSON = pathlib.Path(__file__).resolve().parent / "_game.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = map_offset.ARM_JOINTS
@@ -53,7 +52,7 @@ ARUCOS = {marker["id"]: marker["corners"]
 
 
 def load_joint_offsets():
-    records = json.loads(JOINT_OFFSETS_JSON.read_text()) if JOINT_OFFSETS_JSON.exists() else []
+    records = board_config.load(BOARD_YAML).get("joint_offsets", [])
     if not isinstance(records, list):
         raise ValueError("Expected a list of field_id and joint_offsets_deg records.")
     for record in records:
@@ -69,9 +68,9 @@ def load_joint_offsets():
 
 
 def write_joint_offsets(records):
-    temporary = JOINT_OFFSETS_JSON.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(records, indent=2, allow_nan=False) + "\n")
-    temporary.replace(JOINT_OFFSETS_JSON)
+    data = board_config.load(BOARD_YAML)
+    data["joint_offsets"] = records
+    board_config.save(BOARD_YAML, data)
 
 
 def estimate_pose(matches, camera_matrix, distortion):
@@ -395,7 +394,6 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.mask_enabled = False
         self.show_fields = self.show_arucos = self.show_pieces = True
         self.menu_open = False
-        self.last_move_position = None
         self.preview_dirty = False
         self.last_frame_time = time.perf_counter()
         self.fps = 0.0
@@ -409,33 +407,11 @@ class GameWindow(preview_dialog.PreviewWindow):
         controls.setWordWrap(True)
         controls.setMargin(8)
         layout = self.controls_layout
-        offsets = QtWidgets.QHBoxLayout()
-        self.move_position_label = QtWidgets.QLabel("Last move to position: —")
-        offsets.addWidget(self.move_position_label, 1)
-        self.offset_timer = QtCore.QTimer(self)
-        self.offset_timer.setSingleShot(True)
-        self.offset_timer.setInterval(350)
-        self.offset_timer.timeout.connect(self.apply_offsets)
-        self.offset_edits = []
-        for joint in ARM_JOINTS:
-            offsets.addWidget(QtWidgets.QLabel(f"{joint} offset (°)"))
-            edit = QtWidgets.QLineEdit("0")
-            edit.setObjectName(f"offset_{joint}")
-            edit.setMaximumWidth(90)
-            validator = QtGui.QDoubleValidator(edit)
-            validator.setDecimals(3)
-            validator.setNotation(QtGui.QDoubleValidator.StandardNotation)
-            validator.setLocale(QtCore.QLocale.c())
-            edit.setValidator(validator)
-            edit.setEnabled(False)
-            edit.textChanged.connect(lambda _text: self.offset_timer.start())
-            offsets.addWidget(edit)
-            self.offset_edits.append(edit)
-        self.save_offsets_button = QtWidgets.QPushButton("save offsets")
-        self.save_offsets_button.setEnabled(False)
-        self.save_offsets_button.clicked.connect(self.save_offsets)
-        offsets.addWidget(self.save_offsets_button)
-        layout.addLayout(offsets)
+        self.offset_controls = joint_offset_controls.JointOffsetControls(
+            sender, bend_for_position=self.automatic_bend, parent=self)
+        self.offset_controls.message.connect(self.statusBar().showMessage)
+        self.offset_controls.save_button.clicked.connect(self.save_offsets)
+        layout.addWidget(self.offset_controls)
         layout.addWidget(self.legend)
         layout.addWidget(controls)
         gripper_controls = QtWidgets.QHBoxLayout()
@@ -473,7 +449,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         message = self.sender.run_again(record)
         self.statusBar().showMessage(message)
         self.debug_dialog.status_label.setText(message)
-        self.update_offsets()
+        self.offset_controls.update_offsets()
 
     def show_attempts(self):
         self.debug_dialog.show()
@@ -508,53 +484,6 @@ class GameWindow(preview_dialog.PreviewWindow):
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return None
 
-    def joint_offsets(self):
-        if self.last_move_position is None or not all(edit.hasAcceptableInput() for edit in self.offset_edits):
-            return None
-        try:
-            values = numpy.array([float(edit.text()) for edit in self.offset_edits])
-        except ValueError:
-            return None
-        return values if numpy.isfinite(values).all() else None
-
-    def update_offsets(self):
-        if self.last_move_position is not self.sender.last_move_position:
-            self.last_move_position = self.sender.last_move_position
-            self.offset_timer.stop()
-            values = self.sender.joint_offsets
-            for index, edit in enumerate(self.offset_edits):
-                edit.blockSignals(True)
-                edit.setText("0" if values is None else f"{values[index]:.3f}")
-                edit.blockSignals(False)
-                edit.setEnabled(self.last_move_position is not None)
-            text = "Last move to position: —"
-            if self.last_move_position is not None:
-                x, y, z = self.last_move_position * 1000.0
-                text = f"Last move to position (mm): X={x:.2f} Y={y:.2f} Z={z:.2f}"
-            self.move_position_label.setText(text)
-        offsets = self.joint_offsets()
-        confirmed = self.sender.joint_offsets
-        self.save_offsets_button.setEnabled(
-            self.sender.pending is None and not self.offset_timer.isActive()
-            and offsets is not None and confirmed is not None
-            and numpy.allclose(offsets, confirmed, rtol=0, atol=1e-9))
-
-    def apply_offsets(self):
-        offsets = self.joint_offsets()
-        if offsets is None or self.last_move_position is not self.sender.last_move_position:
-            return
-        if self.sender.pending is not None or self.menu_open:
-            self.offset_timer.start()
-            return
-        if self.sender.joint_offsets is not None and numpy.allclose(
-                offsets, self.sender.joint_offsets, rtol=0, atol=1e-9):
-            return
-        bend = self.automatic_bend(self.last_move_position)
-        if bend is None:
-            return
-        self.statusBar().showMessage(self.sender.adjust(self.last_move_position, bend=bend, joint_offsets=offsets))
-        self.update_offsets()
-
     def set_saved_offsets(self, records, *, persist=False):
         mapping = map_offset.OffsetMap(records, FIELD_POSITIONS)
         if persist:
@@ -583,8 +512,8 @@ class GameWindow(preview_dialog.PreviewWindow):
                                    joint_offsets=offsets, just_move_to=True)
         self.statusBar().showMessage(message)
         if self.sender.pending is not previous:
-            self.update_offsets()
-            for edit, value in zip(self.offset_edits, offsets):
+            self.offset_controls.update_offsets()
+            for edit, value in zip(self.offset_controls.edits, offsets):
                 edit.blockSignals(True)
                 edit.setText(f"{value:.3f}")
                 edit.blockSignals(False)
@@ -627,14 +556,14 @@ class GameWindow(preview_dialog.PreviewWindow):
         message = self.sender.move(pickup, lifted, pickup_bend=pickup_bend,
                                    lifted_bend=lifted_bend, joint_offsets=offsets, **destination_args)
         self.statusBar().showMessage(message)
-        self.update_offsets()
+        self.offset_controls.update_offsets()
 
     def save_offsets(self):
-        self.update_offsets()
-        if not self.save_offsets_button.isEnabled():
+        self.offset_controls.update_offsets()
+        if not self.offset_controls.save_button.isEnabled():
             self.statusBar().showMessage("Wait for the requested offset position to be reached before saving.")
             return
-        measured = self.last_move_position[:2].copy()
+        measured = self.offset_controls.last_move_position[:2].copy()
         offsets = self.sender.joint_offsets.copy()
         try:
             distances = numpy.linalg.norm(FIELD_POSITIONS[:, :2] - measured, axis=1)
@@ -656,7 +585,7 @@ class GameWindow(preview_dialog.PreviewWindow):
             else:
                 pairs.append(pair)
             self.set_saved_offsets(pairs, persist=True)
-            self.statusBar().showMessage(f"Saved offsets for field {field_id} to {JOINT_OFFSETS_JSON.name}.")
+            self.statusBar().showMessage(f"Saved offsets for field {field_id} to {BOARD_YAML.name}.")
         except (OSError, ValueError, TypeError, KeyError) as error:
             self.statusBar().showMessage(f"Could not save offsets: {error}")
 
@@ -741,7 +670,7 @@ class GameWindow(preview_dialog.PreviewWindow):
                 self.preview_dirty = True
             if message:
                 self.statusBar().showMessage(message)
-            self.update_offsets()
+            self.offset_controls.update_offsets()
             if self.menu_open:
                 return
             if not self.paused:

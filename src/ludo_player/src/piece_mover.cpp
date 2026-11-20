@@ -315,16 +315,25 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     auto lifted = pickup;
     lifted.z += 0.15;
     const double release_bend = -std::acos(-1.0) / 2;  // Tilt 90 degrees outward from vertically down.
-    // Validate all poses before the first motion; joint offsets stay at zero.
-    const auto pickup_joints = arm_target(pickup, std::array<double, 4>{}, 0.0);
-    const auto approach_joints = arm_target(approach, std::array<double, 4>{}, 0.0);
-    const auto lifted_joints = arm_target(lifted, std::array<double, 4>{}, release_bend);
-    move_gripper("piece_open");
+    // Validate the requested poses before the first gripper or arm motion.
+    const auto pickup_joints = arm_target(pickup, request.joint_offsets, 0.0);
+    const auto approach_joints = arm_target(approach, request.joint_offsets, 0.0);
+    std::map<std::string, double> lifted_joints;
+    if (!request.just_move_to)
+        lifted_joints = arm_target(lifted, request.joint_offsets, release_bend);
+    move_gripper("dice_open");
     move_arm(approach_joints, "Approach dice", 1.0);
     move_arm(pickup_joints, "Lower to dice", 0.01);
+    if (request.just_move_to)
+    {
+        srv::RollDice::Response response;
+        response.success = true;
+        response.message = "Robot moved to dice position.";
+        return response;
+    }
     move_gripper("close");
     move_arm(lifted_joints, "Lift dice 15 cm with 90-degree outward bend", FAST_ARM_SCALING);
-    move_gripper("piece_open");
+    move_gripper("dice_open");
     default_pose();
 
     srv::RollDice::Response response;

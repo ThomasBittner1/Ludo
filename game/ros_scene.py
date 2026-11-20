@@ -321,13 +321,16 @@ class PieceSender:
         return error or ("Moving robot to position…" if just_move_to else
                          "Moving piece to destination…" if request.has_destination else "Running pickup-and-return motion…")
 
-    def roll_dice(self, pickup_position):
+    def roll_dice(self, pickup_position, *, joint_offsets=None, just_move_to=False):
         if self.node is None:
             return self.error
         import ludo_player.srv
 
         if not hasattr(ludo_player.srv, "RollDice"):
             return "RollDice service interface unavailable. Rebuild ludo_player and source install/setup.bash."
+        request = ludo_player.srv.RollDice.Request()
+        if not hasattr(request, "just_move_to") or not hasattr(request, "joint_offsets"):
+            return "RollDice service interface outdated. Rebuild ludo_player and source install/setup.bash."
         if self.roll_client is None:
             self.roll_client = self.node.create_client(ludo_player.srv.RollDice, "/roll_dice")
         error = self.request_error(self.roll_client)
@@ -336,11 +339,19 @@ class PieceSender:
         position = numpy.asarray(pickup_position, dtype=numpy.float64)
         if position.shape != (3,) or not numpy.isfinite(position).all():
             return "Dice grasp position must contain three finite world coordinates."
-        request = ludo_player.srv.RollDice.Request()
+        offsets = numpy.zeros(4) if joint_offsets is None else numpy.asarray(joint_offsets, dtype=float)
+        if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
+            return "Supply four finite joint offsets in degrees (joint1 through joint4)."
+        request.just_move_to = just_move_to
+        request.joint_offsets = numpy.deg2rad(offsets).tolist()
         request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, position)
-        print(f"sending service /roll_dice: pickup={position.tolist()} (world m), joint_offsets=0", flush=True)
-        error = self.submit_move(request, "Roll dice", client=self.roll_client)
-        return error or "Rolling dice…"
+        if just_move_to:
+            self.pending_target = position.copy()
+            self.pending_joint_offsets = offsets.copy()
+        print(f"sending service /roll_dice: pickup={position.tolist()} (world m), "
+              f"joint_offsets_deg={offsets.tolist()}, just_move_to={just_move_to}", flush=True)
+        error = self.submit_move(request, "Move robot" if just_move_to else "Roll dice", client=self.roll_client)
+        return error or ("Moving to dice…" if just_move_to else "Rolling dice…")
 
     def adjust(self, target, *, bend, joint_offsets=None, new_reference=False):
         if self.node is None:

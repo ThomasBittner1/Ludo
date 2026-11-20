@@ -13,6 +13,8 @@
     <xacro:property name="grasp_offset_x" value="${0.012 + pad_extension}"/>
     <!-- Joint targets intentionally stay unchanged when adjusting pad_recess. -->
     <xacro:property name="piece_open_joint" value="${opening_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness - 0.0025}"/>
+    <!-- Move each finger outward 2.5 mm for a total opening 5 mm wider. -->
+    <xacro:property name="dice_open_joint" value="${piece_open_joint + 0.0025}"/>
     <!-- Measured closing adjustment: 1.5 mm farther inward per finger. -->
     <xacro:property name="piece_close_joint" value="${closing_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness - 0.0015}"/>
 

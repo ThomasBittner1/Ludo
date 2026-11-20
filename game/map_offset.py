@@ -1,4 +1,4 @@
-"""Interpolate saved field calibration into joint1–joint4 offsets in degrees."""
+"""Interpolate saved position calibration into joint1–joint4 offsets in degrees."""
 
 import cv2
 import numpy
@@ -10,20 +10,26 @@ FORCE_CLOSEST = False
 
 
 class OffsetMap:
-    """Cache interpolation geometry; rebuild when saved offset records change."""
+    """Cache offsets at field IDs or, without field_positions, saved XYZ positions."""
 
-    def __init__(self, records, field_positions):
+    def __init__(self, records, field_positions=None):
         # The most recent record wins if a position has been saved twice.
         unique = {}
         for record in records:
-            field_id = record["field_id"]
-            if type(field_id) is not int or not 0 <= field_id < len(field_positions):
-                raise ValueError("Offset markers need a valid field ID.")
-            point = numpy.asarray(field_positions[field_id], dtype=float)[:2]
+            if field_positions is None:
+                position = numpy.asarray(record["position"], dtype=float)
+                if position.shape != (3,) or not numpy.isfinite(position).all():
+                    raise ValueError("Offset markers need three finite world coordinates in metres.")
+            else:
+                field_id = record["field_id"]
+                if type(field_id) is not int or not 0 <= field_id < len(field_positions):
+                    raise ValueError("Offset markers need a valid field ID.")
+                position = numpy.asarray(field_positions[field_id], dtype=float)
+            point = position[:2]
             values = numpy.asarray([record["joint_offsets_deg"][joint] for joint in ARM_JOINTS], dtype=float)
             if (point.shape != (2,) or values.shape != (4,)
                     or not numpy.isfinite(point).all() or not numpy.isfinite(values).all()):
-                raise ValueError("Offset markers need finite board XY and four joint angles in degrees.")
+                raise ValueError("Offset markers need finite world XY and four joint angles in degrees.")
             unique[tuple(point)] = values
         self.points = numpy.asarray(list(unique), dtype=float).reshape(-1, 2)
         self.values = numpy.asarray(list(unique.values()), dtype=float).reshape(-1, 4)
@@ -59,16 +65,16 @@ class OffsetMap:
 
 
 def interpolate(position, offset_map):
-    """Return four degree offsets for board XY (or XYZ), clamped to the saved area.
+    """Return four degree offsets for world XY (or XYZ), clamped to the saved area.
 
-    FORCE_CLOSEST returns the nearest marker's saved offsets using board XY.
+    FORCE_CLOSEST returns the nearest marker's saved offsets using world XY.
     Otherwise, zero markers return zeros, one returns its saved offsets, two use the closest
     point on their segment, and triangles use barycentric coordinates. Outside a
     triangulation, use the closest outer edge. Collinear markers form a chain.
     """
     point = numpy.asarray(position, dtype=float)
     if point.shape not in ((2,), (3,)) or not numpy.isfinite(point).all():
-        raise ValueError("Interpolation needs a finite board XY or XYZ position.")
+        raise ValueError("Interpolation needs a finite world XY or XYZ position.")
     point = point[:2]
     count = len(offset_map.points)
     if count == 0:

@@ -18,6 +18,8 @@ import board_config
 import canny_preview
 import hough_preview
 import iphone_camera
+import joint_offset_controls
+import map_offset
 import preview_dialog
 import rectangle_preview
 import ros_scene
@@ -27,6 +29,7 @@ DICE_JSON = pathlib.Path(__file__).resolve().parent / "_dice.json"
 BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
 BOARD_YAML = BOX_YAML.with_name("board.yaml")
 DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
+OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 ENABLE_CANNY = False
 ENABLE_HOUGH_CIRCLES = True
 
@@ -146,6 +149,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
             cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, dictionary_name)), parameters)
         self.sequence = 0
         self.frame = None
+        self.camera_preview = None
+        self.set_saved_offsets(box.get("joint_offsets", []))
         iphone_camera._configure_preview_fonts()
         self.processing_previews = []
         if ENABLE_CANNY:
@@ -153,7 +158,13 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if ENABLE_HOUGH_CIRCLES:
             self.processing_previews.append(hough_preview.HoughPreview(self))
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
-        controls = QtWidgets.QLabel("Right-click: roll dice | D: draw/edit rectangle | Space: pause/resume | "
+        self.offset_controls = joint_offset_controls.JointOffsetControls(
+            self.sender, bend_for_position=lambda _position: 0.0, parent=self)
+        self.offset_controls.message.connect(self.show_robot_message)
+        self.offset_controls.save_button.clicked.connect(self.save_offsets)
+        self.controls_layout.addWidget(self.offset_controls)
+        controls = QtWidgets.QLabel("Right-click: roll dice / move to dice / delete marker | "
+                                   "D: draw/edit rectangle | Space: pause/resume | "
                                    "Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
@@ -194,6 +205,93 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def on_pause_changed(self, paused):
         if not paused:
             self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
+
+    def show_robot_message(self, message):
+        self.robot_message = message
+        self.statusBar().showMessage(message)
+
+    def set_saved_offsets(self, records, *, persist=False):
+        if not isinstance(records, list):
+            raise ValueError("Expected a list of position and joint_offsets_deg records.")
+        mapping = map_offset.OffsetMap(records)
+        if persist:
+            config = board_config.load(BOX_YAML)
+            config["joint_offsets"] = records
+            board_config.save(BOX_YAML, config)
+        self.saved_offsets = records
+        self.offset_mapping = mapping
+        self.show_offset_preview()
+
+    def offset_pixel(self, position):
+        if self.plane_mapping is None:
+            return None
+        point = self.plane_mapping[0] @ numpy.array([*position[:2], 1.0])
+        if not numpy.isfinite(point).all() or abs(point[2]) <= 1e-9:
+            return None
+        pixel = point[:2] / point[2]
+        height, width = self.frame.shape[:2]
+        return pixel if 0 <= pixel[0] < width and 0 <= pixel[1] < height else None
+
+    def show_offset_preview(self):
+        if self.camera_preview is None:
+            return
+        preview = self.camera_preview.copy()
+        map_offset.draw(preview, self.offset_mapping, self.offset_pixel, self.grasp_height)
+        for record in self.saved_offsets:
+            pixel = self.offset_pixel(record["position"])
+            if pixel is not None:
+                x, y = pixel.round().astype(int)
+                cv2.rectangle(preview, (x - 4, y - 4), (x + 4, y + 4), (0, 0, 0), cv2.FILLED)
+        self.show_frame(preview)
+
+    def offset_marker_at(self, image_position):
+        point = numpy.array([image_position.x(), image_position.y()])
+        for record in reversed(self.saved_offsets):
+            pixel = self.offset_pixel(record["position"])
+            if pixel is not None and numpy.max(numpy.abs(pixel - point)) <= 6:
+                return record
+        return None
+
+    def save_offsets(self):
+        self.offset_controls.update_offsets()
+        if not self.offset_controls.save_button.isEnabled():
+            self.show_robot_message("Wait for the requested offset position to be reached before saving.")
+            return
+        position = self.offset_controls.last_move_position
+        try:
+            records = board_config.load(BOX_YAML).get("joint_offsets", [])
+            map_offset.OffsetMap(records)
+            existing = None
+            if records:
+                distances = numpy.linalg.norm(
+                    numpy.asarray([record["position"][:2] for record in records]) - position[:2], axis=1)
+                nearest = int(numpy.argmin(distances))
+                if distances[nearest] <= OFFSET_MATCH_DISTANCE:
+                    existing = nearest
+            record = {"position": position.tolist(),
+                      "joint_offsets_deg": dict(zip(map_offset.ARM_JOINTS, self.sender.joint_offsets.tolist()))}
+            if existing is not None:
+                answer = QtWidgets.QMessageBox.question(
+                    self, "Overwrite offsets?", "Overwrite the saved offsets within 1 cm of this position?",
+                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+                if answer != QtWidgets.QMessageBox.Yes:
+                    return
+                records[existing] = record
+            else:
+                records.append(record)
+            self.set_saved_offsets(records, persist=True)
+            self.show_robot_message(f"Saved offsets to {BOX_YAML.name}.")
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            self.show_robot_message(f"Could not save offsets: {error}")
+
+    def delete_marker(self, record):
+        try:
+            records = board_config.load(BOX_YAML).get("joint_offsets", [])
+            records.remove(record)
+            self.set_saved_offsets(records, persist=True)
+            self.show_robot_message("Deleted marker and its saved joint offsets.")
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            self.show_robot_message(f"Could not delete marker: {error}")
 
     def update_initial_pose(self):
         if self.startup_state == "moving" and self.startup_future.done():
@@ -248,8 +346,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
         # Match Game: map the contact point on the marker plane, then add grasp height.
         return numpy.array([point[0] / point[2], point[1] / point[2], self.grasp_height])
 
-    def roll_dice(self, image_position):
-        """Request a dice roll at an original-camera image position."""
+    def roll_dice(self, image_position, *, just_move_to=False):
+        """Roll or move to dice at an original-camera image position."""
         if self.startup_state != "ready":
             self.statusBar().showMessage(self.robot_message or "Waiting for the robot's initial position.")
             return
@@ -257,16 +355,25 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if position is None:
             self.robot_message = "Dice position unavailable: " + self.position_status
         else:
-            self.robot_message = self.sender.roll_dice(position)
+            offsets = numpy.round(map_offset.interpolate(position, self.offset_mapping), 3)
+            self.robot_message = self.sender.roll_dice(position, joint_offsets=offsets, just_move_to=just_move_to)
+            self.offset_controls.update_offsets()
         self.statusBar().showMessage(self.robot_message)
 
     def show_context_menu(self, image_position, global_position):
         self.menu_open = True
         try:
             menu = QtWidgets.QMenu(self)
+            marker = self.offset_marker_at(image_position)
+            delete = menu.addAction("delete marker") if marker is not None else None
+            if delete is not None:
+                menu.addSeparator()
             action = menu.addAction("roll dice")
+            move = menu.addAction("move to dice")
             position = self.dice_position(image_position)
-            action.setEnabled(position is not None and self.startup_state == "ready" and self.sender.pending is None)
+            can_move = position is not None and self.startup_state == "ready" and self.sender.pending is None
+            action.setEnabled(can_move)
+            move.setEnabled(can_move)
             if self.startup_state != "ready":
                 menu.addAction(self.robot_message or "Waiting for the robot's initial position").setEnabled(False)
             if position is None:
@@ -274,8 +381,13 @@ class DiceWindow(preview_dialog.PreviewWindow):
             else:
                 x, y, z = position * 1000
                 menu.addAction(f"Grasp: X={x:.1f} Y={y:.1f} Z={z:.1f} mm").setEnabled(False)
-            if menu.exec_(global_position) == action:
+            selected = menu.exec_(global_position)
+            if selected == action:
                 self.roll_dice(image_position)
+            elif selected == move:
+                self.roll_dice(image_position, just_move_to=True)
+            elif delete is not None and selected == delete:
+                self.delete_marker(marker)
         finally:
             self.menu_open = False
 
@@ -286,6 +398,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 self.robot_message = message
                 self.statusBar().showMessage(message)
             self.update_initial_pose()
+            self.offset_controls.update_offsets()
             if self.robot_message:
                 self.statusBar().showMessage(self.robot_message)
             for preview in self.processing_previews:
@@ -344,7 +457,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 if numpy.isfinite(points).all() and numpy.abs(points).max() < 1e7:
                     cv2.polylines(preview, [points.reshape(4, 2).round().astype(numpy.int32)],
                                   True, (255, 200, 0), 3, cv2.LINE_AA)
-            self.show_frame(preview)
+            self.camera_preview = preview
+            self.show_offset_preview()
             for preview in self.processing_previews:
                 preview.update(self.frame, self.image.points, self.image.reference_size)
             status = f"Live | {self.position_status} | {pose_status}"

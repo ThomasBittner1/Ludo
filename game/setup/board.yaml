@@ -236,3 +236,28 @@ robot_coordinates:
         - [0.297284228, -0.125534228, 0.0]
         - [0.274284228, -0.125534228, 0.0]
       center: [0.285784228, -0.114034228, 0.0]
+joint_offsets:
+  - field_id: 9
+    joint_offsets_deg:
+      joint1: -1.0
+      joint2: -3.0
+      joint3: 0.0
+      joint4: 0.0
+  - field_id: 19
+    joint_offsets_deg:
+      joint1: -0.8
+      joint2: -3.5
+      joint3: 0.0
+      joint4: 0.0
+  - field_id: 29
+    joint_offsets_deg:
+      joint1: -1.0
+      joint2: -2.0
+      joint3: 0.0
+      joint4: 0.0
+  - field_id: 39
+    joint_offsets_deg:
+      joint1: -1.15
+      joint2: -2.001
+      joint3: 0.0
+      joint4: 0.0
