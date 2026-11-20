@@ -1,4 +1,4 @@
-"""Shared Qt image preview with zoom and persistent window state."""
+"""Shared Qt image preview with pause, zoom and persistent window state."""
 
 import json
 import math
@@ -47,8 +47,11 @@ class ImagePreview(QtWidgets.QLabel):
 
 
 class PreviewWindow(QtWidgets.QMainWindow):
+    pause_changed = QtCore.pyqtSignal(bool)
+
     def __init__(self, title, settings_path, *, image=None):
         super().__init__()
+        self.paused = False
         self.settings_path = pathlib.Path(settings_path)
         self.image_scale = 1.0
         self.saved_scroll = [0, 0]
@@ -67,6 +70,10 @@ class PreviewWindow(QtWidgets.QMainWindow):
         self.resize(*window_size)
         self.setWindowTitle(title)
         self.shortcuts = []
+        shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Space"), self)
+        shortcut.setAutoRepeat(False)
+        shortcut.activated.connect(self.toggle_pause)
+        self.shortcuts.append(shortcut)
         for key, factor in (("Ctrl++", 1.1), ("Ctrl+=", 1.1), ("Ctrl+-", 1 / 1.1)):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
             shortcut.activated.connect(lambda factor=factor: self.zoom_image(factor))
@@ -76,6 +83,15 @@ class PreviewWindow(QtWidgets.QMainWindow):
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(self.close)
             self.shortcuts.append(shortcut)
+
+    def setWindowTitle(self, title):
+        self._preview_title = title
+        super().setWindowTitle(title + (" | PAUSED" if self.paused else ""))
+
+    def toggle_pause(self):
+        self.paused = not self.paused
+        self.setWindowTitle(self._preview_title)
+        self.pause_changed.emit(self.paused)
 
     def load_settings(self):
         window_size = [1600, 1000]

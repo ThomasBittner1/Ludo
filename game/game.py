@@ -18,7 +18,7 @@ import detect_pieces
 import debug_dialog
 import iphone_camera
 import map_offset
-import preview_window
+import preview_dialog
 import ros_scene
 
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
@@ -345,7 +345,7 @@ def draw_bend_circle(image, projection, shoulder, radius):
             cv2.line(image, start, end, (0, 0, 0), 2, cv2.LINE_AA)
 
 
-class GameImagePreview(preview_window.ImagePreview):
+class GameImagePreview(preview_dialog.ImagePreview):
     context_menu = QtCore.pyqtSignal(object, object, object)
 
     def __init__(self):
@@ -393,7 +393,7 @@ class GameImagePreview(preview_window.ImagePreview):
         event.accept()
 
 
-class GameWindow(preview_window.PreviewWindow):
+class GameWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender):
         super().__init__("Game", GAME_JSON, image=GameImagePreview())
         self.source = source
@@ -416,7 +416,6 @@ class GameWindow(preview_window.PreviewWindow):
         self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
         self.mask_enabled = False
         self.show_fields = self.show_arucos = self.show_pieces = True
-        self.paused = False
         self.menu_open = False
         self.last_move_position = None
         self.preview_dirty = False
@@ -480,7 +479,8 @@ class GameWindow(preview_window.PreviewWindow):
         gripper_controls.addStretch()
         layout.addLayout(gripper_controls)
         self.statusBar().showMessage(sender.error or "Right-click to Send a piece or move the robot to a piece or position.")
-        for key in ("Space", "M", "F", "A", "P"):
+        self.pause_changed.connect(self.on_pause_changed)
+        for key in ("M", "F", "A", "P"):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(lambda key=key: self.handle_key(key))
@@ -509,16 +509,18 @@ class GameWindow(preview_window.PreviewWindow):
             f"Mask: {'on' if self.mask_enabled else 'off'} | Fields: {'on' if self.show_fields else 'off'} | "
             f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'}")
 
+    def on_pause_changed(self, paused):
+        self.last_frame_time = time.perf_counter()
+        if not paused:
+            self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
+        self.update_legend()
+
     def handle_key(self, key):
-        if key == "Space":
-            self.paused = not self.paused
-            self.last_frame_time = time.perf_counter()
-        else:
-            attribute = {"M": "mask_enabled", "F": "show_fields",
-                         "A": "show_arucos", "P": "show_pieces"}.get(key)
-            if attribute is not None:
-                setattr(self, attribute, not getattr(self, attribute))
-                self.preview_dirty = True
+        attribute = {"M": "mask_enabled", "F": "show_fields",
+                     "A": "show_arucos", "P": "show_pieces"}.get(key)
+        if attribute is not None:
+            setattr(self, attribute, not getattr(self, attribute))
+            self.preview_dirty = True
         self.update_legend()
 
     def automatic_bend(self, position):
@@ -852,7 +854,7 @@ class GameWindow(preview_window.PreviewWindow):
                 draw_bend_circle(preview, projection, self.sender.bend_ranges.shoulder, radius)
             self.image.set_targets(views, projection, markers, fields)
             self.show_frame(preview)
-            self.setWindowTitle(title + (" | PAUSED" if self.paused else ""))
+            self.setWindowTitle(title)
             self.preview_dirty = False
             self.update_legend()
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
@@ -869,7 +871,7 @@ class GameWindow(preview_window.PreviewWindow):
 def main():
     if DO_RECORD and PLAY_FROM_RECORDING:
         raise ValueError("DO_RECORD and PLAY_FROM_RECORDING cannot both be True.")
-    app = preview_window.create_application()
+    app = preview_dialog.create_application()
     source = cv2.VideoCapture(str(RECORDING_FILE)) if PLAY_FROM_RECORDING else iphone_camera.IPhoneCamera()
     sender = ros_scene.PieceSender()
     window = None
