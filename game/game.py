@@ -23,7 +23,7 @@ import ros_scene
 
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
 BOARD_DATA = board_config.load(BOARD_YAML)
-GAME_JSON = pathlib.Path(__file__).resolve().parent / "_game.json"
+GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_game_preview.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = map_offset.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
@@ -372,7 +372,7 @@ class GameImagePreview(preview_dialog.ImagePreview):
 
 class GameWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender):
-        super().__init__("Game", GAME_JSON, image=GameImagePreview())
+        super().__init__("Game", GAME_PREVIEW_JSON, image=GameImagePreview())
         self.source = source
         self.writer = None
         self.sender = sender

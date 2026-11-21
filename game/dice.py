@@ -25,7 +25,7 @@ import rectangle_preview
 import ros_scene
 
 
-DICE_JSON = pathlib.Path(__file__).resolve().parent / "_dice.json"
+DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_preview.json"
 BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
 BOARD_YAML = BOX_YAML.with_name("board.yaml")
 DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
@@ -146,7 +146,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender=None):
         box = board_config.load(BOX_YAML)
         image = rectangle_preview.RectanglePreview(BOX_YAML, box)
-        super().__init__("Dice", DICE_JSON, image=image)
+        super().__init__("Dice", DICE_PREVIEW_JSON, image=image)
         self.source = source
         self.sender = sender if sender is not None else ros_scene.PieceSender()
         self.pose = None
