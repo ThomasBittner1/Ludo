@@ -7,7 +7,7 @@ import board_config
 
 
 def draw_pose_overlay(image, base_corners, pose, camera_matrix, distortion, axis_length=0.05):
-    """Draw the robot base in green and its RGB axes from the same camera pose."""
+    """Draw the robot base, RGB axes, and the plane normal's direction toward the camera."""
     rotation, translation, _error = pose
     axes = numpy.array([(0, 0, 0), (axis_length, 0, 0), (0, axis_length, 0),
                         (0, 0, axis_length)], dtype=numpy.float64)
@@ -21,6 +21,21 @@ def draw_pose_overlay(image, base_corners, pose, camera_matrix, distortion, axis
     cv2.polylines(image, [points[:4].reshape(4, 2).round().astype(numpy.int32)],
                   True, (0, 255, 0), 3, cv2.LINE_AA)
     cv2.drawFrameAxes(image, camera_matrix, distortion, rotation, translation, axis_length, 3)
+    # Positive means the camera is on the +Z side of the robot's XY plane.
+    camera_height = -float(rotation_matrix[:, 2] @ translation.reshape(3))
+    if camera_height > 1e-6:
+        label, color = "+Z UP (toward camera)", (80, 220, 80)
+    elif camera_height < -1e-6:
+        label, color = "+Z DOWN (away from camera)", (80, 80, 255)
+    else:
+        label, color = "+Z EDGE-ON", (0, 220, 255)
+    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.6
+    (width, height), baseline = cv2.getTextSize(label, font, scale, 1)
+    endpoint = points[-1].reshape(2)
+    x = max(4, min(round(endpoint[0]) + 12, image.shape[1] - width - 5))
+    y = max(height + 5, min(round(endpoint[1]) - 12, image.shape[0] - baseline - 5))
+    cv2.rectangle(image, (x - 4, y - height - 4), (x + width + 4, y + baseline + 4), (20, 20, 20), -1)
+    cv2.putText(image, label, (x, y), font, scale, color, 1, cv2.LINE_AA)
 
 
 def position_on_plane(center, pose, camera_matrix, distortion, height):
