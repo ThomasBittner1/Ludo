@@ -15,6 +15,7 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 import board_config
+import board_mapping
 import canny_preview
 import hough_preview
 import iphone_camera
@@ -107,18 +108,6 @@ def plane_mapping_at_height(mapping, camera_matrix, marker_height, height):
     if not numpy.isfinite(transform).all() or not numpy.isfinite(inverse).all():
         return None
     return transform, inverse, mapping[2]
-
-
-def draw_robot_base(preview, base_corners, pose, camera_matrix, distortion):
-    rotation, translation, _error = pose
-    rotation_matrix, _ = cv2.Rodrigues(rotation)
-    if numpy.any((base_corners @ rotation_matrix.T + translation.reshape(1, 3))[:, 2] <= 0):
-        return
-    points, _ = cv2.projectPoints(base_corners, rotation, translation, camera_matrix, distortion)
-    if not numpy.isfinite(points).all() or numpy.abs(points).max() > 1e7:
-        return
-    cv2.polylines(preview, [points.reshape(4, 2).round().astype(numpy.int32)],
-                  True, (255, 200, 0), 3, cv2.LINE_AA)
 
 
 def draw_markers(preview, corners, ids):
@@ -505,17 +494,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 pose_status = f"Pose unavailable: {len(matches)}/4 known markers (need 2)"
             elif pose is None:
                 pose_status = "Pose unavailable: invalid camera geometry"
-            elif pose[2] > limit:
-                pose_status = f"Pose rejected: {pose[2]:.1f} px error"
             else:
                 self.pose = pose
-                draw_robot_base(preview, self.base_corners, pose, *model)
+                board_mapping.draw_pose_overlay(preview, self.base_corners, pose, *model)
                 pose_status = f"Pose: {len(matches)}/4 markers, {pose[2]:.1f} px error (estimated layout)"
-            if self.pose is None and self.plane_mapping is not None:
-                points = cv2.perspectiveTransform(self.base_corners[:, :2].reshape(1, 4, 2), self.plane_mapping[0])
-                if numpy.isfinite(points).all() and numpy.abs(points).max() < 1e7:
-                    cv2.polylines(preview, [points.reshape(4, 2).round().astype(numpy.int32)],
-                                  True, (255, 200, 0), 3, cv2.LINE_AA)
             self.camera_preview = preview
             self.show_offset_preview()
             for preview in self.processing_previews:

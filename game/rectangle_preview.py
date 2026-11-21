@@ -12,8 +12,14 @@ import board_config
 import preview_dialog
 
 
-RECTANGLE_HEIGHTS = {"dice_area": 0.001, "box_base": 0.0, "box_tip": 0.060}
+RECTANGLE_HEIGHTS = {"dice_area": 0.001, "box_base": 0.013, "box_tip": 0.060}
 RECTANGLE_COLORS = {"dice_area": "magenta", "box_base": "cyan", "box_tip": "yellow"}
+
+
+def ordered_corners(points):
+    """Top-left, top-right, bottom-right, bottom-left; robot +X is up, +Y is left."""
+    rows = sorted(points, key=lambda point: (-point[0], -point[1]))
+    return sorted(rows[:2], key=lambda point: -point[1]) + sorted(rows[2:], key=lambda point: point[1])
 
 
 class RectanglePreview(preview_dialog.ImagePreview):
@@ -48,7 +54,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
             elif rectangle.size:
                 if rectangle.shape != (4, 3) or not numpy.allclose(rectangle[:, 2], height, rtol=0, atol=1e-9):
                     raise ValueError(f"{name} corners must be at robot Z = {height:g} metres.")
-                self.rectangles[name] = rectangle.tolist()
+                self.rectangles[name] = ordered_corners(rectangle.tolist())
         self.active_rectangle = None
         self.dragged_index = None
         self.setMouseTracking(True)
@@ -142,6 +148,9 @@ class RectanglePreview(preview_dialog.ImagePreview):
     def save_rectangles(self, *, migrate_legacy=False):
         try:
             config = board_config.load(self.path)
+            for name, points in self.rectangles.items():
+                if len(points) == 4:
+                    self.rectangles[name] = ordered_corners(points)
             rectangles = {name: points if len(points) == 4 else [] for name, points in self.rectangles.items()}
             if self._legacy_points is not None and not migrate_legacy:
                 # Keep the original image rectangle until its marker mapping is available.

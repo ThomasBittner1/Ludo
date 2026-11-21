@@ -1,9 +1,7 @@
 #include <ludo_player/box_collision.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -17,7 +15,7 @@ using Corners = std::array<geometry_msgs::msg::Point, 4>;
 constexpr double WALL_THICKNESS = 0.010;
 constexpr double EPSILON = 1e-9;
 
-bool convex_ccw(const Corners& points)
+bool convex_clockwise(const Corners& points)
 {
     for (std::size_t index = 0; index < points.size(); ++index)
     {
@@ -26,7 +24,7 @@ bool convex_ccw(const Corners& points)
         const auto& third = points[(index + 2) % points.size()];
         const double cross = (second.x - first.x) * (third.y - second.y) -
                              (second.y - first.y) * (third.x - second.x);
-        if (!std::isfinite(cross) || cross <= EPSILON)
+        if (!std::isfinite(cross) || cross >= -EPSILON)
             return false;
     }
     return true;
@@ -46,71 +44,31 @@ bool convex_between(const Corners& base, const Corners& tip)
         const double duy = tip[second].y - tip[index].y - uy;
         const double dvx = tip[third].x - tip[second].x - vx;
         const double dvy = tip[third].y - tip[second].y - vy;
-        // The signed corner area is quadratic in height; check its interior minimum.
+        // Clockwise corner areas must stay negative; check the interior maximum.
         const double a = dux * dvy - duy * dvx;
         const double b = dux * vy - duy * vx + ux * dvy - uy * dvx;
         const double c = ux * vy - uy * vx;
-        if (a > 0.0)
+        if (a < 0.0)
         {
             const double height = -b / (2 * a);
-            if (height > 0.0 && height < 1.0 && (a * height + b) * height + c <= EPSILON)
+            if (height > 0.0 && height < 1.0 && (a * height + b) * height + c >= -EPSILON)
                 return false;
         }
     }
     return true;
 }
 
-Corners ordered_corners(Corners points, const std::string& name)
+void validate_corners(const Corners& points, const std::string& name)
 {
-    double center_x = 0.0, center_y = 0.0;
     for (const auto& point : points)
     {
         if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
             throw std::invalid_argument(name + " must contain finite XYZ coordinates in metres.");
         if (std::abs(point.z - points.front().z) > EPSILON)
             throw std::invalid_argument(name + " must lie on one horizontal plane.");
-        center_x += point.x / points.size();
-        center_y += point.y / points.size();
     }
-    std::sort(points.begin(), points.end(), [center_x, center_y](const auto& first, const auto& second) {
-        return std::atan2(first.y - center_y, first.x - center_x) <
-               std::atan2(second.y - center_y, second.x - center_x);
-    });
-    if (!convex_ccw(points))
-        throw std::invalid_argument(name + " must have four distinct corners forming a convex quadrilateral.");
-    const auto first = std::min_element(points.begin(), points.end(), [](const auto& left, const auto& right) {
-        return left.x < right.x || (left.x == right.x && left.y < right.y);
-    });
-    std::rotate(points.begin(), first, points.end());
-    return points;
-}
-
-Corners match_tip(const Corners& base, const Corners& tip)
-{
-    std::array<std::size_t, 4> permutation{0, 1, 2, 3};
-    Corners result;
-    double best_distance = std::numeric_limits<double>::infinity();
-    do
-    {
-        Corners candidate;
-        double distance = 0.0;
-        for (std::size_t index = 0; index < base.size(); ++index)
-        {
-            candidate[index] = tip[permutation[index]];
-            const double dx = candidate[index].x - base[index].x;
-            const double dy = candidate[index].y - base[index].y;
-            distance += dx * dx + dy * dy;
-        }
-        // Preserve the perimeter instead of connecting crossed or reversed walls.
-        if (convex_ccw(candidate) && convex_between(base, candidate) && distance < best_distance)
-        {
-            best_distance = distance;
-            result = candidate;
-        }
-    } while (std::next_permutation(permutation.begin(), permutation.end()));
-    if (!std::isfinite(best_distance))
-        throw std::invalid_argument("Could not match box_base and box_tip corners.");
-    return result;
+    if (!convex_clockwise(points))
+        throw std::invalid_argument(name + " must be convex and ordered top-left, top-right, bottom-right, bottom-left.");
 }
 
 Corners outside_corners(const Corners& inside)
@@ -123,10 +81,10 @@ Corners outside_corners(const Corners& inside)
         const auto& next = inside[(index + 1) % inside.size()];
         const double previous_length = std::hypot(point.x - previous.x, point.y - previous.y);
         const double next_length = std::hypot(next.x - point.x, next.y - point.y);
-        const double previous_x = (point.y - previous.y) / previous_length;
-        const double previous_y = -(point.x - previous.x) / previous_length;
-        const double next_x = (next.y - point.y) / next_length;
-        const double next_y = -(next.x - point.x) / next_length;
+        const double previous_x = -(point.y - previous.y) / previous_length;
+        const double previous_y = (point.x - previous.x) / previous_length;
+        const double next_x = -(next.y - point.y) / next_length;
+        const double next_y = (next.x - point.x) / next_length;
         const double denominator = 1.0 + previous_x * next_x + previous_y * next_y;
         if (denominator <= EPSILON)
             throw std::invalid_argument("Box wall corner is too sharp to offset by 1 cm.");
@@ -139,10 +97,14 @@ Corners outside_corners(const Corners& inside)
 
 moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points, const Corners& tip_points)
 {
-    const auto base = ordered_corners(base_points, "box_base");
-    const auto tip = match_tip(base, ordered_corners(tip_points, "box_tip"));
+    const auto& base = base_points;
+    const auto& tip = tip_points;
+    validate_corners(base, "box_base");
+    validate_corners(tip, "box_tip");
     if (tip.front().z <= base.front().z + EPSILON)
         throw std::invalid_argument("box_tip must be above box_base.");
+    if (!convex_between(base, tip))
+        throw std::invalid_argument("The box's inner wall corners cross between base and tip.");
     const auto outside_base = outside_corners(base);
     const auto outside_tip = outside_corners(tip);
     if (!convex_between(outside_base, outside_tip))
@@ -171,7 +133,7 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
         for (const auto& vertices : faces)
         {
             shape_msgs::msg::MeshTriangle triangle;
-            triangle.vertex_indices = vertices;
+            triangle.vertex_indices = {vertices[0], vertices[2], vertices[1]};
             wall.triangles.push_back(triangle);
         }
         object.meshes.push_back(wall);

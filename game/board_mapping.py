@@ -6,6 +6,23 @@ import numpy
 import board_config
 
 
+def draw_pose_overlay(image, base_corners, pose, camera_matrix, distortion, axis_length=0.05):
+    """Draw the robot base in green and its RGB axes from the same camera pose."""
+    rotation, translation, _error = pose
+    axes = numpy.array([(0, 0, 0), (axis_length, 0, 0), (0, axis_length, 0),
+                        (0, 0, axis_length)], dtype=numpy.float64)
+    geometry = numpy.vstack((base_corners, axes))
+    rotation_matrix, _ = cv2.Rodrigues(rotation)
+    if numpy.any((geometry @ rotation_matrix.T + translation.reshape(1, 3))[:, 2] <= 0):
+        return
+    points, _ = cv2.projectPoints(geometry, rotation, translation, camera_matrix, distortion)
+    if not numpy.isfinite(points).all() or numpy.abs(points).max() > 1e7:
+        return
+    cv2.polylines(image, [points[:4].reshape(4, 2).round().astype(numpy.int32)],
+                  True, (0, 255, 0), 3, cv2.LINE_AA)
+    cv2.drawFrameAxes(image, camera_matrix, distortion, rotation, translation, axis_length, 3)
+
+
 def position_on_plane(center, pose, camera_matrix, distortion, height):
     """Intersect an original-frame pixel ray with a horizontal plane, in world metres."""
     if pose is None:

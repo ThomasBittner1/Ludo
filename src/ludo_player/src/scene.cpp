@@ -123,7 +123,7 @@ void Scene::update_box()
     try
     {
         const auto rectangles = YAML::LoadFile(box_yaml_)["rectangles"];
-        const auto base = box_corners(rectangles["box_base"], "box_base", 0.0);
+        const auto base = box_corners(rectangles["box_base"], "box_base", 0.013);
         const auto tip = box_corners(rectangles["box_tip"], "box_tip", 0.06);
         const auto geometry = YAML::Dump(rectangles["box_base"]) + "\n" + YAML::Dump(rectangles["box_tip"]);
         if (geometry == box_geometry_)

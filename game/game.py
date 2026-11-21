@@ -27,7 +27,6 @@ GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_game_preview.jso
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = map_offset.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
-AXIS_LENGTH = 0.05  # metres, like the coordinates in ARUCOS
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
 DO_RECORD = False
@@ -102,21 +101,6 @@ def estimate_pose(matches, camera_matrix, distortion):
 def position_on_board(center, pose, camera_matrix, distortion):
     """Intersect an original-frame pixel ray with the marker plane, in ROS world metres."""
     return board_mapping.position_on_plane(center, pose, camera_matrix, distortion, BOARD_HEIGHT)
-
-
-def draw_pose_overlay(image, pose, camera_matrix, distortion):
-    rotation, translation, _error = pose
-    rectangle = BASE_CORNERS
-    # Skip the overlay if the base or any axis endpoint is behind the camera.
-    axes = numpy.array([(0, 0, 0), (AXIS_LENGTH, 0, 0), (0, AXIS_LENGTH, 0),
-                     (0, 0, AXIS_LENGTH)], dtype=numpy.float64)
-    rotation_matrix, _ = cv2.Rodrigues(rotation)
-    if numpy.any((numpy.vstack((rectangle, axes)) @ rotation_matrix.T + translation.reshape(1, 3))[:, 2] <= 0):
-        return
-    points, _ = cv2.projectPoints(rectangle, rotation, translation, camera_matrix, distortion)
-    cv2.polylines(image, [points.reshape(4, 2).round().astype(numpy.int32)],
-                  True, (0, 255, 0), 3, cv2.LINE_AA)
-    cv2.drawFrameAxes(image, camera_matrix, distortion, rotation, translation, AXIS_LENGTH, 3)
 
 
 def load_detectors(path=BOARD_YAML):
@@ -226,7 +210,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
               if show_pieces else [])
     annotated = frame.copy()
     if pose is not None:
-        draw_pose_overlay(annotated, pose, camera_matrix, distortion)
+        board_mapping.draw_pose_overlay(annotated, BASE_CORNERS, pose, camera_matrix, distortion)
     # Keep the camera orientation for both recognition and display.
     preview = annotated
     if show_arucos:
