@@ -1,0 +1,63 @@
+"""Read and save the intrinsics used by the camera previews."""
+
+import json
+import logging
+import pathlib
+import tempfile
+
+import numpy
+
+import iphone_camera
+
+
+CALIBRATION_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "camera_calibration.json"
+
+
+def save(data, path=None):
+    path = pathlib.Path(CALIBRATION_FILE if path is None else path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as file:
+            temporary = pathlib.Path(file.name)
+            json.dump(data, file, indent=2, allow_nan=False)
+            file.write("\n")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+class CameraModel:
+    def __init__(self, path=None):
+        path = pathlib.Path(CALIBRATION_FILE if path is None else path)
+        self.calibrated = path.exists()
+        self.description = "Calibrated camera" if self.calibrated else "Approximate camera (no calibration)"
+        if not self.calibrated:
+            logging.warning("No calibration at %s; using approximate camera intrinsics.", path)
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.image_size = numpy.asarray(data["image_size"], dtype=float)
+            self.matrix = numpy.asarray(data["camera_matrix"], dtype=float)
+            self.distortion = numpy.asarray(data["distortion_coefficients"], dtype=float).reshape(-1)
+        except (ValueError, TypeError, KeyError) as error:
+            raise ValueError(f"Invalid camera calibration in {path}: {error}") from error
+        if (self.image_size.shape != (2,) or not numpy.isfinite(self.image_size).all()
+                or numpy.any(self.image_size <= 0) or self.matrix.shape != (3, 3)
+                or not numpy.isfinite(self.matrix).all() or self.matrix[0, 0] <= 0 or self.matrix[1, 1] <= 0
+                or not numpy.allclose(self.matrix[2], [0, 0, 1])
+                or self.distortion.size not in (4, 5, 8, 12, 14) or not numpy.isfinite(self.distortion).all()):
+            raise ValueError(f"Invalid camera matrix, image size or distortion coefficients in {path}.")
+
+    def for_size(self, image_size):
+        if not self.calibrated:
+            return iphone_camera.approximate_camera_model(image_size)
+        scale = numpy.asarray(image_size, dtype=float) / self.image_size
+        if not numpy.isclose(scale[0], scale[1], rtol=1e-3):
+            raise ValueError("Stream aspect ratio differs from calibration. Calibrate the current stream again.")
+        matrix = self.matrix.copy()
+        matrix[:2] *= scale[:, None]
+        matrix[0, 2] = (self.matrix[0, 2] + 0.5) * scale[0] - 0.5
+        matrix[1, 2] = (self.matrix[1, 2] + 0.5) * scale[1] - 0.5
+        return matrix, self.distortion.copy()
