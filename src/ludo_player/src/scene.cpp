@@ -134,7 +134,11 @@ void Scene::update_box()
         if (!interface_.applyCollisionObject(box))
             throw std::runtime_error("MoveIt rejected the box walls.");
         box_geometry_ = geometry;
-        RCLCPP_INFO(node_->get_logger(), "Loaded four 10 mm box walls from %s (open top and interior).", box_yaml_.c_str());
+        box_tip_outline_.assign(tip.begin(), tip.end());
+        box_tip_outline_.push_back(tip.front());
+        publish_labels();
+        RCLCPP_INFO(node_->get_logger(), "Loaded box walls from %s: %.1f mm outward, %.1f mm inward.",
+                    box_yaml_.c_str(), BOX_OUTWARD_THICKNESS * 1000, BOX_INWARD_THICKNESS * 1000);
     }
     catch (const YAML::Exception& error)
     {
@@ -302,6 +306,19 @@ geometry_msgs::msg::Pose Scene::place(std::int32_t id, const geometry_msgs::msg:
 void Scene::publish_labels()
 {
     visualization_msgs::msg::MarkerArray labels;
+    // The measured rim stays at its saved position, between the expanded wall faces.
+    visualization_msgs::msg::Marker rim;
+    rim.header.frame_id = "world";
+    rim.header.stamp = node_->now();
+    rim.ns = "box_tip";
+    rim.id = 0;
+    rim.type = rim.LINE_STRIP;
+    rim.action = box_tip_outline_.empty() ? rim.DELETE : rim.ADD;
+    rim.pose.orientation.w = 1.0;
+    rim.scale.x = 0.002;
+    rim.color.r = rim.color.g = rim.color.a = 1.0;
+    rim.points = box_tip_outline_;
+    labels.markers.push_back(rim);
     // Show the same finite ceiling used by collision checking.
     visualization_msgs::msg::Marker ceiling;
     ceiling.header.frame_id = "world";

@@ -12,8 +12,9 @@ namespace ludo_player
 namespace
 {
 using Corners = std::array<geometry_msgs::msg::Point, 4>;
-constexpr double WALL_THICKNESS = 0.010;
 constexpr double EPSILON = 1e-9;
+static_assert(BOX_OUTWARD_THICKNESS >= 0 && BOX_INWARD_THICKNESS >= 0 &&
+              BOX_OUTWARD_THICKNESS + BOX_INWARD_THICKNESS > 0, "Box wall thickness must be positive.");
 
 bool convex_clockwise(const Corners& points)
 {
@@ -71,7 +72,7 @@ void validate_corners(const Corners& points, const std::string& name)
         throw std::invalid_argument(name + " must be convex and ordered top-left, top-right, bottom-right, bottom-left.");
 }
 
-Corners outside_corners(const Corners& inside)
+Corners offset_corners(const Corners& inside, double distance)
 {
     Corners outside = inside;
     for (std::size_t index = 0; index < inside.size(); ++index)
@@ -87,9 +88,19 @@ Corners outside_corners(const Corners& inside)
         const double next_y = (next.x - point.x) / next_length;
         const double denominator = 1.0 + previous_x * next_x + previous_y * next_y;
         if (denominator <= EPSILON)
-            throw std::invalid_argument("Box wall corner is too sharp to offset by 1 cm.");
-        outside[index].x += WALL_THICKNESS * (previous_x + next_x) / denominator;
-        outside[index].y += WALL_THICKNESS * (previous_y + next_y) / denominator;
+            throw std::invalid_argument("Box wall corner is too sharp to offset.");
+        outside[index].x += distance * (previous_x + next_x) / denominator;
+        outside[index].y += distance * (previous_y + next_y) / denominator;
+    }
+    if (!convex_clockwise(outside))
+        throw std::invalid_argument("Box wall thickness collapses the outline.");
+    for (std::size_t index = 0; index < inside.size(); ++index)
+    {
+        const auto next = (index + 1) % inside.size();
+        const double alignment = (inside[next].x - inside[index].x) * (outside[next].x - outside[index].x) +
+                                 (inside[next].y - inside[index].y) * (outside[next].y - outside[index].y);
+        if (alignment <= EPSILON)
+            throw std::invalid_argument("Box wall thickness is too large for the opening.");
     }
     return outside;
 }
@@ -105,8 +116,12 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
         throw std::invalid_argument("box_tip must be above box_base.");
     if (!convex_between(base, tip))
         throw std::invalid_argument("The box's inner wall corners cross between base and tip.");
-    const auto outside_base = outside_corners(base);
-    const auto outside_tip = outside_corners(tip);
+    const auto inside_base = offset_corners(base, -BOX_INWARD_THICKNESS);
+    const auto inside_tip = offset_corners(tip, -BOX_INWARD_THICKNESS);
+    if (!convex_between(inside_base, inside_tip))
+        throw std::invalid_argument("The box's inward wall corners cross between base and tip.");
+    const auto outside_base = offset_corners(base, BOX_OUTWARD_THICKNESS);
+    const auto outside_tip = offset_corners(tip, BOX_OUTWARD_THICKNESS);
     if (!convex_between(outside_base, outside_tip))
         throw std::invalid_argument("The box's outer wall corners cross between base and tip.");
 
@@ -128,8 +143,8 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
     {
         const auto next = (index + 1) % base.size();
         shape_msgs::msg::Mesh wall;
-        wall.vertices = {base[index], base[next], outside_base[next], outside_base[index],
-                         tip[index], tip[next], outside_tip[next], outside_tip[index]};
+        wall.vertices = {inside_base[index], inside_base[next], outside_base[next], outside_base[index],
+                         inside_tip[index], inside_tip[next], outside_tip[next], outside_tip[index]};
         for (const auto& vertices : faces)
         {
             shape_msgs::msg::MeshTriangle triangle;

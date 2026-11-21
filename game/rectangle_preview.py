@@ -12,7 +12,7 @@ import board_mapping
 import preview_dialog
 
 
-RECTANGLE_COLORS = {"box_tip": "yellow"}
+RECTANGLE_COLORS = {"box_base": "cyan", "box_tip": "yellow"}
 
 
 def ordered_corners(points):
