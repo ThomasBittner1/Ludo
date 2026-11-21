@@ -43,24 +43,26 @@ geometry_msgs::msg::Pose pose_message(const Eigen::Isometry3d& value)
     return pose;
 }
 
-std::array<geometry_msgs::msg::Point, 4> box_corners(const YAML::Node& points, const std::string& name,
-                                                   double height)
+std::array<geometry_msgs::msg::Point, 4> box_corners(const YAML::Node& rectangle, const std::string& name)
 {
+    const auto points = rectangle["corners"];
+    const double height = rectangle["z"].as<double>();
+    if (!std::isfinite(height))
+        throw std::invalid_argument(name + " needs a finite Z height in metres.");
     if (!points.IsSequence() || points.size() != 4)
         throw std::invalid_argument("Draw all four " + name + " corners in box.yaml before moving the robot.");
     std::array<geometry_msgs::msg::Point, 4> result;
     for (std::size_t index = 0; index < result.size(); ++index)
     {
         const auto point = points[index];
-        if (!point.IsSequence() || point.size() != 3)
-            throw std::invalid_argument(name + " needs robot XYZ corners in metres.");
+        if (!point.IsSequence() || point.size() != 2)
+            throw std::invalid_argument(name + " needs robot XY corners in metres.");
         auto& value = result[index];
         value.x = point[0].as<double>();
         value.y = point[1].as<double>();
-        value.z = point[2].as<double>();
-        if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z) ||
-            std::abs(value.z - height) > 1e-6)
-            throw std::invalid_argument(name + " corners must be finite and at Z=" + std::to_string(height) + " m.");
+        value.z = height;
+        if (!std::isfinite(value.x) || !std::isfinite(value.y))
+            throw std::invalid_argument(name + " corners must contain finite XY coordinates.");
     }
     return result;
 }
@@ -123,8 +125,8 @@ void Scene::update_box()
     try
     {
         const auto rectangles = YAML::LoadFile(box_yaml_)["rectangles"];
-        const auto base = box_corners(rectangles["box_base"], "box_base", 0.013);
-        const auto tip = box_corners(rectangles["box_tip"], "box_tip", 0.06);
+        const auto base = box_corners(rectangles["box_base"], "box_base");
+        const auto tip = box_corners(rectangles["box_tip"], "box_tip");
         const auto geometry = YAML::Dump(rectangles["box_base"]) + "\n" + YAML::Dump(rectangles["box_tip"]);
         if (geometry == box_geometry_)
             return;

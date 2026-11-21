@@ -1,7 +1,6 @@
 """Edit named robot-space rectangles projected onto the Dice image."""
 
 import logging
-import math
 import pathlib
 
 import numpy
@@ -9,11 +8,11 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 
 import board_config
+import board_mapping
 import preview_dialog
 
 
-RECTANGLE_HEIGHTS = {"dice_area": 0.001, "box_base": 0.013, "box_tip": 0.060}
-RECTANGLE_COLORS = {"dice_area": "magenta", "box_base": "cyan", "box_tip": "yellow"}
+RECTANGLE_COLORS = {"box_tip": "yellow"}
 
 
 def ordered_corners(points):
@@ -34,27 +33,21 @@ class RectanglePreview(preview_dialog.ImagePreview):
         if not isinstance(rectangles, dict):
             raise ValueError("Expected named rectangles in the box configuration.")
         self.rectangles = {}
-        self.mappings = {}
+        self.heights = {}
+        self.pose = None
+        self.camera_matrix = self.distortion = None
         self.reference_size = [1, 1]
-        self._legacy_points = None
-        self._legacy_size = None
-        for name, height in RECTANGLE_HEIGHTS.items():
-            saved = rectangles.get(name, config.get("rectangle", []) if name == "dice_area" else [])
-            rectangle = numpy.asarray(saved, dtype=float)
-            if rectangle.size and (rectangle.shape not in ((4, 2), (4, 3))
-                                   or not numpy.isfinite(rectangle).all()):
-                raise ValueError(f"{name} needs four finite robot XYZ corners.")
-            self.rectangles[name] = []
-            if rectangle.shape == (4, 2) and name == "dice_area":
-                self._legacy_size = list(config.get("rectangle_image_size", []))
-                if len(self._legacy_size) != 2 or any(not math.isfinite(value) or value <= 0
-                                                      for value in self._legacy_size):
-                    raise ValueError("Legacy rectangle image size needs two positive finite dimensions.")
-                self._legacy_points = rectangle
-            elif rectangle.size:
-                if rectangle.shape != (4, 3) or not numpy.allclose(rectangle[:, 2], height, rtol=0, atol=1e-9):
-                    raise ValueError(f"{name} corners must be at robot Z = {height:g} metres.")
-                self.rectangles[name] = ordered_corners(rectangle.tolist())
+        for name in RECTANGLE_COLORS:
+            rectangle = rectangles.get(name)
+            if not isinstance(rectangle, dict) or "z" not in rectangle or "corners" not in rectangle:
+                raise ValueError(f"{name} needs a Z height and XY corners.")
+            height = float(rectangle["z"])
+            points = numpy.asarray(rectangle["corners"], dtype=float)
+            if not numpy.isfinite(height) or (points.size and (
+                    points.shape != (4, 2) or not numpy.isfinite(points).all())):
+                raise ValueError(f"{name} needs a finite Z height and four finite XY corners.")
+            self.heights[name] = height
+            self.rectangles[name] = ordered_corners(points.tolist()) if points.size else []
         self.active_rectangle = None
         self.dragged_index = None
         self.setMouseTracking(True)
@@ -67,57 +60,39 @@ class RectanglePreview(preview_dialog.ImagePreview):
     def points(self):
         return self.rectangles[self.active_rectangle] if self.drawing_mode else []
 
-    @property
-    def mapping(self):
-        return self.mappings.get(self.active_rectangle)
+    def image_points(self, name="box_tip"):
+        return self.project(self.rectangles[name], name)
 
-    @staticmethod
-    def transform_point(matrix, point):
-        transformed = matrix @ numpy.array([point[0], point[1], 1.0])
-        if not numpy.isfinite(transformed).all() or transformed[2] <= 1e-9:
-            return None
-        result = transformed[:2] / transformed[2]
-        return result.tolist() if numpy.abs(result).max() < 1e8 else None
-
-    def image_points(self, name="dice_area"):
-        mapping = self.mappings.get(name)
-        if mapping is None:
+    def project(self, points, name):
+        if not points:
             return []
-        points = [self.transform_point(mapping[0], point) for point in self.rectangles[name]]
-        return points if all(point is not None for point in points) else []
+        world = [[*point, self.heights[name]] for point in points]
+        pixels = board_mapping.project_points(world, self.pose, self.camera_matrix, self.distortion)
+        return [] if pixels is None else pixels.tolist()
 
-    def set_mappings(self, mappings, image_size):
-        self.mappings = mappings
+    def set_pose(self, pose, camera_matrix, distortion, image_size):
+        self.pose, self.camera_matrix, self.distortion = pose, camera_matrix, distortion
         self.reference_size = list(image_size)
-        mapping = mappings.get("dice_area")
-        if mapping is not None and self._legacy_points is not None:
-            pixels = (self._legacy_points + 0.5) * (
-                numpy.asarray(image_size) / numpy.asarray(self._legacy_size)) - 0.5
-            points = [self.transform_point(mapping[1], pixel) for pixel in pixels]
-            if all(point is not None for point in points):
-                self.rectangles["dice_area"] = [[*point, RECTANGLE_HEIGHTS["dice_area"]] for point in points]
-                if self.save_rectangles(migrate_legacy=True):
-                    self._legacy_points = self._legacy_size = None
-                    self.message.emit("dice_area converted to robot coordinates at Z = 1 mm.")
         self.update()
 
     def view_point(self, point, name=None):
-        mapping = self.mappings.get(name if name is not None else self.active_rectangle)
-        pixel = None if mapping is None else self.transform_point(mapping[0], point)
-        if pixel is None:
+        pixels = self.project([point], name if name is not None else self.active_rectangle)
+        if not pixels:
             return None
+        pixel = pixels[0]
         return QtCore.QPointF((pixel[0] + 0.5) * self.display_scale[0] - 0.5,
                              (pixel[1] + 0.5) * self.display_scale[1] - 0.5)
 
     def image_point(self, position):
-        if self.mapping is None:
+        if self.pose is None:
             return None
         pixel = [max(0.0, min((position.x() + 0.5) / self.display_scale[0] - 0.5,
                              self.reference_size[0] - 1.0)),
                  max(0.0, min((position.y() + 0.5) / self.display_scale[1] - 0.5,
                              self.reference_size[1] - 1.0))]
-        point = self.transform_point(self.mapping[1], pixel)
-        return None if point is None else [*point, RECTANGLE_HEIGHTS[self.active_rectangle]]
+        point = board_mapping.position_on_plane(pixel, self.pose, self.camera_matrix,
+                                                self.distortion, self.heights[self.active_rectangle])
+        return None if point is None else point[:2].tolist()
 
     def point_at(self, position):
         for index, point in enumerate(self.points):
@@ -130,7 +105,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
         return None
 
     def start_drawing(self, name):
-        if name not in RECTANGLE_HEIGHTS:
+        if name not in RECTANGLE_COLORS:
             raise ValueError(f"Unknown rectangle: {name}")
         self.finish_drag()
         self.active_rectangle = name
@@ -145,23 +120,15 @@ class RectanglePreview(preview_dialog.ImagePreview):
         self.update()
         self.drawing_mode_changed.emit(False)
 
-    def save_rectangles(self, *, migrate_legacy=False):
+    def save_rectangles(self):
         try:
             config = board_config.load(self.path)
             for name, points in self.rectangles.items():
                 if len(points) == 4:
                     self.rectangles[name] = ordered_corners(points)
-            rectangles = {name: points if len(points) == 4 else [] for name, points in self.rectangles.items()}
-            if self._legacy_points is not None and not migrate_legacy:
-                # Keep the original image rectangle until its marker mapping is available.
-                if "dice_area" in config.get("rectangles", {}):
-                    rectangles["dice_area"] = self._legacy_points.tolist()
-                else:
-                    rectangles.pop("dice_area")
-            else:
-                config.pop("rectangle", None)
-                config.pop("rectangle_image_size", None)
-            config["rectangles"] = rectangles
+            config["rectangles"] = {
+                name: {"z": self.heights[name], "corners": points if len(points) == 4 else []}
+                for name, points in self.rectangles.items()}
             board_config.save(self.path, config)
             return True
         except (OSError, ValueError) as error:
@@ -175,7 +142,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
             self.save_rectangles()
 
     def undo_corner(self):
-        if self.drawing_mode and self.mapping is not None and self.points:
+        if self.drawing_mode and self.pose is not None and self.points:
             self.finish_drag()
             self.points.pop()
             self.save_rectangles()
@@ -236,7 +203,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
         if not self.drawing_mode or event.button() != QtCore.Qt.LeftButton or self.pixmap() is None:
             super().mousePressEvent(event)
             return
-        if self.mapping is None:
+        if self.pose is None:
             self.message.emit("Rectangle editing needs visible box ArUco markers.")
             event.accept()
             return
@@ -246,7 +213,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
         elif len(self.points) < 4:
             point = self.image_point(event.pos())
             if point is None:
-                height = RECTANGLE_HEIGHTS[self.active_rectangle] * 1000
+                height = self.heights[self.active_rectangle] * 1000
                 self.message.emit(f"Cannot map this image point onto {self.active_rectangle} at Z = {height:g} mm.")
                 event.accept()
                 return

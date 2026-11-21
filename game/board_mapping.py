@@ -6,6 +6,20 @@ import numpy
 import board_config
 
 
+def project_points(positions, pose, camera_matrix, distortion):
+    """Project world XYZ through the shared pose, rejecting points behind the camera."""
+    if pose is None:
+        return None
+    positions = numpy.asarray(positions, dtype=numpy.float64).reshape(-1, 3)
+    rotation, translation, _error = pose
+    matrix, _ = cv2.Rodrigues(rotation)
+    if numpy.any((positions @ matrix.T + translation.reshape(1, 3))[:, 2] <= 0):
+        return None
+    pixels, _ = cv2.projectPoints(positions, rotation, translation, camera_matrix, distortion)
+    pixels = pixels.reshape(-1, 2)
+    return pixels if numpy.isfinite(pixels).all() and numpy.abs(pixels).max() < 1e8 else None
+
+
 def draw_pose_overlay(image, base_corners, pose, camera_matrix, distortion, axis_length=0.05):
     """Draw the robot base, RGB axes, and the plane normal's direction toward the camera."""
     rotation, translation, _error = pose
