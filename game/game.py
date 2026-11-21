@@ -31,6 +31,7 @@ BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metre
 
 DO_RECORD = False
 PLAY_FROM_RECORDING = False
+CAMERA_URL = iphone_camera.DEFAULT_URL
 
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 
@@ -358,7 +359,6 @@ class GameWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender):
         super().__init__("Game", GAME_PREVIEW_JSON, image=GameImagePreview())
         self.source = source
-        self.writer = None
         self.sender = sender
         self.debug_dialog = debug_dialog.DebugDialog(self)
         self.sender.attempt_logger = self.debug_dialog
@@ -374,7 +374,6 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.tracking_status = "Pose: waiting | Board: waiting"
         self.sequence = 0
         self.frame = None
-        self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
         self.mask_enabled = False
         self.show_fields = self.show_arucos = self.show_pieces = True
         self.menu_open = False
@@ -449,8 +448,6 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def on_pause_changed(self, paused):
         self.last_frame_time = time.perf_counter()
-        if not paused:
-            self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
         self.update_legend()
 
     def handle_key(self, key):
@@ -658,36 +655,14 @@ class GameWindow(preview_dialog.PreviewWindow):
             if self.menu_open:
                 return
             if not self.paused:
-                if PLAY_FROM_RECORDING:
-                    success, frame = self.source.read()
-                    if not success:
-                        self.source.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                        success, frame = self.source.read()
-                    if not success:
-                        raise RuntimeError(f"Cannot read recording: {RECORDING_FILE}")
-                    sample = iphone_camera.CameraFrame(frame, self.sequence + 1, 0, 0)
-                else:
-                    sample = self.source.latest(after_sequence=self.sequence)
+                sample = self.source.latest(after_sequence=self.sequence)
                 if sample is not None:
                     self.sequence, self.frame = sample.sequence, sample.image
-                    if DO_RECORD:
-                        if self.writer is None:
-                            self.writer = cv2.VideoWriter(str(RECORDING_FILE), cv2.VideoWriter_fourcc(*"mp4v"),
-                                                          30, self.frame.shape[1::-1])
-                            if not self.writer.isOpened():
-                                raise RuntimeError(f"Cannot write recording: {RECORDING_FILE}")
-                        self.writer.write(self.frame)
                     now = time.perf_counter()
                     instant = 1.0 / max(now - self.last_frame_time, 1e-9)
                     self.fps = instant if not self.fps else 0.9 * self.fps + 0.1 * instant
                     self.last_frame_time = now
                     self.preview_dirty = True
-                else:
-                    error = self.source.stats()["last_error"]
-                    if error == "HTTP 401":
-                        raise RuntimeError("HTTP 401: check credentials in iphone_camera.py")
-                    if self.frame is None and time.monotonic() >= self.startup_deadline:
-                        raise RuntimeError(f"No GuardianEyeWebCamera frame: {error or 'stream stalled'}")
             if self.frame is None or not self.preview_dirty:
                 return
             size = (self.frame.shape[1], self.frame.shape[0])
@@ -747,23 +722,16 @@ class GameWindow(preview_dialog.PreviewWindow):
 
 
 def main():
-    if DO_RECORD and PLAY_FROM_RECORDING:
-        raise ValueError("DO_RECORD and PLAY_FROM_RECORDING cannot both be True.")
     app = preview_dialog.create_application()
-    source = cv2.VideoCapture(str(RECORDING_FILE)) if PLAY_FROM_RECORDING else iphone_camera.IPhoneCamera()
-    sender = ros_scene.PieceSender()
-    window = None
-    try:
-        if not PLAY_FROM_RECORDING:
-            source.start()
-        window = GameWindow(source, sender)
-        window.show()
-        return app.exec_()
-    finally:
-        if window is not None and window.writer is not None:
-            window.writer.release()
-        source.release()
-        sender.close()
+    with preview_dialog.VideoSource(CAMERA_URL, do_record=DO_RECORD, play_from_recording=PLAY_FROM_RECORDING,
+                                    recording_file=RECORDING_FILE) as source:
+        sender = ros_scene.PieceSender()
+        try:
+            window = GameWindow(source, sender)
+            window.show()
+            return app.exec_()
+        finally:
+            sender.close()
 
 
 if __name__ == "__main__":

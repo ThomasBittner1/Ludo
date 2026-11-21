@@ -5,11 +5,110 @@ import math
 import os
 import pathlib
 import sys
+import time
 
 import cv2
 from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
+
+import iphone_camera
+
+
+class VideoSource:
+    """Own live capture or looping playback, with optional raw-frame recording."""
+
+    def __init__(self, url=None, *, do_record=False, play_from_recording=False, recording_file=None):
+        if do_record and play_from_recording:
+            raise ValueError("DO_RECORD and PLAY_FROM_RECORDING cannot both be True.")
+        if (do_record or play_from_recording) and recording_file is None:
+            raise ValueError("A recording file is required for recording or playback.")
+        self.url = url
+        self.do_record = do_record
+        self.play_from_recording = play_from_recording
+        self.recording_file = str(recording_file) if recording_file is not None else None
+        self.capture = self.writer = None
+        self.recording_size = None
+        self.sequence = 0
+        self.last_poll = None
+        self.next_frame_at = 0.0
+        self.deadline = 0.0
+        self.fps = 30.0
+
+    def start(self):
+        if self.capture is not None:
+            return self
+        try:
+            if self.play_from_recording:
+                self.capture = cv2.VideoCapture(self.recording_file)
+                if not self.capture.isOpened():
+                    raise RuntimeError(f"Cannot open recording: {self.recording_file}")
+                fps = self.capture.get(cv2.CAP_PROP_FPS)
+                self.fps = fps if math.isfinite(fps) and fps > 0 else 30.0
+            else:
+                self.capture = iphone_camera.IPhoneCamera(url=self.url)
+                self.capture.start()
+            self.deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
+        except Exception:
+            self.close()
+            raise
+        return self
+
+    __enter__ = start
+
+    def latest(self, *, after_sequence=0):
+        self.start()
+        now = time.monotonic()
+        # Pausing before the first frame must not consume the startup timeout.
+        if self.last_poll is None or now - self.last_poll > iphone_camera.IO_TIMEOUT:
+            self.deadline = now + iphone_camera.STARTUP_TIMEOUT
+        self.last_poll = now
+        if self.play_from_recording:
+            if now < self.next_frame_at:
+                return None
+            success, frame = self.capture.read()
+            if not success:
+                self.capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                success, frame = self.capture.read()
+            if not success:
+                raise RuntimeError(f"Cannot read recording: {self.recording_file}")
+            period = 1.0 / self.fps
+            if self.next_frame_at < now - period:
+                self.next_frame_at = now
+            self.next_frame_at += period
+            self.sequence = max(self.sequence, after_sequence) + 1
+            return iphone_camera.CameraFrame(frame, self.sequence, now, now)
+        sample = self.capture.latest(after_sequence=max(self.sequence, after_sequence))
+        if sample is None:
+            error = self.capture.stats()["last_error"]
+            if error == "HTTP 401":
+                raise RuntimeError("HTTP 401: check camera credentials in iphone_camera.py")
+            if self.sequence == 0 and now >= self.deadline:
+                raise RuntimeError(f"No camera frame: {error or 'stream stalled'}")
+            return None
+        self.sequence = sample.sequence
+        if self.do_record:
+            size = sample.image.shape[1::-1]
+            if self.writer is None:
+                self.writer = cv2.VideoWriter(self.recording_file, cv2.VideoWriter_fourcc(*"mp4v"), self.fps, size)
+                if not self.writer.isOpened():
+                    raise RuntimeError(f"Cannot write recording: {self.recording_file}")
+                self.recording_size = size
+            if size != self.recording_size:
+                raise RuntimeError("Camera resolution changed while recording. Start a new recording.")
+            self.writer.write(sample.image)
+        return sample
+
+    def close(self):
+        if self.writer is not None:
+            self.writer.release()
+            self.writer = None
+        if self.capture is not None:
+            self.capture.release()
+            self.capture = None
+
+    def __exit__(self, *args):
+        self.close()
 
 
 def create_application():

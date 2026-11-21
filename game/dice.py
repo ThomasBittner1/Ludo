@@ -6,7 +6,6 @@ Run: python game/dice.py
 import logging
 import pathlib
 import sys
-import time
 
 import cv2
 import numpy
@@ -33,6 +32,10 @@ DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metre
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 ENABLE_CANNY = False
 ENABLE_HOUGH_CIRCLES = False
+DO_RECORD = False
+PLAY_FROM_RECORDING = True
+CAMERA_URL = iphone_camera.DEFAULT_URL
+RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recording.mp4"
 
 
 def estimate_pose(matches, camera_matrix, distortion):
@@ -124,7 +127,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.processing_previews.append(canny_preview.CannyPreview(self))
         if ENABLE_HOUGH_CIRCLES:
             self.processing_previews.append(hough_preview.HoughPreview(self))
-        self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
         drawing_buttons = QtWidgets.QHBoxLayout()
         self.draw_button = QtWidgets.QPushButton("draw")
         self.draw_button.setCheckable(True)
@@ -167,7 +169,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
             if shortcut.key() != QtGui.QKeySequence("Backspace"):
                 shortcut.setContext(QtCore.Qt.ApplicationShortcut)
         self.statusBar().showMessage("Waiting for iPhone camera…")
-        self.pause_changed.connect(self.on_pause_changed)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(30)
         self.timer.timeout.connect(self.tick)
@@ -196,10 +197,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
             f"DRAWING {name} (Z = {height:g} mm): click four corners in order; drag points to move them. "
             "Backspace: remove last corner | Click draw to finish editing")
         self.drawing_controls.setVisible(enabled)
-
-    def on_pause_changed(self, paused):
-        if not paused:
-            self.startup_deadline = time.monotonic() + iphone_camera.STARTUP_TIMEOUT
 
     def show_robot_message(self, message):
         self.robot_message = message
@@ -406,13 +403,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 return
             sample = self.source.latest(after_sequence=self.sequence)
             if sample is None:
-                error = self.source.stats()["last_error"]
-                if error == "HTTP 401":
-                    raise RuntimeError("HTTP 401: check credentials in iphone_camera.py")
-                if self.sequence == 0 and time.monotonic() >= self.startup_deadline:
-                    raise RuntimeError(f"No GuardianEyeWebCamera frame: {error or 'stream stalled'}")
-                if error:
-                    self.statusBar().showMessage(f"Waiting for camera: {error}")
                 return
             self.sequence = sample.sequence
             self.frame = sample.image
@@ -465,8 +455,9 @@ class DiceWindow(preview_dialog.PreviewWindow):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     app = preview_dialog.create_application()
-    with iphone_camera.IPhoneCamera() as camera:
-        window = DiceWindow(camera)
+    with preview_dialog.VideoSource(CAMERA_URL, do_record=DO_RECORD, play_from_recording=PLAY_FROM_RECORDING,
+                                    recording_file=RECORDING_FILE) as source:
+        window = DiceWindow(source)
         window.show()
         return app.exec_()
 
