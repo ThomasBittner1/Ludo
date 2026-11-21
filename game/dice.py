@@ -15,6 +15,7 @@ from PyQt5 import QtWidgets
 
 import board_config
 import board_mapping
+import camera_calibration
 import canny_preview
 import hough_preview
 import iphone_camera
@@ -33,7 +34,7 @@ OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 ENABLE_CANNY = False
 ENABLE_HOUGH_CIRCLES = False
 DO_RECORD = False
-PLAY_FROM_RECORDING = True
+PLAY_FROM_RECORDING = False
 CAMERA_URL = iphone_camera.DEFAULT_URL
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recording.mp4"
 
@@ -89,6 +90,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         image = rectangle_preview.RectanglePreview(BOX_YAML, box)
         super().__init__("Dice", DICE_PREVIEW_JSON, image=image)
         self.source = source
+        self.calibration = camera_calibration.CameraModel()
         self.sender = sender if sender is not None else ros_scene.PieceSender()
         self.pose = None
         self.camera_model = None
@@ -414,7 +416,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             matches = [] if ids is None else [
                 (self.marker_positions[int(marker_id)], points)
                 for marker_id, points in zip(ids.flatten(), corners) if int(marker_id) in self.marker_positions]
-            self.camera_model = iphone_camera.approximate_camera_model(sample.image.shape[1::-1])
+            self.camera_model = self.calibration.for_size(sample.image.shape[1::-1])
             self.pose = estimate_pose(matches, *self.camera_model)
             self.image.set_pose(self.pose, *self.camera_model, sample.image.shape[1::-1])
             if len(matches) < 2:
@@ -422,7 +424,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
             elif self.pose is None:
                 self.position_status = "Pose unavailable: invalid camera geometry"
             else:
-                self.position_status = f"Pose: {len(matches)}/4 markers, {self.pose[2]:.1f} px error (approximate camera)"
+                self.position_status = (f"Pose: {len(matches)}/4 markers, {self.pose[2]:.1f} px error | "
+                                        f"{self.calibration.description}")
                 board_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)
                 if self.robot_message.startswith("Dice position unavailable:"):
                     self.robot_message = ""

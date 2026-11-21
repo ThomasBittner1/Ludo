@@ -13,6 +13,7 @@ from PyQt5 import QtWidgets
 
 import board_config
 import board_mapping
+import camera_calibration
 import detect_pieces
 import debug_dialog
 import iphone_camera
@@ -206,7 +207,7 @@ class BoardProjection:
 def make_preview(frame, matches, camera_matrix, distortion,
                  *, pose, mapping, mask_enabled=False, show_fields=True, show_arucos=True,
                  show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
-                 field_points=None):
+                 field_points=None, camera_label="Approximate camera"):
     pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
               if show_pieces else [])
     annotated = frame.copy()
@@ -256,7 +257,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
     if show_arucos:
         pose_status = "Pose: unavailable" if pose is None else f"Pose RMS: {pose[2]:.1f} px"
         status += f" | {len(matches)} markers | {pose_status}"
-    status += " | Approximate camera"
+    status += " | " + camera_label
     mapping_status = "Board mapped" if mapping is not None else "Board mapping unavailable"
     title = (f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
              f" | M: mask {'on' if mask_enabled else 'off'}"
@@ -359,6 +360,7 @@ class GameWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender):
         super().__init__("Game", GAME_PREVIEW_JSON, image=GameImagePreview())
         self.source = source
+        self.calibration = camera_calibration.CameraModel()
         self.sender = sender
         self.debug_dialog = debug_dialog.DebugDialog(self)
         self.sender.attempt_logger = self.debug_dialog
@@ -669,9 +671,9 @@ class GameWindow(preview_dialog.PreviewWindow):
             if self.camera_size != size:
                 self.last_four_marker_pose = None
                 self.last_four_marker_mapping = None
-                self.camera_model = iphone_camera.approximate_camera_model(size)
+                self.camera_model = self.calibration.for_size(size)
                 self.camera_size = size
-                print(f"Approximate camera for {size[0]}x{size[1]} frames.")
+                print(f"{self.calibration.description} for {size[0]}x{size[1]} frames.")
             views = []
             markers = []
             fields = []
@@ -701,7 +703,7 @@ class GameWindow(preview_dialog.PreviewWindow):
                 mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                 show_arucos=self.show_arucos, show_pieces=self.show_pieces,
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
-                offset_mapping=self.offset_mapping, field_points=fields)
+                offset_mapping=self.offset_mapping, field_points=fields, camera_label=self.calibration.description)
             radius = self.sender.zero_bend_distances.get(BEND_TABLE_HEIGHTS[0])
             if radius is not None:
                 draw_bend_circle(preview, projection, self.sender.bend_ranges.shoulder, radius)
