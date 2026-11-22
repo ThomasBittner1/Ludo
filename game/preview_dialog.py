@@ -34,6 +34,8 @@ class VideoSource:
         self.next_frame_at = 0.0
         self.deadline = 0.0
         self.fps = 30.0
+        self.frame_index = -1
+        self.frame_count = 0
 
     def start(self):
         if self.capture is not None:
@@ -45,6 +47,9 @@ class VideoSource:
                     raise RuntimeError(f"Cannot open recording: {self.recording_file}")
                 fps = self.capture.get(cv2.CAP_PROP_FPS)
                 self.fps = fps if math.isfinite(fps) and fps > 0 else 30.0
+                count = self.capture.get(cv2.CAP_PROP_FRAME_COUNT)
+                self.frame_count = int(count) if math.isfinite(count) and count > 0 else 0
+                self.frame_index = -1
             else:
                 self.capture = iphone_camera.IPhoneCamera(url=self.url)
                 self.capture.start()
@@ -69,6 +74,7 @@ class VideoSource:
             success, frame = self.capture.read()
             if not success:
                 self.capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                self.frame_index = -1
                 success, frame = self.capture.read()
             if not success:
                 raise RuntimeError(f"Cannot read recording: {self.recording_file}")
@@ -76,6 +82,7 @@ class VideoSource:
             if self.next_frame_at < now - period:
                 self.next_frame_at = now
             self.next_frame_at += period
+            self.frame_index += 1
             self.sequence = max(self.sequence, after_sequence) + 1
             return iphone_camera.CameraFrame(frame, self.sequence, now, now)
         sample = self.capture.latest(after_sequence=max(self.sequence, after_sequence))
@@ -98,6 +105,27 @@ class VideoSource:
                 raise RuntimeError("Camera resolution changed while recording. Start a new recording.")
             self.writer.write(sample.image)
         return sample
+
+    def step(self, direction, *, after_sequence=0):
+        """Read an adjacent recording frame, clamping at the recording's ends."""
+        if not self.play_from_recording:
+            raise ValueError("Frame stepping requires recording playback.")
+        if direction not in (-1, 1):
+            raise ValueError("Frame direction must be -1 or 1.")
+        self.start()
+        target = max(0, self.frame_index + direction)
+        if self.frame_count:
+            target = min(target, self.frame_count - 1)
+        if not self.capture.set(cv2.CAP_PROP_POS_FRAMES, target):
+            raise RuntimeError(f"Cannot seek recording to frame {target + 1}: {self.recording_file}")
+        success, frame = self.capture.read()
+        if not success:
+            raise RuntimeError(f"Cannot read recording frame {target + 1}: {self.recording_file}")
+        now = time.monotonic()
+        self.frame_index = target
+        self.next_frame_at = now + 1.0 / self.fps
+        self.sequence = max(self.sequence, after_sequence) + 1
+        return iphone_camera.CameraFrame(frame, self.sequence, now, now)
 
     def close(self):
         if self.writer is not None:

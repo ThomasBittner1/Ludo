@@ -8,6 +8,7 @@ import xml.etree.ElementTree
 import numpy
 
 BEND_MARGIN_DEGREES = 0.1
+PIECE_MATCH_DISTANCE = 0.005
 
 
 class PieceSender:
@@ -16,6 +17,9 @@ class PieceSender:
         self.context = None
         self.pending = None
         self.roll_client = None
+        self.update_pieces_client = None
+        self.synced_pieces = {}
+        self.pending_pieces = None
         self.pending_client = None
         self.pending_kind = "Request"
         self.attempt_logger = None
@@ -266,9 +270,73 @@ class PieceSender:
         self.deadline = time.monotonic() + 5.0
         return f"Sending piece {piece.index}…"
 
+    def update_pieces(self, pieces, *, joint_offsets, bends, grasp_height):
+        """Replace the scene from a measured snapshot; ROS computes calibrated poses."""
+        if self.node is None:
+            return self.error
+        import ludo_player.msg
+        import ludo_player.srv
+
+        if not hasattr(ludo_player.srv, "UpdatePieces") or not hasattr(ludo_player.msg, "DetectedPiece"):
+            return "UpdatePieces interface unavailable. Rebuild ludo_player and source install/setup.bash."
+        if self.update_pieces_client is None:
+            self.update_pieces_client = self.node.create_client(ludo_player.srv.UpdatePieces, "/update_pieces")
+        error = self.request_error(self.update_pieces_client)
+        if error:
+            return error
+        if len(pieces) != len(joint_offsets) or len(pieces) != len(bends):
+            return "Each piece needs joint offsets and a grasp bend."
+        if not numpy.isfinite(grasp_height) or grasp_height <= 0:
+            return "Grasp height must be a positive finite distance in metres."
+        request = ludo_player.srv.UpdatePieces.Request()
+        snapshot = {}
+        for piece, offsets, bend in zip(pieces, joint_offsets, bends):
+            position = numpy.asarray(piece.board_position, dtype=float)
+            offsets = numpy.asarray(offsets, dtype=float)
+            if position.shape != (3,) or not numpy.isfinite(position).all():
+                return "Every piece needs three finite measured world coordinates."
+            if offsets.shape != (4,) or not numpy.isfinite(offsets).all() or not numpy.isfinite(bend):
+                return "Every piece needs four finite joint offsets and a finite bend in degrees."
+            if type(piece.index) is not int or piece.index < 0 or piece.index in snapshot:
+                return "Piece IDs must be distinct nonnegative integers."
+            entry = ludo_player.msg.DetectedPiece()
+            entry.id, entry.color = piece.index, piece.color
+            entry.base.header.frame_id = "world"
+            entry.base.point.x, entry.base.point.y, entry.base.point.z = map(float, position)
+            entry.joint_offsets = numpy.deg2rad(offsets).tolist()
+            entry.bend = float(numpy.deg2rad(bend))
+            entry.grasp_height = float(grasp_height)
+            request.pieces.append(entry)
+            snapshot[piece.index] = {"color": piece.color, "position": position.copy()}
+        try:
+            future = self.update_pieces_client.call_async(request)
+        except Exception as error:
+            self.synced_pieces = {}
+            return f"Update ROS pieces failed: {error}"
+        self.pending = future
+        self.pending_client = self.update_pieces_client
+        self.pending_kind = "Update ROS pieces"
+        self.pending_pieces = snapshot
+        self.deadline = time.monotonic() + 30.0
+        print(f"sending service /update_pieces: {len(request.pieces)} measured pieces with joint offsets", flush=True)
+        return f"Updating {len(request.pieces)} ROS pieces…"
+
+    def synced_piece_id(self, piece):
+        """Match the measured piece, rather than its unstable per-frame contour ID."""
+        if piece.board_position is None:
+            return None
+        candidates = [(float(numpy.linalg.norm(record["position"] - piece.board_position)), piece_id)
+                      for piece_id, record in self.synced_pieces.items()
+                      if record["color"] == piece.color and piece_id in self.available_ids]
+        if not candidates:
+            return None
+        distance, piece_id = min(candidates)
+        return piece_id if distance <= PIECE_MATCH_DISTANCE else None
+
     def move(self, pickup_position, lifted_position, *, pickup_bend, lifted_bend, joint_offsets=None,
              just_move_to=False, destination_position=None, lifted_destination_position=None,
-             destination_bend=0.0, lifted_destination_bend=0.0, destination_joint_offsets=None):
+             destination_bend=0.0, lifted_destination_bend=0.0, destination_joint_offsets=None,
+             piece_id=None):
         if self.node is None:
             return self.error
         error = self.request_error(self.move_client)
@@ -286,6 +354,13 @@ class PieceSender:
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.MovePiece.Request()
+        if piece_id is not None:
+            if not hasattr(request, "has_piece") or not hasattr(request, "piece_id"):
+                return "MovePiece interface outdated. Rebuild ludo_player and source install/setup.bash."
+            if type(piece_id) is not int or piece_id < 0:
+                return "Piece ID must be a nonnegative integer."
+            request.has_piece = True
+            request.piece_id = piece_id
         request.just_move_to = just_move_to
         request.pickup_bend = float(numpy.deg2rad(pickup_bend))
         request.lifted_bend = float(numpy.deg2rad(lifted_bend))
@@ -464,6 +539,9 @@ class PieceSender:
             pending.set_exception(error)
 
     def cancel_pending(self, message="Request cancelled locally; robot outcome unknown."):
+        if self.pending_kind == "Update ROS pieces":
+            self.synced_pieces = {}
+            self.pending_pieces = None
         if self.pending_client == self.gripper_client:
             if self.gripper_goal is not None:
                 print("sending action cancellation /gripper_controller/gripper_cmd", flush=True)
@@ -480,6 +558,7 @@ class PieceSender:
             return
         if not self.pieces_client.service_is_ready():
             self.available_ids = []
+            self.synced_pieces = {}
             return
         now = time.monotonic()
         if self.ids_pending is not None:
@@ -516,6 +595,16 @@ class PieceSender:
                 response = future.result()
                 self.finish_attempt(bool(response.success), response.message)
                 self.refresh_at = 0.0
+                if self.pending_kind == "Update ROS pieces":
+                    if response.success:
+                        if self.ids_pending is not None:
+                            if not self.ids_pending.done():
+                                self.pieces_client.remove_pending_request(self.ids_pending)
+                                self.ids_pending.cancel()
+                            self.ids_pending = None
+                        self.synced_pieces = self.pending_pieces
+                        self.available_ids = sorted(self.synced_pieces)
+                    self.pending_pieces = None
                 if response.success and self.pending_kind == "Move robot":
                     self.last_move_position = self.pending_target.copy()
                     self.joint_offsets = self.pending_joint_offsets.copy()
@@ -525,13 +614,18 @@ class PieceSender:
                     self.last_move_position = self.joint_offsets = None
                 return response.message if response.success else self.pending_kind + " failed: " + response.message
             except Exception as error:
+                if self.pending_kind == "Update ROS pieces":
+                    self.synced_pieces = {}
+                    self.pending_pieces = None
                 self.finish_attempt(False, str(error))
                 return f"{self.pending_kind} failed: {error}"
         if time.monotonic() >= self.deadline:
             if self.pending_kind == "Roll dice":
                 self.deadline = time.monotonic() + 180.0
                 return "Still waiting for the dice-roll result; another roll is blocked until it finishes."
-            message = "Scene request timed out. Check the robot; a requested move may still be running."
+            message = ("ROS piece update timed out; the scene update may still complete."
+                       if self.pending_kind == "Update ROS pieces" else
+                       "Scene request timed out. Check the robot; a requested move may still be running.")
             self.cancel_pending(message)
             return message
         return None

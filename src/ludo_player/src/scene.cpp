@@ -2,12 +2,14 @@
 #include <ludo_player/box_collision.hpp>
 
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <chrono>
 #include <filesystem>
 #include <future>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <Eigen/Geometry>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <moveit/collision_detection/collision_matrix.hpp>
@@ -19,6 +21,42 @@ namespace
 {
 constexpr bool DISABLE_CEILING_COLLISIONS = false;
 constexpr double CEILING_HEIGHT = 0.31;
+
+std_msgs::msg::ColorRGBA piece_color(const std::string& name)
+{
+    std_msgs::msg::ColorRGBA color;
+    color.a = 1.0;
+    if (name == "blue") color.b = 1.0;
+    else if (name == "red") color.r = 1.0;
+    else if (name == "yellow") color.r = color.g = 1.0;
+    else if (name == "green") color.g = 1.0;
+    else throw std::invalid_argument("Unknown piece color.");
+    return color;
+}
+
+void validate_piece_pose(const geometry_msgs::msg::Pose& pose)
+{
+    const auto& point = pose.position;
+    const auto& rotation = pose.orientation;
+    const Eigen::Quaterniond quaternion(rotation.w, rotation.x, rotation.y, rotation.z);
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z) ||
+        !quaternion.coeffs().allFinite() || std::abs(quaternion.norm() - 1.0) > 1e-6)
+        throw std::invalid_argument("Piece pose needs a finite position and a unit quaternion.");
+}
+
+moveit_msgs::msg::CollisionObject piece_object(std::int32_t id,
+                                              const geometry_msgs::msg::Pose& pose)
+{
+    moveit_msgs::msg::CollisionObject object;
+    object.id = "ludo_piece_" + std::to_string(id);
+    object.header.frame_id = "world";
+    object.operation = object.ADD;
+    object.pose = pose;
+    object.primitives.resize(1);
+    object.primitives[0].type = shape_msgs::msg::SolidPrimitive::CYLINDER;
+    object.primitives[0].dimensions = {PIECE_HEIGHT, PIECE_RADIUS};
+    return object;
+}
 
 Eigen::Isometry3d transform(const geometry_msgs::msg::Pose& pose)
 {
@@ -166,30 +204,21 @@ srv::AddPiece::Response Scene::add(const srv::AddPiece::Request& request)
         throw std::invalid_argument("That piece is currently held by the robot. Place it first.");
     const auto& point = request.base.point;
 
-    std_msgs::msg::ColorRGBA color;
-    color.a = 1.0;
-    if (request.color == "blue") color.b = 1.0;
-    else if (request.color == "red") color.r = 1.0;
-    else if (request.color == "yellow") color.r = color.g = 1.0;
-    else if (request.color == "green") color.g = 1.0;
-    else throw std::invalid_argument("Unknown piece color.");
+    const auto color = piece_color(request.color);
 
     const std::string object_name = "ludo_piece_" + std::to_string(request.id);
     const bool updating = pieces_.count(request.id) != 0;
 
-    moveit_msgs::msg::CollisionObject object;
-    object.id = object_name;
+    geometry_msgs::msg::Pose pose;
+    pose.position = point;
+    pose.position.z += PIECE_CENTER_HEIGHT;
+    pose.orientation.w = 1.0;
+    auto object = piece_object(request.id, pose);
     object.header = request.base.header;
-    object.operation = object.ADD;
-    object.pose.position = point;
-    object.pose.position.z += 0.02; //PIECE_HEIGHT / 2;
-    object.pose.orientation.w = 1.0;
-    object.primitives.resize(1);
-    object.primitives[0].type = shape_msgs::msg::SolidPrimitive::CYLINDER;
-    object.primitives[0].dimensions = {PIECE_HEIGHT, PIECE_RADIUS};
     if (!interface_.applyCollisionObject(object, color))
         throw std::runtime_error("MoveIt rejected the piece.");
     pieces_[request.id] = object;
+    detected_pieces_.erase(request.id);
     publish_labels();
 
     srv::AddPiece::Response response;
@@ -199,6 +228,84 @@ srv::AddPiece::Response Scene::add(const srv::AddPiece::Request& request)
     response.id = object_name;
     response.center = object.pose;
     return response;
+}
+
+void Scene::replace(const std::vector<msg::DetectedPiece>& detections,
+                    const std::vector<geometry_msgs::msg::Pose>& corrected_centers)
+{
+    if (held_piece())
+        throw std::invalid_argument("Place the held piece before updating the detected pieces.");
+    if (saved_collision_matrix_)
+        throw std::runtime_error("Restore collision permissions before updating the detected pieces.");
+    if (detections.size() != corrected_centers.size())
+        throw std::invalid_argument("Every detected piece needs a corrected scene pose.");
+
+    std::map<std::int32_t, moveit_msgs::msg::CollisionObject> pieces;
+    std::map<std::int32_t, msg::DetectedPiece> measured;
+    moveit_msgs::msg::PlanningScene update;
+    update.is_diff = true;
+    update.robot_state.is_diff = true;
+    for (std::size_t index = 0; index < detections.size(); ++index)
+    {
+        const auto& detection = detections[index];
+        const auto& base = detection.base.point;
+        if (detection.id < 0 || detection.base.header.frame_id != "world" ||
+            !std::isfinite(base.x) || !std::isfinite(base.y) || !std::isfinite(base.z))
+            throw std::invalid_argument("Detected pieces need nonnegative IDs and finite world base positions.");
+        validate_piece_pose(corrected_centers[index]);
+        auto object = piece_object(detection.id, corrected_centers[index]);
+        if (!pieces.emplace(detection.id, object).second)
+            throw std::invalid_argument("Detected piece IDs must be unique.");
+        measured.emplace(detection.id, detection);
+        moveit_msgs::msg::ObjectColor color;
+        color.id = object.id;
+        color.color = piece_color(detection.color);
+        update.object_colors.push_back(color);
+    }
+
+    auto removed_ids = ids();
+    const std::string prefix = "ludo_piece_";
+    for (const auto& [name, object] : interface_.getObjects())
+    {
+        if (name.compare(0, prefix.size(), prefix) != 0)
+            continue;
+        auto removal = object;
+        removal.operation = removal.REMOVE;
+        update.world.collision_objects.push_back(removal);
+        const auto suffix = name.substr(prefix.size());
+        std::int32_t id;
+        const auto parsed = std::from_chars(suffix.data(), suffix.data() + suffix.size(), id);
+        if (parsed.ec == std::errc{} && parsed.ptr == suffix.data() + suffix.size() && id >= 0)
+            removed_ids.push_back(id);
+    }
+    for (const auto& [id, object] : pieces)
+        update.world.collision_objects.push_back(object);
+    if (!interface_.applyPlanningScene(update))
+        throw std::runtime_error("MoveIt rejected the detected-piece update; the previous snapshot is retained.");
+    pieces_ = std::move(pieces);
+    detected_pieces_ = std::move(measured);
+    publish_labels(removed_ids);
+}
+
+std::optional<msg::DetectedPiece> Scene::detected_piece(std::int32_t id) const
+{
+    const auto found = detected_pieces_.find(id);
+    if (found == detected_pieces_.end())
+        return std::nullopt;
+    return found->second;
+}
+
+void Scene::set_piece_pose(std::int32_t id, const geometry_msgs::msg::Pose& pose)
+{
+    if (attached_.count(id))
+        throw std::invalid_argument("That piece is currently held by the robot. Place it first.");
+    validate_piece_pose(pose);
+    auto object = piece(id);
+    object.pose = pose;
+    if (!interface_.applyCollisionObject(object))
+        throw std::runtime_error("MoveIt rejected the corrected piece pose.");
+    pieces_[id] = object;
+    publish_labels();
 }
 
 std::vector<std::int32_t> Scene::ids() const
@@ -303,9 +410,19 @@ geometry_msgs::msg::Pose Scene::place(std::int32_t id, const geometry_msgs::msg:
     return object.pose;
 }
 
-void Scene::publish_labels()
+void Scene::publish_labels(const std::vector<std::int32_t>& removed_ids)
 {
     visualization_msgs::msg::MarkerArray labels;
+    for (const auto id : removed_ids)
+    {
+        visualization_msgs::msg::Marker removal;
+        removal.header.frame_id = "world";
+        removal.header.stamp = node_->now();
+        removal.ns = "piece_ids";
+        removal.id = id;
+        removal.action = removal.DELETE;
+        labels.markers.push_back(removal);
+    }
     // The measured rim stays at its saved position, between the expanded wall faces.
     visualization_msgs::msg::Marker rim;
     rim.header.frame_id = "world";

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <chrono>
 #include <stdexcept>
+#include <Eigen/Geometry>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
 #include <control_msgs/action/gripper_command.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
@@ -107,6 +108,40 @@ std::map<std::string, double> PieceMover::arm_target(
     for (auto& [name, value] : target)
         value = state.getVariablePosition(name);
     return target;
+}
+
+geometry_msgs::msg::Pose PieceMover::corrected_piece_pose(const msg::DetectedPiece& piece) const
+{
+    const auto& base = piece.base.point;
+    if (piece.base.header.frame_id != "world" ||
+        !std::isfinite(base.x) || !std::isfinite(base.y) || !std::isfinite(base.z))
+        throw std::invalid_argument("Detected piece bases must contain finite world coordinates in metres.");
+    if (!std::isfinite(piece.grasp_height) || piece.grasp_height <= 0.0)
+        throw std::invalid_argument("Piece grasp height must be a positive finite distance above its base.");
+    auto pickup = base;
+    pickup.z += piece.grasp_height;
+    const auto corrected_joints = arm_target(pickup, piece.joint_offsets, piece.bend);
+
+    moveit::core::RobotState state(arm_interface_.getRobotModel());
+    state.setToDefaultValues();
+    nominal_arm_target(pickup, piece.bend, state);
+    const Eigen::Isometry3d nominal_grasp = state.getGlobalLinkTransform("piece_grasp_frame");
+    state.setVariablePositions(corrected_joints);
+    state.update();
+    const Eigen::Isometry3d corrected_grasp = state.getGlobalLinkTransform("piece_grasp_frame");
+    Eigen::Isometry3d nominal_piece = Eigen::Isometry3d::Identity();
+    nominal_piece.translation() = Eigen::Vector3d(base.x, base.y, base.z + PIECE_CENTER_HEIGHT);
+    const Eigen::Isometry3d proxy = corrected_grasp * nominal_grasp.inverse() * nominal_piece;
+    const Eigen::Quaterniond rotation(proxy.rotation());
+    geometry_msgs::msg::Pose result;
+    result.position.x = proxy.translation().x();
+    result.position.y = proxy.translation().y();
+    result.position.z = proxy.translation().z();
+    result.orientation.x = rotation.x();
+    result.orientation.y = rotation.y();
+    result.orientation.z = rotation.z();
+    result.orientation.w = rotation.w();
+    return result;
 }
 
 msg::BendRange PieceMover::bend_intervals(
@@ -367,25 +402,55 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
         arm_target(release, request.destination_joint_offsets, request.destination_bend) : pickup_joints;
     const auto lifted_joints_destination = request.has_destination ?
         arm_target(lifted_destination, request.destination_joint_offsets, request.lifted_destination_bend) : lifted_joints;
-    move_gripper("piece_open");
-    move_arm(lifted_joints, "Approach pickup", 1.0);
-    move_arm(pickup_joints, "Lower to pickup", 0.01);
-    if (request.just_move_to)
+    if (request.has_piece)
     {
-        srv::MovePiece::Response response;
-        response.success = true;
-        response.message = "Robot moved to pickup position.";
-        return response;
+        const auto detected = scene_.detected_piece(request.piece_id);
+        if (!detected)
+            throw std::invalid_argument("That piece has no synchronized camera position. Update ROS pieces first.");
+        auto piece = *detected;
+        if (std::hypot(pickup.x - piece.base.point.x, pickup.y - piece.base.point.y) > 0.005 + 1e-9)
+            throw std::invalid_argument("The pickup no longer matches the synchronized piece. Update ROS pieces first.");
+        // Keep the stored camera snapshot intact while accounting for the current measured target.
+        piece.base.point.x = pickup.x;
+        piece.base.point.y = pickup.y;
+        piece.grasp_height = pickup.z - piece.base.point.z;
+        piece.bend = request.pickup_bend;
+        piece.joint_offsets = request.joint_offsets;
+        scene_.set_piece_pose(request.piece_id, corrected_piece_pose(piece));
+        scene_.allow_contact(request.piece_id, gripper_interface_.getLinkNames());
     }
-    move_gripper("close");
-    move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
+    try
+    {
+        move_gripper("piece_open");
+        move_arm(lifted_joints, "Approach pickup", 1.0);
+        move_arm(pickup_joints, "Lower to pickup", 0.01);
+        if (request.just_move_to)
+        {
+            if (request.has_piece)
+                scene_.restore_collisions();
+            srv::MovePiece::Response response;
+            response.success = true;
+            response.message = "Robot moved to pickup position.";
+            return response;
+        }
+        move_gripper("close");
+        move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
 
-    if (request.has_destination)
-        move_arm(lifted_joints_destination, "Move above destination", FAST_ARM_SCALING);
-    move_arm(release_joints, request.has_destination ? "Lower to destination" : "Return to pickup", SLOW_ARM_SCALING);
-    move_gripper("piece_open_half", 0.05);
-    move_arm(lifted_joints_destination, "Lift after release", FAST_ARM_SCALING);
-    default_pose();
+        if (request.has_destination)
+            move_arm(lifted_joints_destination, "Move above destination", FAST_ARM_SCALING);
+        move_arm(release_joints, request.has_destination ? "Lower to destination" : "Return to pickup", SLOW_ARM_SCALING);
+        move_gripper("piece_open_half", 0.05);
+        move_arm(lifted_joints_destination, "Lift after release", FAST_ARM_SCALING);
+        default_pose();
+    }
+    catch (...)
+    {
+        if (request.has_piece)
+            scene_.restore_collisions();
+        throw;
+    }
+    if (request.has_piece)
+        scene_.restore_collisions();
     srv::MovePiece::Response response;
     response.success = true;
     response.message = request.has_destination ? "Piece moved to destination." : "Pickup-and-return motion sequence completed.";

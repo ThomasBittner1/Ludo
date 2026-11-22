@@ -8,6 +8,7 @@
 #include <rclcpp_action/rclcpp_action.hpp>
 
 #include <ludo_player/scene.hpp>
+#include <ludo_player/msg/detected_piece.hpp>
 #include <ludo_player/srv/move_piece.hpp>
 #include <ludo_player/srv/roll_dice.hpp>
 #include <ludo_player/srv/jog_grasp.hpp>
@@ -26,6 +27,7 @@ public:
     srv::JogGrasp::Response jog(const srv::JogGrasp::Request& request);
     srv::DefaultPose::Response default_pose();
     srv::GetBendRanges::Response bend_ranges(const srv::GetBendRanges::Request& request) const;
+    geometry_msgs::msg::Pose corrected_piece_pose(const msg::DetectedPiece& piece) const;
 
 private:
     static constexpr double SLOW_ARM_SCALING = 0.025;

@@ -24,9 +24,9 @@
     "blend_percent": 0,
     "active_color": "red",
     "enabled_colors": {
-      "yellow": false,
-      "blue": false,
-      "green": false,
+      "yellow": true,
+      "blue": true,
+      "green": true,
       "red": true
     }
   }
