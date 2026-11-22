@@ -29,11 +29,11 @@
       "base_offset_percent": 50
     },
     "blue": {
-      "color_space": "lab",
+      "color_space": "hsv",
       "h_min": 73,
       "h_max": 132,
-      "s_min": 42,
-      "s_max": 225,
+      "s_min": 65,
+      "s_max": 255,
       "v_min": 88,
       "v_max": 255,
       "l_min": 0,

@@ -51,9 +51,6 @@ def launch_robot(context):
     ) / "config" / "open_manipulator_x"
     use_mock_hardware = launch.substitutions.LaunchConfiguration(
         "use_mock_hardware", default="true").perform(context)
-    # The spawners forward these parameter files to the controllers in both launches.
-    controller_parameters = launch_ros.actions.SetParametersFromFile(
-        str(config / "arm_controller_constraints.yaml"))
 
     descriptions = {
         **robot_descriptions(config, robot_config),
@@ -66,8 +63,6 @@ def launch_robot(context):
         "default_planning_pipeline": "ompl",
         "ompl": yaml.safe_load((moveit_config / "ompl_planning.yaml").read_text()),
         **yaml.safe_load((robot_config / "moveit_controllers.yaml").read_text()),
-        # Keep MoveIt's execution deadline longer than the controller's 2 s goal allowance.
-        "trajectory_execution.allowed_goal_duration_margin": 2.5,
     }
     # without the following line, checks sometimes where too wide so that collision checking went unstable
     configuration["ompl"].setdefault("arm", {})["longest_valid_segment_fraction"] = 0.0001
@@ -131,7 +126,7 @@ def launch_robot(context):
                 }.items(),
             ),
         ], scoped=False)
-        return [controller_parameters, bringup, state_publisher, move_group, player, rviz]
+        return [bringup, state_publisher, move_group, player, rviz]
 
     def controllers_ready(event, context):
         if event.returncode != 0:
@@ -139,7 +134,6 @@ def launch_robot(context):
         return [move_group, player, rviz]
 
     return [
-        controller_parameters,
         state_publisher,
         control,
         launch.actions.RegisterEventHandler(launch.event_handlers.OnProcessExit(
