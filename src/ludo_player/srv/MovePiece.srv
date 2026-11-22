@@ -15,8 +15,10 @@ geometry_msgs/Point lifted_destination_position
 float64 destination_bend
 float64 lifted_destination_bend
 float64[4] destination_joint_offsets
+# Clear the piece scene and skip simulated attachment for a comparison movement.
+bool no_pieces
 # Complete camera snapshot, ordered with the pickup piece first.
-# Required for pickup; empty only for a generic just_move_to request.
+# Required for pickup unless no_pieces is true.
 ludo_player/DetectedPiece[] pieces
 ---
 bool success

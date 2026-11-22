@@ -1,0 +1,10 @@
+/**/arm_controller:
+  ros__parameters:
+    constraints:
+      # Allow the physical servos to reach the endpoint after the trajectory ends.
+      goal_time: 2.0
+      # Radians; tighter than MoveIt's 0.01 rad start-position tolerance.
+      joint1: {goal: 0.005}
+      joint2: {goal: 0.005}
+      joint3: {goal: 0.005}
+      joint4: {goal: 0.005}
