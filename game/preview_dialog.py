@@ -154,6 +154,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         self.settings_path = pathlib.Path(settings_path)
         self.image_scale = 1.0
         self.saved_scroll = [0, 0]
+        self.saved_settings = {}
         self._preview_frame = None
         window_size = self.load_settings()
         self.image = image if image is not None else ImagePreview()
@@ -205,6 +206,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
                 raise ValueError("Invalid window size")
             self.image_scale = image_scale
             self.saved_scroll = scroll_position
+            self.saved_settings = settings
             window_size = saved_size
         except (OSError, ValueError, TypeError, AttributeError, OverflowError) as error:
             print(f"Cannot load {self.settings_path}: {error}", file=sys.stderr)
@@ -229,7 +231,8 @@ class PreviewWindow(QtWidgets.QMainWindow):
             self.saved_scroll = None
 
     def closeEvent(self, event):
-        settings = {"image_scale": self.image_scale,
+        settings = {**self.saved_settings,
+                    "image_scale": self.image_scale,
                     "window_size": [self.width(), self.height()],
                     "scroll_position": self.saved_scroll if self.saved_scroll is not None else [
                         self.scroll.horizontalScrollBar().value(), self.scroll.verticalScrollBar().value()]}

@@ -25,6 +25,13 @@ import setup.calibrate_pieces
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
 BOARD_DATA = board_config.load(BOARD_YAML)
 GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_game_preview.json"
+DISPLAY_DEFAULTS = {
+    "mask_enabled": False,
+    "show_fields": True,
+    "show_arucos": True,
+    "show_pieces": True,
+    "show_joint_offsets": True,
+}
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = map_offset.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
@@ -207,14 +214,15 @@ class BoardProjection:
 def make_preview(frame, matches, camera_matrix, distortion,
                  *, pose, mapping, mask_enabled=False, show_fields=True, show_arucos=True,
                  show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
-                 field_points=None, camera_label="Approximate camera", piece_settings=None):
+                 field_points=None, camera_label="Approximate camera", piece_settings=None,
+                 show_joint_offsets=True):
     annotated = frame.copy()
     pieces = []
     contour_count = axis_count = 0
     if show_pieces:
         if piece_settings is None:
             piece_settings = setup.calibrate_pieces.load_settings(setup.calibrate_pieces.SETTINGS_FILE)
-        color = piece_settings["active_color"]
+        color = piece_settings.get("active_color", setup.calibrate_pieces.COLORS[0])
         # Detection always uses the board region; M only changes the displayed crop.
         if mapping is not None:
             region = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
@@ -272,6 +280,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
              f" | F: fields {'on' if show_fields else 'off'}"
              f" | A: ArUco {'on' if show_arucos else 'off'}"
              f" | P: pieces {'on' if show_pieces else 'off'}"
+             f" | B: joint offsets {'on' if show_joint_offsets else 'off'}"
              f" | Q: quit")
     if mask_enabled:
         preview = board_mapping.mask_rectangle(preview, rectangle)
@@ -281,18 +290,19 @@ def make_preview(frame, matches, camera_matrix, distortion,
                                    preview_points([center], frame, preview)[0], position)
                          for index, ((contour, center), position) in enumerate(zip(pieces, board_positions))]
     projection = BoardProjection(pose, camera_matrix, distortion, frame.shape[1::-1], preview.shape[1::-1])
-    if offset_mapping is None:
-        offset_mapping = map_offset.OffsetMap(saved_offsets, FIELD_POSITIONS)
-    map_offset.draw(preview, offset_mapping, projection.preview_at, BOARD_HEIGHT)
     markers = []
-    for record in saved_offsets:
-        point = projection.preview_at(FIELD_POSITIONS[record["field_id"]])
-        if point is None or not (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
-            continue
-        x, y = point.round().astype(int)
-        size = OFFSET_MARKER_HALF_SIZE
-        cv2.rectangle(preview, (x - size, y - size), (x + size, y + size), (0, 0, 0), cv2.FILLED)
-        markers.append(OffsetMarker(record, numpy.array([x, y])))
+    if show_joint_offsets:
+        if offset_mapping is None:
+            offset_mapping = map_offset.OffsetMap(saved_offsets, FIELD_POSITIONS)
+        map_offset.draw(preview, offset_mapping, projection.preview_at, BOARD_HEIGHT)
+        for record in saved_offsets:
+            point = projection.preview_at(FIELD_POSITIONS[record["field_id"]])
+            if point is None or not (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
+                continue
+            x, y = point.round().astype(int)
+            size = OFFSET_MARKER_HALF_SIZE
+            cv2.rectangle(preview, (x - size, y - size), (x + size, y + size), (0, 0, 0), cv2.FILLED)
+            markers.append(OffsetMarker(record, numpy.array([x, y])))
     if offset_markers is not None:
         offset_markers[:] = markers
     return preview, title, projection
@@ -384,8 +394,12 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.tracking_status = "Pose: waiting | Board: waiting"
         self.sequence = 0
         self.frame = None
-        self.mask_enabled = False
-        self.show_fields = self.show_arucos = self.show_pieces = True
+        display_state = self.saved_settings.get("display_state", {})
+        if not isinstance(display_state, dict):
+            display_state = {}
+        for name, default in DISPLAY_DEFAULTS.items():
+            value = display_state.get(name, default)
+            setattr(self, name, value if isinstance(value, bool) else default)
         self.menu_open = False
         self.preview_dirty = False
         self.last_frame_time = time.perf_counter()
@@ -399,7 +413,8 @@ class GameWindow(preview_dialog.PreviewWindow):
             except (OSError, ValueError) as error:
                 piece_message = f"Could not load piece settings; using defaults: {error}"
         self.piece_controls = setup.calibrate_pieces.ControlsDialog(
-            piece_settings, setup.calibrate_pieces.SETTINGS_FILE, parent=self, shortcuts=False)
+            piece_settings, setup.calibrate_pieces.SETTINGS_FILE, parent=self, shortcuts=False,
+            display_settings=display_state)
         self.piece_controls.setWindowFlags(QtCore.Qt.Widget)
         self.piece_controls.status.setText(piece_message)
         self.piece_dock = QtWidgets.QDockWidget("Piece calibration", self)
@@ -412,7 +427,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.legend = QtWidgets.QLabel()
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | M: mask | F: fields | "
-                                   "A: ArUco | P: pieces | S: save pieces | R: reload pieces | Ctrl+ / Ctrl-: zoom | "
+                                   "A: ArUco | P: pieces | B: joint offsets | S: save pieces | R: reload pieces | Ctrl+ / Ctrl-: zoom | "
                                    "Right-click: Send / Move piece to same place / Move piece to field / Move robot / delete marker | "
                                    "Q / Esc: quit")
         controls.setWordWrap(True)
@@ -426,11 +441,11 @@ class GameWindow(preview_dialog.PreviewWindow):
         layout.addWidget(self.legend)
         layout.addWidget(controls)
         blend_controls = QtWidgets.QHBoxLayout()
-        blend_controls.addWidget(QtWidgets.QLabel("Original"))
+        blend_controls.addWidget(QtWidgets.QLabel("Mask"))
         self.piece_blend = setup.calibrate_pieces.BlendSlider()
-        self.piece_blend.setValue(piece_settings.get("blend_percent", 100))
+        mask_percent = display_state.get("blend_percent", 100)
+        self.piece_blend.setValue(mask_percent if type(mask_percent) is int and 0 <= mask_percent <= 100 else 100)
         blend_controls.addWidget(self.piece_blend, 1)
-        blend_controls.addWidget(QtWidgets.QLabel("Detection"))
         self.piece_blend_value = QtWidgets.QLabel(f"{self.piece_blend.value()}%")
         blend_controls.addWidget(self.piece_blend_value)
         self.piece_blend.valueChanged.connect(self.on_piece_blend_changed)
@@ -455,7 +470,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         layout.addLayout(gripper_controls)
         self.statusBar().showMessage(sender.error or "Right-click to Send a piece or move the robot to a piece or position.")
         self.pause_changed.connect(self.on_pause_changed)
-        for key in ("M", "F", "A", "P"):
+        for key in ("M", "F", "A", "P", "B"):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(lambda key=key: self.handle_key(key))
@@ -480,17 +495,17 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def piece_settings(self):
         settings = self.piece_controls.settings()
+        settings.update(self.piece_controls.display_settings())
         settings["blend_percent"] = self.piece_blend.value()
         return settings
 
     def save_piece_settings(self):
         try:
-            setup.calibrate_pieces.save_settings(setup.calibrate_pieces.SETTINGS_FILE, self.piece_settings())
+            setup.calibrate_pieces.save_settings(setup.calibrate_pieces.SETTINGS_FILE, self.piece_controls.settings())
         except (OSError, ValueError) as error:
             self.piece_controls.status.setText(f"Could not save piece settings: {error}")
         else:
-            self.piece_controls.status.setText(
-                "Saved all four colors, the active selection, display options, and the preview blend.")
+            self.piece_controls.status.setText("Saved color and algorithm settings for all four colors.")
 
     def reload_piece_settings(self):
         try:
@@ -498,9 +513,8 @@ class GameWindow(preview_dialog.PreviewWindow):
         except (OSError, ValueError) as error:
             self.piece_controls.status.setText(f"Could not reload piece settings: {error}")
         else:
-            self.piece_controls.apply_settings(settings, restore_selection=False)
-            self.piece_blend.setValue(settings.get("blend_percent", 100))
-            self.piece_controls.status.setText("Reloaded saved color settings, display options, and the preview blend.")
+            self.piece_controls.apply_settings(settings)
+            self.piece_controls.status.setText("Reloaded color and algorithm settings for all four colors.")
 
     def run_attempt_again(self, record):
         message = self.sender.run_again(record)
@@ -518,7 +532,8 @@ class GameWindow(preview_dialog.PreviewWindow):
             f"{'PAUSED' if self.paused else 'LIVE'} | FPS: {self.fps:.1f} | "
             f"{self.tracking_status} | "
             f"Mask: {'on' if self.mask_enabled else 'off'} | Fields: {'on' if self.show_fields else 'off'} | "
-            f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'}")
+            f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'} | "
+            f"Joint offsets: {'on' if self.show_joint_offsets else 'off'}")
 
     def on_pause_changed(self, paused):
         self.last_frame_time = time.perf_counter()
@@ -526,7 +541,7 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def handle_key(self, key):
         attribute = {"M": "mask_enabled", "F": "show_fields",
-                     "A": "show_arucos", "P": "show_pieces"}.get(key)
+                     "A": "show_arucos", "P": "show_pieces", "B": "show_joint_offsets"}.get(key)
         if attribute is not None:
             setattr(self, attribute, not getattr(self, attribute))
             self.preview_dirty = True
@@ -776,7 +791,7 @@ class GameWindow(preview_dialog.PreviewWindow):
                 show_arucos=self.show_arucos, show_pieces=self.show_pieces,
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
                 offset_mapping=self.offset_mapping, field_points=fields, camera_label=self.calibration.description,
-                piece_settings=self.piece_settings())
+                piece_settings=self.piece_settings(), show_joint_offsets=self.show_joint_offsets)
             radius = self.sender.zero_bend_distances.get(BEND_TABLE_HEIGHTS[0])
             if radius is not None:
                 draw_bend_circle(preview, projection, self.sender.bend_ranges.shoulder, radius)
@@ -793,6 +808,13 @@ class GameWindow(preview_dialog.PreviewWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.debug_dialog.close()
+        piece_settings = self.piece_settings()
+        self.saved_settings["display_state"] = {
+            **{name: getattr(self, name) for name in DISPLAY_DEFAULTS},
+            "display_elements": piece_settings["display_elements"],
+            "blend_percent": piece_settings["blend_percent"],
+            "active_color": piece_settings["active_color"],
+        }
         super().closeEvent(event)
 
 

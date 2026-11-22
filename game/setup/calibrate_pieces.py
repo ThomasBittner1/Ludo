@@ -20,6 +20,7 @@ import iphone_camera
 
 
 SETTINGS_FILE = pathlib.Path(__file__).resolve().with_name("pieces_colors.json")
+PREVIEW_SETTINGS_FILE = pathlib.Path(__file__).resolve().parents[1] / "_game_preview.json"
 PREVIEW_WINDOW = "Pieces (symmetry) - Original / detection blend"
 COLORS = ("yellow", "blue", "green", "red")
 DISPLAY_ELEMENTS = (
@@ -126,7 +127,7 @@ SPECS = {spec.key: spec for _, group in SLIDER_GROUPS for spec in group}
 
 
 def default_settings():
-    settings = {"version": 1, "active_color": "yellow", "blend_percent": 100, "colors": {}}
+    settings = {"version": 1, "colors": {}}
     hsv_ranges = {
         "yellow": (20, 40, 80, 255, 70, 255),
         "blue": (95, 130, 70, 255, 50, 255),
@@ -151,16 +152,6 @@ def validate_settings(settings):
     """Reject invalid files before changing any live controls."""
     if not isinstance(settings, dict) or settings.get("version") != 1:
         raise ValueError("Expected a settings object with version 1.")
-    if settings.get("active_color") not in COLORS:
-        raise ValueError("Unknown active color.")
-    blend = settings.get("blend_percent", 100)
-    if isinstance(blend, bool) or not isinstance(blend, int) or not 0 <= blend <= 100:
-        raise ValueError("blend_percent must be an integer from 0 to 100.")
-    display = settings.get("display_elements", {})
-    if not isinstance(display, dict) or any(
-        not isinstance(display.get(key, True), bool) for key, _label in DISPLAY_ELEMENTS
-    ):
-        raise ValueError("display_elements must contain boolean display options.")
     groups = settings.get("colors")
     if not isinstance(groups, dict):
         raise ValueError("Missing color settings.")
@@ -185,7 +176,8 @@ def validate_settings(settings):
         ):
             if values[lower] > values[upper]:
                 raise ValueError(f"{color}.{lower} must not exceed {upper}.")
-    return settings
+    # Older files also stored display preferences; only calibration belongs here.
+    return {"version": 1, "colors": groups}
 
 
 def load_settings(path):
@@ -200,13 +192,31 @@ def load_settings(path):
 
 
 def save_settings(path, settings):
-    validate_settings(settings)
+    settings = validate_settings(settings)
     path = pathlib.Path(path)
     # Replacing a completed temporary file preserves the previous save on failure.
     temporary = path.with_name(path.name + ".tmp")
     try:
         temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
         temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def load_preview_settings():
+    settings = json.loads(PREVIEW_SETTINGS_FILE.read_text(encoding="utf-8")) if PREVIEW_SETTINGS_FILE.exists() else {}
+    if not isinstance(settings, dict) or not isinstance(settings.get("display_state", {}), dict):
+        raise ValueError("Expected preview settings with a display_state object.")
+    return settings
+
+
+def save_display_settings(display_settings):
+    settings = load_preview_settings()
+    settings.setdefault("display_state", {}).update(display_settings)
+    temporary = PREVIEW_SETTINGS_FILE.with_suffix(".json.tmp")
+    try:
+        temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+        temporary.replace(PREVIEW_SETTINGS_FILE)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -666,11 +676,10 @@ class PreviewWindow(QtWidgets.QWidget):
         self.image = ImagePreview()
         layout.addWidget(self.image, 1)
         controls = QtWidgets.QHBoxLayout()
-        controls.addWidget(QtWidgets.QLabel("Original"))
+        controls.addWidget(QtWidgets.QLabel("Mask"))
         self.blend_slider = BlendSlider()
         self.blend_slider.setValue(blend_percent)
         controls.addWidget(self.blend_slider, 1)
-        controls.addWidget(QtWidgets.QLabel("Detection"))
         self.blend_value = QtWidgets.QLabel(f"{blend_percent}%")
         self.blend_value.setMinimumWidth(45)
         self.blend_slider.valueChanged.connect(lambda value: self.blend_value.setText(f"{value}%"))
@@ -688,7 +697,7 @@ class ControlsDialog(QtWidgets.QDialog):
     reload_requested = QtCore.pyqtSignal()
     pause_requested = QtCore.pyqtSignal()
 
-    def __init__(self, settings, settings_path, *, parent=None, shortcuts=True):
+    def __init__(self, settings, settings_path, *, parent=None, shortcuts=True, display_settings=None):
         super().__init__(parent)
         self.setWindowTitle("Piece detection settings - symmetry")
         self.resize(640, 790)
@@ -765,6 +774,7 @@ class ControlsDialog(QtWidgets.QDialog):
             shortcut.activated.connect(callback)
             self.shortcuts.append(shortcut)
         self.apply_settings(settings)
+        self.apply_display_settings(display_settings or {})
 
     def _value_changed(self, color, key):
         # Keep ordinary min/max pairs ordered; hue intentionally allows wrapping.
@@ -779,30 +789,41 @@ class ControlsDialog(QtWidgets.QDialog):
     def settings(self):
         return {
             "version": 1,
-            "active_color": COLORS[self.tabs.currentIndex()],
-            "display_elements": {key: checkbox.isChecked()
-                                 for key, checkbox in self.display_checkboxes.items()},
             "colors": {
                 color: {key: row.value() for key, row in rows.items()}
                 for color, rows in self.rows.items()
             },
         }
 
-    def apply_settings(self, settings, *, restore_selection=True):
-        settings = validate_settings(copy.deepcopy(settings))
+    def display_settings(self):
+        return {
+            "active_color": COLORS[self.tabs.currentIndex()],
+            "display_elements": {key: checkbox.isChecked()
+                                 for key, checkbox in self.display_checkboxes.items()},
+        }
+
+    def apply_display_settings(self, settings):
         display = settings.get("display_elements", {})
+        if not isinstance(display, dict):
+            display = {}
         for key, checkbox in self.display_checkboxes.items():
+            value = display.get(key, True)
             checkbox.blockSignals(True)
-            checkbox.setChecked(display.get(key, True))
+            checkbox.setChecked(value if isinstance(value, bool) else True)
             checkbox.blockSignals(False)
+        active_color = settings.get("active_color", COLORS[0])
+        if active_color in COLORS:
+            self.tabs.setCurrentIndex(COLORS.index(active_color))
+        self.settings_changed.emit()
+
+    def apply_settings(self, settings):
+        settings = validate_settings(copy.deepcopy(settings))
         # Do not let intermediate slider signals enforce old bounds during reload.
         for color, rows in self.rows.items():
             for key, row in rows.items():
                 row.blockSignals(True)
                 row.set_value(settings["colors"][color][key])
                 row.blockSignals(False)
-        if restore_selection:
-            self.tabs.setCurrentIndex(COLORS.index(settings["active_color"]))
         self.settings_changed.emit()
 
 
@@ -848,13 +869,19 @@ class CameraPreview(QtCore.QObject):
 
     def save(self):
         try:
-            settings = self.dialog.settings()
-            settings["blend_percent"] = self.blend_percent
-            save_settings(self.settings_path, settings)
+            save_settings(self.settings_path, self.dialog.settings())
         except (OSError, ValueError) as error:
             self.dialog.status.setText(f"Could not save settings: {error}")
         else:
-            self.dialog.status.setText("Saved all four colors, the active selection, display options, and the preview blend.")
+            self.dialog.status.setText("Saved color and algorithm settings for all four colors.")
+
+    def save_display(self):
+        settings = self.dialog.display_settings()
+        settings["blend_percent"] = self.blend_percent
+        try:
+            save_display_settings(settings)
+        except (OSError, ValueError) as error:
+            print(f"Could not save display settings: {error}", file=sys.stderr)
 
     def reload(self):
         try:
@@ -862,10 +889,8 @@ class CameraPreview(QtCore.QObject):
         except (OSError, ValueError) as error:
             self.dialog.status.setText(f"Could not reload settings: {error}")
         else:
-            self.dialog.apply_settings(settings, restore_selection=False)
-            self.set_blend(settings.get("blend_percent", 100))
-            self.window.blend_slider.setValue(self.blend_percent)
-            self.dialog.status.setText("Reloaded saved color settings, display options, and the preview blend.")
+            self.dialog.apply_settings(settings)
+            self.dialog.status.setText("Reloaded color and algorithm settings for all four colors.")
 
     def tick(self):
         try:
@@ -884,9 +909,10 @@ class CameraPreview(QtCore.QObject):
                     self.dirty = True
             if self.dirty:
                 settings = self.dialog.settings()
-                color = settings["active_color"]
+                display = self.dialog.display_settings()
+                color = display["active_color"]
                 self.result, _pieces, contour_count, axis_count = detection_preview(
-                    self.frame, settings["colors"][color], display_elements=settings["display_elements"],
+                    self.frame, settings["colors"][color], display_elements=display["display_elements"],
                     blend_percent=self.blend_percent)
                 status = (f"{color.title()} | {'PAUSED' if self.paused else 'LIVE'} | "
                           f"{contour_count} contours | {axis_count} axes")
@@ -915,13 +941,23 @@ def main():
             message = f"Could not load saved settings; using defaults: {error}"
             print(message, file=sys.stderr)
 
+    display_settings = {}
+    try:
+        display_settings = load_preview_settings().get("display_state", {})
+    except (OSError, ValueError) as error:
+        print(f"Could not load display settings: {error}", file=sys.stderr)
+    blend_percent = display_settings.get("blend_percent", 100)
+    if type(blend_percent) is not int or not 0 <= blend_percent <= 100:
+        blend_percent = 100
+
     source = iphone_camera.IPhoneCamera()
     try:
         source.start()
         app = create_application()
-        dialog = ControlsDialog(settings, SETTINGS_FILE)
+        dialog = ControlsDialog(settings, SETTINGS_FILE, display_settings=display_settings)
         dialog.status.setText(message)
-        preview = CameraPreview(app, source, dialog, SETTINGS_FILE, settings.get("blend_percent", 100))
+        preview = CameraPreview(app, source, dialog, SETTINGS_FILE, blend_percent)
+        app.aboutToQuit.connect(preview.save_display)
         preview.window.show()
         dialog.show()
         preview.timer.start()

@@ -7,5 +7,23 @@
   "scroll_position": [
     148,
     1217
-  ]
+  ],
+  "display_state": {
+    "mask_enabled": false,
+    "show_fields": false,
+    "show_arucos": false,
+    "show_pieces": true,
+    "show_joint_offsets": false,
+    "display_elements": {
+      "contours": false,
+      "axes": false,
+      "bounds": false,
+      "base_edges": false,
+      "midpoints": false,
+      "dimensions": false,
+      "base_centers": false
+    },
+    "blend_percent": 66,
+    "active_color": "blue"
+  }
 }
