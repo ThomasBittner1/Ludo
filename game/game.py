@@ -14,13 +14,13 @@ from PyQt5 import QtWidgets
 import board_config
 import board_mapping
 import camera_calibration
-import detect_pieces
 import debug_dialog
 import iphone_camera
 import joint_offset_controls
 import map_offset
 import preview_dialog
 import ros_scene
+import setup.calibrate_pieces
 
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
 BOARD_DATA = board_config.load(BOARD_YAML)
@@ -31,7 +31,7 @@ OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = False
+PLAY_FROM_RECORDING = "morning_darkness.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
 CAMERA_URL = iphone_camera.DEFAULT_URL
 
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
@@ -207,10 +207,23 @@ class BoardProjection:
 def make_preview(frame, matches, camera_matrix, distortion,
                  *, pose, mapping, mask_enabled=False, show_fields=True, show_arucos=True,
                  show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
-                 field_points=None, camera_label="Approximate camera"):
-    pieces = (detect_pieces.detect_pieces(frame, mapping[1] if mapping is not None else None, ['blue'])
-              if show_pieces else [])
+                 field_points=None, camera_label="Approximate camera", piece_settings=None):
     annotated = frame.copy()
+    pieces = []
+    contour_count = axis_count = 0
+    if show_pieces:
+        if piece_settings is None:
+            piece_settings = setup.calibrate_pieces.load_settings(setup.calibrate_pieces.SETTINGS_FILE)
+        color = piece_settings["active_color"]
+        # Detection always uses the board region; M only changes the displayed crop.
+        if mapping is not None:
+            region = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
+            cv2.fillConvexPoly(region, numpy.asarray(mapping[1]).round().astype(numpy.int32), 255)
+            detection, pieces, contour_count, axis_count = setup.calibrate_pieces.detection_preview(
+                frame, piece_settings["colors"][color], region=region,
+                display_elements=piece_settings.get("display_elements"),
+                blend_percent=piece_settings.get("blend_percent", 100))
+            annotated[region != 0] = detection[region != 0]
     if pose is not None:
         board_mapping.draw_pose_overlay(annotated, BASE_CORNERS, pose, camera_matrix, distortion)
     # Keep the camera orientation for both recognition and display.
@@ -244,16 +257,11 @@ def make_preview(frame, matches, camera_matrix, distortion,
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 1.05, (0, 255, 0), 3, cv2.LINE_AA)
     board_positions = []
-    for piece in pieces:
-        contour = preview_points(piece.contour, frame, preview).round().astype(numpy.int32)
-        cv2.polylines(preview, [contour], True, (0, 255, 0), 1, cv2.LINE_AA)
-        center = preview_points([piece.center], frame, preview)[0].round().astype(int)
-        position = tuple(center)
-        cv2.circle(preview, position, 6, (0, 0, 0), -1, cv2.LINE_AA)
-        cv2.circle(preview, position, 4, (255, 255, 255), -1, cv2.LINE_AA)
-        board_position = position_on_board(piece.center, pose, camera_matrix, distortion)
+    for _contour, center in pieces:
+        board_position = position_on_board(center, pose, camera_matrix, distortion)
         board_positions.append(board_position)
-    status = f" | {len(pieces)} pieces" if show_pieces else ""
+    status = (f" | {color.title()}: {contour_count} contours | {axis_count} axes | {len(pieces)} pieces"
+              if show_pieces else "")
     if show_arucos:
         pose_status = "Pose: unavailable" if pose is None else f"Pose RMS: {pose[2]:.1f} px"
         status += f" | {len(matches)} markers | {pose_status}"
@@ -268,10 +276,10 @@ def make_preview(frame, matches, camera_matrix, distortion,
     if mask_enabled:
         preview = board_mapping.mask_rectangle(preview, rectangle)
     if piece_views is not None:
-        piece_views[:] = [PieceView(index, piece.color,
-                                   preview_points(piece.contour, frame, preview),
-                                   preview_points([piece.center], frame, preview)[0], position)
-                         for index, (piece, position) in enumerate(zip(pieces, board_positions))]
+        piece_views[:] = [PieceView(index, color,
+                                   preview_points(contour, frame, preview),
+                                   preview_points([center], frame, preview)[0], position)
+                         for index, ((contour, center), position) in enumerate(zip(pieces, board_positions))]
     projection = BoardProjection(pose, camera_matrix, distortion, frame.shape[1::-1], preview.shape[1::-1])
     if offset_mapping is None:
         offset_mapping = map_offset.OffsetMap(saved_offsets, FIELD_POSITIONS)
@@ -382,11 +390,29 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.preview_dirty = False
         self.last_frame_time = time.perf_counter()
         self.fps = 0.0
+        piece_settings = setup.calibrate_pieces.default_settings()
+        piece_message = "Using defaults. Press S to save them."
+        if setup.calibrate_pieces.SETTINGS_FILE.exists():
+            try:
+                piece_settings = setup.calibrate_pieces.load_settings(setup.calibrate_pieces.SETTINGS_FILE)
+                piece_message = "Loaded saved piece settings."
+            except (OSError, ValueError) as error:
+                piece_message = f"Could not load piece settings; using defaults: {error}"
+        self.piece_controls = setup.calibrate_pieces.ControlsDialog(
+            piece_settings, setup.calibrate_pieces.SETTINGS_FILE, parent=self, shortcuts=False)
+        self.piece_controls.setWindowFlags(QtCore.Qt.Widget)
+        self.piece_controls.status.setText(piece_message)
+        self.piece_dock = QtWidgets.QDockWidget("Piece calibration", self)
+        self.piece_dock.setWidget(self.piece_controls)
+        self.addDockWidget(QtCore.Qt.RightDockWidgetArea, self.piece_dock)
+        self.piece_controls.settings_changed.connect(self.invalidate_pieces)
+        self.piece_controls.save_requested.connect(self.save_piece_settings)
+        self.piece_controls.reload_requested.connect(self.reload_piece_settings)
         self.image.context_menu.connect(self.show_context_menu)
         self.legend = QtWidgets.QLabel()
         self.legend.setMargin(8)
         controls = QtWidgets.QLabel("Space: pause/resume | M: mask | F: fields | "
-                                   "A: ArUco | P: pieces | Ctrl+ / Ctrl-: zoom | "
+                                   "A: ArUco | P: pieces | S: save pieces | R: reload pieces | Ctrl+ / Ctrl-: zoom | "
                                    "Right-click: Send / Move piece to same place / Move piece to field / Move robot / delete marker | "
                                    "Q / Esc: quit")
         controls.setWordWrap(True)
@@ -399,6 +425,16 @@ class GameWindow(preview_dialog.PreviewWindow):
         layout.addWidget(self.offset_controls)
         layout.addWidget(self.legend)
         layout.addWidget(controls)
+        blend_controls = QtWidgets.QHBoxLayout()
+        blend_controls.addWidget(QtWidgets.QLabel("Original"))
+        self.piece_blend = setup.calibrate_pieces.BlendSlider()
+        self.piece_blend.setValue(piece_settings.get("blend_percent", 100))
+        blend_controls.addWidget(self.piece_blend, 1)
+        blend_controls.addWidget(QtWidgets.QLabel("Detection"))
+        self.piece_blend_value = QtWidgets.QLabel(f"{self.piece_blend.value()}%")
+        blend_controls.addWidget(self.piece_blend_value)
+        self.piece_blend.valueChanged.connect(self.on_piece_blend_changed)
+        self.piece_controls.display_layout.addLayout(blend_controls)
         gripper_controls = QtWidgets.QHBoxLayout()
         default_button = QtWidgets.QPushButton("default")
         default_button.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -424,11 +460,47 @@ class GameWindow(preview_dialog.PreviewWindow):
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(lambda key=key: self.handle_key(key))
             self.shortcuts.append(shortcut)
+        for key, callback in (("S", self.save_piece_settings), ("R", self.reload_piece_settings)):
+            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(callback)
+            self.shortcuts.append(shortcut)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(30)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.update_legend()
+
+    def invalidate_pieces(self):
+        self.preview_dirty = True
+
+    def on_piece_blend_changed(self, percent):
+        self.piece_blend_value.setText(f"{percent}%")
+        self.invalidate_pieces()
+
+    def piece_settings(self):
+        settings = self.piece_controls.settings()
+        settings["blend_percent"] = self.piece_blend.value()
+        return settings
+
+    def save_piece_settings(self):
+        try:
+            setup.calibrate_pieces.save_settings(setup.calibrate_pieces.SETTINGS_FILE, self.piece_settings())
+        except (OSError, ValueError) as error:
+            self.piece_controls.status.setText(f"Could not save piece settings: {error}")
+        else:
+            self.piece_controls.status.setText(
+                "Saved all four colors, the active selection, display options, and the preview blend.")
+
+    def reload_piece_settings(self):
+        try:
+            settings = setup.calibrate_pieces.load_settings(setup.calibrate_pieces.SETTINGS_FILE)
+        except (OSError, ValueError) as error:
+            self.piece_controls.status.setText(f"Could not reload piece settings: {error}")
+        else:
+            self.piece_controls.apply_settings(settings, restore_selection=False)
+            self.piece_blend.setValue(settings.get("blend_percent", 100))
+            self.piece_controls.status.setText("Reloaded saved color settings, display options, and the preview blend.")
 
     def run_attempt_again(self, record):
         message = self.sender.run_again(record)
@@ -703,7 +775,8 @@ class GameWindow(preview_dialog.PreviewWindow):
                 mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                 show_arucos=self.show_arucos, show_pieces=self.show_pieces,
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
-                offset_mapping=self.offset_mapping, field_points=fields, camera_label=self.calibration.description)
+                offset_mapping=self.offset_mapping, field_points=fields, camera_label=self.calibration.description,
+                piece_settings=self.piece_settings())
             radius = self.sender.zero_bend_distances.get(BEND_TABLE_HEIGHTS[0])
             if radius is not None:
                 draw_bend_circle(preview, projection, self.sender.bend_ranges.shoulder, radius)
@@ -725,8 +798,9 @@ class GameWindow(preview_dialog.PreviewWindow):
 
 def main():
     app = preview_dialog.create_application()
-    with preview_dialog.VideoSource(CAMERA_URL, do_record=DO_RECORD, play_from_recording=PLAY_FROM_RECORDING,
-                                    recording_file=RECORDING_FILE) as source:
+    video_file = RECORDING_FILE.parent / PLAY_FROM_RECORDING if PLAY_FROM_RECORDING else RECORDING_FILE
+    with preview_dialog.VideoSource(CAMERA_URL, do_record=DO_RECORD, play_from_recording=bool(PLAY_FROM_RECORDING),
+                                    recording_file=video_file) as source:
         sender = ros_scene.PieceSender()
         try:
             window = GameWindow(source, sender)

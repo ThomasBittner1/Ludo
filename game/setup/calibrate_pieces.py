@@ -22,6 +22,15 @@ import iphone_camera
 SETTINGS_FILE = pathlib.Path(__file__).resolve().with_name("pieces_colors.json")
 PREVIEW_WINDOW = "Pieces (symmetry) - Original / detection blend"
 COLORS = ("yellow", "blue", "green", "red")
+DISPLAY_ELEMENTS = (
+    ("contours", "Contours"),
+    ("axes", "Symmetry axes"),
+    ("bounds", "Bounding rectangles"),
+    ("base_edges", "Base edges"),
+    ("midpoints", "Height midpoints"),
+    ("dimensions", "Width / height / ratio"),
+    ("base_centers", "Base centers"),
+)
 
 
 def create_application():
@@ -147,6 +156,11 @@ def validate_settings(settings):
     blend = settings.get("blend_percent", 100)
     if isinstance(blend, bool) or not isinstance(blend, int) or not 0 <= blend <= 100:
         raise ValueError("blend_percent must be an integer from 0 to 100.")
+    display = settings.get("display_elements", {})
+    if not isinstance(display, dict) or any(
+        not isinstance(display.get(key, True), bool) for key, _label in DISPLAY_ELEMENTS
+    ):
+        raise ValueError("display_elements must contain boolean display options.")
     groups = settings.get("colors")
     if not isinstance(groups, dict):
         raise ValueError("Missing color settings.")
@@ -197,7 +211,7 @@ def save_settings(path, settings):
         temporary.unlink(missing_ok=True)
 
 
-def detect_pieces(frame, values):
+def detect_pieces(frame, values, *, region=None):
     """Return the cleaned HSV mask and accepted external contours."""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     lower = (values["h_min"], values["s_min"], values["v_min"])
@@ -209,6 +223,8 @@ def detect_pieces(frame, values):
         high_red = cv2.inRange(hsv, lower, (179, *upper[1:]))
         mask = cv2.bitwise_or(low_red, high_red)
 
+    if region is not None:
+        mask = cv2.bitwise_and(mask, region)
     for key, operation in (
         ("opening_radius", cv2.MORPH_OPEN), ("closing_radius", cv2.MORPH_CLOSE),
     ):
@@ -217,6 +233,8 @@ def detect_pieces(frame, values):
             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
             mask = cv2.morphologyEx(mask, operation, kernel)
     mask = cv2.medianBlur(mask, values["blur_kernel"])
+    if region is not None:
+        mask = cv2.bitwise_and(mask, region)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     accepted = []
     for contour in contours:
@@ -474,12 +492,16 @@ def estimate_base_center(axis, measurement, offset_percent):
     return center + t * (base - center)
 
 
-def draw_rectangle_measurements(image, rectangle, measurement):
-    divider = measurement.divider.round().astype(numpy.int32)
-    cv2.line(image, tuple(divider[0]), tuple(divider[1]), (180, 180, 180), 1, cv2.LINE_AA)
-    if measurement.base_edge is not None:
+def draw_rectangle_measurements(image, rectangle, measurement, *,
+                                show_midpoint=True, show_base_edge=True, show_dimensions=True):
+    if show_midpoint:
+        divider = measurement.divider.round().astype(numpy.int32)
+        cv2.line(image, tuple(divider[0]), tuple(divider[1]), (180, 180, 180), 1, cv2.LINE_AA)
+    if show_base_edge and measurement.base_edge is not None:
         edge = measurement.base_edge.round().astype(numpy.int32)
         cv2.line(image, tuple(edge[0]), tuple(edge[1]), (255, 0, 255), 5, cv2.LINE_AA)
+    if not show_dimensions:
+        return
     label = (f"W:{measurement.width:.0f} H:{measurement.height:.0f} "
              f"ratio:{measurement.height / measurement.width:.2f}")
     if measurement.base_edge is None:
@@ -491,6 +513,45 @@ def draw_rectangle_measurements(image, rectangle, measurement):
                                 image.shape[0] - baseline - 1))
     cv2.putText(image, label, (x, y), font, scale, (0, 0, 0), 3, cv2.LINE_AA)
     cv2.putText(image, label, (x, y), font, scale, (255, 255, 255), 1, cv2.LINE_AA)
+
+
+def detection_preview(frame, values, *, region=None, display_elements=None, blend_percent=100):
+    """Draw each available detection stage, retaining contours without a valid axis."""
+    display = {key: True for key, _label in DISPLAY_ELEMENTS}
+    if display_elements is not None:
+        display.update(display_elements)
+    mask, contours = detect_pieces(frame, values, region=region)
+    alpha = blend_percent / 100.0
+    result = cv2.addWeighted(frame, 1.0 - alpha, cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR), alpha, 0)
+    if display["contours"]:
+        cv2.drawContours(result, contours, -1, (0, 255, 0), 2)
+    pieces = []
+    axis_count = 0
+    for contour in contours:
+        base_center = None
+        axis = fit_symmetry_axis(contour, values)
+        if axis is not None:
+            rectangle = fit_symmetry_rectangle(contour, axis)
+            if rectangle is not None:
+                corners = rectangle.round().astype(numpy.int32)
+                measurement = measure_rectangle(rectangle, contour, mask)
+                if measurement is not None:
+                    draw_rectangle_measurements(
+                        result, rectangle, measurement, show_midpoint=display["midpoints"],
+                        show_base_edge=display["base_edges"], show_dimensions=display["dimensions"])
+                    base_center = estimate_base_center(axis, measurement, values["base_offset_percent"])
+                if display["bounds"]:
+                    cv2.polylines(result, [corners], True, (0, 255, 255), 2, cv2.LINE_AA)
+            if display["axes"]:
+                cv2.line(result, axis.start, axis.end, (255, 255, 0), 2, cv2.LINE_AA)
+            if base_center is not None:
+                if display["base_centers"]:
+                    point = tuple(int(round(coordinate)) for coordinate in base_center)
+                    cv2.circle(result, point, 6, (0, 0, 0), -1, cv2.LINE_AA)
+                    cv2.circle(result, point, 4, (255, 255, 255), -1, cv2.LINE_AA)
+                pieces.append((contour, base_center))
+            axis_count += 1
+    return result, pieces, len(contours), axis_count
 
 
 class SliderRow(QtWidgets.QWidget):
@@ -542,7 +603,7 @@ class BlendSlider(QtWidgets.QSlider):
     def __init__(self):
         super().__init__(QtCore.Qt.Horizontal)
         self.setRange(0, 100)
-        self.setToolTip("Click or drag anywhere: 0% original, 100% detection result.")
+        self.setToolTip("0% original, 100% detection mask. Selected overlays stay fully visible.")
 
     def _move_to(self, event):
         percent = round(100 * event.pos().x() / max(1, self.width() - 1))
@@ -627,15 +688,15 @@ class ControlsDialog(QtWidgets.QDialog):
     reload_requested = QtCore.pyqtSignal()
     pause_requested = QtCore.pyqtSignal()
 
-    def __init__(self, settings, settings_path):
-        super().__init__()
+    def __init__(self, settings, settings_path, *, parent=None, shortcuts=True):
+        super().__init__(parent)
         self.setWindowTitle("Piece detection settings - symmetry")
         self.resize(640, 790)
         self.rows = {}
         layout = QtWidgets.QVBoxLayout(self)
         instructions = QtWidgets.QLabel(
             "Q: quit   |   S: save   |   R: reload saved   |   Space: pause/resume\n"
-            "Preview slider: 0% original, 100% detection.\n"
+            "Preview slider: 0% original, 100% detection mask; overlays stay visible.\n"
             "The selected tab controls which color is detected.\n"
             "Green: contours | Cyan: mirror axis | Yellow: bounds\n"
             "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
@@ -644,6 +705,17 @@ class ControlsDialog(QtWidgets.QDialog):
         )
         instructions.setWordWrap(True)
         layout.addWidget(instructions)
+        display_group = QtWidgets.QGroupBox("Piece display")
+        self.display_layout = QtWidgets.QVBoxLayout(display_group)
+        checkboxes = QtWidgets.QGridLayout()
+        self.display_checkboxes = {}
+        for index, (key, label) in enumerate(DISPLAY_ELEMENTS):
+            checkbox = QtWidgets.QCheckBox(label)
+            checkbox.toggled.connect(lambda _checked: self.settings_changed.emit())
+            self.display_checkboxes[key] = checkbox
+            checkboxes.addWidget(checkbox, index // 2, index % 2)
+        self.display_layout.addLayout(checkboxes)
+        layout.addWidget(display_group)
         self.tabs = QtWidgets.QTabWidget()
         layout.addWidget(self.tabs)
         for color in COLORS:
@@ -666,6 +738,12 @@ class ControlsDialog(QtWidgets.QDialog):
             self.tabs.addTab(scroll, color.title())
         self.tabs.currentChanged.connect(lambda _: self.settings_changed.emit())
 
+        buttons = QtWidgets.QHBoxLayout()
+        for label, signal in (("Save (S)", self.save_requested), ("Reload (R)", self.reload_requested)):
+            button = QtWidgets.QPushButton(label)
+            button.clicked.connect(lambda _checked=False, signal=signal: signal.emit())
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -679,6 +757,8 @@ class ControlsDialog(QtWidgets.QDialog):
             ("Q", self.reject), ("S", self.save_requested.emit),
             ("R", self.reload_requested.emit), ("Space", self.pause_requested.emit),
         ):
+            if not shortcuts:
+                continue
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
             shortcut.setContext(QtCore.Qt.ApplicationShortcut)
             shortcut.setAutoRepeat(False)
@@ -700,6 +780,8 @@ class ControlsDialog(QtWidgets.QDialog):
         return {
             "version": 1,
             "active_color": COLORS[self.tabs.currentIndex()],
+            "display_elements": {key: checkbox.isChecked()
+                                 for key, checkbox in self.display_checkboxes.items()},
             "colors": {
                 color: {key: row.value() for key, row in rows.items()}
                 for color, rows in self.rows.items()
@@ -708,6 +790,11 @@ class ControlsDialog(QtWidgets.QDialog):
 
     def apply_settings(self, settings, *, restore_selection=True):
         settings = validate_settings(copy.deepcopy(settings))
+        display = settings.get("display_elements", {})
+        for key, checkbox in self.display_checkboxes.items():
+            checkbox.blockSignals(True)
+            checkbox.setChecked(display.get(key, True))
+            checkbox.blockSignals(False)
         # Do not let intermediate slider signals enforce old bounds during reload.
         for color, rows in self.rows.items():
             for key, row in rows.items():
@@ -757,7 +844,7 @@ class CameraPreview(QtCore.QObject):
 
     def set_blend(self, percent):
         self.blend_percent = percent
-        self.display_dirty = True
+        self.invalidate()
 
     def save(self):
         try:
@@ -767,7 +854,7 @@ class CameraPreview(QtCore.QObject):
         except (OSError, ValueError) as error:
             self.dialog.status.setText(f"Could not save settings: {error}")
         else:
-            self.dialog.status.setText("Saved all four colors, the active selection, and the preview blend.")
+            self.dialog.status.setText("Saved all four colors, the active selection, display options, and the preview blend.")
 
     def reload(self):
         try:
@@ -778,7 +865,7 @@ class CameraPreview(QtCore.QObject):
             self.dialog.apply_settings(settings, restore_selection=False)
             self.set_blend(settings.get("blend_percent", 100))
             self.window.blend_slider.setValue(self.blend_percent)
-            self.dialog.status.setText("Reloaded saved settings for all four colors and the preview blend.")
+            self.dialog.status.setText("Reloaded saved color settings, display options, and the preview blend.")
 
     def tick(self):
         try:
@@ -798,32 +885,11 @@ class CameraPreview(QtCore.QObject):
             if self.dirty:
                 settings = self.dialog.settings()
                 color = settings["active_color"]
-                mask, contours = detect_pieces(self.frame, settings["colors"][color])
-                self.result = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
-                cv2.drawContours(self.result, contours, -1, (0, 255, 0), 2)
-                axis_count = 0
-                for contour in contours:
-                    base_center = None
-                    axis = fit_symmetry_axis(contour, settings["colors"][color])
-                    if axis is not None:
-                        rectangle = fit_symmetry_rectangle(contour, axis)
-                        if rectangle is not None:
-                            corners = rectangle.round().astype(numpy.int32)
-                            measurement = measure_rectangle(rectangle, contour, mask)
-                            if measurement is not None:
-                                draw_rectangle_measurements(self.result, rectangle, measurement)
-                                base_center = estimate_base_center(
-                                    axis, measurement, settings["colors"][color]["base_offset_percent"]
-                                )
-                            cv2.polylines(self.result, [corners], True, (0, 255, 255), 2, cv2.LINE_AA)
-                        cv2.line(self.result, axis.start, axis.end, (255, 255, 0), 2, cv2.LINE_AA)
-                        if base_center is not None:
-                            point = tuple(int(round(coordinate)) for coordinate in base_center)
-                            cv2.circle(self.result, point, 6, (0, 0, 0), -1, cv2.LINE_AA)
-                            cv2.circle(self.result, point, 4, (255, 255, 255), -1, cv2.LINE_AA)
-                        axis_count += 1
+                self.result, _pieces, contour_count, axis_count = detection_preview(
+                    self.frame, settings["colors"][color], display_elements=settings["display_elements"],
+                    blend_percent=self.blend_percent)
                 status = (f"{color.title()} | {'PAUSED' if self.paused else 'LIVE'} | "
-                          f"{len(contours)} contours | {axis_count} axes")
+                          f"{contour_count} contours | {axis_count} axes")
                 cv2.putText(self.result, status, (20, 30), cv2.FONT_HERSHEY_SIMPLEX,
                             0.7, (0, 0, 0), 4, cv2.LINE_AA)
                 cv2.putText(self.result, status, (20, 30), cv2.FONT_HERSHEY_SIMPLEX,
@@ -831,9 +897,7 @@ class CameraPreview(QtCore.QObject):
                 self.dirty = False
                 self.display_dirty = True
             if self.display_dirty:
-                alpha = self.blend_percent / 100.0
-                display_frame = cv2.addWeighted(self.frame, 1.0 - alpha, self.result, alpha, 0)
-                self.window.image.show_frame(display_frame)
+                self.window.image.show_frame(self.result)
                 self.display_dirty = False
         except (cv2.error, RuntimeError) as error:
             print(f"Camera preview stopped: {error}", file=sys.stderr)
