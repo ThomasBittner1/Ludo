@@ -1,12 +1,12 @@
 {
-  "image_scale": 1.948717100000002,
+  "image_scale": 1.331000000000002,
   "window_size": [
-    2678,
+    2721,
     1965
   ],
   "scroll_position": [
-    148,
-    1217
+    0,
+    744
   ],
   "display_state": {
     "mask_enabled": false,
@@ -19,15 +19,15 @@
       "lines": false,
       "midpoints": false,
       "labels": false,
-      "base_centers": false
+      "base_centers": true
     },
-    "blend_percent": 59,
+    "blend_percent": 0,
     "active_color": "red",
     "enabled_colors": {
       "yellow": false,
-      "blue": true,
+      "blue": false,
       "green": false,
-      "red": false
+      "red": true
     }
   }
 }

@@ -13,6 +13,8 @@ from PyQt5 import QtWidgets
 
 SETTINGS_FILE = pathlib.Path(__file__).resolve().with_name("pieces_colors.json")
 COLORS = ("yellow", "blue", "green", "red")
+COLOR_BGR = {"yellow": (0, 255, 255), "blue": (255, 0, 0),
+             "green": (0, 255, 0), "red": (0, 0, 255)}
 DISPLAY_ELEMENTS = (
     ("contours", "Contours"),
     ("lines", "lines"),
@@ -33,8 +35,8 @@ class SliderSpec:
     tooltip: str = ""
 
 
-SLIDER_GROUPS = (
-    ("HSV range (H min > H max wraps around red)", (
+COLOR_RANGE_GROUPS = {
+    "hsv": ("HSV range (H min > H max wraps around red)", (
         SliderSpec("h_min", "H min", 0, 179),
         SliderSpec("h_max", "H max", 0, 179),
         SliderSpec("s_min", "S min", 0, 255),
@@ -42,6 +44,17 @@ SLIDER_GROUPS = (
         SliderSpec("v_min", "V min", 0, 255),
         SliderSpec("v_max", "V max", 0, 255),
     )),
+    "lab": ("Lab range (8-bit channels: 0–255)", (
+        SliderSpec("l_min", "L min", 0, 255),
+        SliderSpec("l_max", "L max", 0, 255),
+        SliderSpec("a_min", "a(g->r) min", 0, 255),
+        SliderSpec("a_max", "a(g->r) max", 0, 255),
+        SliderSpec("b_min", "b(b-y) min", 0, 255),
+        SliderSpec("b_max", "b(b-y) max", 0, 255),
+    )),
+}
+LAB_DEFAULTS = {"l_min": 0, "l_max": 255, "a_min": 0, "a_max": 255, "b_min": 0, "b_max": 255}
+SLIDER_GROUPS = (
     ("Mask cleanup (radius 0 disables opening/closing)", (
         SliderSpec("opening_radius", "Opening radius (px)", 0, 10),
         SliderSpec("closing_radius", "Closing radius (px)", 0, 10),
@@ -96,7 +109,7 @@ SLIDER_GROUPS = (
         )),
     )),
 )
-SPECS = {spec.key: spec for _, group in SLIDER_GROUPS for spec in group}
+SPECS = {spec.key: spec for _, group in (*COLOR_RANGE_GROUPS.values(), *SLIDER_GROUPS) for spec in group}
 
 
 def default_settings():
@@ -112,6 +125,7 @@ def default_settings():
             zip(("h_min", "h_max", "s_min", "s_max", "v_min", "v_max"), bounds)
         )
         settings["colors"][color].update(
+            color_space="hsv", **LAB_DEFAULTS,
             opening_radius=1, closing_radius=1, blur_kernel=5,
             min_area=75, max_area=3000, min_circularity=0,
             axis_angle_step=5, axis_offset_percent=8, axis_profile_weight=0.25,
@@ -128,10 +142,16 @@ def validate_settings(settings):
     groups = settings.get("colors")
     if not isinstance(groups, dict):
         raise ValueError("Missing color settings.")
+    colors = {}
     for color in COLORS:
         values = groups.get(color)
         if not isinstance(values, dict):
             raise ValueError(f"Missing {color} settings.")
+        # Existing HSV calibrations retain their ranges and gain independent Lab ranges.
+        values = {"color_space": "hsv", **LAB_DEFAULTS, **values}
+        color_space = values["color_space"]
+        if not isinstance(color_space, str) or color_space not in COLOR_RANGE_GROUPS:
+            raise ValueError(f"{color}.color_space must be hsv or lab.")
         for key, spec in SPECS.items():
             value = values.get(key)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -146,12 +166,13 @@ def validate_settings(settings):
                 raise ValueError(f"{color}.{key} is outside its slider range or step.")
         for lower, upper in (
             ("s_min", "s_max"), ("v_min", "v_max"), ("min_area", "max_area"),
+            ("l_min", "l_max"), ("a_min", "a_max"), ("b_min", "b_max"),
         ):
             if values[lower] > values[upper]:
                 raise ValueError(f"{color}.{lower} must not exceed {upper}.")
+        colors[color] = {"color_space": color_space, **{key: values[key] for key in SPECS}}
     # Older files also stored display preferences; only calibration belongs here.
-    return {"version": 1,
-            "colors": {color: {key: groups[color][key] for key in SPECS} for color in COLORS}}
+    return {"version": 1, "colors": colors}
 
 
 def load_settings(path):
@@ -178,16 +199,25 @@ def save_settings(path, settings):
 
 
 def detect_pieces(frame, values, *, region=None):
-    """Return the cleaned HSV mask and accepted external contours."""
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    lower = (values["h_min"], values["s_min"], values["v_min"])
-    upper = (values["h_max"], values["s_max"], values["v_max"])
-    if lower[0] <= upper[0]:
-        mask = cv2.inRange(hsv, lower, upper)
+    """Return the cleaned mask and contours using the selected color space."""
+    color_space = values.get("color_space", "hsv")
+    if color_space == "lab":
+        lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
+        lower = (values["l_min"], values["a_min"], values["b_min"])
+        upper = (values["l_max"], values["a_max"], values["b_max"])
+        mask = cv2.inRange(lab, lower, upper)
+    elif color_space == "hsv":
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        lower = (values["h_min"], values["s_min"], values["v_min"])
+        upper = (values["h_max"], values["s_max"], values["v_max"])
+        if lower[0] <= upper[0]:
+            mask = cv2.inRange(hsv, lower, upper)
+        else:
+            low_red = cv2.inRange(hsv, (0, *lower[1:]), upper)
+            high_red = cv2.inRange(hsv, lower, (179, *upper[1:]))
+            mask = cv2.bitwise_or(low_red, high_red)
     else:
-        low_red = cv2.inRange(hsv, (0, *lower[1:]), upper)
-        high_red = cv2.inRange(hsv, lower, (179, *upper[1:]))
-        mask = cv2.bitwise_or(low_red, high_red)
+        raise ValueError(f"Unknown color space: {color_space}")
 
     if region is not None:
         mask = cv2.bitwise_and(mask, region)
@@ -508,6 +538,11 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
                     measurement = measure_rectangle(rectangle, contour, mask)
                     if measurement is not None:
                         center = estimate_base_center(axis, measurement, values["base_offset_percent"])
+            else:
+                # Use the shape's area centroid when no reliable symmetry axis exists.
+                moments = cv2.moments(contour)
+                if moments["m00"] > 0:
+                    center = numpy.array([moments["m10"], moments["m01"]]) / moments["m00"]
             detections.append(DetectedContour(color, contour, axis, rectangle, measurement, center))
 
     result = frame.copy()
@@ -516,7 +551,7 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
         result = cv2.addWeighted(frame, 1.0 - alpha, cv2.cvtColor(combined_mask, cv2.COLOR_GRAY2BGR), alpha, 0)
     if display["contours"]:
         contours = [detection.contour for detection in detections]
-        cv2.drawContours(result, contours, -1, (0, 255, 0), 2)
+        cv2.drawContours(result, contours, -1, (0, 255, 0), 1)
     for detection in detections:
         if detection.rectangle is not None:
             if detection.measurement is not None:
@@ -535,6 +570,7 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
                 point = tuple(int(round(coordinate)) for coordinate in detection.center)
                 cv2.circle(result, point, 6, (0, 0, 0), -1, cv2.LINE_AA)
                 cv2.circle(result, point, 4, (255, 255, 255), -1, cv2.LINE_AA)
+                cv2.circle(result, point, 2, COLOR_BGR[detection.color], -1, cv2.LINE_AA)
             pieces.append((detection.color, detection.contour, detection.center))
     return result, pieces, len(detections), axis_count
 
@@ -625,6 +661,8 @@ class ControlsDialog(QtWidgets.QWidget):
         super().__init__(parent)
         self.rows = {}
         self.enabled_checkboxes = {}
+        self.color_space_combos = {}
+        self.color_range_stacks = {}
         layout = QtWidgets.QVBoxLayout(self)
         instructions = QtWidgets.QLabel(
             "Q: quit   |   S: save   |   R: reload saved   |   Space: pause/resume\n"
@@ -657,16 +695,23 @@ class ControlsDialog(QtWidgets.QWidget):
             checkbox.toggled.connect(lambda _checked: self.settings_changed.emit())
             self.enabled_checkboxes[color] = checkbox
             tab_layout.addWidget(checkbox)
+            color_space_controls = QtWidgets.QHBoxLayout()
+            color_space_controls.addWidget(QtWidgets.QLabel("Color space"))
+            combo = QtWidgets.QComboBox()
+            combo.addItem("HSV", "hsv")
+            combo.addItem("Lab", "lab")
+            self.color_space_combos[color] = combo
+            color_space_controls.addWidget(combo, 1)
+            tab_layout.addLayout(color_space_controls)
             self.rows[color] = {}
+            stack = QtWidgets.QStackedWidget()
+            self.color_range_stacks[color] = stack
+            for title, specs in COLOR_RANGE_GROUPS.values():
+                stack.addWidget(self.create_slider_group(color, title, specs))
+            combo.currentIndexChanged.connect(lambda index, c=color: self._color_space_changed(c, index))
+            tab_layout.addWidget(stack)
             for title, specs in SLIDER_GROUPS:
-                box = QtWidgets.QGroupBox(title)
-                group_layout = QtWidgets.QVBoxLayout(box)
-                for spec in specs:
-                    row = SliderRow(spec)
-                    row.changed.connect(lambda c=color, k=spec.key: self._value_changed(c, k))
-                    self.rows[color][spec.key] = row
-                    group_layout.addWidget(row)
-                tab_layout.addWidget(box)
+                tab_layout.addWidget(self.create_slider_group(color, title, specs))
             tab_layout.addStretch()
             scroll = QtWidgets.QScrollArea()
             scroll.setWidgetResizable(True)
@@ -690,9 +735,24 @@ class ControlsDialog(QtWidgets.QWidget):
         self.apply_settings(settings)
         self.apply_display_settings(display_settings or {})
 
+    def create_slider_group(self, color, title, specs):
+        box = QtWidgets.QGroupBox(title)
+        group_layout = QtWidgets.QVBoxLayout(box)
+        for spec in specs:
+            row = SliderRow(spec)
+            row.changed.connect(lambda c=color, k=spec.key: self._value_changed(c, k))
+            self.rows[color][spec.key] = row
+            group_layout.addWidget(row)
+        return box
+
+    def _color_space_changed(self, color, index):
+        self.color_range_stacks[color].setCurrentIndex(index)
+        self.settings_changed.emit()
+
     def _value_changed(self, color, key):
         # Keep ordinary min/max pairs ordered; hue intentionally allows wrapping.
-        pairs = (("s_min", "s_max"), ("v_min", "v_max"), ("min_area", "max_area"))
+        pairs = (("s_min", "s_max"), ("v_min", "v_max"), ("min_area", "max_area"),
+                 ("l_min", "l_max"), ("a_min", "a_max"), ("b_min", "b_max"))
         rows = self.rows[color]
         for lower, upper in pairs:
             if key in (lower, upper) and rows[lower].value() > rows[upper].value():
@@ -704,7 +764,8 @@ class ControlsDialog(QtWidgets.QWidget):
         return {
             "version": 1,
             "colors": {
-                color: {key: row.value() for key, row in rows.items()}
+                color: {"color_space": self.color_space_combos[color].currentData(),
+                        **{key: row.value() for key, row in rows.items()}}
                 for color, rows in self.rows.items()
             },
         }
@@ -748,6 +809,11 @@ class ControlsDialog(QtWidgets.QWidget):
         settings = validate_settings(settings)
         # Do not let intermediate slider signals enforce old bounds during reload.
         for color, rows in self.rows.items():
+            combo = self.color_space_combos[color]
+            combo.blockSignals(True)
+            combo.setCurrentIndex(combo.findData(settings["colors"][color]["color_space"]))
+            combo.blockSignals(False)
+            self.color_range_stacks[color].setCurrentIndex(combo.currentIndex())
             for key, row in rows.items():
                 row.blockSignals(True)
                 row.set_value(settings["colors"][color][key])
