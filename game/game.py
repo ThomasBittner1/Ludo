@@ -222,14 +222,14 @@ def make_preview(frame, matches, camera_matrix, distortion,
     if show_pieces:
         if piece_settings is None:
             piece_settings = setup.calibrate_pieces.load_settings(setup.calibrate_pieces.SETTINGS_FILE)
-        color = piece_settings.get("active_color", setup.calibrate_pieces.COLORS[0])
         # Detection always uses the board region; M only changes the displayed crop.
         if mapping is not None:
             region = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
             cv2.fillConvexPoly(region, numpy.asarray(mapping[1]).round().astype(numpy.int32), 255)
             detection, pieces, contour_count, axis_count = setup.calibrate_pieces.detection_preview(
-                frame, piece_settings["colors"][color], region=region,
+                frame, piece_settings["colors"], region=region,
                 display_elements=piece_settings.get("display_elements"),
+                enabled_colors=piece_settings.get("enabled_colors"),
                 blend_percent=piece_settings.get("blend_percent", 100))
             annotated[region != 0] = detection[region != 0]
     if pose is not None:
@@ -265,10 +265,10 @@ def make_preview(frame, matches, camera_matrix, distortion,
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 1.05, (0, 255, 0), 3, cv2.LINE_AA)
     board_positions = []
-    for _contour, center in pieces:
+    for _color, _contour, center in pieces:
         board_position = position_on_board(center, pose, camera_matrix, distortion)
         board_positions.append(board_position)
-    status = (f" | {color.title()}: {contour_count} contours | {axis_count} axes | {len(pieces)} pieces"
+    status = (f" | {contour_count} contours | {axis_count} axes | {len(pieces)} pieces"
               if show_pieces else "")
     if show_arucos:
         pose_status = "Pose: unavailable" if pose is None else f"Pose RMS: {pose[2]:.1f} px"
@@ -288,7 +288,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
         piece_views[:] = [PieceView(index, color,
                                    preview_points(contour, frame, preview),
                                    preview_points([center], frame, preview)[0], position)
-                         for index, ((contour, center), position) in enumerate(zip(pieces, board_positions))]
+                         for index, ((color, contour, center), position) in enumerate(zip(pieces, board_positions))]
     projection = BoardProjection(pose, camera_matrix, distortion, frame.shape[1::-1], preview.shape[1::-1])
     markers = []
     if show_joint_offsets:
@@ -413,9 +413,8 @@ class GameWindow(preview_dialog.PreviewWindow):
             except (OSError, ValueError) as error:
                 piece_message = f"Could not load piece settings; using defaults: {error}"
         self.piece_controls = setup.calibrate_pieces.ControlsDialog(
-            piece_settings, setup.calibrate_pieces.SETTINGS_FILE, parent=self, shortcuts=False,
+            piece_settings, setup.calibrate_pieces.SETTINGS_FILE, parent=self,
             display_settings=display_state)
-        self.piece_controls.setWindowFlags(QtCore.Qt.Widget)
         self.piece_controls.status.setText(piece_message)
         self.piece_dock = QtWidgets.QDockWidget("Piece calibration", self)
         self.piece_dock.setWidget(self.piece_controls)
@@ -814,6 +813,7 @@ class GameWindow(preview_dialog.PreviewWindow):
             "display_elements": piece_settings["display_elements"],
             "blend_percent": piece_settings["blend_percent"],
             "active_color": piece_settings["active_color"],
+            "enabled_colors": piece_settings["enabled_colors"],
         }
         super().closeEvent(event)
 

@@ -16,14 +16,18 @@
     "show_joint_offsets": false,
     "display_elements": {
       "contours": false,
-      "axes": false,
-      "bounds": false,
-      "base_edges": false,
+      "lines": false,
       "midpoints": false,
-      "dimensions": false,
+      "labels": false,
       "base_centers": false
     },
-    "blend_percent": 66,
-    "active_color": "blue"
+    "blend_percent": 59,
+    "active_color": "red",
+    "enabled_colors": {
+      "yellow": false,
+      "blue": true,
+      "green": false,
+      "red": false
+    }
   }
 }
