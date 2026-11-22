@@ -27,7 +27,6 @@ public:
     srv::JogGrasp::Response jog(const srv::JogGrasp::Request& request);
     srv::DefaultPose::Response default_pose();
     srv::GetBendRanges::Response bend_ranges(const srv::GetBendRanges::Request& request) const;
-    geometry_msgs::msg::Pose corrected_piece_pose(const msg::DetectedPiece& piece) const;
 
 private:
     static constexpr double SLOW_ARM_SCALING = 0.025;
@@ -41,6 +40,8 @@ private:
         double upper_angle;
     };
     void initialize_arm_geometry();
+    geometry_msgs::msg::Pose corrected_piece_pose(const msg::DetectedPiece& piece) const;
+    geometry_msgs::msg::Pose current_grasp_pose();
     std::map<std::string, double> nominal_arm_target(
         const geometry_msgs::msg::Point& point, double bend, moveit::core::RobotState& state) const;
     msg::BendRange bend_intervals(

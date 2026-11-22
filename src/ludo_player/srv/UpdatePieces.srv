@@ -1,5 +1,0 @@
-# Replace the complete detected-piece snapshot without moving the robot.
-ludo_player/DetectedPiece[] pieces
----
-bool success
-string message

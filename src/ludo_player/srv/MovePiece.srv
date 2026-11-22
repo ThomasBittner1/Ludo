@@ -15,9 +15,9 @@ geometry_msgs/Point lifted_destination_position
 float64 destination_bend
 float64 lifted_destination_bend
 float64[4] destination_joint_offsets
-# Identify a synchronized scene piece so its proxy can use the actual pickup bend.
-bool has_piece
-int32 piece_id
+# Complete camera snapshot, ordered with the pickup piece first.
+# Required for pickup; empty only for a generic just_move_to request.
+ludo_player/DetectedPiece[] pieces
 ---
 bool success
 string message

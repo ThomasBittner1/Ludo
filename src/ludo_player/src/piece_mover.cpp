@@ -144,6 +144,24 @@ geometry_msgs::msg::Pose PieceMover::corrected_piece_pose(const msg::DetectedPie
     return result;
 }
 
+geometry_msgs::msg::Pose PieceMover::current_grasp_pose()
+{
+    const auto state = arm_interface_.getCurrentState(2.0);
+    if (!state)
+        throw std::runtime_error("Current robot state is unavailable.");
+    const auto& grasp = state->getGlobalLinkTransform("piece_grasp_frame");
+    geometry_msgs::msg::Pose pose;
+    pose.position.x = grasp.translation().x();
+    pose.position.y = grasp.translation().y();
+    pose.position.z = grasp.translation().z();
+    const Eigen::Quaterniond rotation(grasp.rotation());
+    pose.orientation.x = rotation.x();
+    pose.orientation.y = rotation.y();
+    pose.orientation.z = rotation.z();
+    pose.orientation.w = rotation.w();
+    return pose;
+}
+
 msg::BendRange PieceMover::bend_intervals(
     const geometry_msgs::msg::Point& point, double min_bend, double max_bend,
     moveit::core::RobotState& state) const
@@ -301,7 +319,7 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
     const auto joints = arm_target(target, request.joint_offsets, request.bend);
-    scene_.allow_contact(scene_.ids(), arm_interface_.getRobotModel()->getLinkModelNames());
+    scene_.allow_contact(arm_interface_.getRobotModel()->getLinkModelNames(), /*all_pieces=*/true);
     try
     {
         move_arm(joints, "Jog grasp", SLOW_ARM_SCALING);
@@ -379,6 +397,12 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
 
 srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& request)
 {
+    if (scene_.held_piece())
+        throw std::invalid_argument("Place the held piece before starting another movement.");
+    if (!request.just_move_to && request.pieces.empty())
+        throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
+    if (!request.just_move_to && default_joints_.empty())
+        throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
     const auto& pickup = request.pickup_position;
     const auto& lifted = request.lifted_position;
     const auto& release = request.has_destination ? request.destination_position : pickup;
@@ -402,55 +426,55 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
         arm_target(release, request.destination_joint_offsets, request.destination_bend) : pickup_joints;
     const auto lifted_joints_destination = request.has_destination ?
         arm_target(lifted_destination, request.destination_joint_offsets, request.lifted_destination_bend) : lifted_joints;
-    if (request.has_piece)
+    if (!request.pieces.empty())
     {
-        const auto detected = scene_.detected_piece(request.piece_id);
-        if (!detected)
-            throw std::invalid_argument("That piece has no synchronized camera position. Update ROS pieces first.");
-        auto piece = *detected;
-        if (std::hypot(pickup.x - piece.base.point.x, pickup.y - piece.base.point.y) > 0.005 + 1e-9)
-            throw std::invalid_argument("The pickup no longer matches the synchronized piece. Update ROS pieces first.");
-        // Keep the stored camera snapshot intact while accounting for the current measured target.
-        piece.base.point.x = pickup.x;
-        piece.base.point.y = pickup.y;
-        piece.grasp_height = pickup.z - piece.base.point.z;
-        piece.bend = request.pickup_bend;
-        piece.joint_offsets = request.joint_offsets;
-        scene_.set_piece_pose(request.piece_id, corrected_piece_pose(piece));
-        scene_.allow_contact(request.piece_id, gripper_interface_.getLinkNames());
+        auto pieces = request.pieces;
+        auto& first = pieces.front();
+        if (std::hypot(pickup.x - first.base.point.x, pickup.y - first.base.point.y) > 1e-9)
+            throw std::invalid_argument("The first snapshot piece must match the pickup position.");
+        // Use the actual movement calibration for the selected piece's scene proxy.
+        first.grasp_height = pickup.z - first.base.point.z;
+        first.bend = request.pickup_bend;
+        first.joint_offsets = request.joint_offsets;
+        std::vector<geometry_msgs::msg::Pose> poses;
+        poses.reserve(pieces.size());
+        for (const auto& piece : pieces)
+            poses.push_back(corrected_piece_pose(piece));
+        scene_.replace(pieces, poses);
     }
     try
     {
+        if (!request.pieces.empty())
+            scene_.allow_contact(gripper_interface_.getLinkNames());
         move_gripper("piece_open");
         move_arm(lifted_joints, "Approach pickup", 1.0);
         move_arm(pickup_joints, "Lower to pickup", 0.01);
         if (request.just_move_to)
         {
-            if (request.has_piece)
-                scene_.restore_collisions();
+            scene_.restore_collisions();
             srv::MovePiece::Response response;
             response.success = true;
             response.message = "Robot moved to pickup position.";
             return response;
         }
         move_gripper("close");
+        scene_.attach(current_grasp_pose(), gripper_interface_.getLinkNames());
         move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
 
         if (request.has_destination)
             move_arm(lifted_joints_destination, "Move above destination", FAST_ARM_SCALING);
         move_arm(release_joints, request.has_destination ? "Lower to destination" : "Return to pickup", SLOW_ARM_SCALING);
         move_gripper("piece_open_half", 0.05);
+        scene_.place(current_grasp_pose());
         move_arm(lifted_joints_destination, "Lift after release", FAST_ARM_SCALING);
         default_pose();
     }
     catch (...)
     {
-        if (request.has_piece)
-            scene_.restore_collisions();
+        scene_.restore_collisions();
         throw;
     }
-    if (request.has_piece)
-        scene_.restore_collisions();
+    scene_.restore_collisions();
     srv::MovePiece::Response response;
     response.success = true;
     response.message = request.has_destination ? "Piece moved to destination." : "Pickup-and-return motion sequence completed.";

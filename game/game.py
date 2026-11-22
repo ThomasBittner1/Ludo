@@ -165,7 +165,6 @@ def preview_points(points, frame, preview):
 
 @dataclasses.dataclass(frozen=True)
 class PieceView:
-    index: int
     color: str
     contour: numpy.ndarray
     center: numpy.ndarray
@@ -285,10 +284,10 @@ def make_preview(frame, matches, camera_matrix, distortion,
     if mask_enabled:
         preview = board_mapping.mask_rectangle(preview, rectangle)
     if piece_views is not None:
-        piece_views[:] = [PieceView(index, color,
+        piece_views[:] = [PieceView(color,
                                    preview_points(contour, frame, preview),
                                    preview_points([center], frame, preview)[0], position)
-                         for index, ((color, contour, center), position) in enumerate(zip(pieces, board_positions))]
+                         for (color, contour, center), position in zip(pieces, board_positions)]
     projection = BoardProjection(pose, camera_matrix, distortion, frame.shape[1::-1], preview.shape[1::-1])
     markers = []
     if show_joint_offsets:
@@ -394,8 +393,6 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.tracking_status = "Pose: waiting | Board: waiting"
         self.sequence = 0
         self.frame = None
-        self.current_pose = None
-        self.current_mapping = None
         display_state = self.saved_settings.get("display_state", {})
         if not isinstance(display_state, dict):
             display_state = {}
@@ -430,7 +427,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         controls = QtWidgets.QLabel("Space: pause/resume | M: mask | F: fields | "
                                    "A: ArUco | P: pieces | B: joint offsets | S: save pieces | R: reload pieces | Ctrl+ / Ctrl-: zoom | "
                                    "Left/Right: step paused recording | "
-                                   "Right-click: Send / Move piece to same place / Move piece to field / Move robot / delete marker | "
+                                   "Right-click: Move piece to same place / Move piece to field / Move robot / delete marker | "
                                    "Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
@@ -472,10 +469,6 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.piece_blend.valueChanged.connect(self.on_piece_blend_changed)
         self.piece_controls.display_layout.addLayout(blend_controls)
         gripper_controls = QtWidgets.QHBoxLayout()
-        self.update_ros_button = QtWidgets.QPushButton("update ros pieces")
-        self.update_ros_button.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.update_ros_button.clicked.connect(self.update_ros_pieces)
-        gripper_controls.addWidget(self.update_ros_button)
         default_button = QtWidgets.QPushButton("default")
         default_button.setFocusPolicy(QtCore.Qt.NoFocus)
         default_button.clicked.connect(
@@ -493,7 +486,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         gripper_controls.addWidget(attempts_button)
         gripper_controls.addStretch()
         layout.addLayout(gripper_controls)
-        self.statusBar().showMessage(sender.error or "Right-click to Send a piece or move the robot to a piece or position.")
+        self.statusBar().showMessage(sender.error or "Right-click to move a piece or move the robot to a piece or position.")
         self.pause_changed.connect(self.on_pause_changed)
         for key in ("M", "F", "A", "P", "B"):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
@@ -514,48 +507,27 @@ class GameWindow(preview_dialog.PreviewWindow):
     def invalidate_pieces(self):
         self.preview_dirty = True
 
-    def update_ros_controls(self):
-        self.update_ros_button.setEnabled(
-            self.sender.node is not None and self.sender.pending is None
-            and self.current_pose is not None and self.current_mapping is not None)
-
-    def update_ros_pieces(self):
-        if self.sender.node is None:
-            self.statusBar().showMessage(self.sender.error)
-            return
-        if self.sender.pending is not None:
-            self.statusBar().showMessage("Waiting for the previous ROS request.")
-            return
-        if (self.frame is None or self.current_pose is None or self.current_mapping is None
-                or self.camera_model is None):
-            self.statusBar().showMessage("Board position unavailable. Keep the ArUco markers visible.")
-            return
-        try:
-            # Use a fresh detection snapshot even when piece overlays are hidden.
-            settings = self.piece_settings()
-            region = numpy.zeros(self.frame.shape[:2], dtype=numpy.uint8)
-            cv2.fillConvexPoly(region, numpy.asarray(self.current_mapping[1]).round().astype(numpy.int32), 255)
-            _preview, detections, _contours, _axes = setup.calibrate_pieces.detection_preview(
-                self.frame, settings["colors"], region=region,
-                display_elements=dict.fromkeys((key for key, _label in setup.calibrate_pieces.DISPLAY_ELEMENTS), False),
-                enabled_colors=settings["enabled_colors"], blend_percent=0)
-            pieces, offsets, bends = [], [], []
-            for color, contour, center in detections:
-                position = position_on_board(center, self.current_pose, *self.camera_model)
-                if position is None or not numpy.isfinite(position).all():
-                    continue
-                target = position.copy()
-                target[2] += PICKUP_HEIGHT
-                bends.append(self.sender.automatic_bend_degrees(target, BEND_TABLE_HEIGHTS[0]))
-                offsets.append(numpy.round(map_offset.interpolate(position, self.offset_mapping), 3))
-                pieces.append(PieceView(len(pieces), color, contour, center, position))
-            if detections and not pieces:
-                raise ValueError("Detected base centers could not be mapped to world positions.")
-            self.statusBar().showMessage(self.sender.update_pieces(
-                pieces, joint_offsets=offsets, bends=bends, grasp_height=PICKUP_HEIGHT))
-        except (OSError, ValueError, RuntimeError, cv2.error) as error:
-            self.statusBar().showMessage(f"Cannot update ROS pieces: {error}")
-        self.update_ros_controls()
+    def piece_snapshot(self, selected, pickup_bend):
+        """Use the displayed frame's detections, with the selected object first."""
+        if not any(piece is selected for piece in self.image.pieces):
+            raise ValueError("The selected piece is no longer in the displayed frame.")
+        ordered = [selected] + [piece for piece in self.image.pieces if piece is not selected]
+        snapshot = []
+        for piece in ordered:
+            if piece.board_position is None:
+                continue
+            position = numpy.asarray(piece.board_position, dtype=float)
+            if position.shape != (3,) or not numpy.isfinite(position).all():
+                raise ValueError("Detected pieces need finite world positions.")
+            target = position.copy()
+            target[2] += PICKUP_HEIGHT
+            bend = (pickup_bend if piece is selected else
+                    self.sender.automatic_bend_degrees(target, BEND_TABLE_HEIGHTS[0]))
+            offsets = numpy.round(map_offset.interpolate(target, self.offset_mapping), 3)
+            snapshot.append((piece, offsets, bend))
+        if not snapshot or snapshot[0][0] is not selected:
+            raise ValueError("The selected piece needs a valid world position.")
+        return snapshot
 
     def on_piece_blend_changed(self, percent):
         self.piece_blend_value.setText(f"{percent}%")
@@ -603,7 +575,6 @@ class GameWindow(preview_dialog.PreviewWindow):
             f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'} | "
             f"Joint offsets: {'on' if self.show_joint_offsets else 'off'}")
         self.update_playback_controls()
-        self.update_ros_controls()
 
     def update_playback_controls(self):
         if self.frame_position is None:
@@ -656,7 +627,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.saved_offsets = records
         self.preview_dirty = True
 
-    def move_robot_to(self, position, *, piece_id=None):
+    def move_robot_to(self, position, *, piece=None):
         bend = self.automatic_bend(position)
         if bend is None:
             return
@@ -666,6 +637,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         lifted[2] += LIFT_HEIGHT
         try:
             lifted_bend = self.sender.automatic_bend_degrees(lifted, BEND_TABLE_HEIGHTS[1])
+            pieces = self.piece_snapshot(piece, bend) if piece is not None else ()
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return
@@ -673,7 +645,8 @@ class GameWindow(preview_dialog.PreviewWindow):
         offsets = numpy.round(map_offset.interpolate(target, self.offset_mapping), 3)
         previous = self.sender.pending
         message = self.sender.move(target, lifted, pickup_bend=bend, lifted_bend=lifted_bend,
-                                   joint_offsets=offsets, just_move_to=True, piece_id=piece_id)
+                                   joint_offsets=offsets, just_move_to=True,
+                                   pieces=pieces, grasp_height=PICKUP_HEIGHT)
         self.statusBar().showMessage(message)
         if self.sender.pending is not previous:
             self.offset_controls.update_offsets()
@@ -713,13 +686,14 @@ class GameWindow(preview_dialog.PreviewWindow):
                     destination_position=destination, lifted_destination_position=lifted_destination,
                     destination_bend=pickup_bend, lifted_destination_bend=lifted_bend,
                     destination_joint_offsets=numpy.round(map_offset.interpolate(destination, self.offset_mapping), 3))
+            pieces = self.piece_snapshot(piece, pickup_bend)
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move piece: {error}.")
             return
         offsets = numpy.round(map_offset.interpolate(pickup, self.offset_mapping), 3)
         message = self.sender.move(pickup, lifted, pickup_bend=pickup_bend,
                                    lifted_bend=lifted_bend, joint_offsets=offsets,
-                                   piece_id=self.sender.synced_piece_id(piece), **destination_args)
+                                   pieces=pieces, grasp_height=PICKUP_HEIGHT, **destination_args)
         self.statusBar().showMessage(message)
         self.offset_controls.update_offsets()
 
@@ -799,10 +773,8 @@ class GameWindow(preview_dialog.PreviewWindow):
                 bend_range = self.sender.bend_range_text(range_position, height)
                 menu.addAction(f"Bend range ({label}, Z={height * 1000:g} mm): {bend_range}").setEnabled(False)
             menu.addSeparator()
-            send = move_robot = move_piece_action = move_piece_field_action = None
+            move_robot = move_piece_action = move_piece_field_action = None
             if piece is not None:
-                send = menu.addAction("Send")
-                send.setEnabled(piece.board_position is not None)
                 move_robot = menu.addAction("Move robot to piece")
                 move_robot.setEnabled(piece.board_position is not None)
                 move_piece_action = menu.addAction("Move piece to same place")
@@ -816,10 +788,8 @@ class GameWindow(preview_dialog.PreviewWindow):
                 self.move_robot_to(field_target)
             elif target is not None and selected == move_position:
                 self.move_robot_to(target)
-            elif send is not None and selected == send:
-                self.statusBar().showMessage(self.sender.send(piece))
             elif move_robot is not None and selected == move_robot:
-                self.move_robot_to(piece.board_position, piece_id=self.sender.synced_piece_id(piece))
+                self.move_robot_to(piece.board_position, piece=piece)
             elif move_piece_action is not None and selected == move_piece_action:
                 self.move_piece(piece)
             elif move_piece_field_action is not None and selected == move_piece_field_action:
@@ -835,7 +805,6 @@ class GameWindow(preview_dialog.PreviewWindow):
                 self.preview_dirty = True
             if message:
                 self.statusBar().showMessage(message)
-            self.update_ros_controls()
             self.offset_controls.update_offsets()
             if self.menu_open:
                 return
@@ -892,15 +861,12 @@ class GameWindow(preview_dialog.PreviewWindow):
             if radius is not None:
                 draw_bend_circle(preview, projection, self.sender.bend_ranges.shoulder, radius)
             self.image.set_targets(views, projection, markers, fields)
-            self.current_pose, self.current_mapping = pose, mapping
             self.show_frame(preview)
             self.setWindowTitle(title)
             self.preview_dirty = False
             self.update_legend()
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             print(error, file=sys.stderr)
-            self.current_pose = self.current_mapping = None
-            self.update_ros_controls()
             self.timer.stop()
             self.statusBar().showMessage(str(error))
 

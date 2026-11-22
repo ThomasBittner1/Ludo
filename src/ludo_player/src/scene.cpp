@@ -2,7 +2,6 @@
 #include <ludo_player/box_collision.hpp>
 
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <chrono>
 #include <filesystem>
@@ -44,11 +43,11 @@ void validate_piece_pose(const geometry_msgs::msg::Pose& pose)
         throw std::invalid_argument("Piece pose needs a finite position and a unit quaternion.");
 }
 
-moveit_msgs::msg::CollisionObject piece_object(std::int32_t id,
+moveit_msgs::msg::CollisionObject piece_object(std::size_t index,
                                               const geometry_msgs::msg::Pose& pose)
 {
     moveit_msgs::msg::CollisionObject object;
-    object.id = "ludo_piece_" + std::to_string(id);
+    object.id = "ludo_piece_" + std::to_string(index);
     object.header.frame_id = "world";
     object.operation = object.ADD;
     object.pose = pose;
@@ -117,7 +116,7 @@ Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
         if (!std::filesystem::exists(box_yaml_))
             box_yaml_ = ament_index_cpp::get_package_share_directory("ludo_player") + "/config/box.yaml";
     }
-    label_publisher_ = node_->create_publisher<visualization_msgs::msg::MarkerArray>(
+    marker_publisher_ = node_->create_publisher<visualization_msgs::msg::MarkerArray>(
         "piece_labels", rclcpp::QoS(1).transient_local());
     scene_client_ = node_->create_client<moveit_msgs::srv::GetPlanningScene>("get_planning_scene");
 }
@@ -155,7 +154,7 @@ void Scene::initialize()
     {
         RCLCPP_WARN(node_->get_logger(), "Box collisions are not ready: %s Motion requests will retry.", error.what());
     }
-    publish_labels();
+    publish_environment();
 }
 
 void Scene::update_box()
@@ -174,7 +173,7 @@ void Scene::update_box()
         box_geometry_ = geometry;
         box_tip_outline_.assign(tip.begin(), tip.end());
         box_tip_outline_.push_back(tip.front());
-        publish_labels();
+        publish_environment();
         RCLCPP_INFO(node_->get_logger(), "Loaded box walls from %s: %.1f mm outward, %.1f mm inward.",
                     box_yaml_.c_str(), BOX_OUTWARD_THICKNESS * 1000, BOX_INWARD_THICKNESS * 1000);
     }
@@ -182,52 +181,6 @@ void Scene::update_box()
     {
         throw std::runtime_error("Cannot load box collisions from " + box_yaml_ + ": " + error.what());
     }
-}
-
-void Scene::validate_position(const geometry_msgs::msg::PointStamped& base)
-{
-    if (base.header.frame_id != "world")
-        throw std::invalid_argument("Position must be in the world frame, in metres.");
-    const auto& point = base.point;
-    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
-        throw std::invalid_argument("Position must contain finite coordinates.");
-    if (std::abs(point.z - BOARD_SURFACE_Z) > 0.0001)
-        throw std::invalid_argument("Piece base must lie on the board plane at Z=0.001 m.");
-}
-
-srv::AddPiece::Response Scene::add(const srv::AddPiece::Request& request)
-{
-    validate_position(request.base);
-    if (request.id < 0)
-        throw std::invalid_argument("Piece ID must be nonnegative.");
-    if (attached_.count(request.id))
-        throw std::invalid_argument("That piece is currently held by the robot. Place it first.");
-    const auto& point = request.base.point;
-
-    const auto color = piece_color(request.color);
-
-    const std::string object_name = "ludo_piece_" + std::to_string(request.id);
-    const bool updating = pieces_.count(request.id) != 0;
-
-    geometry_msgs::msg::Pose pose;
-    pose.position = point;
-    pose.position.z += PIECE_CENTER_HEIGHT;
-    pose.orientation.w = 1.0;
-    auto object = piece_object(request.id, pose);
-    object.header = request.base.header;
-    if (!interface_.applyCollisionObject(object, color))
-        throw std::runtime_error("MoveIt rejected the piece.");
-    pieces_[request.id] = object;
-    detected_pieces_.erase(request.id);
-    publish_labels();
-
-    srv::AddPiece::Response response;
-    response.success = true;
-    response.message = std::string(updating ? "Updated piece " : "Added piece ") +
-                       std::to_string(request.id) + " in the scene.";
-    response.id = object_name;
-    response.center = object.pose;
-    return response;
 }
 
 void Scene::replace(const std::vector<msg::DetectedPiece>& detections,
@@ -240,8 +193,8 @@ void Scene::replace(const std::vector<msg::DetectedPiece>& detections,
     if (detections.size() != corrected_centers.size())
         throw std::invalid_argument("Every detected piece needs a corrected scene pose.");
 
-    std::map<std::int32_t, moveit_msgs::msg::CollisionObject> pieces;
-    std::map<std::int32_t, msg::DetectedPiece> measured;
+    std::vector<moveit_msgs::msg::CollisionObject> pieces;
+    pieces.reserve(detections.size());
     moveit_msgs::msg::PlanningScene update;
     update.is_diff = true;
     update.robot_state.is_diff = true;
@@ -249,21 +202,18 @@ void Scene::replace(const std::vector<msg::DetectedPiece>& detections,
     {
         const auto& detection = detections[index];
         const auto& base = detection.base.point;
-        if (detection.id < 0 || detection.base.header.frame_id != "world" ||
+        if (detection.base.header.frame_id != "world" ||
             !std::isfinite(base.x) || !std::isfinite(base.y) || !std::isfinite(base.z))
-            throw std::invalid_argument("Detected pieces need nonnegative IDs and finite world base positions.");
+            throw std::invalid_argument("Detected pieces need finite world base positions.");
         validate_piece_pose(corrected_centers[index]);
-        auto object = piece_object(detection.id, corrected_centers[index]);
-        if (!pieces.emplace(detection.id, object).second)
-            throw std::invalid_argument("Detected piece IDs must be unique.");
-        measured.emplace(detection.id, detection);
+        auto object = piece_object(index, corrected_centers[index]);
+        pieces.push_back(object);
         moveit_msgs::msg::ObjectColor color;
         color.id = object.id;
         color.color = piece_color(detection.color);
         update.object_colors.push_back(color);
     }
 
-    auto removed_ids = ids();
     const std::string prefix = "ludo_piece_";
     for (const auto& [name, object] : interface_.getObjects())
     {
@@ -272,75 +222,26 @@ void Scene::replace(const std::vector<msg::DetectedPiece>& detections,
         auto removal = object;
         removal.operation = removal.REMOVE;
         update.world.collision_objects.push_back(removal);
-        const auto suffix = name.substr(prefix.size());
-        std::int32_t id;
-        const auto parsed = std::from_chars(suffix.data(), suffix.data() + suffix.size(), id);
-        if (parsed.ec == std::errc{} && parsed.ptr == suffix.data() + suffix.size() && id >= 0)
-            removed_ids.push_back(id);
     }
-    for (const auto& [id, object] : pieces)
+    for (const auto& object : pieces)
         update.world.collision_objects.push_back(object);
     if (!interface_.applyPlanningScene(update))
         throw std::runtime_error("MoveIt rejected the detected-piece update; the previous snapshot is retained.");
     pieces_ = std::move(pieces);
-    detected_pieces_ = std::move(measured);
-    publish_labels(removed_ids);
 }
 
-std::optional<msg::DetectedPiece> Scene::detected_piece(std::int32_t id) const
+const moveit_msgs::msg::CollisionObject& Scene::first_piece() const
 {
-    const auto found = detected_pieces_.find(id);
-    if (found == detected_pieces_.end())
-        return std::nullopt;
-    return found->second;
+    if (pieces_.empty())
+        throw std::invalid_argument("The pickup snapshot must contain a piece.");
+    return pieces_.front();
 }
 
-void Scene::set_piece_pose(std::int32_t id, const geometry_msgs::msg::Pose& pose)
-{
-    if (attached_.count(id))
-        throw std::invalid_argument("That piece is currently held by the robot. Place it first.");
-    validate_piece_pose(pose);
-    auto object = piece(id);
-    object.pose = pose;
-    if (!interface_.applyCollisionObject(object))
-        throw std::runtime_error("MoveIt rejected the corrected piece pose.");
-    pieces_[id] = object;
-    publish_labels();
-}
-
-std::vector<std::int32_t> Scene::ids() const
-{
-    std::vector<std::int32_t> result;
-    for (const auto& [id, object] : pieces_)
-        result.push_back(id);
-    return result;
-}
-
-moveit_msgs::msg::CollisionObject Scene::piece(std::int32_t id) const
-{
-    const auto found = pieces_.find(id);
-    if (found == pieces_.end())
-        throw std::invalid_argument("Piece " + std::to_string(id) + " is not in the scene. Send it first.");
-    return found->second;
-}
-
-std::optional<std::int32_t> Scene::held_piece() const
-{
-    if (attached_.empty())
-        return std::nullopt;
-    return attached_.begin()->first;
-}
-
-void Scene::allow_contact(std::int32_t id, const std::vector<std::string>& object_names)
-{
-    allow_contact(std::vector<std::int32_t>{id}, object_names);
-}
-
-void Scene::allow_contact(const std::vector<std::int32_t>& ids, const std::vector<std::string>& object_names)
+void Scene::allow_contact(const std::vector<std::string>& link_names, bool all_pieces)
 {
     if (saved_collision_matrix_)
         throw std::runtime_error("Contact permissions have not been restored.");
-    if (ids.empty())
+    if (pieces_.empty())
         return;
     auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     request->components.components = moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX;
@@ -352,8 +253,12 @@ void Scene::allow_contact(const std::vector<std::int32_t>& ids, const std::vecto
     }
     const auto original_matrix = future.get()->scene.allowed_collision_matrix;
     collision_detection::AllowedCollisionMatrix editable_matrix(original_matrix);
-    for (const auto id : ids)
-        editable_matrix.setEntry(piece(id).id, object_names, true);
+    for (const auto& object : pieces_)
+    {
+        editable_matrix.setEntry(object.id, link_names, true);
+        if (!all_pieces)
+            break;
+    }
     moveit_msgs::msg::PlanningScene scene_update;
     scene_update.is_diff = true;
     editable_matrix.getMessage(scene_update.allowed_collision_matrix);
@@ -374,25 +279,28 @@ void Scene::restore_collisions()
     saved_collision_matrix_.reset();
 }
 
-void Scene::attach(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose,
-                        const std::vector<std::string>& touch_link_names)
+void Scene::attach(const geometry_msgs::msg::Pose& grasp_pose,
+                   const std::vector<std::string>& touch_link_names)
 {
+    if (held_piece())
+        throw std::invalid_argument("A piece is already attached to the gripper.");
     moveit_msgs::msg::AttachedCollisionObject attachment;
     attachment.link_name = "piece_grasp_frame";
     attachment.touch_links = touch_link_names;
-    attachment.object = piece(id);
+    attachment.object = first_piece();
     attachment.object.header.frame_id = attachment.link_name;
-    attachment.object.pose = pose_message(transform(grasp_pose).inverse() * transform(piece(id).pose));
+    attachment.object.pose = pose_message(transform(grasp_pose).inverse() * transform(first_piece().pose));
     if (!interface_.applyAttachedCollisionObject(attachment))
         throw std::runtime_error("Could not attach the piece to the gripper.");
-    attached_[id] = attachment;
-    publish_labels();
+    attached_ = std::move(attachment);
 }
 
-geometry_msgs::msg::Pose Scene::place(std::int32_t id, const geometry_msgs::msg::Pose& grasp_pose)
+void Scene::place(const geometry_msgs::msg::Pose& grasp_pose)
 {
-    auto object = piece(id);
-    object.pose = pose_message(transform(grasp_pose) * transform(attached_.at(id).object.pose));
+    if (!held_piece())
+        throw std::invalid_argument("There is no attached piece to place.");
+    auto object = first_piece();
+    object.pose = pose_message(transform(grasp_pose) * transform(attached_->object.pose));
     moveit_msgs::msg::AttachedCollisionObject removal;
     removal.link_name = "piece_grasp_frame";
     removal.object.id = object.id;
@@ -404,25 +312,19 @@ geometry_msgs::msg::Pose Scene::place(std::int32_t id, const geometry_msgs::msg:
     update.world.collision_objects.push_back(object);
     if (!interface_.applyPlanningScene(update))
         throw std::runtime_error("Could not detach the placed piece.");
-    pieces_[id] = object;
-    attached_.erase(id);
-    publish_labels();
-    return object.pose;
+    pieces_.front() = std::move(object);
+    attached_.reset();
 }
 
-void Scene::publish_labels(const std::vector<std::int32_t>& removed_ids)
+void Scene::publish_environment()
 {
-    visualization_msgs::msg::MarkerArray labels;
-    for (const auto id : removed_ids)
-    {
-        visualization_msgs::msg::Marker removal;
-        removal.header.frame_id = "world";
-        removal.header.stamp = node_->now();
-        removal.ns = "piece_ids";
-        removal.id = id;
-        removal.action = removal.DELETE;
-        labels.markers.push_back(removal);
-    }
+    visualization_msgs::msg::MarkerArray markers;
+    // Clear text left by older versions on this topic, then republish the environment.
+    visualization_msgs::msg::Marker clear;
+    clear.header.frame_id = "world";
+    clear.header.stamp = node_->now();
+    clear.action = clear.DELETEALL;
+    markers.markers.push_back(clear);
     // The measured rim stays at its saved position, between the expanded wall faces.
     visualization_msgs::msg::Marker rim;
     rim.header.frame_id = "world";
@@ -435,7 +337,7 @@ void Scene::publish_labels(const std::vector<std::int32_t>& removed_ids)
     rim.scale.x = 0.002;
     rim.color.r = rim.color.g = rim.color.a = 1.0;
     rim.points = box_tip_outline_;
-    labels.markers.push_back(rim);
+    markers.markers.push_back(rim);
     // Show the same finite ceiling used by collision checking.
     visualization_msgs::msg::Marker ceiling;
     ceiling.header.frame_id = "world";
@@ -454,34 +356,7 @@ void Scene::publish_labels(const std::vector<std::int32_t>& removed_ids)
     ceiling.color.g = 0.6;
     ceiling.color.b = 1.0;
     ceiling.color.a = 0.2;
-    labels.markers.push_back(ceiling);
-    for (const auto& [id, object] : pieces_)
-    {
-        visualization_msgs::msg::Marker label;
-        label.header.frame_id = "world";
-        label.header.stamp = node_->now();
-        label.ns = "piece_ids";
-        label.id = id;
-        label.type = label.TEXT_VIEW_FACING;
-        label.action = label.ADD;
-        label.pose = object.pose;
-        if (attached_.count(id))
-        {
-            label.header.frame_id = "piece_grasp_frame";
-            label.pose = attached_.at(id).object.pose;
-        }
-        const Eigen::Vector3d offset = transform(label.pose).rotation() *
-                                       Eigen::Vector3d(0, 0, PIECE_HEIGHT / 2 + 0.006);
-        label.pose.position.x += offset.x();
-        label.pose.position.y += offset.y();
-        label.pose.position.z += offset.z();
-        label.scale.z = 0.008;
-        label.color.r = label.color.a = 1.0;
-        label.color.g = 0.85;
-        label.color.b = 0.2;
-        label.text = std::to_string(id);
-        labels.markers.push_back(label);
-    }
-    label_publisher_->publish(labels);
+    markers.markers.push_back(ceiling);
+    marker_publisher_->publish(markers);
 }
 }  // namespace ludo_player
