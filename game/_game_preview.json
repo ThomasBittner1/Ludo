@@ -22,11 +22,11 @@
       "base_centers": true
     },
     "blend_percent": 0,
-    "active_color": "green",
+    "active_color": "blue",
     "enabled_colors": {
       "yellow": true,
       "blue": true,
-      "green": true,
+      "green": false,
       "red": true
     }
   }
