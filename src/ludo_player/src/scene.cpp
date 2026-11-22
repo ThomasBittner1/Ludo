@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <future>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -181,6 +182,59 @@ void Scene::update_box()
     {
         throw std::runtime_error("Cannot load box collisions from " + box_yaml_ + ": " + error.what());
     }
+}
+
+moveit_msgs::msg::PlanningScene Scene::snapshot()
+{
+    auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
+    using Components = moveit_msgs::msg::PlanningSceneComponents;
+    request->components.components = Components::SCENE_SETTINGS | Components::ROBOT_STATE | Components::ROBOT_STATE_ATTACHED_OBJECTS |
+        Components::WORLD_OBJECT_GEOMETRY | Components::OCTOMAP | Components::TRANSFORMS |
+        Components::ALLOWED_COLLISION_MATRIX | Components::LINK_PADDING_AND_SCALING;
+    auto future = scene_client_->async_send_request(request);
+    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+    {
+        scene_client_->remove_pending_request(future);
+        throw std::runtime_error("Could not read the collision scene for the direct movement.");
+    }
+    return future.get()->scene;
+}
+
+void Scene::clear_pieces()
+{
+    moveit_msgs::msg::PlanningScene update;
+    update.is_diff = true;
+    update.robot_state.is_diff = true;
+    std::set<std::string> names;
+    const std::string prefix = "ludo_piece_";
+    for (const auto& [name, attachment] : interface_.getAttachedObjects())
+    {
+        if (name.compare(0, prefix.size(), prefix) != 0)
+            continue;
+        auto removal = attachment;
+        removal.object.operation = removal.object.REMOVE;
+        update.robot_state.attached_collision_objects.push_back(removal);
+        names.insert(name);
+    }
+    for (const auto& [name, object] : interface_.getObjects())
+        if (name.compare(0, prefix.size(), prefix) == 0)
+            names.insert(name);
+    // Detachment can put a held object back into the world; remove that object too.
+    for (const auto& name : names)
+    {
+        moveit_msgs::msg::CollisionObject removal;
+        removal.id = name;
+        removal.header.frame_id = "world";
+        removal.operation = removal.REMOVE;
+        update.world.collision_objects.push_back(removal);
+    }
+    if (saved_collision_matrix_)
+        update.allowed_collision_matrix = *saved_collision_matrix_;
+    if (!interface_.applyPlanningScene(update))
+        throw std::runtime_error("MoveIt rejected clearing the ROS pieces.");
+    pieces_.clear();
+    attached_.reset();
+    saved_collision_matrix_.reset();
 }
 
 void Scene::replace(const std::vector<msg::DetectedPiece>& detections,

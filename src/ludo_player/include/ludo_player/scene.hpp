@@ -14,7 +14,7 @@ namespace ludo_player
 {
 inline constexpr double PIECE_HEIGHT = 0.024;
 inline constexpr double PIECE_RADIUS = 0.004;
-inline constexpr double PIECE_CENTER_HEIGHT = 0.020;
+inline constexpr double PIECE_CENTER_HEIGHT = PIECE_HEIGHT / 2;
 
 class Scene
 {
@@ -22,6 +22,8 @@ public:
     explicit Scene(const rclcpp::Node::SharedPtr& node);
     void initialize();
     void update_box();
+    moveit_msgs::msg::PlanningScene snapshot();
+    void clear_pieces();
     void replace(const std::vector<msg::DetectedPiece>& detections,
                  const std::vector<geometry_msgs::msg::Pose>& corrected_centers);
     bool held_piece() const { return attached_.has_value(); }

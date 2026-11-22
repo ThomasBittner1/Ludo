@@ -53,6 +53,7 @@ private:
         double bend) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                   double motion_scaling = SLOW_ARM_SCALING);
+    bool try_direct_transfer(const std::map<std::string, double>& release);
     void move_gripper(const std::string& posture_name, double motion_scaling = 0.3);
     void move_gripper_gradually(double start, double target, double motion_scaling);
 
