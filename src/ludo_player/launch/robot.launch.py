@@ -85,6 +85,8 @@ def launch_robot(context):
         package="moveit_ros_move_group", executable="move_group", output="screen",
         parameters=[configuration, {
             "allow_trajectory_execution": True,
+            # Allow small start-position differences (radians for the arm joints).
+            "trajectory_execution.allowed_start_tolerance": 0.02,
             "publish_robot_description": True,
             "publish_robot_description_semantic": True,
             "publish_planning_scene": True,
