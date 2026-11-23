@@ -1,0 +1,23 @@
+ROBOTIS reference geometry
+=========================
+
+The robot reference/assembly views use meshes and URDF descriptions from
+ROBOTIS open_manipulator_description 4.1.3, installed in:
+  /opt/ros/jazzy/share/open_manipulator_description
+
+Vendor project:
+  https://github.com/ROBOTIS-GIT/open_manipulator
+
+The installed package declares Apache License 2.0. A copy of that license is
+included as LICENSE-ROBOTIS.txt. The reference geometry is provided by ROBOTIS.
+The package authors include Hye-Jong KIM, Sungho Woo, Wonho Yun and Woojin Wie.
+
+The two bare-palm meshes were previously derived in this repository by removing
+the disconnected original rubber-pad components only. Their detailed provenance
+is in src/ludo_player/config/meshes/README.txt. No retained palm vertices were
+reshaped. New previews apply only rigid placement transforms to these meshes.
+
+The dimension drawings and nominal bore guides are measurements/annotations
+inferred from the mesh. No physical hole tolerance or thread specification is
+claimed. Robot reference geometry is supplied for viewing and fit assessment;
+it is not part of the new printable pad's solid geometry.
