@@ -22,7 +22,6 @@ public:
     explicit Scene(const rclcpp::Node::SharedPtr& node);
     void initialize();
     void update_box();
-    moveit_msgs::msg::PlanningScene snapshot();
     void clear_pieces();
     void replace(const std::vector<msg::DetectedPiece>& detections,
                  const std::vector<geometry_msgs::msg::Pose>& corrected_centers);

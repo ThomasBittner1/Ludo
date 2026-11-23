@@ -184,22 +184,6 @@ void Scene::update_box()
     }
 }
 
-moveit_msgs::msg::PlanningScene Scene::snapshot()
-{
-    auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
-    using Components = moveit_msgs::msg::PlanningSceneComponents;
-    request->components.components = Components::SCENE_SETTINGS | Components::ROBOT_STATE | Components::ROBOT_STATE_ATTACHED_OBJECTS |
-        Components::WORLD_OBJECT_GEOMETRY | Components::OCTOMAP | Components::TRANSFORMS |
-        Components::ALLOWED_COLLISION_MATRIX | Components::LINK_PADDING_AND_SCALING;
-    auto future = scene_client_->async_send_request(request);
-    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
-    {
-        scene_client_->remove_pending_request(future);
-        throw std::runtime_error("Could not read the collision scene for the direct movement.");
-    }
-    return future.get()->scene;
-}
-
 void Scene::clear_pieces()
 {
     moveit_msgs::msg::PlanningScene update;

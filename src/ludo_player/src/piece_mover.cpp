@@ -3,52 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
-#include <limits>
 #include <stdexcept>
 #include <Eigen/Geometry>
-#include <geometric_shapes/shapes.h>
-#include <moveit/planning_scene/planning_scene.hpp>
-#include <moveit/robot_state/conversions.hpp>
-#include <moveit/robot_trajectory/robot_trajectory.hpp>
-#include <moveit/trajectory_processing/time_optimal_trajectory_generation.hpp>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
 #include <control_msgs/action/gripper_command.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 
 namespace ludo_player
 {
-namespace
-{
-// World Z of the actual lowest point, including cylinder tilt and mesh origins.
-double shape_bottom(const shapes::Shape& shape, const Eigen::Isometry3d& pose)
-{
-    const Eigen::RowVector3d z = pose.linear().row(2);
-    if (shape.type == shapes::BOX)
-    {
-        const auto& box = static_cast<const shapes::Box&>(shape);
-        return pose.translation().z() - z.cwiseAbs().dot(Eigen::Vector3d(box.size)) / 2;
-    }
-    if (shape.type == shapes::CYLINDER)
-    {
-        const auto& cylinder = static_cast<const shapes::Cylinder&>(shape);
-        return pose.translation().z() - std::abs(z[2]) * cylinder.length / 2 -
-               cylinder.radius * std::hypot(z[0], z[1]);
-    }
-    if (shape.type == shapes::SPHERE)
-        return pose.translation().z() - static_cast<const shapes::Sphere&>(shape).radius;
-    if (shape.type == shapes::MESH)
-    {
-        const auto& mesh = static_cast<const shapes::Mesh&>(shape);
-        double bottom = std::numeric_limits<double>::infinity();
-        for (unsigned int vertex = 0; vertex < mesh.vertex_count; ++vertex)
-            bottom = std::min(bottom, pose.translation().z() +
-                z.dot(Eigen::Vector3d(mesh.vertices + 3 * vertex)));
-        return bottom;
-    }
-    return std::numeric_limits<double>::quiet_NaN();
-}
-}  // namespace
-
 PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     : scene_(scene), arm_interface_(node, "arm"), gripper_interface_(node, "gripper")
 {
@@ -268,6 +230,13 @@ srv::GetBendRanges::Response PieceMover::bend_ranges(const srv::GetBendRanges::R
 void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                           double motion_scaling)
 {
+    if (!try_move_arm(target, stage_name, motion_scaling))
+        throw std::runtime_error(stage_name + ": no collision-free plan.");
+}
+
+bool PieceMover::try_move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
+                              double motion_scaling)
+{
     RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "%s (arm scaling %.3f).", stage_name.c_str(), motion_scaling);
     arm_interface_.setMaxVelocityScalingFactor(motion_scaling);
     arm_interface_.setMaxAccelerationScalingFactor(motion_scaling);
@@ -277,130 +246,14 @@ void PieceMover::move_arm(const std::map<std::string, double>& target, const std
     moveit::planning_interface::MoveGroupInterface::Plan plan;
     const auto planned = arm_interface_.plan(plan);
     if (planned != moveit::core::MoveItErrorCode::SUCCESS)
-        throw std::runtime_error(stage_name + ": no collision-free plan (" + std::to_string(planned.val) + ").");
+    {
+        RCLCPP_WARN(rclcpp::get_logger("ludo_player"), "%s: no collision-free plan (%d).",
+                    stage_name.c_str(), planned.val);
+        return false;
+    }
     const auto executed = arm_interface_.execute(plan);
     if (executed != moveit::core::MoveItErrorCode::SUCCESS)
         throw std::runtime_error(stage_name + ": execution failed (" + std::to_string(executed.val) + ").");
-}
-
-bool PieceMover::try_direct_transfer(const std::map<std::string, double>& release)
-{
-    const auto logger = rclcpp::get_logger("ludo_player");
-    RCLCPP_INFO(logger, "Checking direct pickup-to-destination route.");
-    const auto model = arm_interface_.getRobotModel();
-    planning_scene::PlanningScene collision_scene(model);
-    if (!collision_scene.setPlanningSceneMsg(scene_.snapshot()))
-        throw std::runtime_error("Could not reconstruct the collision scene for the direct movement.");
-    auto start = collision_scene.getCurrentState();
-    start.update();
-    auto goal = start;
-    goal.setVariablePositions(release);
-    goal.update();
-
-    const auto* arm_group = model->getJointModelGroup("arm");
-    const auto& joints = arm_group->getVariableNames();
-    const auto gripper_links = gripper_interface_.getLinkNames();
-    auto heights = [&](const moveit::core::RobotState& state) {
-        std::vector<double> result{state.getGlobalLinkTransform("piece_grasp_frame").translation().z()};
-        for (const auto& name : gripper_links)
-        {
-            const auto* link = model->getLinkModel(name);
-            const auto& shapes = link->getShapes();
-            for (std::size_t index = 0; index < shapes.size(); ++index)
-                result.push_back(shape_bottom(*shapes[index], state.getCollisionBodyTransform(link, index)));
-        }
-        std::vector<const moveit::core::AttachedBody*> attached;
-        state.getAttachedBodies(attached);
-        for (const auto* body : attached)
-            for (std::size_t index = 0; index < body->getShapes().size(); ++index)
-                result.push_back(shape_bottom(*body->getShapes()[index], body->getGlobalCollisionBodyTransforms()[index]));
-        return result;
-    };
-    // The executed path starts at measured joints, not the preceding command's exact target.
-    auto floors = heights(start);
-    const auto goal_heights = heights(goal);
-    for (std::size_t index = 0; index < floors.size(); ++index)
-        floors[index] = std::min(floors[index], goal_heights[index]);
-
-    auto valid = [&](moveit::core::RobotState& state) {
-        state.update();
-        const auto current_heights = heights(state);
-        for (std::size_t index = 0; index < floors.size(); ++index)
-            if (!std::isfinite(current_heights[index]) || !std::isfinite(floors[index]) ||
-                current_heights[index] < floors[index] - 1e-6)
-            {
-                RCLCPP_INFO(logger, "Direct route rejected: %s would dip below its endpoint height (%.6f < %.6f m); using lifted route.",
-                            index == 0 ? "grasp frame" : "finger or carried piece", current_heights[index], floors[index]);
-                return false;
-            }
-        if (!state.satisfiesBounds(arm_group))
-        {
-            RCLCPP_INFO(logger, "Direct route rejected: joint limit; using lifted route.");
-            return false;
-        }
-        collision_detection::CollisionRequest check;
-        // Match MoveIt's arm planner: check all links moved by the arm and attached bodies,
-        // without rejecting unrelated, fixed-base contacts already present in the scene.
-        check.group_name = "arm";
-        check.contacts = true;
-        check.max_contacts = 1;
-        collision_detection::CollisionResult collisions;
-        collision_scene.checkCollision(check, collisions, state);
-        if (collisions.collision)
-        {
-            if (!collisions.contacts.empty())
-            {
-                const auto& pair = collisions.contacts.begin()->first;
-                RCLCPP_INFO(logger, "Direct route rejected: collision between %s and %s; using lifted route.",
-                            pair.first.c_str(), pair.second.c_str());
-            }
-            else
-                RCLCPP_INFO(logger, "Direct route rejected: collision; using lifted route.");
-            return false;
-        }
-        return true;
-    };
-
-    if (start.distance(goal, arm_group) < 1e-9)
-        return valid(start);
-
-    // Two endpoints define a straight joint-space path. Retiming must not smooth it into a different route.
-    robot_trajectory::RobotTrajectory trajectory(model, "arm");
-    trajectory.addSuffixWayPoint(start, 0.0);
-    trajectory.addSuffixWayPoint(goal, 0.0);
-    trajectory_processing::TimeOptimalTrajectoryGeneration timing(1e-6, 0.01, 1e-6);
-    if (!timing.computeTimeStamps(trajectory, FAST_ARM_SCALING, FAST_ARM_SCALING))
-    {
-        RCLCPP_INFO(logger, "Direct route rejected: could not time the trajectory; using lifted route.");
-        return false;
-    }
-    // Validate the final retimed path densely, including both endpoints, fingers and attached geometry.
-    auto sample = start;
-    if (!valid(sample))
-        return false;
-    for (std::size_t waypoint = 1; waypoint < trajectory.getWayPointCount(); ++waypoint)
-    {
-        const auto& from = trajectory.getWayPoint(waypoint - 1);
-        const auto& to = trajectory.getWayPoint(waypoint);
-        double largest_change = 0.0;
-        for (const auto& joint : joints)
-            largest_change = std::max(largest_change, std::abs(to.getVariablePosition(joint) - from.getVariablePosition(joint)));
-        const int steps = std::max(1, static_cast<int>(std::ceil(largest_change / 0.001)));
-        for (int step = 1; step <= steps; ++step)
-        {
-            from.interpolate(to, static_cast<double>(step) / steps, sample);
-            if (!valid(sample))
-                return false;
-        }
-    }
-    moveit::planning_interface::MoveGroupInterface::Plan plan;
-    moveit::core::robotStateToRobotStateMsg(start, plan.start_state);
-    trajectory.getRobotTrajectoryMsg(plan.trajectory);
-    RCLCPP_INFO(logger, "Direct pickup-to-destination route is clear; executing.");
-    const auto executed = arm_interface_.execute(plan);
-    if (executed != moveit::core::MoveItErrorCode::SUCCESS)
-        throw std::runtime_error("Direct pickup-to-destination: execution failed (" + std::to_string(executed.val) + ").");
-    RCLCPP_INFO(logger, "Direct pickup-to-destination movement completed.");
     return true;
 }
 
@@ -623,7 +476,7 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
         move_gripper("close");
         if (!request.no_pieces)
             scene_.attach(current_grasp_pose(), gripper_interface_.getLinkNames());
-        if (!request.has_destination || !try_direct_transfer(release_joints))
+        if (!request.has_destination || !try_move_arm(release_joints, "Move to destination", FAST_ARM_SCALING))
         {
             move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
             if (request.has_destination)
