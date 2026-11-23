@@ -1,60 +1,52 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
-    <!-- Fixed dimensions in metres. Shared by the URDF and SRDF. -->
-    <xacro:property name="pad_thickness" value="0.015"/>
-    <xacro:property name="pad_recess" value="0.002"/>
-    <xacro:property name="pad_extension" value="0.010"/>
-    <xacro:property name="closing_gap" value="0.005"/>
-    <xacro:property name="opening_gap" value="0.012"/>
-    <xacro:property name="pad_length" value="0.037"/>
-    <xacro:property name="pad_width" value="0.015"/>
-    <xacro:property name="pad_center_x" value="0.0447"/>
-    <xacro:property name="thin_pad_thickness" value="0.005"/>
-    <xacro:property name="grasp_offset_x" value="${0.012 + pad_extension}"/>
-    <!-- Joint targets intentionally stay unchanged when adjusting pad_recess. -->
-    <xacro:property name="piece_open_joint" value="${opening_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness - 0.0025}"/>
-    <!-- Move each finger outward 2.5 mm for a total opening 5 mm wider. -->
-    <xacro:property name="dice_open_joint" value="${piece_open_joint + 0.0025}"/>
-    <!-- Measured closing adjustment: 1.5 mm farther inward per finger. -->
-    <xacro:property name="piece_close_joint" value="${closing_gap / 2 - 0.021 + pad_thickness + thin_pad_thickness - 0.0015}"/>
+    <xacro:include filename="$(find ludo_player)/config/gripper_pad_dimensions.xacro"/>
+    <!-- Bare mounting seats and joint origins from the ROBOTIS finger model. -->
+    <xacro:property name="pad_mounting_face_y" value="0.0031"/>
+    <xacro:property name="finger_origin_x" value="0.0817"/>
+    <xacro:property name="end_effector_x" value="0.126"/>
+    <!-- Preserve the previous grasp point's 6.9 mm inset behind the rubber tip. -->
+    <xacro:property name="grasp_tip_inset" value="0.0069"/>
+    <xacro:property name="grasp_offset_x" value="${finger_origin_x + pad_rear_x + pad_total_length - end_effector_x - grasp_tip_inset}"/>
+    <xacro:property name="pad_extension" value="${pad_total_length - pad_base_length}"/>
+    <xacro:property name="pad_lip_thickness" value="${pad_thickness - pad_lip_clearance}"/>
+
+    <!-- Keep every named posture within the real finger travel limits. -->
+    <xacro:property name="gripper_min_joint" value="-0.011"/>
+    <xacro:property name="gripper_max_joint" value="0.020"/>
+    <xacro:property name="piece_close_joint" value="${gripper_min_joint}"/>
+    <xacro:property name="piece_open_joint" value="${min(gripper_max_joint, piece_close_joint + 0.0025)}"/>
+    <xacro:property name="dice_open_joint" value="${min(gripper_max_joint, piece_open_joint + 0.0025)}"/>
 
     <xacro:macro name="rubber_pad" params="side direction">
-        <xacro:property name="thin_y" value="${-direction * (pad_thickness + thin_pad_thickness) / 2}"/>
-        <xacro:property name="base_mass" value="${pad_length * pad_thickness * pad_width * 1200}"/>
-        <xacro:property name="thin_mass" value="${pad_length * thin_pad_thickness * pad_width * 1200}"/>
-        <xacro:property name="mass" value="${base_mass + thin_mass}"/>
-        <xacro:property name="com_x" value="${thin_mass * pad_extension / mass}"/>
-        <xacro:property name="com_y" value="${thin_mass * thin_y / mass}"/>
+        <!-- CAD axes: X forward, Y across the 15 mm width, Z inward from the seat. -->
         <joint name="gripper_${side}_pad_joint" type="fixed">
             <parent link="gripper_${side}_link"/>
             <child link="gripper_${side}_pad"/>
-            <origin xyz="${pad_center_x} ${direction * (pad_recess - pad_thickness / 2)} 0"/>
+            <origin xyz="${pad_rear_x} ${direction * pad_mounting_face_y} ${-direction * pad_width / 2}"
+                    rpy="${direction * pi / 2} 0 0"/>
         </joint>
         <link name="gripper_${side}_pad">
-            <visual name="thick_pad">
-                <geometry><box size="${pad_length} ${pad_thickness} ${pad_width}"/></geometry>
-                <material name="rubber"><color rgba="0.08 0.08 0.08 1"/></material>
+            <visual name="printed_pad">
+                <geometry>
+                    <mesh filename="package://ludo_player/config/meshes/gripper_pad.stl" scale="0.001 0.001 0.001"/>
+                </geometry>
+                <material name="printed_rubber"><color rgba="0.09 0.55 0.61 1"/></material>
             </visual>
-            <collision name="thick_pad">
-                <geometry><box size="${pad_length} ${pad_thickness} ${pad_width}"/></geometry>
+            <!-- Conservative stepped envelope: fill the screw voids for collision checking. -->
+            <collision name="mounting_base">
+                <origin xyz="${pad_base_length / 2} ${pad_width / 2} ${pad_thickness / 2}"/>
+                <geometry><box size="${pad_base_length} ${pad_width} ${pad_thickness}"/></geometry>
             </collision>
-            <visual name="thin_pad">
-                <origin xyz="${pad_extension} ${thin_y} 0"/>
-                <geometry><box size="${pad_length} ${thin_pad_thickness} ${pad_width}"/></geometry>
-                <material name="thin_rubber"><color rgba="0.28 0.28 0.28 1"/></material>
-            </visual>
-            <collision name="thin_pad">
-                <origin xyz="${pad_extension} ${thin_y} 0"/>
-                <geometry><box size="${pad_length} ${thin_pad_thickness} ${pad_width}"/></geometry>
+            <collision name="forward_lip">
+                <origin xyz="${pad_base_length + pad_extension / 2} ${pad_width / 2} ${pad_lip_clearance + pad_lip_thickness / 2}"/>
+                <geometry><box size="${pad_extension} ${pad_width} ${pad_lip_thickness}"/></geometry>
             </collision>
             <inertial>
-                <origin xyz="${com_x} ${com_y} 0"/>
-                <mass value="${mass}"/>
-                <inertia
-                    ixx="${base_mass * ((pad_thickness**2 + pad_width**2) / 12 + com_y**2) + thin_mass * ((thin_pad_thickness**2 + pad_width**2) / 12 + (thin_y - com_y)**2)}"
-                    iyy="${base_mass * ((pad_length**2 + pad_width**2) / 12 + com_x**2) + thin_mass * ((pad_length**2 + pad_width**2) / 12 + (pad_extension - com_x)**2)}"
-                    izz="${base_mass * ((pad_length**2 + pad_thickness**2) / 12 + com_x**2 + com_y**2) + thin_mass * ((pad_length**2 + thin_pad_thickness**2) / 12 + (pad_extension - com_x)**2 + (thin_y - com_y)**2)}"
-                    ixy="${-base_mass * com_x * com_y - thin_mass * (pad_extension - com_x) * (thin_y - com_y)}" ixz="0" iyz="0"/>
+                <origin xyz="${pad_com_x} ${pad_com_y} ${pad_com_z}"/>
+                <mass value="${pad_mass}"/>
+                <inertia ixx="${pad_ixx}" iyy="${pad_iyy}" izz="${pad_izz}"
+                         ixy="${pad_ixy}" ixz="${pad_ixz}" iyz="${pad_iyz}"/>
             </inertial>
         </link>
     </xacro:macro>

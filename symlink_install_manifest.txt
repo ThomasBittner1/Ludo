@@ -212,3 +212,5 @@
 /home/tbittner/ludo_ws/install/ludo_player/share/ludo_player/cmake/ludo_playerConfig.cmake
 /home/tbittner/ludo_ws/install/ludo_player/share/ludo_player/cmake/ludo_playerConfig-version.cmake
 /home/tbittner/ludo_ws/install/ludo_player/share/ludo_player/package.xml
+/home/tbittner/ludo_ws/install/ludo_player/share/ludo_player/config/gripper_pad_dimensions.xacro
+/home/tbittner/ludo_ws/install/ludo_player/share/ludo_player/config/meshes/gripper_pad.stl

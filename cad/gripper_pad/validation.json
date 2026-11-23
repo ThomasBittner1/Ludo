@@ -1,23 +1,23 @@
 {
   "cad_valid": true,
   "solid_count": 1,
-  "volume_mm3": 6477.6327563008945,
+  "volume_mm3": 9576.725696262047,
   "bounds_mm": [
     92.0,
     15.0,
-    6.0
+    12.0
   ],
   "mesh_closed": true,
   "triangle_count": 864,
   "remaining_material_under_recess_mm": 2.5,
   "base_length_mm": 37.0,
   "overhang_length_mm": 55.0,
-  "overhang_underside_height_mm": 2.0,
+  "overhang_underside_height_mm": 8.0,
   "overhang_thickness_mm": 4.0,
   "print_orientation_bounds_mm": [
     92.0,
-    6.0,
+    12.0,
     15.0
   ],
-  "design_status": "Stepped pad: 37 mm base plus 55 mm forward overhang; lip at height 2 to 6 mm"
+  "design_status": "Stepped pad: 37 mm base plus 55 mm forward overhang; lip at height 8 to 12 mm"
 }

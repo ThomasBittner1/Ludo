@@ -39,9 +39,27 @@ the left inner contact face is Y=0.0031-t metres, with a mirrored right face.
 Given the stock finger-joint offsets and opening q, the nominal jaw gap is:
   gap = 2 * (0.021 + q + 0.0031 - t) metres
 
-Ludo player uses a fixed 15 mm thick pad plus the 3.1 mm stock thin pad,
-without tape. The thin pad projects 10 mm beyond the thick pad's front.
-The shared geometry and gripper targets are defined in ../gripper.xacro.
+Current printed pad
+-------------------
+gripper_pad.stl is the approved CAD pad from cad/gripper_pad/pad.stl. Its mesh
+coordinates are in mm, with X forward, Y across its 15 mm width, and Z inward
+from the bare mounting face. It contains a 37 x 15 x 12 mm mounting section and
+a 55 x 15 x 4 mm forward lip at heights 8..12 mm, for 92 mm total length.
+The 3 mm screw bore and 7 mm nut/washer recess (9.5 mm deep) are present in the visual mesh.
+
+The robot places the rear edge at finger X=26.2 mm on the bare Y=+/-3.1 mm
+mounting seats. Each fixed pad joint rotates the CAD frame by +/-90 degrees
+around X. Both pads share this mesh, with scale="0.001 0.001 0.001".
+Collision geometry uses the two stepped boxes and conservatively fills the
+small screw voids. Mass, centre of mass and inertia are exported from the CAD
+solid using nominal TPU density 1200 kg/m^3.
+
+To copy the existing approved CAD into the robot without rebuilding it, run:
+  PYTHONPATH="$HOME/Applications/FreeCAD-1.1.4/usr/lib" "$HOME/Applications/FreeCAD-1.1.4/AppRun" python cad/gripper_pad/export_robot_pad.py
+This updates this mesh and ../gripper_pad_dimensions.xacro together.
+The shared placement, grasp frame and bounded gripper postures are defined in
+../gripper.xacro. The printing-orientation STL is a rotated shop export and
+must not replace this robot-frame mesh.
 
 Retained rigid-palm bounding boxes, mm:
   left:  X -23.1 .. 65.0, Y -12.15 .. 27.6, Z -29.0 .. 29.0

@@ -93,7 +93,8 @@ def make_parameters(document, parameters):
 
 def build(parameters, destination):
     document = FreeCAD.newDocument("GripperPad")
-    document.Label = "Stepped gripper pad — 37 mm base, 2–6 mm lip"
+    document.Label = (f"Stepped gripper pad — {parameters['base_length_mm']:g} mm base, "
+                      f"{parameters['extension_start_height_mm']:g}–{parameters['thickness_mm']:g} mm lip")
     make_parameters(document, parameters)
     body = document.addObject("PartDesign::Body", "PadBody")
     body.Label = "Printable pad — print two identical copies"
@@ -118,7 +119,8 @@ def build(parameters, destination):
     lip_outline.setExpression("Placement.Base.z", "Parameters.ExtensionStartHeight")
     document.recompute()
     lip = body.newObject("PartDesign::Pad", "ForwardLip")
-    lip.Label = "Forward lip — height 2 to 6 mm"
+    lip.Label = (f"Forward lip — height {parameters['extension_start_height_mm']:g} "
+                 f"to {parameters['thickness_mm']:g} mm")
     lip.Profile = lip_outline
     lip.Length = parameters["thickness_mm"] - parameters["extension_start_height_mm"]
     lip.setExpression("Length", "Parameters.PadThickness - Parameters.ExtensionStartHeight")

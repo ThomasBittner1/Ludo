@@ -1,0 +1,59 @@
+OpenMANIPULATOR-X gripper pads — approved geometry
+=================================================
+
+Order
+-----
+Print TWO IDENTICAL copies of pad_print_orientation.stl in flexible TPU.
+Suggested starting material hardness: Shore 95A. The printer shop can advise
+on a softer grade if more compliance is required.
+
+The supplied STL is in MILLIMETRES. Import at 100% scale.
+Its envelope in the supplied printing orientation is 92 x 12 x 15 mm.
+Both robot fingers use the same printed part.
+
+Files supplied
+--------------
+  pad_print_orientation.stl  Main printing file, already placed on its side.
+  pad.step                   Solid CAD file, in the part's design coordinates.
+  pad_dimensions.pdf         Dimensioned drawing, all dimensions in mm.
+  PRINT_NOTES.txt            These material, orientation and assembly notes.
+
+Approved dimensions
+-------------------
+  Mounting base:      37 mm long x 15 mm wide x 12 mm thick.
+  Forward overhang:   55 mm beyond the front of that mounting base.
+  Total pad length:   92 mm = 37 mm base + 55 mm overhang.
+  Lip thickness:      4 mm, occupying heights 8..12 mm above the mounting face.
+  Space under lip:    8 mm, occupying heights 0..8 mm beyond the base.
+  Outside corners:    square, matching the CAD geometry.
+  Through hole:       diameter 3 mm.
+  Hole center:        25.6 mm from the base rear, centered across the 15 mm width.
+  Nut/washer recess:  diameter 7 mm x 9.5 mm deep, on the gripping face.
+  Remaining material under the recess: 2.5 mm.
+
+The base covers the original 37 x 15 mm mounting footprint. In the part's
+design coordinates the base occupies X=0..37 mm, Y=0..15 mm, Z=0..12 mm.
+The lip occupies X=37..92 mm, Y=0..15 mm, Z=8..12 mm.
+
+Printing orientation
+--------------------
+pad_print_orientation.stl is already rotated so its L-shaped side lies on
+the print bed. The 15 mm pad width becomes the build height. This orientation
+supports the full length of the lip without support beneath its overhang.
+The printer shop should choose settings and any local supports needed for
+the circular hole and recess on its machine.
+
+Keep the mounting face flat and the hole and nut/washer recess unobstructed.
+Choose walls and infill for a durable, compliant gripper pad. Use the drawing
+to check the finished dimensions and hole fit.
+
+Assembly reference
+------------------
+Remove the original rubber before fitting these pads. An M2.5 through-bolt,
+nut and washer are the intended mounting arrangement: the screw head sits
+outside the rigid robot finger, and the nut/washer sit below the gripping
+surface in the pad recess. Choose bolt length for the assembled stack.
+
+The robot's nominal bore is diameter 2.8 mm and 6.5 mm long, measured from
+the installed CAD mesh. Confirm the physical bore and hardware fit. A single
+bolt may be supplemented with suitable adhesive to prevent pad rotation.

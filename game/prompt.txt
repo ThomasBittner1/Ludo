@@ -1,6 +1,9 @@
-in box.yaml, rectangles need to be saved slightly different:
-the current 3d coordinates need to be 2d coordinates, xy
-And the z should be as a single value for each rectangle.
-then in scene.cpp, you shouldn't need to supply the z value again, it should just grab it from that yaml file:
-        const auto base = box_corners(rectangles["box_base"], "box_base", 0.013);
-        const auto tip = box_corners(rectangles["box_tip"], "box_tip", 0.06);
+what are those new files? why where there not similar files before?
+        src/ludo_player/config/gripper_pad_dimensions.xacro
+        src/ludo_player/config/meshes/gripper_pad.stl
+
+what's the cad/gripper_pad folder - so many files in there, any chance this could be simplified? I imagine it's
+just something that generates the mesh??
+
+What to send to the printing shop, and what material to request? And what's best option in Vienna?
+The material needs to be good for grabbing pieces. So it cant be slippery,

@@ -2,12 +2,12 @@ STEPPED GRIPPER PAD — DRAFT PRINT NOTES
 Units: mm. Quantity: TWO IDENTICAL pads. Material family: flexible TPU.
 
 SHAPE
-Mounting section: 37 x 15 x 6 mm, over the original mounting footprint,
-occupying heights 0..6 mm inward from the bare mounting face.
-Forward lip: 55 x 15 x 4 mm, occupying heights 2..6 mm above the mounting face.
-The bottom 0..2 mm layer ends at the mounting section's front; only the top
-4 mm extends forward. Total envelope: 92 x 15 x 6 mm (37 mm base + 55 mm lip).
-Edges are plain, without fillets, preserving the full 2 mm lip clearance.
+Mounting section: 37 x 15 x 12 mm, over the original mounting footprint,
+occupying heights 0..12 mm inward from the bare mounting face.
+Forward lip: 55 x 15 x 4 mm, occupying heights 8..12 mm above the mounting face.
+The bottom 0..8 mm layer ends at the mounting section's front; only the top
+4 mm extends forward. Total envelope: 92 x 15 x 12 mm (37 mm base + 55 mm lip).
+Edges are plain, without fillets, preserving the full 8 mm lip clearance.
 There is NO forward shift of the mounting section's rear edge.
 
 The specified overhang is 55 mm beyond the mounting section's front edge;
@@ -18,7 +18,7 @@ and print performance still need to be checked on the actual robot.
 
 MOUNTING
 Pad hole: diameter 3 mm, centered 25.6 mm from the rear and 7.5 mm from
-one side. Gripping-side nut/washer recess: diameter 7 mm, depth 3.5 mm;
+one side. Gripping-side nut/washer recess: diameter 7 mm, depth 9.5 mm;
 2.5 mm of material remains below it.
 Robot bore measured from CAD: nominal diameter 2.8 mm, through length 6.5 mm.
 This is not a thread specification or a physical tolerance measurement.
@@ -30,13 +30,10 @@ One bolt does not prevent rotation; adhesive or other retention may help.
 PRINTING AND FIT
 Use STEP as the solid geometry; STL coordinates are millimetres.
 pad_print_orientation.stl is already rotated into the side-down orientation
-described below (92 x 6 mm footprint, 15 mm build height). pad.stl retains
+described below (92 x 12 mm footprint, 15 mm build height). pad.stl retains
 the CAD coordinate orientation for reference.
 Place one L-profile side face (Y=0 or Y=15 mm) on the bed. The 15 mm width
 then becomes build height, avoiding support beneath the forward lip. The
 shop should choose remaining supports and TPU settings for its process.
 Check mounting-hole fit on a small sample before the pair.
 The native FCStd remains editable; changed CAD requires fresh exports.
-
-At joint position -0.011 m the 6 mm pad thickness predicts a 14.2 mm gap
-between gripping faces. Verify physical fit and grip on the actual pieces.
