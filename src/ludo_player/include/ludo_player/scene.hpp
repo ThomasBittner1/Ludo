@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <Eigen/Geometry>
 
 #include <ludo_player/msg/detected_piece.hpp>
 #include <moveit/planning_scene_interface/planning_scene_interface.hpp>
@@ -24,7 +25,8 @@ public:
     void update_box();
     void clear_pieces();
     void replace(const std::vector<msg::DetectedPiece>& detections,
-                 const std::vector<geometry_msgs::msg::Pose>& corrected_centers);
+                 const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
+                 const std::optional<Eigen::Isometry3d>& piece_transfer = std::nullopt);
     bool held_piece() const { return attached_.has_value(); }
     void allow_contact(const std::vector<std::string>& link_names, bool all_pieces = false);
     void restore_collisions();

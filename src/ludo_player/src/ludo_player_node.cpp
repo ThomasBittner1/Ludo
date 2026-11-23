@@ -68,11 +68,11 @@ int main(int argc, char** argv)
                                 std::shared_ptr<ludo_player::srv::DefaultPose::Response> response) {
                 try
                 {
-                    // The explicit Default action resets pieces; automatic returns keep the scene.
+                    // The explicit Default action clears pieces and their floor; automatic returns keep them.
                     scene.clear_pieces();
                     scene.update_box();
                     *response = mover.default_pose();
-                    response->message = "Cleared all ROS pieces. " + response->message;
+                    response->message = "Cleared all ROS pieces and the transfer floor. " + response->message;
                 }
                 catch (const std::exception& error)
                 {

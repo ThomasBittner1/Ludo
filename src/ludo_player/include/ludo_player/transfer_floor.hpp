@@ -1,0 +1,13 @@
+#pragma once
+
+#include <Eigen/Geometry>
+#include <moveit_msgs/msg/collision_object.hpp>
+
+namespace ludo_player
+{
+inline constexpr char TRANSFER_FLOOR_ID[] = "ludo_transfer_floor";
+
+// Piece-center poses at pickup and release, including calibration and carried-piece rotation.
+moveit_msgs::msg::CollisionObject make_transfer_floor(const Eigen::Isometry3d& pickup,
+                                                     const Eigen::Isometry3d& destination);
+}  // namespace ludo_player

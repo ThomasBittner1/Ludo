@@ -25,7 +25,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
 )
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)
 
-add_executable(ludo_player_node src/ludo_player_node.cpp src/scene.cpp src/box_collision.cpp src/piece_mover.cpp)
+add_executable(ludo_player_node src/ludo_player_node.cpp src/scene.cpp src/box_collision.cpp
+  src/transfer_floor.cpp src/piece_mover.cpp)
 target_include_directories(ludo_player_node PRIVATE include)
 target_compile_definitions(ludo_player_node PRIVATE
   LUDO_BOX_YAML="${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/box.yaml")

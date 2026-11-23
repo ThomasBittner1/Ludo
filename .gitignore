@@ -11,3 +11,4 @@ __pycache__
 /game/setup/debug_attempts.json.tmp
 /game/_game_preview.json.tmp
 /game/_dice_preview.json.tmp
+*.mp4

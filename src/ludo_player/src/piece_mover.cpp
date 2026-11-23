@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <optional>
 #include <stdexcept>
 #include <Eigen/Geometry>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
@@ -456,7 +457,19 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
         poses.reserve(pieces.size());
         for (const auto& piece : pieces)
             poses.push_back(corrected_piece_pose(piece));
-        scene_.replace(pieces, poses);
+        std::optional<Eigen::Isometry3d> piece_transfer;
+        if (request.has_destination)
+        {
+            moveit::core::RobotState state(arm_interface_.getRobotModel());
+            state.setToDefaultValues();
+            state.setVariablePositions(pickup_joints);
+            state.update();
+            const Eigen::Isometry3d pickup_grasp = state.getGlobalLinkTransform("piece_grasp_frame");
+            state.setVariablePositions(release_joints);
+            state.update();
+            piece_transfer = state.getGlobalLinkTransform("piece_grasp_frame") * pickup_grasp.inverse();
+        }
+        scene_.replace(pieces, poses, piece_transfer);
     }
     try
     {

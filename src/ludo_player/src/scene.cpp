@@ -1,5 +1,6 @@
 #include <ludo_player/scene.hpp>
 #include <ludo_player/box_collision.hpp>
+#include <ludo_player/transfer_floor.hpp>
 
 #include <array>
 #include <cmath>
@@ -137,13 +138,11 @@ void Scene::initialize()
     std::vector<moveit_msgs::msg::CollisionObject> objects;
     if (!DISABLE_CEILING_COLLISIONS || !interface_.getObjects({ceiling.id}).empty())
         objects.push_back(ceiling);
-    if (!interface_.getObjects({"ludo_board"}).empty())
+    for (const auto& [name, object] : interface_.getObjects({"ludo_board", TRANSFER_FLOOR_ID}))
     {
-        moveit_msgs::msg::CollisionObject board;
-        board.id = "ludo_board";
-        board.header.frame_id = "world";
-        board.operation = board.REMOVE;
-        objects.push_back(board);
+        auto removal = object;
+        removal.operation = removal.REMOVE;
+        objects.push_back(removal);
     }
     if (!objects.empty() && !interface_.applyCollisionObjects(objects))
         throw std::runtime_error("Could not initialize the collision ceiling.");
@@ -201,7 +200,7 @@ void Scene::clear_pieces()
         names.insert(name);
     }
     for (const auto& [name, object] : interface_.getObjects())
-        if (name.compare(0, prefix.size(), prefix) == 0)
+        if (name.compare(0, prefix.size(), prefix) == 0 || name == TRANSFER_FLOOR_ID)
             names.insert(name);
     // Detachment can put a held object back into the world; remove that object too.
     for (const auto& name : names)
@@ -215,14 +214,15 @@ void Scene::clear_pieces()
     if (saved_collision_matrix_)
         update.allowed_collision_matrix = *saved_collision_matrix_;
     if (!interface_.applyPlanningScene(update))
-        throw std::runtime_error("MoveIt rejected clearing the ROS pieces.");
+        throw std::runtime_error("MoveIt rejected clearing the ROS pieces and transfer floor.");
     pieces_.clear();
     attached_.reset();
     saved_collision_matrix_.reset();
 }
 
 void Scene::replace(const std::vector<msg::DetectedPiece>& detections,
-                    const std::vector<geometry_msgs::msg::Pose>& corrected_centers)
+                    const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
+                    const std::optional<Eigen::Isometry3d>& piece_transfer)
 {
     if (held_piece())
         throw std::invalid_argument("Place the held piece before updating the detected pieces.");
@@ -255,7 +255,7 @@ void Scene::replace(const std::vector<msg::DetectedPiece>& detections,
     const std::string prefix = "ludo_piece_";
     for (const auto& [name, object] : interface_.getObjects())
     {
-        if (name.compare(0, prefix.size(), prefix) != 0)
+        if (name.compare(0, prefix.size(), prefix) != 0 && name != TRANSFER_FLOOR_ID)
             continue;
         auto removal = object;
         removal.operation = removal.REMOVE;
@@ -263,6 +263,17 @@ void Scene::replace(const std::vector<msg::DetectedPiece>& detections,
     }
     for (const auto& object : pieces)
         update.world.collision_objects.push_back(object);
+    if (piece_transfer && !pieces.empty())
+    {
+        const auto pickup = transform(corrected_centers.front());
+        update.world.collision_objects.push_back(make_transfer_floor(pickup, *piece_transfer * pickup));
+        moveit_msgs::msg::ObjectColor color;
+        color.id = TRANSFER_FLOOR_ID;
+        color.color.g = 0.7;
+        color.color.b = 1.0;
+        color.color.a = 0.4;
+        update.object_colors.push_back(color);
+    }
     if (!interface_.applyPlanningScene(update))
         throw std::runtime_error("MoveIt rejected the detected-piece update; the previous snapshot is retained.");
     pieces_ = std::move(pieces);
