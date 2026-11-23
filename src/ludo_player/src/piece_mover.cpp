@@ -412,9 +412,7 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
 {
     if (scene_.held_piece())
         throw std::invalid_argument("Place the held piece before starting another movement.");
-    if (request.no_pieces && !request.pieces.empty())
-        throw std::invalid_argument("A no-pieces movement must not include detected pieces.");
-    if (!request.just_move_to && !request.no_pieces && request.pieces.empty())
+    if (!request.just_move_to && request.pieces.empty())
         throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
     if (!request.just_move_to && default_joints_.empty())
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
@@ -441,9 +439,7 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
         arm_target(release, request.destination_joint_offsets, request.destination_bend) : pickup_joints;
     const auto lifted_joints_destination = request.has_destination ?
         arm_target(lifted_destination, request.destination_joint_offsets, request.lifted_destination_bend) : lifted_joints;
-    if (request.no_pieces)
-        scene_.replace({}, {});
-    else if (!request.pieces.empty())
+    if (!request.pieces.empty())
     {
         auto pieces = request.pieces;
         auto& first = pieces.front();
@@ -487,8 +483,7 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
             return response;
         }
         move_gripper("close");
-        if (!request.no_pieces)
-            scene_.attach(current_grasp_pose(), gripper_interface_.getLinkNames());
+        scene_.attach(current_grasp_pose(), gripper_interface_.getLinkNames());
         if (!request.has_destination || !try_move_arm(release_joints, "Move to destination", FAST_ARM_SCALING))
         {
             move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
@@ -497,8 +492,7 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
             move_arm(release_joints, request.has_destination ? "Lower to destination" : "Return to pickup", SLOW_ARM_SCALING);
         }
         move_gripper("piece_open_half", 0.05);
-        if (!request.no_pieces)
-            scene_.place(current_grasp_pose());
+        scene_.place(current_grasp_pose());
         move_arm(lifted_joints_destination, "Lift after release", FAST_ARM_SCALING);
         default_pose();
     }

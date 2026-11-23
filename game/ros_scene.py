@@ -115,7 +115,11 @@ class PieceSender:
 
         try:
             request = (ludo_player.srv.JogGrasp if jog else ludo_player.srv.MovePiece).Request()
-            rosidl_runtime_py.set_message.set_message_fields(request, record["parameters"])
+            parameters = dict(record["parameters"])
+            # Ordinary saved attempts used to include this field too.
+            if not jog and parameters.pop("no_pieces", False):
+                return "Cannot repeat an attempt from the removed no-pieces mode. Record a new movement."
+            rosidl_runtime_py.set_message.set_message_fields(request, parameters)
         except Exception as error:
             return f"Cannot repeat attempt: {error}"
         just_move_to = not jog and request.just_move_to
@@ -238,7 +242,7 @@ class PieceSender:
     def move(self, pickup_position, lifted_position, *, pickup_bend, lifted_bend, joint_offsets=None,
              just_move_to=False, destination_position=None, lifted_destination_position=None,
              destination_bend=0.0, lifted_destination_bend=0.0, destination_joint_offsets=None,
-             pieces=(), grasp_height=None, no_pieces=False):
+             pieces=(), grasp_height=None):
         if self.node is None:
             return self.error
         error = self.request_error(self.move_client)
@@ -256,13 +260,10 @@ class PieceSender:
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.MovePiece.Request()
-        if not hasattr(request, "pieces") or not hasattr(request, "no_pieces"):
+        if not hasattr(request, "pieces"):
             return "MovePiece interface outdated. Rebuild ludo_player and source install/setup.bash."
-        if no_pieces and pieces:
-            return "A no-pieces movement must not include detected pieces."
-        if not just_move_to and not no_pieces and not pieces:
+        if not just_move_to and not pieces:
             return "Pickup requires a camera snapshot with the selected piece first."
-        request.no_pieces = no_pieces
         if pieces:
             if grasp_height is None or not numpy.isfinite(grasp_height) or grasp_height <= 0:
                 return "Grasp height must be a positive finite distance in metres."
@@ -311,7 +312,7 @@ class PieceSender:
         print(f"sending service /move_piece: pickup={pickup.tolist()}, lifted={lifted.tolist()} (world m), "
               f"pickup_bend_deg={pickup_bend}, lifted_bend_deg={lifted_bend}, "
               f"joint_offsets_deg={offsets.tolist()}, just_move_to={just_move_to}, "
-              f"destination={destination_position}, pieces={len(request.pieces)}, no_pieces={no_pieces}", flush=True)
+              f"destination={destination_position}, pieces={len(request.pieces)}", flush=True)
         if just_move_to:
             self.pending_target = pickup.copy()
             self.pending_joint_offsets = offsets.copy()

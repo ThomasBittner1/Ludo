@@ -38,7 +38,7 @@ OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
+PLAY_FROM_RECORDING = False # "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
 CAMERA_URL = iphone_camera.DEFAULT_URL
 
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
@@ -627,7 +627,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.saved_offsets = records
         self.preview_dirty = True
 
-    def move_robot_to(self, position, *, piece=None, no_pieces=False):
+    def move_robot_to(self, position, *, piece=None):
         bend = self.automatic_bend(position)
         if bend is None:
             return
@@ -637,7 +637,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         lifted[2] += LIFT_HEIGHT
         try:
             lifted_bend = self.sender.automatic_bend_degrees(lifted, BEND_TABLE_HEIGHTS[1])
-            pieces = self.piece_snapshot(piece, bend) if piece is not None and not no_pieces else ()
+            pieces = self.piece_snapshot(piece, bend) if piece is not None else ()
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return
@@ -646,7 +646,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         previous = self.sender.pending
         message = self.sender.move(target, lifted, pickup_bend=bend, lifted_bend=lifted_bend,
                                    joint_offsets=offsets, just_move_to=True,
-                                   pieces=pieces, grasp_height=PICKUP_HEIGHT, no_pieces=no_pieces)
+                                   pieces=pieces, grasp_height=PICKUP_HEIGHT)
         self.statusBar().showMessage(message)
         if self.sender.pending is not previous:
             self.offset_controls.update_offsets()
@@ -655,13 +655,13 @@ class GameWindow(preview_dialog.PreviewWindow):
                 edit.setText(f"{value:.3f}")
                 edit.blockSignals(False)
 
-    def move_piece_to_field(self, piece, *, no_pieces=False):
+    def move_piece_to_field(self, piece):
         field_id, accepted = QtWidgets.QInputDialog.getInt(
             self, "Move piece to field", "Destination field ID:", 0, 0, len(FIELD_POSITIONS) - 1)
         if accepted:
-            self.move_piece(piece, field_id=field_id, no_pieces=no_pieces)
+            self.move_piece(piece, field_id=field_id)
 
-    def move_piece(self, piece, field_id=None, *, no_pieces=False):
+    def move_piece(self, piece, field_id=None):
         if piece.board_position is None:
             self.statusBar().showMessage("Piece position unavailable. Keep the ArUco markers visible.")
             return
@@ -686,15 +686,14 @@ class GameWindow(preview_dialog.PreviewWindow):
                     destination_position=destination, lifted_destination_position=lifted_destination,
                     destination_bend=pickup_bend, lifted_destination_bend=lifted_bend,
                     destination_joint_offsets=numpy.round(map_offset.interpolate(destination, self.offset_mapping), 3))
-            pieces = () if no_pieces else self.piece_snapshot(piece, pickup_bend)
+            pieces = self.piece_snapshot(piece, pickup_bend)
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move piece: {error}.")
             return
         offsets = numpy.round(map_offset.interpolate(pickup, self.offset_mapping), 3)
         message = self.sender.move(pickup, lifted, pickup_bend=pickup_bend,
                                    lifted_bend=lifted_bend, joint_offsets=offsets,
-                                   pieces=pieces, grasp_height=PICKUP_HEIGHT,
-                                   no_pieces=no_pieces, **destination_args)
+                                   pieces=pieces, grasp_height=PICKUP_HEIGHT, **destination_args)
         self.statusBar().showMessage(message)
         self.offset_controls.update_offsets()
 
@@ -748,11 +747,10 @@ class GameWindow(preview_dialog.PreviewWindow):
             menu = QtWidgets.QMenu(self)
             moves = {}
 
-            def add_move_actions(label, callback, enabled):
-                for no_pieces in (False, True):
-                    action = menu.addAction(label + (" (no pieces)" if no_pieces else ""))
-                    action.setEnabled(enabled)
-                    moves[action] = (callback, no_pieces)
+            def add_move_action(label, callback, enabled):
+                action = menu.addAction(label)
+                action.setEnabled(enabled)
+                moves[action] = callback
 
             marker = self.image.marker_at(image_position)
             delete = menu.addAction("delete marker") if marker is not None else None
@@ -763,9 +761,8 @@ class GameWindow(preview_dialog.PreviewWindow):
             field_target = (projection.position_at(self.image.field_points[field])
                             if field is not None and projection is not None else None)
             if field is not None:
-                add_move_actions(f"Move robot to field {field}",
-                                 lambda no_pieces: self.move_robot_to(field_target, no_pieces=no_pieces),
-                                 field_target is not None)
+                add_move_action(f"Move robot to field {field}",
+                                lambda: self.move_robot_to(field_target), field_target is not None)
             target = (projection.position_at((image_position.x(), image_position.y()))
                       if projection is not None else None)
             if target is None:
@@ -773,8 +770,8 @@ class GameWindow(preview_dialog.PreviewWindow):
                 move_position.setEnabled(False)
             else:
                 x, y, z = target * 1000.0
-                add_move_actions(f"Move robot to X={x:.1f} Y={y:.1f} Z={z:.1f} mm",
-                                 lambda no_pieces: self.move_robot_to(target, no_pieces=no_pieces), True)
+                add_move_action(f"Move robot to X={x:.1f} Y={y:.1f} Z={z:.1f} mm",
+                                lambda: self.move_robot_to(target), True)
             range_position = piece.board_position if piece is not None else target
             distance = self.sender.robot_distance(range_position)
             distance_text = "unavailable" if distance is None else f"{distance * 1000:.1f} mm"
@@ -784,22 +781,18 @@ class GameWindow(preview_dialog.PreviewWindow):
                 menu.addAction(f"Bend range ({label}, Z={height * 1000:g} mm): {bend_range}").setEnabled(False)
             menu.addSeparator()
             if piece is not None:
-                add_move_actions("Move robot to piece",
-                                 lambda no_pieces: self.move_robot_to(piece.board_position, piece=piece,
-                                                                     no_pieces=no_pieces),
-                                 piece.board_position is not None)
-                add_move_actions("Move piece to same place",
-                                 lambda no_pieces: self.move_piece(piece, no_pieces=no_pieces),
-                                 piece.board_position is not None)
-                add_move_actions("Move piece to field…",
-                                 lambda no_pieces: self.move_piece_to_field(piece, no_pieces=no_pieces),
-                                 piece.board_position is not None)
+                add_move_action("Move robot to piece",
+                                lambda: self.move_robot_to(piece.board_position, piece=piece),
+                                piece.board_position is not None)
+                add_move_action("Move piece to same place", lambda: self.move_piece(piece),
+                                piece.board_position is not None)
+                add_move_action("Move piece to field…", lambda: self.move_piece_to_field(piece),
+                                piece.board_position is not None)
             selected = menu.exec_(global_position)
             if delete is not None and selected == delete:
                 self.delete_marker(marker)
             elif selected in moves:
-                callback, no_pieces = moves[selected]
-                callback(no_pieces)
+                moves[selected]()
         finally:
             self.menu_open = False
 
