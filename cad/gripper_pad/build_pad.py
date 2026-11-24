@@ -2,10 +2,12 @@
 
 Edit PARAMETERS below, then run with FreeCAD's bundled Python.
 Use --export-robot to also update the ROS mesh and physical properties.
+Use --with-robot to also generate robot_with_pads.FCStd for viewing the fit.
 """
 
 import argparse
 import json
+import math
 import os
 import pathlib
 import shutil
@@ -33,6 +35,19 @@ PARAMETERS = {
     "hole_x_mm": 51.8,
     "design_status": "Stepped pad: 37 mm base plus 55 mm forward overhang; lip at height 8 to 12 mm",
 }
+
+ROBOT_JOINT_POSITIONS = {
+    "joint1": 0.0, "joint2": -1.0, "joint3": 0.7, "joint4": 0.3,
+    "gripper_left_joint": 0.0,  # Metres; right finger follows the URDF mimic joint.
+}
+
+
+def save_document(document, destination):
+    """Replace a generated document without accumulating FreeCAD backups."""
+    with tempfile.TemporaryDirectory(prefix=".gripper-pad-", dir=destination.parent) as temporary:
+        cad_path = pathlib.Path(temporary) / destination.name
+        document.saveAs(str(cad_path))
+        cad_path.replace(destination)
 
 
 def rectangle_sketch(body, name, length, width, length_expression):
@@ -174,11 +189,7 @@ def build(parameters, destination):
 
     FreeCADGui.activeDocument().activeView().viewAxonometric()
     FreeCADGui.activeDocument().activeView().fitAll()
-    # Save to a fresh path so FreeCAD does not accumulate dated .FCBak files.
-    with tempfile.TemporaryDirectory(prefix=".gripper-pad-", dir=destination) as temporary:
-        cad_path = pathlib.Path(temporary) / "pad.FCStd"
-        document.saveAs(str(cad_path))
-        cad_path.replace(destination / "pad.FCStd")
+    save_document(document, destination / "pad.FCStd")
     Import.export([body], str(destination / "pad.step"))
     mesh = MeshPart.meshFromShape(Shape=recess.Shape, LinearDeflection=0.03,
                                   AngularDeflection=0.12, Relative=False)
@@ -211,6 +222,143 @@ def build(parameters, destination):
         raise RuntimeError("Exported meshes must be closed solids.")
     print(json.dumps(report, indent=2))
     return document, body
+
+
+def origin_placement(element):
+    """Convert a URDF origin (metres/radians) to a CAD placement (mm/degrees)."""
+    if element is None:
+        return FreeCAD.Placement()
+    xyz = [float(value) * 1000 for value in element.get("xyz", "0 0 0").split()]
+    roll, pitch, yaw = [math.degrees(float(value))
+                        for value in element.get("rpy", "0 0 0").split()]
+    rotation = FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), yaw).multiply(
+        FreeCAD.Rotation(FreeCAD.Vector(0, 1, 0), pitch)).multiply(
+        FreeCAD.Rotation(FreeCAD.Vector(1, 0, 0), roll))
+    return FreeCAD.Placement(FreeCAD.Vector(*xyz), rotation)
+
+
+def robot_link_placements(robot):
+    children = {joint.find("child").get("link") for joint in robot.findall("joint")}
+    placements = {link.get("name"): FreeCAD.Placement()
+                  for link in robot.findall("link") if link.get("name") not in children}
+    joints = list(robot.findall("joint"))
+    while joints:
+        for joint in list(joints):
+            parent = joint.find("parent").get("link")
+            if parent not in placements:
+                continue
+            value = ROBOT_JOINT_POSITIONS.get(joint.get("name"), 0.0)
+            mimic = joint.find("mimic")
+            if mimic is not None:
+                value = (ROBOT_JOINT_POSITIONS[mimic.get("joint")] *
+                         float(mimic.get("multiplier", "1")) + float(mimic.get("offset", "0")))
+            limit = joint.find("limit")
+            if limit is not None and not float(limit.get("lower")) <= value <= float(limit.get("upper")):
+                raise ValueError(f"Preview joint outside its limits: {joint.get('name')}")
+            axis_element = joint.find("axis")
+            axis = FreeCAD.Vector(*[float(component) for component in
+                                    axis_element.get("xyz", "1 0 0").split()]) \
+                if axis_element is not None else FreeCAD.Vector(1, 0, 0)
+            motion = FreeCAD.Placement()
+            if joint.get("type") in ("revolute", "continuous"):
+                motion.Rotation = FreeCAD.Rotation(axis, math.degrees(value))
+            elif joint.get("type") == "prismatic":
+                motion.Base = axis * (value * 1000)
+            placements[joint.find("child").get("link")] = placements[parent].multiply(
+                origin_placement(joint.find("origin"))).multiply(motion)
+            joints.remove(joint)
+            break
+        else:
+            raise ValueError("Robot URDF has an unresolved joint tree.")
+    return placements
+
+
+def build_robot_assembly(parameters, destination, pad_shape):
+    """Embed the reference robot and two linked copies of the generated pad."""
+    import FreeCADGui
+    import pivy.coin
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    config = root / "src/ludo_player/config"
+    vendor = pathlib.Path("/opt/ros/jazzy/share/open_manipulator_description")
+    robot = xml.etree.ElementTree.parse(
+        vendor / "urdf/open_manipulator_x/open_manipulator_x.urdf").getroot()
+    placements = robot_link_placements(robot)
+    gripper = xml.etree.ElementTree.parse(config / "gripper.xacro").getroot()
+    mounting_face = float(gripper.find(
+        "{http://www.ros.org/wiki/xacro}property[@name='pad_mounting_face_y']").get("value")) * 1000
+    document = FreeCAD.newDocument("RobotWithPads")
+    document.Label = "Robot with fitted gripper pads"
+    document.Comment = "ROBOTIS reference geometry with two replacement pads; regenerate with build_pad.py --with-robot."
+    robot_group = document.addObject("App::DocumentObjectGroup", "RobotLinks")
+    robot_group.Label = "Robot links (reference)"
+    robot_group.addProperty("App::PropertyString", "Source", "Attribution")
+    robot_group.Source = "ROBOTIS open_manipulator_description 4.1.3; https://github.com/ROBOTIS-GIT/open_manipulator"
+    robot_group.addProperty("App::PropertyString", "Authors", "Attribution")
+    robot_group.Authors = "Hye-Jong KIM, Sungho Woo, Wonho Yun and Woojin Wie"
+    robot_group.addProperty("App::PropertyString", "License", "Attribution")
+    robot_group.License = (config / "meshes/LICENSE-ROBOTIS.txt").read_text()
+    bounds = FreeCAD.BoundBox()
+    for link in robot.findall("link"):
+        name = link.get("name")
+        for index, visual in enumerate(link.findall("visual")):
+            geometry = visual.find("geometry/mesh")
+            if geometry is None:
+                continue
+            if name in ("gripper_left_link", "gripper_right_link"):
+                mesh_path = config / "meshes" / name.replace("_link", "_palm_no_pads.stl")
+            else:
+                mesh_path = vendor / geometry.get("filename").split("open_manipulator_description/", 1)[1]
+            feature = document.addObject("Mesh::Feature", f"{name}_{index}")
+            feature.Label = name
+            mesh = Mesh.Mesh(str(mesh_path))
+            # Vendor STL coordinates are mm; URDF mesh scales convert them to metres.
+            scale = [float(value) * 1000 for value in geometry.get("scale", "1 1 1").split()]
+            matrix = FreeCAD.Matrix()
+            matrix.scale(*scale)
+            mesh.transform(matrix)
+            mesh.transform(placements[name].multiply(origin_placement(visual.find("origin"))).toMatrix())
+            feature.Mesh = mesh
+            feature.ViewObject.ShapeColor = (0.65, 0.68, 0.71)
+            robot_group.addObject(feature)
+            bounds.add(mesh.BoundBox)
+    source = document.addObject("Part::Feature", "PadGeometry")
+    source.Label = "Pad geometry (shared by both fingers)"
+    source.Shape = pad_shape.copy()
+    source.ViewObject.ShapeColor = (0.09, 0.55, 0.61)
+    source.ViewObject.Visibility = False
+    pads = document.addObject("App::DocumentObjectGroup", "Pads")
+    pads.Label = "Fitted pads"
+    for side, sign in (("left", 1), ("right", -1)):
+        pad = document.addObject("App::Link", "Pad" + side.title())
+        pad.Label = side.title() + " pad"
+        pad.setLink(source)
+        local = FreeCAD.Placement(
+            FreeCAD.Vector(parameters["rear_x_mm"], sign * mounting_face,
+                           -sign * parameters["width_mm"] / 2),
+            FreeCAD.Rotation(FreeCAD.Vector(1, 0, 0), sign * 90))
+        pad.LinkPlacement = placements[f"gripper_{side}_link"].multiply(local)
+        pads.addObject(pad)
+        bounds.add(pad.Shape.BoundBox)
+    document.recompute()
+    view = FreeCADGui.activeDocument().activeView()
+    view.setCameraType("Orthographic")
+    view.viewAxonometric()
+    # Set the camera explicitly: fitAll cannot reliably frame headless OpenGL views.
+    camera = view.getCameraNode()
+    rotation = FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), 45).multiply(
+        FreeCAD.Rotation(FreeCAD.Vector(1, 0, 0), math.degrees(math.acos(1 / math.sqrt(3)))))
+    camera.orientation.setValue(*rotation.Q)
+    distance = bounds.DiagonalLength * 2
+    position = bounds.Center + rotation.multVec(FreeCAD.Vector(0, 0, distance))
+    camera.position.setValue(position.x, position.y, position.z)
+    camera.focalDistance.setValue(distance)
+    camera.nearDistance.setValue(0.1)
+    camera.farDistance.setValue(distance * 5)
+    camera.height.setValue(bounds.DiagonalLength * 1.1)
+    save_document(document, destination / "robot_with_pads.FCStd")
+    print("Saved", destination / "robot_with_pads.FCStd")
+    return document
 
 
 def export_robot(parameters, directory):
@@ -290,6 +438,8 @@ def main():
                         help="CAD output folder (default: beside this script)")
     parser.add_argument("--export-robot", action="store_true",
                         help="also update the ROS mesh and gripper_pad_dimensions.xacro")
+    parser.add_argument("--with-robot", action="store_true",
+                        help="also generate a self-contained robot_with_pads.FCStd assembly")
     arguments = parser.parse_args()
     validate_parameters(PARAMETERS)
     # Initialize view providers so the saved file retains colors and hides the
@@ -298,7 +448,9 @@ def main():
     import FreeCADGui
 
     FreeCADGui.showMainWindow()
-    build(PARAMETERS, arguments.output_dir)
+    document, body = build(PARAMETERS, arguments.output_dir)
+    if arguments.with_robot:
+        build_robot_assembly(PARAMETERS, arguments.output_dir, body.Shape)
     if arguments.export_robot:
         export_robot(PARAMETERS, arguments.output_dir)
 
