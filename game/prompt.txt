@@ -2,8 +2,3 @@ what are those new files? why where there not similar files before?
         src/ludo_player/config/gripper_pad_dimensions.xacro
         src/ludo_player/config/meshes/gripper_pad.stl
 
-what's the cad/gripper_pad folder - so many files in there, any chance this could be simplified? I imagine it's
-just something that generates the mesh??
-
-What to send to the printing shop, and what material to request? And what's best option in Vienna?
-The material needs to be good for grabbing pieces. So it cant be slippery,
