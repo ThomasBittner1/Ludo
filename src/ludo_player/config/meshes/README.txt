@@ -11,6 +11,8 @@ Derived from ROBOTIS open_manipulator_description version 4.1.3, installed at:
 Vendor repository: https://github.com/ROBOTIS-GIT/open_manipulator
 The installed vendor package declares the Apache 2.0 license. Retain the vendor's
 attribution and applicable license when redistributing these derived assets.
+The license is included here as LICENSE-ROBOTIS.txt. Vendor package authors
+include Hye-Jong KIM, Sungho Woo, Wonho Yun and Woojin Wie.
 
 The vendor meshes already contain a thin rubber pad. Each source binary STL has
 two disconnected components: the rigid palm and its thin rubber pad. These files
@@ -54,8 +56,8 @@ Collision geometry uses the two stepped boxes and conservatively fills the
 small screw voids. Mass, centre of mass and inertia are exported from the CAD
 solid using nominal TPU density 1200 kg/m^3.
 
-To copy the existing approved CAD into the robot without rebuilding it, run:
-  PYTHONPATH="$HOME/Applications/FreeCAD-1.1.4/usr/lib" "$HOME/Applications/FreeCAD-1.1.4/AppRun" python cad/gripper_pad/export_robot_pad.py
+To regenerate the CAD and update the robot from the same dimensions, run:
+  PYTHONPATH="$HOME/Applications/FreeCAD-1.1.4/usr/lib" "$HOME/Applications/FreeCAD-1.1.4/AppRun" python cad/gripper_pad/build_pad.py --export-robot
 This updates this mesh and ../gripper_pad_dimensions.xacro together.
 The shared placement, grasp frame and bounded gripper postures are defined in
 ../gripper.xacro. The printing-orientation STL is a rotated shop export and

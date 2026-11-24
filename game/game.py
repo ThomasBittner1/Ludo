@@ -38,7 +38,7 @@ OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = False # "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
+PLAY_FROM_RECORDING = "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
 CAMERA_URL = iphone_camera.DEFAULT_URL
 
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
