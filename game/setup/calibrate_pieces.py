@@ -18,8 +18,7 @@ except ImportError as error:
         "Build the native symmetry helper from the workspace root: "
         "cmake -S game/cpp -B build/piece_symmetry -DCMAKE_BUILD_TYPE=Release "
         f'-DPython_EXECUTABLE="{sys.executable}" '
-        "then cmake --build build/piece_symmetry --parallel 2. "
-        "See game/cpp/README.txt for dependencies."
+        "then cmake --build build/piece_symmetry --parallel 2."
     ) from error
 
 
