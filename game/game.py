@@ -18,7 +18,7 @@ import debug_dialog
 import joint_offsets
 import preview_dialog
 import ros_scene
-import setup.calibrate_pieces
+import setup.piece_detection
 
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
 BOARD_DATA = board_config.load(BOARD_YAML)
@@ -34,6 +34,8 @@ OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = joint_offsets.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
+COLORS = False
+PLAYER_COLORS = ((210, 139, 22), (64, 68, 215), (21, 173, 224), (91, 150, 36))  # BGR
 
 DO_RECORD = False
 PLAY_FROM_RECORDING = "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
@@ -193,6 +195,18 @@ class BoardProjection:
         return point if numpy.isfinite(point).all() else None
 
 
+def field_color(index):
+    if not COLORS:
+        return (0, 255, 0)
+    if index < 40 and index % 10 == 0:
+        return PLAYER_COLORS[index // 10]
+    if 40 <= index < 56:
+        return PLAYER_COLORS[(index - 40) // 4]
+    if 56 <= index < 72:
+        return PLAYER_COLORS[(index - 56) // 4]
+    return (113, 97, 83)
+
+
 def make_preview(frame, matches, camera_matrix, distortion,
                  *, pose, mapping, mask_enabled=False, show_fields=True, show_arucos=True,
                  show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
@@ -203,12 +217,12 @@ def make_preview(frame, matches, camera_matrix, distortion,
     contour_count = axis_count = 0
     if show_pieces:
         if piece_settings is None:
-            piece_settings = setup.calibrate_pieces.load_settings(setup.calibrate_pieces.SETTINGS_FILE)
+            piece_settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
         # Detection always uses the board region; M only changes the displayed crop.
         if mapping is not None:
             region = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
             cv2.fillConvexPoly(region, numpy.asarray(mapping[1]).round().astype(numpy.int32), 255)
-            detection, pieces, contour_count, axis_count = setup.calibrate_pieces.detection_preview(
+            detection, pieces, contour_count, axis_count = setup.piece_detection.detection_preview(
                 frame, piece_settings["colors"], region=region,
                 display_elements=piece_settings.get("display_elements"),
                 enabled_colors=piece_settings.get("enabled_colors"),
@@ -243,9 +257,10 @@ def make_preview(frame, matches, camera_matrix, distortion,
                 field_points.extend(points)
             for index, point in enumerate(points):
                 position = tuple(point.round().astype(int))
-                cv2.circle(preview, position, 4, (0, 255, 0), 1, cv2.LINE_AA)
+                color = field_color(index)
+                cv2.circle(preview, position, 4, color, 1, cv2.LINE_AA)
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
-                            cv2.FONT_HERSHEY_SIMPLEX, 1.05, (0, 255, 0), 3, cv2.LINE_AA)
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.05, color, 3, cv2.LINE_AA)
     board_positions = []
     for _color, _contour, center in pieces:
         board_position = position_on_board(center, pose, camera_matrix, distortion)
@@ -386,16 +401,16 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.preview_dirty = False
         self.last_frame_time = time.perf_counter()
         self.fps = 0.0
-        piece_settings = setup.calibrate_pieces.default_settings()
+        piece_settings = setup.piece_detection.default_settings()
         piece_message = "Using defaults. Press S to save them."
-        if setup.calibrate_pieces.SETTINGS_FILE.exists():
+        if setup.piece_detection.SETTINGS_FILE.exists():
             try:
-                piece_settings = setup.calibrate_pieces.load_settings(setup.calibrate_pieces.SETTINGS_FILE)
+                piece_settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
                 piece_message = "Loaded saved piece settings."
             except (OSError, ValueError) as error:
                 piece_message = f"Could not load piece settings; using defaults: {error}"
-        self.piece_controls = setup.calibrate_pieces.ControlsDialog(
-            piece_settings, setup.calibrate_pieces.SETTINGS_FILE, parent=self,
+        self.piece_controls = setup.piece_detection.ControlsDialog(
+            piece_settings, setup.piece_detection.SETTINGS_FILE, parent=self,
             display_settings=display_state)
         self.piece_controls.status.setText(piece_message)
         self.piece_dock = QtWidgets.QDockWidget("Piece calibration", self)
@@ -509,7 +524,7 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def save_piece_settings(self):
         try:
-            setup.calibrate_pieces.save_settings(setup.calibrate_pieces.SETTINGS_FILE, self.piece_controls.settings())
+            setup.piece_detection.save_settings(setup.piece_detection.SETTINGS_FILE, self.piece_controls.settings())
         except (OSError, ValueError) as error:
             self.piece_controls.status.setText(f"Could not save piece settings: {error}")
         else:
@@ -517,7 +532,7 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def reload_piece_settings(self):
         try:
-            settings = setup.calibrate_pieces.load_settings(setup.calibrate_pieces.SETTINGS_FILE)
+            settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
         except (OSError, ValueError) as error:
             self.piece_controls.status.setText(f"Could not reload piece settings: {error}")
         else:
