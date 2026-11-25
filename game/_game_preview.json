@@ -21,13 +21,18 @@
       "labels": false,
       "base_centers": true
     },
-    "blend_percent": 82,
+    "blend_percents": {
+      "yellow": 0,
+      "blue": 0,
+      "green": 0,
+      "red": 0
+    },
     "active_color": "yellow",
     "enabled_colors": {
-      "yellow": false,
-      "blue": false,
-      "green": false,
-      "red": false
+      "yellow": true,
+      "blue": true,
+      "green": true,
+      "red": true
     }
   }
 }

@@ -1,1 +1,14 @@
-I'm planning to run git cthis project on a
+
+
+currently the motion planning in piece_mover.cpp is using a lot of move_arm() calls.
+That means he's very often just waiting for the collision checks.
+I want the full path to be found first, and once that's approved, run it all. This way it might take longer at first,
+but them I'm hoping to not have so many breaks inbetween and the movement would be cleaner.
+I'd like to do this with the MoveIt Task Constructor. It's also important that the speed of the individual
+paths are what we have currently.
+
+But I worry that this will make that piece_mover.cpp file much more heavy.
+So, when you implement it, tell me first if you do a complete and heavy restructure, because I want to avoid that.
+
+Later I'd like to calculate 6 possible tasks at the same time, and once finished, choose one of them.
+

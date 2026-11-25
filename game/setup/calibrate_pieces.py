@@ -4,11 +4,31 @@ import json
 import math
 import dataclasses
 import pathlib
+import sys
 
 import cv2
 import numpy
 from PyQt5 import QtCore
 from PyQt5 import QtWidgets
+
+try:
+    import cpp._piece_symmetry
+except ImportError as error:
+    raise ImportError(
+        "Build the native symmetry helper from the workspace root: "
+        "cmake -S game/cpp -B build/piece_symmetry -DCMAKE_BUILD_TYPE=Release "
+        f'-DPython_EXECUTABLE="{sys.executable}" '
+        "then cmake --build build/piece_symmetry --parallel 2. "
+        "See game/cpp/README.txt for dependencies."
+    ) from error
+
+
+# OpenCV 5 changed nearest-neighbor affine sampling. Probe the Python build so
+# the native helper matches it even when linked against another OpenCV version.
+_EXACT_NEAREST = bool(cv2.warpAffine(
+    numpy.arange(8, dtype=numpy.uint8).reshape(1, 8),
+    numpy.float32(((1, 0, 0.5001), (0, 1, 0))), (8, 1), flags=cv2.INTER_NEAREST,
+)[0, 4] == 3)
 
 
 SETTINGS_FILE = pathlib.Path(__file__).resolve().with_name("pieces_colors.json")
@@ -255,166 +275,24 @@ class SymmetryAxis:
     end: tuple[int, int]
 
 
-@dataclasses.dataclass(frozen=True)
-class AxisCandidate:
-    angle: int
-    mirror_score: float
-    score: float
-    start: tuple[int, int]
-    end: tuple[int, int]
-
-
 def pawn_profile_score(widths):
-    """Score two broad lobes separated by a neck, allowing either head/base order."""
-    if len(widths) < 8 or max(widths) <= 0:
-        return 0.0
-    profile = numpy.interp(numpy.linspace(0, len(widths) - 1, 64), numpy.arange(len(widths)), widths)
-    profile = numpy.convolve(numpy.pad(profile, (2, 2), mode="edge"), numpy.ones(5) / 5, mode="valid")
-    profile /= profile.max()
-    best = 0.0
-    for oriented in (profile, profile[::-1]):
-        # Head and base should be at opposite ends with a narrower neck between.
-        head = 4 + int(numpy.argmax(oriented[4:26]))
-        base = 39 + int(numpy.argmax(oriented[39:60]))
-        neck_values = oriented[head + 3:base - 2]
-        if len(neck_values) == 0:
-            continue
-        head_width, base_width = oriented[head], oriented[base]
-        if base_width < 0.8 * head_width:
-            continue
-        neck = head + 3 + int(numpy.argmin(neck_values))
-        contrast = max(0.0, min(head_width, base_width) - oriented[neck])
-        # Reward a body that widens from the neck towards the base.
-        body = oriented[neck:base + 1]
-        backwards = numpy.maximum(0.0, -numpy.diff(body)).sum()
-        taper_score = 1.0 / (1.0 + 4.0 * backwards)
-        best = max(best, contrast * taper_score)
-    return float(best)
+    """Score the pawn's width profile using the native symmetry helper."""
+    return cpp._piece_symmetry.pawn_profile_score(widths)
 
 
 def fit_symmetry_axis(contour, values):
-    """Search mirror overlap and pawn width profiles in an isolated, bounded-size ROI."""
-    x, y, width, height = cv2.boundingRect(contour)
-    if min(width, height) < 3:
-        return None
-    # Bound work per piece without discarding the original full-resolution coordinates.
-    scale = min(1.0, 96.0 / max(width, height))
-    points = (contour.reshape(-1, 2).astype(numpy.float32) - (x, y)) * scale + 1
-    silhouette = numpy.zeros((math.ceil((height - 1) * scale) + 3,
-                           math.ceil((width - 1) * scale) + 3), numpy.uint8)
-    cv2.fillPoly(silhouette, [points.round().astype(numpy.int32)], 255)
-    moments = cv2.moments(silhouette, binaryImage=True)
-    if moments["m00"] < 9:
-        return None
-    center = numpy.array((moments["m10"], moments["m01"])) / moments["m00"]
-    radius = float(numpy.linalg.norm(points - center, axis=1).max())
-    side = 2 * math.ceil(radius) + 5
-    middle = (side - 1) / 2.0
-    offset_limit = round(values["axis_offset_percent"] / 100.0 * max(width, height) * scale)
-    original_points = contour.reshape(-1, 2)
-    origin = (center - 1) / scale + (x, y)
-
-    def evaluate(angle):
-        radians = math.radians(angle)
-        direction = numpy.array((math.cos(radians), math.sin(radians)))
-        normal = numpy.array((-direction[1], direction[0]))
-        offsets = numpy.arange(-offset_limit, offset_limit + 1)
-        along = (original_points - origin) @ direction
-        axes = []
-        for offset in offsets:
-            anchor = origin + offset / scale * normal
-            start = tuple(int(round(value)) for value in anchor + along.min() * direction)
-            end = tuple(int(round(value)) for value in anchor + along.max() * direction)
-            axis = SymmetryAxis(start, end)
-            # Check the same rounded line and centered bounds that will be drawn.
-            axes.append(axis if fit_symmetry_rectangle(contour, axis) is not None else None)
-        valid = numpy.array([axis is not None for axis in axes])
-        if not valid.any():
-            return None
-        # Put the candidate direction vertically, then reflect around nearby columns.
-        transform = numpy.float32([
-            [*normal, middle - normal @ center],
-            [*direction, middle - direction @ center],
-        ])
-        aligned = cv2.warpAffine(silhouette, transform, (side, side), flags=cv2.INTER_NEAREST) != 0
-        rows = numpy.flatnonzero(aligned.any(axis=1))
-        occupied = aligned[rows]
-        widths = side - numpy.argmax(occupied[:, ::-1], axis=1) - numpy.argmax(occupied, axis=1)
-        profile_score = pawn_profile_score(widths)
-        elongation = min(1.0, max(0.0, (len(rows) / max(widths) - 1.0) / 2.0))
-        area = int(numpy.count_nonzero(aligned))
-        reflected = aligned[:, ::-1].copy()
-        overlaps = []
-        for offset in offsets:
-            shift = 2 * int(offset)
-            if shift > 0:
-                overlap = numpy.count_nonzero(aligned[:, shift:] & reflected[:, :-shift])
-            elif shift < 0:
-                overlap = numpy.count_nonzero(aligned[:, :shift] & reflected[:, -shift:])
-            else:
-                overlap = numpy.count_nonzero(aligned & reflected)
-            overlaps.append(overlap)
-        overlaps = numpy.asarray(overlaps, dtype=numpy.float64)
-        # Count all reflected area, including anything outside the output image.
-        mirror_scores = overlaps / (2 * area - overlaps)
-        scores = mirror_scores + values["axis_profile_weight"] * profile_score
-        # A small tie-break favours the long axis of a featureless elongated blob.
-        scores += 0.02 * elongation - 0.002 * numpy.abs(offsets) / max(1, offset_limit)
-        scores[~valid] = -numpy.inf
-        index = int(numpy.argmax(scores))
-        return AxisCandidate(angle, float(mirror_scores[index]), float(scores[index]),
-                             axes[index].start, axes[index].end)
-
-    step = values["axis_angle_step"]
-    candidates = {}
-    for angle in range(0, 180, step):
-        candidate = evaluate(angle)
-        if candidate is not None:
-            candidates[angle] = candidate
-    if not candidates:
-        return None
-    best = max(candidates.values(), key=lambda candidate: candidate.score)
-    for delta in range(1 - step, step):
-        angle = (best.angle + delta) % 180
-        if angle not in candidates:
-            candidate = evaluate(angle)
-            if candidate is not None:
-                candidates[angle] = candidate
-    best = max(candidates.values(), key=lambda candidate: candidate.score)
-    alternatives = [
-        candidate.score for candidate in candidates.values()
-        if min(abs(candidate.angle - best.angle), 180 - abs(candidate.angle - best.angle)) >= 20
-    ]
-    separation = max(0.0, best.score - max(alternatives, default=best.score))
-    confidence = min(1.0, separation / 0.08) * best.mirror_score
-    if best.mirror_score < values["axis_min_symmetry"] or confidence < values["axis_min_confidence"]:
-        return None
-
-    return SymmetryAxis(best.start, best.end)
+    """Search the silhouette in C++, preserving the calibrated settings."""
+    result = cpp._piece_symmetry.fit_symmetry_axis(
+        contour, values["axis_angle_step"], values["axis_offset_percent"],
+        values["axis_profile_weight"], values["axis_min_symmetry"], values["axis_min_confidence"],
+        exact_nearest=_EXACT_NEAREST,
+    )
+    return SymmetryAxis(*result) if result is not None else None
 
 
 def fit_symmetry_rectangle(contour, axis):
     """Enclose the contour with a rectangle centered on its fitted mirror line."""
-    origin = numpy.asarray(axis.start, dtype=numpy.float64)
-    direction = numpy.asarray(axis.end, dtype=numpy.float64) - origin
-    length = numpy.linalg.norm(direction)
-    if length == 0:
-        return None
-    direction /= length
-    normal = numpy.array((-direction[1], direction[0]))
-    relative = contour.reshape(-1, 2) - origin
-    along = relative @ direction
-    # Use equal margins so the symmetry line bisects the rectangle even when
-    # segmentation leaves one side of the silhouette slightly wider than the other.
-    half_width = float(numpy.abs(relative @ normal).max())
-    if along.max() - along.min() + 1e-6 < 2 * half_width:
-        return None
-    return numpy.array([
-        origin + along.min() * direction - half_width * normal,
-        origin + along.max() * direction - half_width * normal,
-        origin + along.max() * direction + half_width * normal,
-        origin + along.min() * direction + half_width * normal,
-    ])
+    return cpp._piece_symmetry.fit_symmetry_rectangle(contour, axis.start, axis.end)
 
 
 @dataclasses.dataclass(frozen=True)
