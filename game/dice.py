@@ -18,9 +18,7 @@ import board_mapping
 import camera_calibration
 import canny_preview
 import hough_preview
-import iphone_camera
-import joint_offset_controls
-import map_offset
+import joint_offsets
 import preview_dialog
 import rectangle_preview
 import ros_scene
@@ -35,7 +33,7 @@ ENABLE_CANNY = False
 ENABLE_HOUGH_CIRCLES = False
 DO_RECORD = False
 PLAY_FROM_RECORDING = False
-CAMERA_URL = iphone_camera.DEFAULT_URL
+CAMERA_URL = preview_dialog.DEFAULT_URL
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recording.mp4"
 
 
@@ -123,7 +121,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.frame = None
         self.camera_preview = None
         self.set_saved_offsets(box.get("joint_offsets", []))
-        iphone_camera._configure_preview_fonts()
+        preview_dialog._configure_preview_fonts()
         self.processing_previews = []
         if ENABLE_CANNY:
             self.processing_previews.append(canny_preview.CannyPreview(self))
@@ -138,7 +136,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         drawing_buttons.addWidget(self.draw_button)
         drawing_buttons.addStretch()
         self.controls_layout.addLayout(drawing_buttons)
-        self.offset_controls = joint_offset_controls.JointOffsetControls(
+        self.offset_controls = joint_offsets.JointOffsetControls(
             self.sender, bend_for_position=lambda _position: 0.0, parent=self)
         self.offset_controls.message.connect(self.show_robot_message)
         self.offset_controls.save_button.clicked.connect(self.save_offsets)
@@ -207,7 +205,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def set_saved_offsets(self, records, *, persist=False):
         if not isinstance(records, list):
             raise ValueError("Expected a list of position and joint_offsets_deg records.")
-        mapping = map_offset.OffsetMap(records)
+        mapping = joint_offsets.OffsetMap(records)
         if persist:
             config = board_config.load(BOX_YAML)
             config["joint_offsets"] = records
@@ -232,7 +230,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if self.camera_preview is None:
             return
         preview = self.camera_preview.copy()
-        map_offset.draw(preview, self.offset_mapping, self.offset_pixel, self.grasp_height)
+        joint_offsets.draw(preview, self.offset_mapping, self.offset_pixel, self.grasp_height)
         for record in self.saved_offsets:
             pixel = self.offset_pixel(record["position"])
             if pixel is not None:
@@ -256,7 +254,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         position = self.offset_controls.last_move_position
         try:
             records = board_config.load(BOX_YAML).get("joint_offsets", [])
-            map_offset.OffsetMap(records)
+            joint_offsets.OffsetMap(records)
             existing = None
             if records:
                 distances = numpy.linalg.norm(
@@ -265,7 +263,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 if distances[nearest] <= OFFSET_MATCH_DISTANCE:
                     existing = nearest
             record = {"position": position.tolist(),
-                      "joint_offsets_deg": dict(zip(map_offset.ARM_JOINTS, self.sender.joint_offsets.tolist()))}
+                      "joint_offsets_deg": dict(zip(joint_offsets.ARM_JOINTS, self.sender.joint_offsets.tolist()))}
             if existing is not None:
                 answer = QtWidgets.QMessageBox.question(
                     self, "Overwrite offsets?", "Overwrite the saved offsets within 1 cm of this position?",
@@ -353,7 +351,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if position is None:
             self.robot_message = "Dice position unavailable: " + self.position_status
         else:
-            offsets = numpy.round(map_offset.interpolate(position, self.offset_mapping), 3)
+            offsets = numpy.round(joint_offsets.interpolate(position, self.offset_mapping), 3)
             self.robot_message = self.sender.roll_dice(position, joint_offsets=offsets, just_move_to=just_move_to)
             self.offset_controls.update_offsets()
         self.statusBar().showMessage(self.robot_message)

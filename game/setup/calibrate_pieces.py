@@ -37,7 +37,6 @@ COLOR_BGR = {"yellow": (0, 255, 255), "blue": (255, 0, 0),
 DISPLAY_ELEMENTS = (
     ("contours", "Contours"),
     ("lines", "lines"),
-    ("midpoints", "Height midpoints"),
     ("labels", "labels"),
     ("base_centers", "Base centers"),
 )
@@ -375,8 +374,7 @@ def draw_rectangle_measurements(image, rectangle, measurement, *,
     x = max(0, min(round(float(rectangle[:, 0].min())), image.shape[1] - text_width - 1))
     y = max(text_height + 1, min(round(float(rectangle[:, 1].min())) - 6,
                                 image.shape[0] - baseline - 1))
-    cv2.putText(image, label, (x, y), font, scale, (0, 0, 0), 3, cv2.LINE_AA)
-    cv2.putText(image, label, (x, y), font, scale, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.putText(image, label, (x, y), font, scale, (0, 0, 0), 1, cv2.LINE_AA)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -436,7 +434,7 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
         if detection.rectangle is not None:
             if detection.measurement is not None:
                 draw_rectangle_measurements(
-                    result, detection.rectangle, detection.measurement, show_midpoint=display["midpoints"],
+                    result, detection.rectangle, detection.measurement, show_midpoint=display["lines"],
                     show_base_edge=display["lines"], show_labels=display["labels"])
             if display["lines"]:
                 corners = detection.rectangle.round().astype(numpy.int32)

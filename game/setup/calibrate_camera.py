@@ -14,11 +14,10 @@ from PyQt5 import QtWidgets
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import camera_calibration
-import iphone_camera
 import preview_dialog
 
 
-CAMERA_URL = iphone_camera.DEFAULT_URL
+CAMERA_URL = preview_dialog.DEFAULT_URL
 MIN_VIEWS = 10
 PREVIEW_JSON = pathlib.Path(__file__).with_name("_camera_calibration_preview.json")
 
@@ -127,7 +126,7 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
     def capture(self):
         if self.future is not None:
             return
-        if self.corners is None or time.monotonic() - self.last_frame_at > iphone_camera.MAX_FRAME_AGE:
+        if self.corners is None or time.monotonic() - self.last_frame_at > preview_dialog.MAX_FRAME_AGE:
             self.statusBar().showMessage("No complete chessboard detected. Check the inner corner counts.")
             return
         if any(min(float(numpy.sqrt(numpy.mean(numpy.sum((self.corners - view[::step]) ** 2, axis=2))))
@@ -164,7 +163,7 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
                 return
             sample = self.source.latest(after_sequence=self.sequence)
             if sample is None:
-                if time.monotonic() - self.last_frame_at > iphone_camera.MAX_FRAME_AGE:
+                if time.monotonic() - self.last_frame_at > preview_dialog.MAX_FRAME_AGE:
                     self.corners = None
                 return
             self.sequence = sample.sequence

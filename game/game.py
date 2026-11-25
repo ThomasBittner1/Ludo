@@ -15,9 +15,7 @@ import board_config
 import board_mapping
 import camera_calibration
 import debug_dialog
-import iphone_camera
-import joint_offset_controls
-import map_offset
+import joint_offsets
 import preview_dialog
 import ros_scene
 import setup.calibrate_pieces
@@ -33,13 +31,13 @@ DISPLAY_DEFAULTS = {
     "show_joint_offsets": True,
 }
 OFFSET_MATCH_DISTANCE = 0.01  # metres
-ARM_JOINTS = map_offset.ARM_JOINTS
+ARM_JOINTS = joint_offsets.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
 
 DO_RECORD = False
 PLAY_FROM_RECORDING = "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
-CAMERA_URL = iphone_camera.DEFAULT_URL
+CAMERA_URL = preview_dialog.DEFAULT_URL
 
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 
@@ -277,8 +275,8 @@ def make_preview(frame, matches, camera_matrix, distortion,
     markers = []
     if show_joint_offsets:
         if offset_mapping is None:
-            offset_mapping = map_offset.OffsetMap(saved_offsets, FIELD_POSITIONS)
-        map_offset.draw(preview, offset_mapping, projection.preview_at, BOARD_HEIGHT)
+            offset_mapping = joint_offsets.OffsetMap(saved_offsets, FIELD_POSITIONS)
+        joint_offsets.draw(preview, offset_mapping, projection.preview_at, BOARD_HEIGHT)
         for record in saved_offsets:
             point = projection.preview_at(FIELD_POSITIONS[record["field_id"]])
             if point is None or not (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
@@ -417,7 +415,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         controls.setWordWrap(True)
         controls.setMargin(8)
         layout = self.controls_layout
-        self.offset_controls = joint_offset_controls.JointOffsetControls(
+        self.offset_controls = joint_offsets.JointOffsetControls(
             sender, bend_for_position=self.automatic_bend, parent=self)
         self.offset_controls.message.connect(self.statusBar().showMessage)
         self.offset_controls.save_button.clicked.connect(self.save_offsets)
@@ -498,7 +496,7 @@ class GameWindow(preview_dialog.PreviewWindow):
             target[2] += PICKUP_HEIGHT
             bend = (pickup_bend if piece is selected else
                     self.sender.automatic_bend_degrees(target, BEND_TABLE_HEIGHTS[0]))
-            offsets = numpy.round(map_offset.interpolate(target, self.offset_mapping), 3)
+            offsets = numpy.round(joint_offsets.interpolate(target, self.offset_mapping), 3)
             snapshot.append((piece, offsets, bend))
         if not snapshot or snapshot[0][0] is not selected:
             raise ValueError("The selected piece needs a valid world position.")
@@ -590,7 +588,7 @@ class GameWindow(preview_dialog.PreviewWindow):
             return None
 
     def set_saved_offsets(self, records, *, persist=False):
-        mapping = map_offset.OffsetMap(records, FIELD_POSITIONS)
+        mapping = joint_offsets.OffsetMap(records, FIELD_POSITIONS)
         if persist:
             write_joint_offsets(records)
         self.offset_mapping = mapping
@@ -612,7 +610,7 @@ class GameWindow(preview_dialog.PreviewWindow):
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return
         # Match the three decimals displayed by the degree controls.
-        offsets = numpy.round(map_offset.interpolate(target, self.offset_mapping), 3)
+        offsets = numpy.round(joint_offsets.interpolate(target, self.offset_mapping), 3)
         previous = self.sender.pending
         message = self.sender.move(target, lifted, pickup_bend=bend, lifted_bend=lifted_bend,
                                    joint_offsets=offsets, just_move_to=True,
@@ -655,12 +653,12 @@ class GameWindow(preview_dialog.PreviewWindow):
                 destination_args = dict(
                     destination_position=destination, lifted_destination_position=lifted_destination,
                     destination_bend=pickup_bend, lifted_destination_bend=lifted_bend,
-                    destination_joint_offsets=numpy.round(map_offset.interpolate(destination, self.offset_mapping), 3))
+                    destination_joint_offsets=numpy.round(joint_offsets.interpolate(destination, self.offset_mapping), 3))
             pieces = self.piece_snapshot(piece, pickup_bend)
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move piece: {error}.")
             return
-        offsets = numpy.round(map_offset.interpolate(pickup, self.offset_mapping), 3)
+        offsets = numpy.round(joint_offsets.interpolate(pickup, self.offset_mapping), 3)
         message = self.sender.move(pickup, lifted, pickup_bend=pickup_bend,
                                    lifted_bend=lifted_bend, joint_offsets=offsets,
                                    pieces=pieces, grasp_height=PICKUP_HEIGHT, **destination_args)

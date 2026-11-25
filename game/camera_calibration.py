@@ -7,7 +7,7 @@ import tempfile
 
 import numpy
 
-import iphone_camera
+import preview_dialog
 
 
 CALIBRATION_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "camera_calibration.json"
@@ -52,7 +52,7 @@ class CameraModel:
 
     def for_size(self, image_size):
         if not self.calibrated:
-            return iphone_camera.approximate_camera_model(image_size)
+            return preview_dialog.approximate_camera_model(image_size)
         scale = numpy.asarray(image_size, dtype=float) / self.image_size
         if not numpy.isclose(scale[0], scale[1], rtol=1e-3):
             raise ValueError("Stream aspect ratio differs from calibration. Calibrate the current stream again.")

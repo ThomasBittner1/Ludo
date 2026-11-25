@@ -2,9 +2,69 @@
 
 import cv2
 import numpy
+from PyQt5 import QtCore
+from PyQt5 import QtGui
+from PyQt5 import QtWidgets
 
 import canny_preview
-import processing_preview
+
+
+class _PreviewImage(QtWidgets.QLabel):
+    def __init__(self):
+        super().__init__()
+        self.source = QtGui.QPixmap()
+        self.setAlignment(QtCore.Qt.AlignCenter)
+        self.setMinimumSize(1, 1)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
+        self.setStyleSheet("background: black;")
+
+    def show_image(self, image):
+        height, width = image.shape[:2]
+        image_format = QtGui.QImage.Format_Grayscale8 if image.ndim == 2 else QtGui.QImage.Format_BGR888
+        qimage = QtGui.QImage(image.data, width, height, image.strides[0], image_format)
+        self.source = QtGui.QPixmap.fromImage(qimage.copy())
+        self.update_pixmap()
+
+    def update_pixmap(self):
+        if not self.source.isNull():
+            self.setPixmap(self.source.scaled(self.size(), QtCore.Qt.KeepAspectRatio,
+                                             QtCore.Qt.SmoothTransformation))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_pixmap()
+
+
+class _PreviewWindow(QtWidgets.QWidget):
+    def __init__(self, title, parent=None):
+        super().__init__(parent, QtCore.Qt.Window)
+        self.setAttribute(QtCore.Qt.WA_QuitOnClose, False)
+        self.setWindowTitle(title)
+        self.resize(600, 500)
+        layout = QtWidgets.QVBoxLayout(self)
+        self.controls = QtWidgets.QFormLayout()
+        layout.addLayout(self.controls)
+        self.image = _PreviewImage()
+        layout.addWidget(self.image, 1)
+        self.show()
+
+    def add_slider(self, label, value, maximum, callback):
+        row = QtWidgets.QHBoxLayout()
+        slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        slider.setRange(0, maximum)
+        slider.setValue(value)
+        number = QtWidgets.QSpinBox()
+        number.setRange(0, maximum)
+        number.setValue(value)
+        slider.valueChanged.connect(number.setValue)
+        number.valueChanged.connect(slider.setValue)
+        slider.valueChanged.connect(callback)
+        row.addWidget(slider, 1)
+        row.addWidget(number)
+        self.controls.addRow(label, row)
+
+    def show_image(self, image):
+        self.image.show_image(image)
 
 
 def detect_circles(crop, blur, distance, edge, votes, min_radius, max_radius):
@@ -31,7 +91,7 @@ class HoughPreview:
         self.dirty = True
         self.frame = None
         self.region = None
-        self.windows = {name: processing_preview.ProcessingPreview(name, parent)
+        self.windows = {name: _PreviewWindow(name, parent)
                         for name in (self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
         for window, label, key, maximum in (
                 (self.GRAY_WINDOW, "Blur radius (0=off)", "blur", 10),
