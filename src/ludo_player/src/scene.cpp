@@ -138,7 +138,7 @@ void Scene::initialize()
     std::vector<moveit_msgs::msg::CollisionObject> objects;
     if (!DISABLE_CEILING_COLLISIONS || !interface_.getObjects({ceiling.id}).empty())
         objects.push_back(ceiling);
-    for (const auto& [name, object] : interface_.getObjects({"ludo_board", TRANSFER_FLOOR_ID}))
+    for (const auto& [name, object] : interface_.getObjects({TRANSFER_FLOOR_ID}))
     {
         auto removal = object;
         removal.operation = removal.REMOVE;
@@ -368,12 +368,6 @@ void Scene::place(const geometry_msgs::msg::Pose& grasp_pose)
 void Scene::publish_environment()
 {
     visualization_msgs::msg::MarkerArray markers;
-    // Clear text left by older versions on this topic, then republish the environment.
-    visualization_msgs::msg::Marker clear;
-    clear.header.frame_id = "world";
-    clear.header.stamp = node_->now();
-    clear.action = clear.DELETEALL;
-    markers.markers.push_back(clear);
     // The measured rim stays at its saved position, between the expanded wall faces.
     visualization_msgs::msg::Marker rim;
     rim.header.frame_id = "world";

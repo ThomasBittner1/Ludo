@@ -32,7 +32,7 @@ OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 ENABLE_CANNY = False
 ENABLE_HOUGH_CIRCLES = False
 DO_RECORD = False
-PLAY_FROM_RECORDING = False
+PLAY_FROM_RECORDING = "early_morning.mp4"
 CAMERA_URL = preview_dialog.DEFAULT_URL
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recording.mp4"
 
@@ -456,8 +456,9 @@ class DiceWindow(preview_dialog.PreviewWindow):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     app = preview_dialog.create_application()
-    with preview_dialog.VideoSource(CAMERA_URL, do_record=DO_RECORD, play_from_recording=PLAY_FROM_RECORDING,
-                                    recording_file=RECORDING_FILE) as source:
+    video_file = RECORDING_FILE.parent / PLAY_FROM_RECORDING if PLAY_FROM_RECORDING else RECORDING_FILE
+    with preview_dialog.VideoSource(CAMERA_URL, do_record=DO_RECORD, play_from_recording=bool(PLAY_FROM_RECORDING),
+                                    recording_file=video_file) as source:
         window = DiceWindow(source)
         window.show()
         return app.exec_()

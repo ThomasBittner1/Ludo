@@ -52,7 +52,7 @@ private:
         const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
         double bend) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
-                  double motion_scaling = SLOW_ARM_SCALING);
+                  double motion_scaling);
     // Planning failure returns false; invalid targets and execution failures throw.
     bool try_move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                       double motion_scaling);

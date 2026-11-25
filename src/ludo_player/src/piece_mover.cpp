@@ -224,7 +224,6 @@ srv::GetBendRanges::Response PieceMover::bend_ranges(const srv::GetBendRanges::R
             response.ranges.push_back(bend_intervals(point, min_bend, max_bend, state));
         }
     response.success = true;
-    response.message = "Calculated nominal bend ranges at 1 mm distance and 0.1 degree angular resolution.";
     return response;
 }
 
