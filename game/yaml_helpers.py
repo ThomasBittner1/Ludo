@@ -1,4 +1,4 @@
-"""Read and write board YAML with one coordinate vector per line."""
+"""Read and write YAML configurations with compact scalar lists."""
 
 import pathlib
 import tempfile
@@ -6,7 +6,7 @@ import tempfile
 import yaml
 
 
-class _BoardDumper(yaml.SafeDumper):
+class _CompactDumper(yaml.SafeDumper):
     def represent_sequence(self, tag, sequence, flow_style=None):
         compact = all(not isinstance(value, (list, tuple, dict)) for value in sequence)
         return super().represent_sequence(tag, sequence, flow_style=compact)
@@ -20,15 +20,15 @@ def load(path):
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as error:
-        raise ValueError(f"Invalid board YAML in {path}: {error}") from error
+        raise ValueError(f"Invalid YAML configuration in {path}: {error}") from error
     if not isinstance(data, dict):
-        raise ValueError(f"Expected a board mapping in {path}.")
+        raise ValueError(f"Expected a YAML configuration mapping in {path}.")
     return data
 
 
 def save(path, data):
     path = pathlib.Path(path)
-    text = yaml.dump(data, Dumper=_BoardDumper, sort_keys=False, allow_unicode=True, width=120)
+    text = yaml.dump(data, Dumper=_CompactDumper, sort_keys=False, allow_unicode=True, width=120)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,

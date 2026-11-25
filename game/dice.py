@@ -13,7 +13,7 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-import board_config
+import yaml_helpers
 import board_mapping
 import camera_calibration
 import canny_preview
@@ -84,7 +84,7 @@ def draw_markers(preview, corners, ids):
 
 class DiceWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender=None):
-        box = board_config.load(BOX_YAML)
+        box = yaml_helpers.load(BOX_YAML)
         image = rectangle_preview.RectanglePreview(BOX_YAML, box)
         super().__init__("Dice", DICE_PREVIEW_JSON, image=image)
         self.source = source
@@ -105,7 +105,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.image.context_menu.connect(self.show_context_menu)
         self.image.message.connect(self.show_robot_message)
         self.base_corners = numpy.asarray(
-            board_config.load(BOARD_YAML)["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
+            yaml_helpers.load(BOARD_YAML)["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
         dictionaries = {marker["dictionary"] for marker in box["aruco_markers"]}
         if len(dictionaries) != 1:
             raise ValueError("Box markers must use one ArUco dictionary.")
@@ -207,9 +207,9 @@ class DiceWindow(preview_dialog.PreviewWindow):
             raise ValueError("Expected a list of position and joint_offsets_deg records.")
         mapping = joint_offsets.OffsetMap(records)
         if persist:
-            config = board_config.load(BOX_YAML)
+            config = yaml_helpers.load(BOX_YAML)
             config["joint_offsets"] = records
-            board_config.save(BOX_YAML, config)
+            yaml_helpers.save(BOX_YAML, config)
         self.saved_offsets = records
         self.offset_mapping = mapping
         self.show_offset_preview()
@@ -253,7 +253,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             return
         position = self.offset_controls.last_move_position
         try:
-            records = board_config.load(BOX_YAML).get("joint_offsets", [])
+            records = yaml_helpers.load(BOX_YAML).get("joint_offsets", [])
             joint_offsets.OffsetMap(records)
             existing = None
             if records:
@@ -280,7 +280,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
 
     def delete_marker(self, record):
         try:
-            records = board_config.load(BOX_YAML).get("joint_offsets", [])
+            records = yaml_helpers.load(BOX_YAML).get("joint_offsets", [])
             records.remove(record)
             self.set_saved_offsets(records, persist=True)
             self.show_robot_message("Deleted marker and its saved joint offsets.")

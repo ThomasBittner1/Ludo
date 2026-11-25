@@ -3,7 +3,7 @@
 import cv2
 import numpy
 
-import board_config
+import yaml_helpers
 
 
 def project_points(positions, pose, camera_matrix, distortion):
@@ -76,7 +76,7 @@ def position_on_plane(center, pose, camera_matrix, distortion, height):
 
 class BoardMapping:
     def __init__(self, path):
-        data = board_config.load(path)
+        data = yaml_helpers.load(path)
         self.reference_width = data["image_size"][0]
         robot_coordinates = data.get("robot_coordinates")
         if robot_coordinates is None:

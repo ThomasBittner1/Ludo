@@ -11,7 +11,7 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-import board_config
+import yaml_helpers
 import board_mapping
 import camera_calibration
 import debug_dialog
@@ -21,7 +21,7 @@ import ros_scene
 import setup.piece_detection
 
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
-BOARD_DATA = board_config.load(BOARD_YAML)
+BOARD_DATA = yaml_helpers.load(BOARD_YAML)
 GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_game_preview.json"
 DISPLAY_DEFAULTS = {
     "mask_enabled": False,
@@ -60,7 +60,7 @@ ARUCOS = {marker["id"]: marker["corners"]
 
 
 def load_joint_offsets():
-    records = board_config.load(BOARD_YAML).get("joint_offsets", [])
+    records = yaml_helpers.load(BOARD_YAML).get("joint_offsets", [])
     if not isinstance(records, list):
         raise ValueError("Expected a list of field_id and joint_offsets_deg records.")
     for record in records:
@@ -76,9 +76,9 @@ def load_joint_offsets():
 
 
 def write_joint_offsets(records):
-    data = board_config.load(BOARD_YAML)
+    data = yaml_helpers.load(BOARD_YAML)
     data["joint_offsets"] = records
-    board_config.save(BOARD_YAML, data)
+    yaml_helpers.save(BOARD_YAML, data)
 
 
 def estimate_pose(matches, camera_matrix, distortion):
@@ -113,7 +113,7 @@ def position_on_board(center, pose, camera_matrix, distortion):
 
 
 def load_detectors(path=BOARD_YAML):
-    data = board_config.load(path)
+    data = yaml_helpers.load(path)
     markers = data.get("robot_coordinates", data).get("aruco_markers")
     if not isinstance(markers, list) or not markers:
         raise ValueError(f"No saved ArUco markers in {path}. Save the board annotations first.")

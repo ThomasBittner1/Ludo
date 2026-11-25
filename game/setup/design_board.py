@@ -16,7 +16,7 @@ from PyQt5 import QtWidgets
 SETUP_DIR = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(SETUP_DIR.parent))
 
-import board_config
+import yaml_helpers
 
 BOARD_YAML = SETUP_DIR / "board.yaml"
 BOARD_SIZE_MM = 280.0
@@ -37,7 +37,7 @@ class BoardLayout:
     """Rectify the board.yaml photo coordinates into a printable millimetre layout."""
 
     def __init__(self, path=BOARD_YAML):
-        data = board_config.load(path)
+        data = yaml_helpers.load(path)
         self.image_size = data["image_size"]
         self.mirrored = data.get("image_mirrored", True)
         rectangle = self.reference_points(data["rectangle_points"])
@@ -151,12 +151,12 @@ def calculate_robot_coordinates(layout):
 def update_robot_coordinates(layout, board_path=BOARD_YAML):
     """Save generated robot geometry alongside the board's photo annotations."""
     generated = calculate_robot_coordinates(layout)
-    data = board_config.load(board_path)
+    data = yaml_helpers.load(board_path)
     # Keep photo annotations and manually configured geometry such as the robot base.
     coordinates = data.get("robot_coordinates", {}).copy()
     coordinates.update(generated)
     data["robot_coordinates"] = coordinates
-    board_config.save(board_path, data)
+    yaml_helpers.save(board_path, data)
     return coordinates
 
 

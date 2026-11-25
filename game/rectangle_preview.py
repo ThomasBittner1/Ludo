@@ -7,7 +7,7 @@ import numpy
 from PyQt5 import QtCore
 from PyQt5 import QtGui
 
-import board_config
+import yaml_helpers
 import board_mapping
 import preview_dialog
 
@@ -122,14 +122,14 @@ class RectanglePreview(preview_dialog.ImagePreview):
 
     def save_rectangles(self):
         try:
-            config = board_config.load(self.path)
+            config = yaml_helpers.load(self.path)
             for name, points in self.rectangles.items():
                 if len(points) == 4:
                     self.rectangles[name] = ordered_corners(points)
             config["rectangles"] = {
                 name: {"z": self.heights[name], "corners": points if len(points) == 4 else []}
                 for name, points in self.rectangles.items()}
-            board_config.save(self.path, config)
+            yaml_helpers.save(self.path, config)
         except (OSError, ValueError) as error:
             logging.error("Cannot save rectangle to %s: %s", self.path, error)
             self.message.emit(f"Cannot save rectangle: {error}")

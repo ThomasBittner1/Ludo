@@ -2,6 +2,7 @@
 build
 log
 install
+/symlink_install_manifest.txt
 game/.venv/
 game/setup/__pycache__
 __pycache__
