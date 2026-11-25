@@ -130,11 +130,9 @@ class RectanglePreview(preview_dialog.ImagePreview):
                 name: {"z": self.heights[name], "corners": points if len(points) == 4 else []}
                 for name, points in self.rectangles.items()}
             board_config.save(self.path, config)
-            return True
         except (OSError, ValueError) as error:
             logging.error("Cannot save rectangle to %s: %s", self.path, error)
             self.message.emit(f"Cannot save rectangle: {error}")
-            return False
 
     def finish_drag(self):
         if self.dragged_index is not None:

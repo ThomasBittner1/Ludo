@@ -38,7 +38,6 @@ class CameraFrame:
     image: numpy.ndarray
     sequence: int
     received_at: float
-    decoded_at: float
 
 
 def approximate_camera_model(image_size):
@@ -52,7 +51,7 @@ def approximate_camera_model(image_size):
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
+    def redirect_request(self, *_args):
         return None
 
 
@@ -143,7 +142,7 @@ class IPhoneCamera:
 
     Example:
         with IPhoneCamera() as camera:
-            ok, image = camera.read(timeout=1)
+            sample = camera.latest(timeout=1)
     """
 
     def __init__(self, url=None, *, username=None, password=None, expected_fps=EXPECTED_FPS,
@@ -184,9 +183,9 @@ class IPhoneCamera:
         self._condition, self._stop = threading.Condition(), threading.Event()
         self._threads, self._pending, self._latest = (), None, None
         self._generation, self._sequence, self._warnings = 0, 0, {}
-        self._status = dict(connected=False, received=0, decoded=0, dropped_before_decode=0,
-                            stale_dropped=0, decode_errors=0, reconnects=0,
-                            receive_fps=0.0, decode_ms=0.0, last_error=None)
+        self._dropped_before_decode = 0
+        self._receive_fps = 0.0
+        self._last_error = None
 
     def start(self):
         if self._stop.is_set():
@@ -212,7 +211,7 @@ class IPhoneCamera:
     release = close
     __enter__ = start
 
-    def __exit__(self, *args):
+    def __exit__(self, *_args):
         self.close()
 
     def latest(self, *, after_sequence=0, timeout=0.0):
@@ -233,11 +232,7 @@ class IPhoneCamera:
                 self._condition.wait(remaining)
             else:
                 return None
-        return CameraFrame(sample.image.copy(), sample.sequence, sample.received_at, sample.decoded_at)
-
-    def read(self, *, timeout=0.0):
-        sample = self.latest(timeout=timeout)
-        return (False, None) if sample is None else (True, sample.image)
+        return CameraFrame(sample.image.copy(), sample.sequence, sample.received_at)
 
     def frames(self):
         """Yield fresh preview frames, waiting through reconnects until Q/Esc."""
@@ -253,7 +248,7 @@ class IPhoneCamera:
                 sequence = sample.sequence
                 yield sample.image
                 continue
-            error = self.stats()["last_error"]
+            error = self.last_error
             if error == "HTTP 401":
                 raise RuntimeError("HTTP 401: check CAMERA_USERNAME and CAMERA_PASSWORD in iphone_camera.py")
             if sequence == 0 and time.monotonic() >= deadline:
@@ -261,10 +256,10 @@ class IPhoneCamera:
             if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
                 return
 
-    def stats(self):
+    @property
+    def last_error(self):
         with self._condition:
-            return dict(self._status, workers_alive=tuple(t.is_alive() for t in self._threads),
-                        latest_age_s=None if self._latest is None else time.monotonic() - self._latest.received_at)
+            return self._last_error
 
     def _warn(self, key, message, *args):
         now = time.monotonic()
@@ -281,7 +276,6 @@ class IPhoneCamera:
                 with self._opener.open(request, timeout=self.io_timeout) as response:
                     parser = _MultipartJPEG(response.headers.get("Content-Type", ""), self.max_frame_bytes)
                     with self._condition:
-                        self._status["connected"] = True
                         generation = self._generation
                     started = last_frame = time.monotonic()
                     frames = 0
@@ -294,8 +288,7 @@ class IPhoneCamera:
                             frames += 1
                             with self._condition:
                                 self._sequence += 1
-                                self._status["received"] += 1
-                                self._status["dropped_before_decode"] += self._pending is not None
+                                self._dropped_before_decode += self._pending is not None
                                 self._pending = (jpeg, self._sequence, last_frame, generation)
                                 self._condition.notify_all()
                         now = time.monotonic()
@@ -304,7 +297,7 @@ class IPhoneCamera:
                         if now - started >= self.report_interval:
                             rate = frames / (now - started)
                             with self._condition:
-                                self._status["receive_fps"] = rate
+                                self._receive_fps = rate
                             if self.expected_fps and rate < self.expected_fps * 0.95:
                                 self._warn("capture", "Capture receives %.1f FPS, below expected %.1f", rate, self.expected_fps)
                             started, frames = now, 0
@@ -313,18 +306,15 @@ class IPhoneCamera:
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
                 with self._condition:
-                    self._status["last_error"] = reason
+                    self._last_error = reason
                 if not self._stop.is_set():
                     self._warn("connection", "%s; reconnecting", reason)
             finally:
                 with self._condition:
                     self._generation += 1
                     self._pending = self._latest = None
-                    self._status["connected"] = False
                     self._condition.notify_all()
-            if not self._stop.wait(self.reconnect_delay):
-                with self._condition:
-                    self._status["reconnects"] += 1
+            self._stop.wait(self.reconnect_delay)
 
     def _decode(self):
         previous_dropped = 0
@@ -346,17 +336,12 @@ class IPhoneCamera:
             duration = finished - started
             stale = finished - received_at > self.max_frame_age
             with self._condition:
-                self._status["decode_ms"] = duration * 1000
-                if stale:
-                    self._status["stale_dropped"] += 1
-                elif image is None:
-                    self._status["decode_errors"] += 1
-                elif generation == self._generation and not self._stop.is_set():
-                    self._latest = CameraFrame(image, sequence, received_at, finished)
-                    self._status.update(decoded=self._status["decoded"] + 1, last_error=None)
+                if not stale and image is not None and generation == self._generation and not self._stop.is_set():
+                    self._latest = CameraFrame(image, sequence, received_at)
+                    self._last_error = None
                     self._condition.notify_all()
-                dropped = self._status["dropped_before_decode"]
-                rate = self.expected_fps or self._status["receive_fps"]
+                dropped = self._dropped_before_decode
+                rate = self.expected_fps or self._receive_fps
             if stale or dropped > previous_dropped or (rate and duration * rate >= 1):
                 self._warn("decode", "Decode cannot keep up (%.1f ms/frame); dropping older JPEGs", duration * 1000)
             previous_dropped = dropped

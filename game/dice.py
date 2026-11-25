@@ -176,7 +176,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.timer.timeout.connect(self.tick)
         self.timer.start()
 
-    def choose_drawing(self, checked):
+    def choose_drawing(self, _checked):
         if self.image.drawing_mode:
             self.image.stop_drawing()
             return

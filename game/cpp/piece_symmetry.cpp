@@ -382,14 +382,4 @@ PYBIND11_MODULE(_piece_symmetry, module)
         return rectangle;
     }, pybind11::arg("contour"), pybind11::arg("start"), pybind11::arg("end"));
 
-    module.def("pawn_profile_score", [](const pybind11::array_t<double,
-                                        pybind11::array::c_style | pybind11::array::forcecast>& array) {
-        if (array.ndim() != 1)
-            throw std::invalid_argument("Widths must be a one-dimensional array.");
-        std::vector<double> widths(array.data(), array.data() + array.size());
-        if (!std::all_of(widths.begin(), widths.end(), [](double value) { return std::isfinite(value); }))
-            throw std::invalid_argument("Widths must contain finite values.");
-        pybind11::gil_scoped_release release;
-        return profile_score(widths);
-    }, pybind11::arg("widths"));
 }

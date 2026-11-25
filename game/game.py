@@ -155,14 +155,6 @@ def draw_label(image, text, position):
     cv2.putText(image, text, (x, y), font, scale, (0, 255, 255), 1, cv2.LINE_AA)
 
 
-def preview_points(points, frame, preview):
-    points = numpy.asarray(points, dtype=numpy.float32).reshape(-1, 2).copy()
-    scale_x, scale_y = preview.shape[1] / frame.shape[1], preview.shape[0] / frame.shape[0]
-    points[:, 0] = (points[:, 0] + 0.5) * scale_x - 0.5
-    points[:, 1] = (points[:, 1] + 0.5) * scale_y - 0.5
-    return points
-
-
 @dataclasses.dataclass(frozen=True)
 class PieceView:
     color: str
@@ -182,17 +174,10 @@ class BoardProjection:
     pose: tuple | None
     camera_matrix: numpy.ndarray
     distortion: numpy.ndarray
-    frame_size: tuple
-    preview_size: tuple
 
     def position_at(self, point):
-        """Undo preview scaling before intersecting the board plane."""
-        width, height = self.frame_size
-        preview_width, preview_height = self.preview_size
-        x, y = point
-        pixel = ((x + 0.5) * width / preview_width - 0.5,
-                 (y + 0.5) * height / preview_height - 0.5)
-        return position_on_board(pixel, self.pose, self.camera_matrix, self.distortion)
+        """Intersect an original-frame pixel with the board plane."""
+        return position_on_board(point, self.pose, self.camera_matrix, self.distortion)
 
     def preview_at(self, position):
         """Project a world position onto the displayed camera frame."""
@@ -206,7 +191,7 @@ class BoardProjection:
             return None
         pixel, _ = cv2.projectPoints(position.reshape(1, 3), rotation, translation,
                                      self.camera_matrix, self.distortion)
-        point = (pixel.reshape(2) + 0.5) * (numpy.asarray(self.preview_size) / self.frame_size) - 0.5
+        point = pixel.reshape(2)
         return point if numpy.isfinite(point).all() else None
 
 
@@ -237,7 +222,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
     preview = annotated
     if show_arucos:
         for _name, marker_id, corners in matches:
-            points = preview_points(corners, frame, preview)
+            points = numpy.asarray(corners, dtype=numpy.float32).reshape(-1, 2).copy()
             cv2.polylines(preview, [points.round().astype("int32")], True, (0, 255, 0), 2, cv2.LINE_AA)
             center = points.mean(axis=0)
             for corner_id, point in enumerate(points):
@@ -253,9 +238,9 @@ def make_preview(frame, matches, camera_matrix, distortion,
         field_points.clear()
     if mapping is not None:
         fields, rectangle = mapping
-        rectangle = preview_points(rectangle, frame, preview)
+        rectangle = numpy.asarray(rectangle, dtype=numpy.float32).reshape(-1, 2).copy()
         if show_fields:
-            points = preview_points(fields, frame, preview)
+            points = numpy.asarray(fields, dtype=numpy.float32).reshape(-1, 2).copy()
             if field_points is not None:
                 field_points.extend(points)
             for index, point in enumerate(points):
@@ -285,10 +270,10 @@ def make_preview(frame, matches, camera_matrix, distortion,
         preview = board_mapping.mask_rectangle(preview, rectangle)
     if piece_views is not None:
         piece_views[:] = [PieceView(color,
-                                   preview_points(contour, frame, preview),
-                                   preview_points([center], frame, preview)[0], position)
+                                   numpy.asarray(contour, dtype=numpy.float32).reshape(-1, 2).copy(),
+                                   numpy.asarray(center, dtype=numpy.float32).reshape(2).copy(), position)
                          for (color, contour, center), position in zip(pieces, board_positions)]
-    projection = BoardProjection(pose, camera_matrix, distortion, frame.shape[1::-1], preview.shape[1::-1])
+    projection = BoardProjection(pose, camera_matrix, distortion)
     markers = []
     if show_joint_offsets:
         if offset_mapping is None:
@@ -462,12 +447,12 @@ class GameWindow(preview_dialog.PreviewWindow):
         default_button = QtWidgets.QPushButton("default")
         default_button.setFocusPolicy(QtCore.Qt.NoFocus)
         default_button.clicked.connect(
-            lambda checked=False: self.statusBar().showMessage(self.sender.default_pose()))
+            lambda _checked=False: self.statusBar().showMessage(self.sender.default_pose()))
         gripper_controls.addWidget(default_button)
         for label, posture in (("open", "piece_open"), ("close", "close")):
             button = QtWidgets.QPushButton(label)
             button.setFocusPolicy(QtCore.Qt.NoFocus)
-            button.clicked.connect(lambda checked=False, posture=posture:
+            button.clicked.connect(lambda _checked=False, posture=posture:
                                    self.statusBar().showMessage(self.sender.gripper(posture)))
             gripper_controls.addWidget(button)
         attempts_button = QtWidgets.QPushButton("Attempts")
@@ -585,7 +570,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.statusBar().showMessage(str(error))
 
-    def on_pause_changed(self, paused):
+    def on_pause_changed(self, _paused):
         self.last_frame_time = time.perf_counter()
         self.update_legend()
 

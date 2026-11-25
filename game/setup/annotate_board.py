@@ -184,7 +184,7 @@ class AnnotationCanvas(QtWidgets.QWidget):
         painter.setPen(color)
         painter.drawText(QtCore.QPointF(x, y), text)
 
-    def paintEvent(self, event):
+    def paintEvent(self, _event):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtGui.QColor(35, 35, 35))
         painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)

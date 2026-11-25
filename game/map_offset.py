@@ -126,4 +126,3 @@ def draw(image, offset_map, project, board_height):
         visible, start, end = cv2.clipLine((0, 0, width, height), start, end)
         if visible:
             cv2.line(image, start, end, (0, 0, 0), 1, cv2.LINE_AA)
-    return image

@@ -84,10 +84,10 @@ class VideoSource:
             self.next_frame_at += period
             self.frame_index += 1
             self.sequence = max(self.sequence, after_sequence) + 1
-            return iphone_camera.CameraFrame(frame, self.sequence, now, now)
+            return iphone_camera.CameraFrame(frame, self.sequence, now)
         sample = self.capture.latest(after_sequence=max(self.sequence, after_sequence))
         if sample is None:
-            error = self.capture.stats()["last_error"]
+            error = self.capture.last_error
             if error == "HTTP 401":
                 raise RuntimeError("HTTP 401: check camera credentials in iphone_camera.py")
             if self.sequence == 0 and now >= self.deadline:
@@ -125,7 +125,7 @@ class VideoSource:
         self.frame_index = target
         self.next_frame_at = now + 1.0 / self.fps
         self.sequence = max(self.sequence, after_sequence) + 1
-        return iphone_camera.CameraFrame(frame, self.sequence, now, now)
+        return iphone_camera.CameraFrame(frame, self.sequence, now)
 
     def close(self):
         if self.writer is not None:
@@ -135,7 +135,7 @@ class VideoSource:
             self.capture.release()
             self.capture = None
 
-    def __exit__(self, *args):
+    def __exit__(self, *_args):
         self.close()
 
 

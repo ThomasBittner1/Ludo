@@ -51,7 +51,7 @@ class PieceSender:
         self.node = rclpy.node.Node("ludo_camera", context=self.context)
         self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
         self.executor.add_node(self.node)
-        self.joint_subscription = self.node.create_subscription(
+        self.node.create_subscription(
             sensor_msgs.msg.JointState, "/joint_states", self.update_joint_state,
             rclpy.qos.qos_profile_sensor_data)
         self.jog_client = self.node.create_client(ludo_player.srv.JogGrasp, "/jog_grasp")
@@ -352,7 +352,7 @@ class PieceSender:
         error = self.submit_move(request, "Move robot" if just_move_to else "Roll dice", client=self.roll_client)
         return error or ("Moving to dice…" if just_move_to else "Rolling dice…")
 
-    def adjust(self, target, *, bend, joint_offsets=None, new_reference=False):
+    def adjust(self, target, *, bend, joint_offsets=None):
         if self.node is None:
             return self.error
         error = self.request_error(self.jog_client)
@@ -373,14 +373,11 @@ class PieceSender:
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
         self.pending_joint_offsets = offsets.copy()
         request.target.x, request.target.y, request.target.z = map(float, position)
-        self.pending_target = position.copy()
-        if new_reference:
-            self.last_move_position = None
         self.joint_offsets = None
         print(f"sending service /jog_grasp: target={position.tolist()} (world m), "
-              f"bend_deg={bend}, joint_offsets_deg={offsets.tolist()}, new_reference={new_reference}", flush=True)
-        error = self.submit_move(request, "Move robot" if new_reference else "Offset")
-        return error or ("Moving robot to position…" if new_reference else "Adjusting joint offsets…")
+              f"bend_deg={bend}, joint_offsets_deg={offsets.tolist()}", flush=True)
+        error = self.submit_move(request, "Offset")
+        return error or "Adjusting joint offsets…"
 
     def default_pose(self):
         if self.node is None:

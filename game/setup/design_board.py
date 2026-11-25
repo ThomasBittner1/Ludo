@@ -311,7 +311,7 @@ class BoardPreview(QtWidgets.QWidget):
         self.show_info = visible
         self.update()
 
-    def paintEvent(self, event):
+    def paintEvent(self, _event):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtGui.QColor("#e9edf2"))
         robot_margin = ROBOT_FRONT_MM + 30 if self.show_info else 0
@@ -426,7 +426,7 @@ class DesignWindow(QtWidgets.QMainWindow):
         for extension in ("svg", "pdf"):
             button = QtWidgets.QPushButton(f"Save {extension.upper()}…")
             button.setMinimumHeight(36)
-            button.clicked.connect(lambda checked=False, extension=extension: self.save(extension))
+            button.clicked.connect(lambda _checked=False, extension=extension: self.save(extension))
             toolbar.addWidget(button)
         self.update_button = QtWidgets.QPushButton("Update robot coordinates")
         self.update_button.setMinimumHeight(36)

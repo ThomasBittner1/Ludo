@@ -274,11 +274,6 @@ class SymmetryAxis:
     end: tuple[int, int]
 
 
-def pawn_profile_score(widths):
-    """Score the pawn's width profile using the native symmetry helper."""
-    return cpp._piece_symmetry.pawn_profile_score(widths)
-
-
 def fit_symmetry_axis(contour, values):
     """Search the silhouette in C++, preserving the calibrated settings."""
     result = cpp._piece_symmetry.fit_symmetry_axis(
