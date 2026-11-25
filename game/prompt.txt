@@ -1,4 +1,1 @@
-what are those new files? why where there not similar files before?
-        src/ludo_player/config/gripper_pad_dimensions.xacro
-        src/ludo_player/config/meshes/gripper_pad.stl
-
+I'm planning to run git cthis project on a

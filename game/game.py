@@ -229,7 +229,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
                 frame, piece_settings["colors"], region=region,
                 display_elements=piece_settings.get("display_elements"),
                 enabled_colors=piece_settings.get("enabled_colors"),
-                blend_percent=piece_settings.get("blend_percent", 100))
+                blend_percents=piece_settings.get("blend_percents"))
             annotated[region != 0] = detection[region != 0]
     if pose is not None:
         board_mapping.draw_pose_overlay(annotated, BASE_CORNERS, pose, camera_matrix, distortion)
@@ -458,16 +458,6 @@ class GameWindow(preview_dialog.PreviewWindow):
             playback_controls.addWidget(self.frame_position)
             playback_controls.addStretch()
             layout.addLayout(playback_controls)
-        blend_controls = QtWidgets.QHBoxLayout()
-        blend_controls.addWidget(QtWidgets.QLabel("Mask"))
-        self.piece_blend = setup.calibrate_pieces.BlendSlider()
-        mask_percent = display_state.get("blend_percent", 100)
-        self.piece_blend.setValue(mask_percent if type(mask_percent) is int and 0 <= mask_percent <= 100 else 100)
-        blend_controls.addWidget(self.piece_blend, 1)
-        self.piece_blend_value = QtWidgets.QLabel(f"{self.piece_blend.value()}%")
-        blend_controls.addWidget(self.piece_blend_value)
-        self.piece_blend.valueChanged.connect(self.on_piece_blend_changed)
-        self.piece_controls.display_layout.addLayout(blend_controls)
         gripper_controls = QtWidgets.QHBoxLayout()
         default_button = QtWidgets.QPushButton("default")
         default_button.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -529,14 +519,9 @@ class GameWindow(preview_dialog.PreviewWindow):
             raise ValueError("The selected piece needs a valid world position.")
         return snapshot
 
-    def on_piece_blend_changed(self, percent):
-        self.piece_blend_value.setText(f"{percent}%")
-        self.invalidate_pieces()
-
     def piece_settings(self):
         settings = self.piece_controls.settings()
         settings.update(self.piece_controls.display_settings())
-        settings["blend_percent"] = self.piece_blend.value()
         return settings
 
     def save_piece_settings(self):
@@ -876,7 +861,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.saved_settings["display_state"] = {
             **{name: getattr(self, name) for name in DISPLAY_DEFAULTS},
             "display_elements": piece_settings["display_elements"],
-            "blend_percent": piece_settings["blend_percent"],
+            "blend_percents": piece_settings["blend_percents"],
             "active_color": piece_settings["active_color"],
             "enabled_colors": piece_settings["enabled_colors"],
         }

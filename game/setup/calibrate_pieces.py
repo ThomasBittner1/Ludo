@@ -35,6 +35,7 @@ class SliderSpec:
     tooltip: str = ""
 
 
+COLOR_SPACES = {"hsv": "HSV", "lab": "Lab", "hsv*lab": "HSV*LAB"}
 COLOR_RANGE_GROUPS = {
     "hsv": ("HSV range (H min > H max wraps around red)", (
         SliderSpec("h_min", "H min", 0, 179),
@@ -150,8 +151,8 @@ def validate_settings(settings):
         # Existing HSV calibrations retain their ranges and gain independent Lab ranges.
         values = {"color_space": "hsv", **LAB_DEFAULTS, **values}
         color_space = values["color_space"]
-        if not isinstance(color_space, str) or color_space not in COLOR_RANGE_GROUPS:
-            raise ValueError(f"{color}.color_space must be hsv or lab.")
+        if not isinstance(color_space, str) or color_space not in COLOR_SPACES:
+            raise ValueError(f"{color}.color_space must be hsv, lab or hsv*lab.")
         for key, spec in SPECS.items():
             value = values.get(key)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -201,12 +202,9 @@ def save_settings(path, settings):
 def detect_pieces(frame, values, *, region=None):
     """Return the cleaned mask and contours using the selected color space."""
     color_space = values.get("color_space", "hsv")
-    if color_space == "lab":
-        lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
-        lower = (values["l_min"], values["a_min"], values["b_min"])
-        upper = (values["l_max"], values["a_max"], values["b_max"])
-        mask = cv2.inRange(lab, lower, upper)
-    elif color_space == "hsv":
+    if color_space not in COLOR_SPACES:
+        raise ValueError(f"Unknown color space: {color_space}")
+    if color_space in ("hsv", "hsv*lab"):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         lower = (values["h_min"], values["s_min"], values["v_min"])
         upper = (values["h_max"], values["s_max"], values["v_max"])
@@ -216,8 +214,13 @@ def detect_pieces(frame, values, *, region=None):
             low_red = cv2.inRange(hsv, (0, *lower[1:]), upper)
             high_red = cv2.inRange(hsv, lower, (179, *upper[1:]))
             mask = cv2.bitwise_or(low_red, high_red)
-    else:
-        raise ValueError(f"Unknown color space: {color_space}")
+    if color_space in ("lab", "hsv*lab"):
+        lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
+        lower = (values["l_min"], values["a_min"], values["b_min"])
+        upper = (values["l_max"], values["a_max"], values["b_max"])
+        lab_mask = cv2.inRange(lab, lower, upper)
+        # Normalize the product so matching pixels stay 255 rather than overflowing.
+        mask = cv2.multiply(mask, lab_mask, scale=1 / 255) if color_space == "hsv*lab" else lab_mask
 
     if region is not None:
         mask = cv2.bitwise_and(mask, region)
@@ -515,19 +518,24 @@ class DetectedContour:
 
 
 def detection_preview(frame, colors, *, region=None, display_elements=None,
-                      enabled_colors=None, blend_percent=100):
+                      enabled_colors=None, blend_percents=None):
     """Check enabled colors and draw their selected diagnostics and base centers."""
     display = {key: True for key, _label in DISPLAY_ELEMENTS}
     if display_elements is not None:
         display.update(display_elements)
     enabled_colors = enabled_colors if enabled_colors is not None else {}
+    blend_percents = blend_percents if blend_percents is not None else {}
     active_colors = {color: values for color, values in colors.items() if enabled_colors.get(color, True)}
-    combined_mask = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
+    combined_mask = numpy.zeros(frame.shape[:2], dtype=numpy.float32)
+    background_alpha = 0.0
     detections = []
     axis_count = 0
     for color, values in active_colors.items():
         mask, contours = detect_pieces(frame, values, region=region)
-        combined_mask = cv2.bitwise_or(combined_mask, mask)
+        alpha = blend_percents.get(color, 100) / 100.0
+        # A weighted union keeps mask visibility independent of color iteration order.
+        numpy.maximum(combined_mask, mask * alpha, out=combined_mask)
+        background_alpha = max(background_alpha, alpha)
         for contour in contours:
             rectangle = measurement = center = None
             axis = fit_symmetry_axis(contour, values)
@@ -547,8 +555,8 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
 
     result = frame.copy()
     if active_colors:
-        alpha = blend_percent / 100.0
-        result = cv2.addWeighted(frame, 1.0 - alpha, cv2.cvtColor(combined_mask, cv2.COLOR_GRAY2BGR), alpha, 0)
+        result = cv2.addWeighted(frame, 1.0 - background_alpha,
+                                 cv2.cvtColor(combined_mask, cv2.COLOR_GRAY2BGR), 1, 0, dtype=cv2.CV_8U)
     if display["contours"]:
         contours = [detection.contour for detection in detections]
         cv2.drawContours(result, contours, -1, (0, 255, 0), 1)
@@ -624,7 +632,11 @@ class BlendSlider(QtWidgets.QSlider):
     def __init__(self):
         super().__init__(QtCore.Qt.Horizontal)
         self.setRange(0, 100)
-        self.setToolTip("0% original, 100% detection mask. Selected overlays stay fully visible.")
+        self.setToolTip(
+            "This color's mask visibility: 0% hidden, 100% white.\n"
+            "Set all enabled colors to 0% for the original image.\n"
+            "Detection and selected overlays are unchanged."
+        )
 
     def _move_to(self, event):
         percent = round(100 * event.pos().x() / max(1, self.width() - 1))
@@ -661,12 +673,15 @@ class ControlsDialog(QtWidgets.QWidget):
         super().__init__(parent)
         self.rows = {}
         self.enabled_checkboxes = {}
+        self.mask_blends = {}
+        self.mask_blend_values = {}
         self.color_space_combos = {}
-        self.color_range_stacks = {}
+        self.color_range_groups = {}
         layout = QtWidgets.QVBoxLayout(self)
         instructions = QtWidgets.QLabel(
             "Q: quit   |   S: save   |   R: reload saved   |   Space: pause/resume\n"
-            "Preview slider: 0% original, 100% detection mask; overlays stay visible.\n"
+            "Per-color Mask: 0% hides its mask, 100% shows it white; overlays stay visible.\n"
+            "Set all enabled masks to 0% to show the original image.\n"
             "Enabled: detect this color and display its selected overlays.\n"
             "Green: contours | Cyan: mirror axis | Yellow: bounds\n"
             "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
@@ -695,21 +710,31 @@ class ControlsDialog(QtWidgets.QWidget):
             checkbox.toggled.connect(lambda _checked: self.settings_changed.emit())
             self.enabled_checkboxes[color] = checkbox
             tab_layout.addWidget(checkbox)
+            blend_controls = QtWidgets.QHBoxLayout()
+            blend_controls.addWidget(QtWidgets.QLabel("Mask"))
+            slider = BlendSlider()
+            self.mask_blends[color] = slider
+            blend_controls.addWidget(slider, 1)
+            value_label = QtWidgets.QLabel()
+            self.mask_blend_values[color] = value_label
+            blend_controls.addWidget(value_label)
+            slider.valueChanged.connect(lambda percent, c=color: self._mask_blend_changed(c, percent))
+            tab_layout.addLayout(blend_controls)
             color_space_controls = QtWidgets.QHBoxLayout()
             color_space_controls.addWidget(QtWidgets.QLabel("Color space"))
             combo = QtWidgets.QComboBox()
-            combo.addItem("HSV", "hsv")
-            combo.addItem("Lab", "lab")
+            for key, label in COLOR_SPACES.items():
+                combo.addItem(label, key)
             self.color_space_combos[color] = combo
             color_space_controls.addWidget(combo, 1)
             tab_layout.addLayout(color_space_controls)
             self.rows[color] = {}
-            stack = QtWidgets.QStackedWidget()
-            self.color_range_stacks[color] = stack
-            for title, specs in COLOR_RANGE_GROUPS.values():
-                stack.addWidget(self.create_slider_group(color, title, specs))
-            combo.currentIndexChanged.connect(lambda index, c=color: self._color_space_changed(c, index))
-            tab_layout.addWidget(stack)
+            self.color_range_groups[color] = {}
+            for key, (title, specs) in COLOR_RANGE_GROUPS.items():
+                group = self.create_slider_group(color, title, specs)
+                self.color_range_groups[color][key] = group
+                tab_layout.addWidget(group)
+            combo.currentIndexChanged.connect(lambda _index, c=color: self._color_space_changed(c))
             for title, specs in SLIDER_GROUPS:
                 tab_layout.addWidget(self.create_slider_group(color, title, specs))
             tab_layout.addStretch()
@@ -745,8 +770,17 @@ class ControlsDialog(QtWidgets.QWidget):
             group_layout.addWidget(row)
         return box
 
-    def _color_space_changed(self, color, index):
-        self.color_range_stacks[color].setCurrentIndex(index)
+    def _update_color_range_visibility(self, color):
+        color_space = self.color_space_combos[color].currentData()
+        for key, group in self.color_range_groups[color].items():
+            group.setVisible(color_space in (key, "hsv*lab"))
+
+    def _color_space_changed(self, color):
+        self._update_color_range_visibility(color)
+        self.settings_changed.emit()
+
+    def _mask_blend_changed(self, color, percent):
+        self.mask_blend_values[color].setText(f"{percent}%")
         self.settings_changed.emit()
 
     def _value_changed(self, color, key):
@@ -775,6 +809,7 @@ class ControlsDialog(QtWidgets.QWidget):
             "active_color": COLORS[self.tabs.currentIndex()],
             "enabled_colors": {color: checkbox.isChecked()
                                for color, checkbox in self.enabled_checkboxes.items()},
+            "blend_percents": {color: slider.value() for color, slider in self.mask_blends.items()},
             "display_elements": {key: checkbox.isChecked()
                                  for key, checkbox in self.display_checkboxes.items()},
         }
@@ -803,6 +838,17 @@ class ControlsDialog(QtWidgets.QWidget):
             checkbox.blockSignals(True)
             checkbox.setChecked(value if isinstance(value, bool) else True)
             checkbox.blockSignals(False)
+        blend_percents = settings.get("blend_percents", {})
+        if not isinstance(blend_percents, dict):
+            blend_percents = {}
+        for color, slider in self.mask_blends.items():
+            # Migrate the previous shared slider to each color on first load.
+            value = blend_percents.get(color, settings.get("blend_percent", 100))
+            percent = value if type(value) is int and 0 <= value <= 100 else 100
+            slider.blockSignals(True)
+            slider.setValue(percent)
+            slider.blockSignals(False)
+            self.mask_blend_values[color].setText(f"{percent}%")
         self.settings_changed.emit()
 
     def apply_settings(self, settings):
@@ -813,7 +859,7 @@ class ControlsDialog(QtWidgets.QWidget):
             combo.blockSignals(True)
             combo.setCurrentIndex(combo.findData(settings["colors"][color]["color_space"]))
             combo.blockSignals(False)
-            self.color_range_stacks[color].setCurrentIndex(combo.currentIndex())
+            self._update_color_range_visibility(color)
             for key, row in rows.items():
                 row.blockSignals(True)
                 row.set_value(settings["colors"][color][key])

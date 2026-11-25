@@ -10,24 +10,24 @@
   ],
   "display_state": {
     "mask_enabled": false,
-    "show_fields": true,
+    "show_fields": false,
     "show_arucos": true,
     "show_pieces": true,
     "show_joint_offsets": false,
     "display_elements": {
       "contours": false,
       "lines": false,
-      "midpoints": false,
+      "midpoints": true,
       "labels": false,
       "base_centers": true
     },
-    "blend_percent": 0,
-    "active_color": "green",
+    "blend_percent": 82,
+    "active_color": "yellow",
     "enabled_colors": {
-      "yellow": true,
-      "blue": true,
-      "green": true,
-      "red": true
+      "yellow": false,
+      "blue": false,
+      "green": false,
+      "red": false
     }
   }
 }
