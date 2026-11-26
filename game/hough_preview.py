@@ -36,7 +36,7 @@ class _PreviewImage(QtWidgets.QLabel):
 
 
 class _PreviewWindow(QtWidgets.QWidget):
-    def __init__(self, title, parent=None):
+    def __init__(self, title, parent=None, *, show_preview=True):
         super().__init__(parent, QtCore.Qt.Window)
         self.setAttribute(QtCore.Qt.WA_QuitOnClose, False)
         self.setWindowTitle(title)
@@ -46,7 +46,8 @@ class _PreviewWindow(QtWidgets.QWidget):
         layout.addLayout(self.controls)
         self.image = _PreviewImage()
         layout.addWidget(self.image, 1)
-        self.show()
+        if show_preview:
+            self.show()
 
     def add_slider(self, label, value, maximum, callback):
         row = QtWidgets.QHBoxLayout()
@@ -126,16 +127,21 @@ class HoughPreview:
     GRAY_WINDOW = "Dice - Hough grayscale"
     CIRCLE_WINDOW = "Dice - Hough circles"
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, show_preview=True):
         self.settings = {"blur": 1, "distance": 8, "edge": 100, "votes": 8,
                          "min_radius": 2, "max_radius": 15,
                          "min_h": 0, "max_h": 179, "min_s": 0, "max_s": 255,
                          "min_v": 0, "max_v": 255, "circle_average": False}
         self.sliders = {}
+        self.show_preview = show_preview
         self.dirty = True
         self.frame = None
         self.region = None
-        self.windows = {name: _PreviewWindow(name, parent)
+        self.gray = None
+        self.circles = numpy.empty((0, 3), dtype=float)
+        self.inverse_transform = None
+        self.circle_contours = []
+        self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview)
                         for name in (self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
         for window, label, key, maximum in (
                 (self.GRAY_WINDOW, "Blur radius (0=off)", "blur", 10),
@@ -169,38 +175,61 @@ class HoughPreview:
         region = (tuple(tuple(point) for point in points), tuple(reference_size),
                   None if mask_points is None else tuple(tuple(point) for point in mask_points))
         if frame is self.frame and region == self.region and not self.dirty:
-            return
+            return False
         self.frame, self.region, self.dirty = frame, region, False
+        self.circles = numpy.empty((0, 3), dtype=float)
+        self.inverse_transform = None
+        self.circle_contours = []
         region_crop = (None if frame is None else
                        canny_preview.crop_rectangle(frame, points, reference_size, mask_points))
         if region_crop is None:
-            gray = numpy.zeros((200, 500), dtype=numpy.uint8)
-            message = "Waiting for camera frame" if frame is None else "D: use four corners in order"
-            cv2.putText(gray, message, (15, 100),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
-            overlay = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+            self.gray = None
+            if self.show_preview:
+                gray = numpy.zeros((200, 500), dtype=numpy.uint8)
+                message = "Waiting for camera frame" if frame is None else "D: use four corners in order"
+                cv2.putText(gray, message, (15, 100),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
+                self.windows[self.GRAY_WINDOW].show_image(gray)
+                self.windows[self.CIRCLE_WINDOW].show_image(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR))
         else:
-            crop, mask = region_crop
+            crop, mask, transform = region_crop
             gray, circles = detect_circles(
                 crop, mask=mask, **{key: self.settings[key] for key in
                          ("blur", "distance", "edge", "votes", "min_radius", "max_radius")})
             circles = filter_circles_hsv(
                 crop, circles, **{key: self.settings[key] for key in
                                   ("min_h", "max_h", "min_s", "max_s", "min_v", "max_v", "circle_average")})
-            overlay = crop.copy()
-            for index, (x, y, radius) in enumerate(numpy.rint(circles).astype(int), 1):
-                cv2.circle(overlay, (x, y), radius, (0, 255, 0), 1, cv2.LINE_AA)
-                cv2.circle(overlay, (x, y), 1, (0, 0, 255), -1, cv2.LINE_AA)
-                cv2.putText(overlay, str(index), (x + radius + 2, y),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1, cv2.LINE_AA)
-            overlay = cv2.bitwise_and(overlay, overlay, mask=mask)
-            label = f"Circle candidates: {len(circles)}"
-            (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
-            cv2.rectangle(overlay, (4, 22 - height - 4), (12 + width, 26 + baseline), (0, 0, 0), -1)
-            cv2.putText(overlay, label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.55, (255, 255, 255), 1, cv2.LINE_AA)
-        for name, image in ((self.GRAY_WINDOW, gray), (self.CIRCLE_WINDOW, overlay)):
-            self.windows[name].show_image(image)
+            self.gray, self.circles = gray, circles
+            self.inverse_transform = numpy.linalg.inv(transform)
+            angles = numpy.linspace(0, 2 * numpy.pi, 64, endpoint=False)
+            unit_circle = numpy.column_stack((numpy.cos(angles), numpy.sin(angles)))
+            for x, y, radius in circles:
+                contour = cv2.perspectiveTransform(
+                    (unit_circle * radius + [x, y]).reshape(-1, 1, 2), self.inverse_transform)
+                if numpy.isfinite(contour).all() and numpy.abs(contour).max() < 1e8:
+                    self.circle_contours.append(contour)
+            if self.show_preview:
+                overlay = crop.copy()
+                for index, (x, y, radius) in enumerate(numpy.rint(circles).astype(int), 1):
+                    cv2.circle(overlay, (x, y), radius, (0, 255, 0), 1, cv2.LINE_AA)
+                    cv2.circle(overlay, (x, y), 1, (0, 0, 255), -1, cv2.LINE_AA)
+                    cv2.putText(overlay, str(index), (x + radius + 2, y),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1, cv2.LINE_AA)
+                overlay = cv2.bitwise_and(overlay, overlay, mask=mask)
+                label = f"Circle candidates: {len(circles)}"
+                (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+                cv2.rectangle(overlay, (4, 22 - height - 4), (12 + width, 26 + baseline), (0, 0, 0), -1)
+                cv2.putText(overlay, label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                self.windows[self.GRAY_WINDOW].show_image(gray)
+                self.windows[self.CIRCLE_WINDOW].show_image(overlay)
+        return True
+
+    def draw_circles(self, image):
+        """Draw accepted crop circles back onto their original camera positions."""
+        for contour in self.circle_contours:
+            cv2.polylines(image, [contour.round().astype(numpy.int32)], True,
+                          (0, 0, 255), 2, cv2.LINE_AA)
 
     def close(self):
         for window in self.windows.values():

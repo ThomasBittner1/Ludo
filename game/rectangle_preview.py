@@ -12,7 +12,7 @@ import board_mapping
 import preview_dialog
 
 
-RECTANGLE_COLORS = {"box_base": "cyan", "box_tip": "yellow"}
+RECTANGLE_COLORS = {"box_base": "cyan", "box_mid": "magenta", "box_tip": "yellow"}
 
 
 def ordered_corners(points):
@@ -59,6 +59,8 @@ class RectanglePreview(preview_dialog.ImagePreview):
         self.camera_matrix = self.distortion = None
         self.reference_size = [1, 1]
         for name in RECTANGLE_COLORS:
+            if name == "box_mid" and name not in rectangles:
+                continue
             rectangle = rectangles.get(name)
             if not isinstance(rectangle, dict) or "z" not in rectangle or "corners" not in rectangle:
                 raise ValueError(f"{name} needs a Z height and XY corners.")
@@ -69,6 +71,11 @@ class RectanglePreview(preview_dialog.ImagePreview):
                 raise ValueError(f"{name} needs a finite Z height and four finite XY corners.")
             self.heights[name] = height
             self.rectangles[name] = ordered_corners(points.tolist()) if points.size else []
+        if "box_mid" not in self.rectangles:
+            self.heights["box_mid"] = (self.heights["box_base"] + self.heights["box_tip"]) / 2
+            base, tip = self.rectangles["box_base"], self.rectangles["box_tip"]
+            self.rectangles["box_mid"] = ((numpy.asarray(base) + numpy.asarray(tip)) / 2).tolist() if (
+                len(base) == len(tip) == 4) else []
         self.active_rectangle = None
         self.dragged_index = None
         self.setMouseTracking(True)

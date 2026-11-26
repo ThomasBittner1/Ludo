@@ -34,7 +34,7 @@ class _PreviewImage(QtWidgets.QLabel):
 
 
 class _PreviewWindow(QtWidgets.QWidget):
-    def __init__(self, title, parent=None):
+    def __init__(self, title, parent=None, *, show_preview=True):
         super().__init__(parent, QtCore.Qt.Window)
         self.setAttribute(QtCore.Qt.WA_QuitOnClose, False)
         self.setWindowTitle(title)
@@ -44,7 +44,8 @@ class _PreviewWindow(QtWidgets.QWidget):
         layout.addLayout(self.controls)
         self.image = _PreviewImage()
         layout.addWidget(self.image, 1)
-        self.show()
+        if show_preview:
+            self.show()
 
     def add_slider(self, label, value, maximum, callback):
         row = QtWidgets.QHBoxLayout()
@@ -67,7 +68,7 @@ class _PreviewWindow(QtWidgets.QWidget):
 
 
 def crop_rectangle(frame, points, reference_size, mask_points=None):
-    """Return a rectified color crop and its optional projected boundary mask."""
+    """Return a masked color crop, its mask, and the frame-to-crop transform."""
     if len(points) != 4:
         return None
     scale = (numpy.asarray(frame.shape[1::-1], dtype=numpy.float32)
@@ -96,7 +97,7 @@ def crop_rectangle(frame, points, reference_size, mask_points=None):
         if not mask.any():
             return None
     crop = cv2.warpPerspective(frame, transform, (width, height))
-    return cv2.bitwise_and(crop, crop, mask=mask), mask
+    return cv2.bitwise_and(crop, crop, mask=mask), mask, transform
 
 
 def detect_edges(crop, low, high, blur_radius, aperture, mask=None):
@@ -119,13 +120,16 @@ class CannyPreview:
     GRAY_WINDOW = "Dice - rectangle grayscale"
     EDGE_WINDOW = "Dice - Canny edges"
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, show_preview=True):
+        self.show_preview = show_preview
         self.settings = {"low": 50, "high": 150, "blur": 1, "aperture": 0}
         self.sliders = {}
         self.dirty = True
         self.frame = None
         self.region = None
-        self.windows = {name: _PreviewWindow(name, parent)
+        self.gray = None
+        self.edges = None
+        self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview)
                         for name in (self.GRAY_WINDOW, self.EDGE_WINDOW)}
         for window, label, key, maximum in (
                 (self.GRAY_WINDOW, "Blur radius (0=off)", "blur", 10),
@@ -144,7 +148,7 @@ class CannyPreview:
         region = (tuple(tuple(point) for point in points), tuple(reference_size),
                   None if mask_points is None else tuple(tuple(point) for point in mask_points))
         if frame is self.frame and region == self.region and not self.dirty:
-            return
+            return False
         self.frame, self.region, self.dirty = frame, region, False
         region_crop = None if frame is None else crop_rectangle(frame, points, reference_size, mask_points)
         if region_crop is None:
@@ -154,11 +158,14 @@ class CannyPreview:
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
             edges = gray
         else:
-            crop, mask = region_crop
+            crop, mask, _transform = region_crop
             gray, edges = detect_edges(crop, self.settings["low"], self.settings["high"],
                                        self.settings["blur"], 3 + 2 * self.settings["aperture"], mask=mask)
-        for name, image in ((self.GRAY_WINDOW, gray), (self.EDGE_WINDOW, edges)):
-            self.windows[name].show_image(image)
+        self.gray, self.edges = gray, edges
+        if self.show_preview:
+            for name, image in ((self.GRAY_WINDOW, gray), (self.EDGE_WINDOW, edges)):
+                self.windows[name].show_image(image)
+        return True
 
     def close(self):
         for window in self.windows.values():

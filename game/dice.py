@@ -31,10 +31,10 @@ BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
 BOARD_YAML = BOX_YAML.with_name("board.yaml")
 DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
-ENABLE_CANNY = False
-ENABLE_HOUGH_CIRCLES = True
+ENABLE_CANNY_PREVIEW = True
+ENABLE_HOUGH_CIRCLES_PREVIEW = False
 DO_RECORD = False
-PLAY_FROM_RECORDING = "dice_recording.mp4" #False # "early_morning.mp4"
+PLAY_FROM_RECORDING = False #"dice_recording.mp4" #False # "early_morning.mp4"
 CAMERA_URL = preview_dialog.DEFAULT_URL
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recording.mp4"
 
@@ -122,11 +122,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.camera_preview = None
         self.set_saved_offsets(box.get("joint_offsets", []))
         preview_dialog._configure_preview_fonts()
-        self.calibration_previews = {}
-        if ENABLE_CANNY:
-            self.calibration_previews["canny"] = canny_preview.CannyPreview(self)
-        if ENABLE_HOUGH_CIRCLES:
-            self.calibration_previews["hough"] = hough_preview.HoughPreview(self)
+        self.calibration_previews = {
+            "canny": canny_preview.CannyPreview(self, show_preview=ENABLE_CANNY_PREVIEW),
+            "hough": hough_preview.HoughPreview(self, show_preview=ENABLE_HOUGH_CIRCLES_PREVIEW),
+        }
         self.processing_previews = list(self.calibration_previews.values())
         drawing_buttons = QtWidgets.QHBoxLayout()
         self.draw_button = QtWidgets.QPushButton("draw")
@@ -291,6 +290,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             if pixel is not None:
                 x, y = pixel.round().astype(int)
                 cv2.rectangle(preview, (x - 4, y - 4), (x + 4, y + 4), (0, 0, 0), cv2.FILLED)
+        self.calibration_previews["hough"].draw_circles(preview)
         self.show_frame(preview)
 
     def offset_marker_at(self, image_position):
@@ -450,12 +450,12 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.tick()
 
     def update_processing_previews(self):
-        if not self.processing_previews:
-            return
         points = self.image.image_points("box_tip")
         circle = self.image.image_circle_points("box_tip")
+        changed = False
         for preview in self.processing_previews:
-            preview.update(self.frame, points, self.image.reference_size, mask_points=circle)
+            changed = preview.update(self.frame, points, self.image.reference_size, mask_points=circle) or changed
+        return changed
 
     def tick(self):
         try:
@@ -467,7 +467,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.offset_controls.update_offsets()
             if self.robot_message:
                 self.statusBar().showMessage(self.robot_message)
-            self.update_processing_previews()
+            if not self.preview_dirty and self.update_processing_previews():
+                self.show_offset_preview()
             if self.menu_open or self.image.dragged_index is not None:
                 return
             if not self.paused:
@@ -499,8 +500,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 if self.robot_message.startswith("Dice position unavailable:"):
                     self.robot_message = ""
             self.camera_preview = preview
-            self.show_offset_preview()
             self.update_processing_previews()
+            self.show_offset_preview()
             status = f"{'PAUSED' if self.paused else 'Live'} | {self.position_status}"
             if self.robot_message:
                 status += " | " + self.robot_message
