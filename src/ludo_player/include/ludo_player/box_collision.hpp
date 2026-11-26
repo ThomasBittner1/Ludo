@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <vector>
 
 #include <geometry_msgs/msg/point.hpp>
 #include <moveit_msgs/msg/collision_object.hpp>
@@ -10,10 +11,16 @@ namespace ludo_player
 inline constexpr double BOX_OUTWARD_THICKNESS = 0.010;  // Metres beyond the saved outline.
 inline constexpr double BOX_INWARD_THICKNESS = 0.010;   // Metres into the saved opening.
 
-// Inner corners in world-frame metres, ordered top-left, top-right, bottom-right,
-// bottom-left (robot +X is up, +Y is left). Both thicknesses extend in global XY;
-// the box has no floor or lid. Matching base/tip indices form each vertical edge.
+// Sample the same four cubic Bezier arcs used by the Dice circle preview.
+// Rectangle corners are in world-frame metres, ordered top-left, top-right,
+// bottom-right, bottom-left (robot +X is up, +Y is left).
+std::vector<geometry_msgs::msg::Point> sample_box_circle(
+    const std::array<geometry_msgs::msg::Point, 4>& corners);
+
+// Loft the sampled circles linearly from base to mid to tip. Both thicknesses
+// extend in global XY, with closed wall ends and no floor or lid across the opening.
 moveit_msgs::msg::CollisionObject make_box_collision(
     const std::array<geometry_msgs::msg::Point, 4>& base,
+    const std::array<geometry_msgs::msg::Point, 4>& mid,
     const std::array<geometry_msgs::msg::Point, 4>& tip);
 }  // namespace ludo_player

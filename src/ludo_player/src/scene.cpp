@@ -164,17 +164,27 @@ void Scene::update_box()
         const auto rectangles = YAML::LoadFile(box_yaml_)["rectangles"];
         const auto base = box_corners(rectangles["box_base"], "box_base");
         const auto tip = box_corners(rectangles["box_tip"], "box_tip");
-        const auto geometry = YAML::Dump(rectangles["box_base"]) + "\n" + YAML::Dump(rectangles["box_tip"]);
+        auto mid = base;
+        if (rectangles["box_mid"])
+            mid = box_corners(rectangles["box_mid"], "box_mid");
+        else
+            for (std::size_t index = 0; index < mid.size(); ++index)
+            {
+                mid[index].x = (base[index].x + tip[index].x) / 2;
+                mid[index].y = (base[index].y + tip[index].y) / 2;
+                mid[index].z = (base[index].z + tip[index].z) / 2;
+            }
+        const auto geometry = YAML::Dump(rectangles);
         if (geometry == box_geometry_)
             return;
-        const auto box = make_box_collision(base, tip);
+        const auto box = make_box_collision(base, mid, tip);
         if (!interface_.applyCollisionObject(box))
             throw std::runtime_error("MoveIt rejected the box walls.");
         box_geometry_ = geometry;
-        box_tip_outline_.assign(tip.begin(), tip.end());
-        box_tip_outline_.push_back(tip.front());
+        box_tip_outline_ = sample_box_circle(tip);
+        box_tip_outline_.push_back(box_tip_outline_.front());
         publish_environment();
-        RCLCPP_INFO(node_->get_logger(), "Loaded box walls from %s: %.1f mm outward, %.1f mm inward.",
+        RCLCPP_INFO(node_->get_logger(), "Loaded lofted box walls from %s: %.1f mm outward, %.1f mm inward.",
                     box_yaml_.c_str(), BOX_OUTWARD_THICKNESS * 1000, BOX_INWARD_THICKNESS * 1000);
     }
     catch (const YAML::Exception& error)

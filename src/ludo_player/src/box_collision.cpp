@@ -1,9 +1,11 @@
 #include <ludo_player/box_collision.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <shape_msgs/msg/mesh.hpp>
 
@@ -12,26 +14,53 @@ namespace ludo_player
 namespace
 {
 using Corners = std::array<geometry_msgs::msg::Point, 4>;
+using Ring = std::vector<geometry_msgs::msg::Point>;
 constexpr double EPSILON = 1e-9;
+constexpr double TURN_EPSILON = 1e-10;
+constexpr std::size_t SAMPLES_PER_ARC = 32;
 static_assert(BOX_OUTWARD_THICKNESS >= 0 && BOX_INWARD_THICKNESS >= 0 &&
               BOX_OUTWARD_THICKNESS + BOX_INWARD_THICKNESS > 0, "Box wall thickness must be positive.");
 
-bool convex_clockwise(const Corners& points)
+template<class Points>
+bool convex_clockwise(const Points& points)
 {
     for (std::size_t index = 0; index < points.size(); ++index)
     {
         const auto& first = points[index];
         const auto& second = points[(index + 1) % points.size()];
         const auto& third = points[(index + 2) % points.size()];
-        const double cross = (second.x - first.x) * (third.y - second.y) -
-                             (second.y - first.y) * (third.x - second.x);
-        if (!std::isfinite(cross) || cross >= -EPSILON)
+        const double ux = second.x - first.x;
+        const double uy = second.y - first.y;
+        const double vx = third.x - second.x;
+        const double vy = third.y - second.y;
+        const double first_length = std::hypot(ux, uy);
+        const double second_length = std::hypot(vx, vy);
+        if (!std::isfinite(first_length) || !std::isfinite(second_length) ||
+            first_length <= EPSILON || second_length <= EPSILON)
+            return false;
+        const double turn = (ux / first_length) * (vy / second_length) -
+                            (uy / first_length) * (vx / second_length);
+        if (!std::isfinite(turn) || turn >= -TURN_EPSILON)
             return false;
     }
     return true;
 }
 
-bool convex_between(const Corners& base, const Corners& tip)
+bool negative_between(double a, double b, double c, double tolerance)
+{
+    if (c >= -tolerance || a + b + c >= -tolerance)
+        return false;
+    if (a < 0.0)
+    {
+        const double fraction = -b / (2 * a);
+        if (fraction > 0.0 && fraction < 1.0 &&
+            (a * fraction + b) * fraction + c >= -tolerance)
+            return false;
+    }
+    return true;
+}
+
+bool convex_between(const Ring& base, const Ring& tip)
 {
     for (std::size_t index = 0; index < base.size(); ++index)
     {
@@ -45,14 +74,40 @@ bool convex_between(const Corners& base, const Corners& tip)
         const double duy = tip[second].y - tip[index].y - uy;
         const double dvx = tip[third].x - tip[second].x - vx;
         const double dvy = tip[third].y - tip[second].y - vy;
-        // Clockwise corner areas must stay negative; check the interior maximum.
-        const double a = dux * dvy - duy * dvx;
-        const double b = dux * vy - duy * vx + ux * dvy - uy * dvx;
-        const double c = ux * vy - uy * vx;
-        if (a < 0.0)
+        const double tolerance = TURN_EPSILON *
+            std::max(std::hypot(ux, uy), std::hypot(ux + dux, uy + duy)) *
+            std::max(std::hypot(vx, vy), std::hypot(vx + dvx, vy + dvy));
+        // Every interpolated ring must remain strictly clockwise and convex.
+        if (!negative_between(dux * dvy - duy * dvx,
+                              dux * vy - duy * vx + ux * dvy - uy * dvx,
+                              ux * vy - uy * vx, tolerance))
+            return false;
+    }
+    return true;
+}
+
+bool nested_between(const Ring& inside_base, const Ring& inside_tip,
+                    const Ring& outside_base, const Ring& outside_tip)
+{
+    for (std::size_t index = 0; index < outside_base.size(); ++index)
+    {
+        const auto next = (index + 1) % outside_base.size();
+        const double ux = outside_base[next].x - outside_base[index].x;
+        const double uy = outside_base[next].y - outside_base[index].y;
+        const double dux = outside_tip[next].x - outside_tip[index].x - ux;
+        const double duy = outside_tip[next].y - outside_tip[index].y - uy;
+        const double tolerance = EPSILON *
+            std::max(std::hypot(ux, uy), std::hypot(ux + dux, uy + duy));
+        for (std::size_t vertex = 0; vertex < inside_base.size(); ++vertex)
         {
-            const double height = -b / (2 * a);
-            if (height > 0.0 && height < 1.0 && (a * height + b) * height + c >= -EPSILON)
+            const double vx = inside_base[vertex].x - outside_base[index].x;
+            const double vy = inside_base[vertex].y - outside_base[index].y;
+            const double dvx = inside_tip[vertex].x - outside_tip[index].x - vx;
+            const double dvy = inside_tip[vertex].y - outside_tip[index].y - vy;
+            // Inner vertices stay on the inside of every outer edge throughout the loft.
+            if (!negative_between(dux * dvy - duy * dvx,
+                                  dux * vy - duy * vx + ux * dvy - uy * dvx,
+                                  ux * vy - uy * vx, tolerance))
                 return false;
         }
     }
@@ -72,14 +127,14 @@ void validate_corners(const Corners& points, const std::string& name)
         throw std::invalid_argument(name + " must be convex and ordered top-left, top-right, bottom-right, bottom-left.");
 }
 
-Corners offset_corners(const Corners& inside, double distance)
+Ring offset_ring(const Ring& ring, double distance)
 {
-    Corners outside = inside;
-    for (std::size_t index = 0; index < inside.size(); ++index)
+    Ring result = ring;
+    for (std::size_t index = 0; index < ring.size(); ++index)
     {
-        const auto& previous = inside[(index + inside.size() - 1) % inside.size()];
-        const auto& point = inside[index];
-        const auto& next = inside[(index + 1) % inside.size()];
+        const auto& previous = ring[(index + ring.size() - 1) % ring.size()];
+        const auto& point = ring[index];
+        const auto& next = ring[(index + 1) % ring.size()];
         const double previous_length = std::hypot(point.x - previous.x, point.y - previous.y);
         const double next_length = std::hypot(next.x - point.x, next.y - point.y);
         const double previous_x = -(point.y - previous.y) / previous_length;
@@ -88,74 +143,131 @@ Corners offset_corners(const Corners& inside, double distance)
         const double next_y = (next.x - point.x) / next_length;
         const double denominator = 1.0 + previous_x * next_x + previous_y * next_y;
         if (denominator <= EPSILON)
-            throw std::invalid_argument("Box wall corner is too sharp to offset.");
-        outside[index].x += distance * (previous_x + next_x) / denominator;
-        outside[index].y += distance * (previous_y + next_y) / denominator;
+            throw std::invalid_argument("Box circle is too sharp to offset.");
+        result[index].x += distance * (previous_x + next_x) / denominator;
+        result[index].y += distance * (previous_y + next_y) / denominator;
     }
-    if (!convex_clockwise(outside))
-        throw std::invalid_argument("Box wall thickness collapses the outline.");
-    for (std::size_t index = 0; index < inside.size(); ++index)
+    if (!convex_clockwise(result))
+        throw std::invalid_argument("Box wall thickness collapses a circle.");
+    for (std::size_t index = 0; index < ring.size(); ++index)
     {
-        const auto next = (index + 1) % inside.size();
-        const double alignment = (inside[next].x - inside[index].x) * (outside[next].x - outside[index].x) +
-                                 (inside[next].y - inside[index].y) * (outside[next].y - outside[index].y);
+        const auto next = (index + 1) % ring.size();
+        const double ux = ring[next].x - ring[index].x;
+        const double uy = ring[next].y - ring[index].y;
+        const double alignment = ((result[next].x - result[index].x) * ux +
+                                  (result[next].y - result[index].y) * uy) / std::hypot(ux, uy);
         if (alignment <= EPSILON)
             throw std::invalid_argument("Box wall thickness is too large for the opening.");
     }
-    return outside;
+    return result;
 }
 }  // namespace
 
-moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points, const Corners& tip_points)
+std::vector<geometry_msgs::msg::Point> sample_box_circle(const Corners& corners)
 {
-    const auto& base = base_points;
-    const auto& tip = tip_points;
-    validate_corners(base, "box_base");
-    validate_corners(tip, "box_tip");
-    if (tip.front().z <= base.front().z + EPSILON)
-        throw std::invalid_argument("box_tip must be above box_base.");
-    if (!convex_between(base, tip))
-        throw std::invalid_argument("The box's inner wall corners cross between base and tip.");
-    const auto inside_base = offset_corners(base, -BOX_INWARD_THICKNESS);
-    const auto inside_tip = offset_corners(tip, -BOX_INWARD_THICKNESS);
-    if (!convex_between(inside_base, inside_tip))
-        throw std::invalid_argument("The box's inward wall corners cross between base and tip.");
-    const auto outside_base = offset_corners(base, BOX_OUTWARD_THICKNESS);
-    const auto outside_tip = offset_corners(tip, BOX_OUTWARD_THICKNESS);
-    if (!convex_between(outside_base, outside_tip))
-        throw std::invalid_argument("The box's outer wall corners cross between base and tip.");
+    validate_corners(corners, "Box circle rectangle");
+    const double control_scale = 4 * (std::sqrt(2.0) - 1) / 3;
+    Ring ring;
+    ring.reserve(corners.size() * SAMPLES_PER_ARC);
+    for (std::size_t index = 0; index < corners.size(); ++index)
+    {
+        const auto& first = corners[index];
+        const auto& corner = corners[(index + 1) % corners.size()];
+        const auto& next = corners[(index + 2) % corners.size()];
+        const double start_x = (first.x + corner.x) / 2;
+        const double start_y = (first.y + corner.y) / 2;
+        const double end_x = (corner.x + next.x) / 2;
+        const double end_y = (corner.y + next.y) / 2;
+        const double first_x = start_x + control_scale * (corner.x - start_x);
+        const double first_y = start_y + control_scale * (corner.y - start_y);
+        const double second_x = end_x + control_scale * (corner.x - end_x);
+        const double second_y = end_y + control_scale * (corner.y - end_y);
+        for (std::size_t sample = 0; sample < SAMPLES_PER_ARC; ++sample)
+        {
+            const double t = static_cast<double>(sample) / SAMPLES_PER_ARC;
+            const double u = 1 - t;
+            geometry_msgs::msg::Point point;
+            point.x = u * u * u * start_x + 3 * u * u * t * first_x +
+                      3 * u * t * t * second_x + t * t * t * end_x;
+            point.y = u * u * u * start_y + 3 * u * u * t * first_y +
+                      3 * u * t * t * second_y + t * t * t * end_y;
+            point.z = corners.front().z;
+            ring.push_back(point);
+        }
+    }
+    if (!convex_clockwise(ring))
+        throw std::invalid_argument("Box circle must be convex and clockwise.");
+    return ring;
+}
+
+moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
+                                                     const Corners& mid_points,
+                                                     const Corners& tip_points)
+{
+    validate_corners(base_points, "box_base");
+    validate_corners(mid_points, "box_mid");
+    validate_corners(tip_points, "box_tip");
+    if (mid_points.front().z <= base_points.front().z + EPSILON ||
+        tip_points.front().z <= mid_points.front().z + EPSILON)
+        throw std::invalid_argument("Box heights must satisfy box_base < box_mid < box_tip.");
+    const std::array<Ring, 3> circles{
+        sample_box_circle(base_points), sample_box_circle(mid_points), sample_box_circle(tip_points)};
+    std::array<Ring, 3> inside;
+    std::array<Ring, 3> outside;
+    for (std::size_t level = 0; level < circles.size(); ++level)
+    {
+        inside[level] = offset_ring(circles[level], -BOX_INWARD_THICKNESS);
+        outside[level] = offset_ring(circles[level], BOX_OUTWARD_THICKNESS);
+        if (level > 0 && (!convex_between(circles[level - 1], circles[level]) ||
+                          !convex_between(inside[level - 1], inside[level]) ||
+                          !convex_between(outside[level - 1], outside[level]) ||
+                          !nested_between(inside[level - 1], inside[level], outside[level - 1], outside[level])))
+            throw std::invalid_argument("Box circle walls cross or collapse between saved heights.");
+    }
+
+    shape_msgs::msg::Mesh wall;
+    const auto count = circles.front().size();
+    wall.vertices.reserve(2 * circles.size() * count);
+    for (const auto& ring : inside)
+        wall.vertices.insert(wall.vertices.end(), ring.begin(), ring.end());
+    for (const auto& ring : outside)
+        wall.vertices.insert(wall.vertices.end(), ring.begin(), ring.end());
+    const auto vertex = [count](std::size_t side, std::size_t level, std::size_t point) {
+        return static_cast<std::uint32_t>((side * 3 + level) * count + point);
+    };
+    const auto triangle = [&wall](std::uint32_t first, std::uint32_t second, std::uint32_t third) {
+        shape_msgs::msg::MeshTriangle face;
+        face.vertex_indices = {first, second, third};
+        wall.triangles.push_back(face);
+    };
+    wall.triangles.reserve(12 * count);
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        const auto next = (index + 1) % count;
+        for (std::size_t level = 0; level + 1 < circles.size(); ++level)
+        {
+            // The clockwise inner wall faces the opening; the outer wall faces away.
+            triangle(vertex(0, level, index), vertex(0, level, next), vertex(0, level + 1, next));
+            triangle(vertex(0, level, index), vertex(0, level + 1, next), vertex(0, level + 1, index));
+            triangle(vertex(1, level, index), vertex(1, level + 1, index), vertex(1, level + 1, next));
+            triangle(vertex(1, level, index), vertex(1, level + 1, next), vertex(1, level, next));
+        }
+        // Close only the wall thickness at the base and rim, leaving the center open.
+        triangle(vertex(0, 0, index), vertex(1, 0, next), vertex(0, 0, next));
+        triangle(vertex(0, 0, index), vertex(1, 0, index), vertex(1, 0, next));
+        triangle(vertex(0, 2, index), vertex(0, 2, next), vertex(1, 2, next));
+        triangle(vertex(0, 2, index), vertex(1, 2, next), vertex(1, 2, index));
+    }
 
     moveit_msgs::msg::CollisionObject object;
     object.id = "ludo_box";
     object.header.frame_id = "world";
     object.operation = object.ADD;
     object.pose.orientation.w = 1.0;
-    // Each wall is closed; the box's interior, floor and opening remain empty.
-    constexpr std::array<std::array<std::uint32_t, 3>, 12> faces{{
-        {{0, 1, 2}}, {{0, 2, 3}},  // Bottom.
-        {{4, 7, 6}}, {{4, 6, 5}},  // Top rim.
-        {{0, 4, 5}}, {{0, 5, 1}},  // Inner face.
-        {{3, 2, 6}}, {{3, 6, 7}},  // Outer face.
-        {{0, 3, 7}}, {{0, 7, 4}},  // First corner.
-        {{1, 5, 6}}, {{1, 6, 2}},  // Second corner.
-    }};
-    for (std::size_t index = 0; index < base.size(); ++index)
-    {
-        const auto next = (index + 1) % base.size();
-        shape_msgs::msg::Mesh wall;
-        wall.vertices = {inside_base[index], inside_base[next], outside_base[next], outside_base[index],
-                         inside_tip[index], inside_tip[next], outside_tip[next], outside_tip[index]};
-        for (const auto& vertices : faces)
-        {
-            shape_msgs::msg::MeshTriangle triangle;
-            triangle.vertex_indices = {vertices[0], vertices[2], vertices[1]};
-            wall.triangles.push_back(triangle);
-        }
-        object.meshes.push_back(wall);
-        geometry_msgs::msg::Pose pose;
-        pose.orientation.w = 1.0;
-        object.mesh_poses.push_back(pose);
-    }
+    object.meshes.push_back(std::move(wall));
+    geometry_msgs::msg::Pose pose;
+    pose.orientation.w = 1.0;
+    object.mesh_poses.push_back(pose);
     return object;
 }
 }  // namespace ludo_player
