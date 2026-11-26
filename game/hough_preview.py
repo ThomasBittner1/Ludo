@@ -62,6 +62,7 @@ class _PreviewWindow(QtWidgets.QWidget):
         row.addWidget(slider, 1)
         row.addWidget(number)
         self.controls.addRow(label, row)
+        return slider
 
     def show_image(self, image):
         self.image.show_image(image)
@@ -81,13 +82,52 @@ def detect_circles(crop, blur, distance, edge, votes, min_radius, max_radius):
     return gray, numpy.empty((0, 3), dtype=float) if circles is None else circles[0]
 
 
+def filter_circles_hsv(crop, circles, min_h, max_h, min_s, max_s, min_v, max_v,
+                       circle_average=False):
+    """Keep candidates whose center or filled-circle mean HSV is within the bounds."""
+    circles = numpy.asarray(circles)
+    if not len(circles):
+        return circles
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    height, width = hsv.shape[:2]
+    minimum = numpy.array([min_h, min_s, min_v])
+    maximum = numpy.array([max_h, max_s, max_v])
+    accepted = numpy.zeros(len(circles), dtype=bool)
+    for index, (x, y, radius) in enumerate(circles):
+        if not numpy.isfinite([x, y, radius]).all() or radius <= 0:
+            continue
+        if circle_average:
+            left = max(0, int(numpy.ceil(x - radius)))
+            right = min(width, int(numpy.floor(x + radius)) + 1)
+            top = max(0, int(numpy.ceil(y - radius)))
+            bottom = min(height, int(numpy.floor(y + radius)) + 1)
+            if left >= right or top >= bottom:
+                continue
+            rows, columns = numpy.ogrid[top:bottom, left:right]
+            mask = (columns - x) ** 2 + (rows - y) ** 2 <= radius ** 2
+            if not mask.any():
+                continue
+            value = hsv[top:bottom, left:right][mask].mean(axis=0)
+        else:
+            if not (0 <= x < width and 0 <= y < height):
+                continue
+            center_x, center_y = numpy.rint([x, y]).astype(int)
+            center_x, center_y = min(center_x, width - 1), min(center_y, height - 1)
+            value = hsv[center_y, center_x]
+        accepted[index] = numpy.all((minimum <= value) & (value <= maximum))
+    return circles[accepted]
+
+
 class HoughPreview:
     GRAY_WINDOW = "Dice - Hough grayscale"
     CIRCLE_WINDOW = "Dice - Hough circles"
 
     def __init__(self, parent=None):
         self.settings = {"blur": 1, "distance": 8, "edge": 100, "votes": 8,
-                         "min_radius": 2, "max_radius": 15}
+                         "min_radius": 2, "max_radius": 15,
+                         "min_h": 0, "max_h": 179, "min_s": 0, "max_s": 255,
+                         "min_v": 0, "max_v": 255, "circle_average": False}
+        self.sliders = {}
         self.dirty = True
         self.frame = None
         self.region = None
@@ -99,9 +139,23 @@ class HoughPreview:
                 (self.CIRCLE_WINDOW, "Canny high threshold", "edge", 500),
                 (self.CIRCLE_WINDOW, "Circle votes (lower=more)", "votes", 100),
                 (self.CIRCLE_WINDOW, "Min radius (px)", "min_radius", 100),
-                (self.CIRCLE_WINDOW, "Max radius (px)", "max_radius", 100)):
-            self.windows[window].add_slider(label, self.settings[key], maximum,
-                                            lambda value, key=key: self.set_setting(key, value))
+                (self.CIRCLE_WINDOW, "Max radius (px)", "max_radius", 100),
+                (self.CIRCLE_WINDOW, "Min H (0-179)", "min_h", 179),
+                (self.CIRCLE_WINDOW, "Max H (0-179)", "max_h", 179),
+                (self.CIRCLE_WINDOW, "Min S (0-255)", "min_s", 255),
+                (self.CIRCLE_WINDOW, "Max S (0-255)", "max_s", 255),
+                (self.CIRCLE_WINDOW, "Min V (0-255)", "min_v", 255),
+                (self.CIRCLE_WINDOW, "Max V (0-255)", "max_v", 255)):
+            self.sliders[key] = self.windows[window].add_slider(
+                label, self.settings[key], maximum,
+                lambda value, key=key: self.set_setting(key, value))
+        circle_window = self.windows[self.CIRCLE_WINDOW]
+        checkbox = QtWidgets.QCheckBox("Circle average (unchecked: center pixel)")
+        checkbox.setChecked(self.settings["circle_average"])
+        checkbox.toggled.connect(lambda checked: self.set_setting("circle_average", checked))
+        circle_window.controls.addRow("HSV sampling", checkbox)
+        self.checkboxes = {"circle_average": checkbox}
+        circle_window.resize(600, 750)
 
     def set_setting(self, key, value):
         self.settings[key] = value
@@ -120,7 +174,12 @@ class HoughPreview:
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
             overlay = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
         else:
-            gray, circles = detect_circles(crop, **self.settings)
+            gray, circles = detect_circles(
+                crop, **{key: self.settings[key] for key in
+                         ("blur", "distance", "edge", "votes", "min_radius", "max_radius")})
+            circles = filter_circles_hsv(
+                crop, circles, **{key: self.settings[key] for key in
+                                  ("min_h", "max_h", "min_s", "max_s", "min_v", "max_v", "circle_average")})
             overlay = crop.copy()
             for index, (x, y, radius) in enumerate(numpy.rint(circles).astype(int), 1):
                 cv2.circle(overlay, (x, y), radius, (0, 255, 0), 1, cv2.LINE_AA)

@@ -60,6 +60,7 @@ class _PreviewWindow(QtWidgets.QWidget):
         row.addWidget(slider, 1)
         row.addWidget(number)
         self.controls.addRow(label, row)
+        return slider
 
     def show_image(self, image):
         self.image.show_image(image)
@@ -98,6 +99,7 @@ class CannyPreview:
 
     def __init__(self, parent=None):
         self.settings = {"low": 50, "high": 150, "blur": 1, "aperture": 0}
+        self.sliders = {}
         self.dirty = True
         self.frame = None
         self.region = None
@@ -108,8 +110,9 @@ class CannyPreview:
                 (self.EDGE_WINDOW, "Low threshold", "low", 500),
                 (self.EDGE_WINDOW, "High threshold", "high", 500),
                 (self.EDGE_WINDOW, "Sobel: 0=3, 1=5, 2=7", "aperture", 2)):
-            self.windows[window].add_slider(label, self.settings[key], maximum,
-                                            lambda value, key=key: self.set_setting(key, value))
+            self.sliders[key] = self.windows[window].add_slider(
+                label, self.settings[key], maximum,
+                lambda value, key=key: self.set_setting(key, value))
 
     def set_setting(self, key, value):
         self.settings[key] = value

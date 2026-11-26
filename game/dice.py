@@ -3,6 +3,7 @@
 Run: python game/dice.py
 """
 
+import json
 import logging
 import pathlib
 import sys
@@ -25,14 +26,15 @@ import ros_scene
 
 
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_preview.json"
+DICE_CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "dice_calibration.json"
 BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
 BOARD_YAML = BOX_YAML.with_name("board.yaml")
 DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 ENABLE_CANNY = False
-ENABLE_HOUGH_CIRCLES = False
+ENABLE_HOUGH_CIRCLES = True
 DO_RECORD = False
-PLAY_FROM_RECORDING = "dice_recording.mp4" #False # "early_morning.mp4"
+PLAY_FROM_RECORDING = False # "dice_recording.mp4" #False # "early_morning.mp4"
 CAMERA_URL = preview_dialog.DEFAULT_URL
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recording.mp4"
 
@@ -122,11 +124,12 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.camera_preview = None
         self.set_saved_offsets(box.get("joint_offsets", []))
         preview_dialog._configure_preview_fonts()
-        self.processing_previews = []
+        self.calibration_previews = {}
         if ENABLE_CANNY:
-            self.processing_previews.append(canny_preview.CannyPreview(self))
+            self.calibration_previews["canny"] = canny_preview.CannyPreview(self)
         if ENABLE_HOUGH_CIRCLES:
-            self.processing_previews.append(hough_preview.HoughPreview(self))
+            self.calibration_previews["hough"] = hough_preview.HoughPreview(self)
+        self.processing_previews = list(self.calibration_previews.values())
         drawing_buttons = QtWidgets.QHBoxLayout()
         self.draw_button = QtWidgets.QPushButton("draw")
         self.draw_button.setCheckable(True)
@@ -143,6 +146,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.controls_layout.addWidget(self.offset_controls)
         controls = QtWidgets.QLabel("Right-click: roll dice / move to dice / delete marker | "
                                    "draw: choose rectangle | Space: pause/resume | "
+                                   "S: save sliders | R: restore sliders | "
                                    "Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
         controls.setWordWrap(True)
         controls.setMargin(8)
@@ -165,14 +169,66 @@ class DiceWindow(preview_dialog.PreviewWindow):
         shortcut.setAutoRepeat(False)
         shortcut.activated.connect(self.image.undo_corner)
         self.shortcuts.append(shortcut)
+        for key, callback in (("S", self.save_calibration), ("R", self.restore_calibration)):
+            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(callback)
+            self.shortcuts.append(shortcut)
         for shortcut in self.shortcuts:
             if shortcut.key() != QtGui.QKeySequence("Backspace"):
                 shortcut.setContext(QtCore.Qt.ApplicationShortcut)
         self.statusBar().showMessage("Waiting for iPhone camera…")
+        if DICE_CALIBRATION_JSON.exists():
+            self.restore_calibration()
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(30)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
+
+    def save_calibration(self):
+        try:
+            settings = (json.loads(DICE_CALIBRATION_JSON.read_text(encoding="utf-8"))
+                        if DICE_CALIBRATION_JSON.exists() else {})
+            if not isinstance(settings, dict):
+                raise ValueError("Expected Canny and Hough settings in a JSON object.")
+            settings.update({name: dict(preview.settings)
+                             for name, preview in self.calibration_previews.items()})
+            temporary = DICE_CALIBRATION_JSON.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+            temporary.replace(DICE_CALIBRATION_JSON)
+        except (OSError, ValueError) as error:
+            self.show_robot_message(f"Cannot save dice calibration: {error}")
+            return
+        self.show_robot_message(f"Saved sliders to {DICE_CALIBRATION_JSON.name}.")
+
+    def restore_calibration(self):
+        try:
+            settings = json.loads(DICE_CALIBRATION_JSON.read_text(encoding="utf-8"))
+            if not isinstance(settings, dict):
+                raise ValueError("Expected Canny and Hough settings in a JSON object.")
+            updates = []
+            for name, preview in self.calibration_previews.items():
+                if name not in settings:
+                    continue
+                saved = settings.get(name)
+                if not isinstance(saved, dict):
+                    raise ValueError(f"Invalid {name} calibration settings.")
+                for key, slider in preview.sliders.items():
+                    value = saved.get(key, preview.settings[key])
+                    if type(value) is not int or not slider.minimum() <= value <= slider.maximum():
+                        raise ValueError(f"Invalid {name}.{key} slider value: {value!r}")
+                    updates.append((slider.setValue, value))
+                for key, checkbox in getattr(preview, "checkboxes", {}).items():
+                    value = saved.get(key, preview.settings[key])
+                    if type(value) is not bool:
+                        raise ValueError(f"Invalid {name}.{key} checkbox value: {value!r}")
+                    updates.append((checkbox.setChecked, value))
+            for setter, value in updates:
+                setter(value)
+        except (OSError, ValueError) as error:
+            self.show_robot_message(f"Cannot restore dice calibration: {error}")
+            return
+        self.show_robot_message(f"Restored sliders from {DICE_CALIBRATION_JSON.name}.")
 
     def choose_drawing(self, _checked):
         if self.image.drawing_mode:
