@@ -417,8 +417,11 @@ class ImagePreview(QtWidgets.QLabel):
 class PreviewWindow(QtWidgets.QMainWindow):
     pause_changed = QtCore.pyqtSignal(bool)
 
-    def __init__(self, title, settings_path, *, image=None):
+    def __init__(self, title, settings_path, *, image=None, source=None):
         super().__init__()
+        self.source = source
+        self.sequence = 0
+        self.frame = None
         self.paused = False
         self.settings_path = pathlib.Path(settings_path)
         self.image_scale = 1.0
@@ -452,6 +455,57 @@ class PreviewWindow(QtWidgets.QMainWindow):
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(self.close)
             self.shortcuts.append(shortcut)
+        self.frame_buttons = []
+        self.frame_shortcuts = []
+        self.frame_position = None
+        if source is not None and source.play_from_recording:
+            playback_controls = QtWidgets.QHBoxLayout()
+            for label, key, direction in (("← Previous frame", "Left", -1), ("Next frame →", "Right", 1)):
+                button = QtWidgets.QPushButton(label)
+                button.setFocusPolicy(QtCore.Qt.NoFocus)
+                button.clicked.connect(lambda _checked=False, direction=direction: self.step_frame(direction))
+                playback_controls.addWidget(button)
+                self.frame_buttons.append(button)
+                shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
+                shortcut.setAutoRepeat(False)
+                shortcut.activated.connect(lambda direction=direction: self.step_frame(direction))
+                self.frame_shortcuts.append(shortcut)
+                self.shortcuts.append(shortcut)
+            self.frame_position = QtWidgets.QLabel()
+            playback_controls.addWidget(self.frame_position)
+            playback_controls.addStretch()
+            self.controls_layout.addLayout(playback_controls)
+        self.pause_changed.connect(self.update_playback_controls)
+        self.update_playback_controls()
+
+    def update_playback_controls(self):
+        if self.frame_position is None:
+            return
+        index, count = self.source.frame_index, self.source.frame_count
+        self.frame_position.setText(f"Frame {index + 1}" + (f" / {count}" if count else ""))
+        self.frame_buttons[0].setEnabled(self.paused and index > 0)
+        self.frame_buttons[1].setEnabled(self.paused and (not count or index < count - 1))
+        for shortcut in self.frame_shortcuts:
+            shortcut.setEnabled(self.paused)
+
+    def can_step_frame(self):
+        return not getattr(self, "menu_open", False)
+
+    def step_frame(self, direction):
+        if (not self.paused or self.source is None or not self.source.play_from_recording
+                or not self.can_step_frame()):
+            return
+        try:
+            sample = self.source.step(direction, after_sequence=self.sequence)
+            self.sequence, self.frame = sample.sequence, sample.image
+            self.on_frame_stepped()
+        except (OSError, ValueError, RuntimeError, cv2.error) as error:
+            self.statusBar().showMessage(str(error))
+        finally:
+            self.update_playback_controls()
+
+    def on_frame_stepped(self):
+        self.show_frame(self.frame)
 
     def setWindowTitle(self, title):
         self._preview_title = title
@@ -484,6 +538,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
     def show_frame(self, frame):
         self._preview_frame = frame
         self.image.show_frame(frame, self.image_scale)
+        self.update_playback_controls()
         if self.saved_scroll is not None:
             # The scroll ranges become available after Qt lays out the image.
             QtCore.QTimer.singleShot(0, self.restore_scroll)

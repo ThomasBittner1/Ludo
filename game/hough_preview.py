@@ -68,11 +68,15 @@ class _PreviewWindow(QtWidgets.QWidget):
         self.image.show_image(image)
 
 
-def detect_circles(crop, blur, distance, edge, votes, min_radius, max_radius):
+def detect_circles(crop, blur, distance, edge, votes, min_radius, max_radius, mask=None):
+    if mask is not None:
+        crop = cv2.bitwise_and(crop, crop, mask=mask)
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     if blur:
         kernel = 2 * blur + 1
         gray = cv2.GaussianBlur(gray, (kernel, kernel), 0)
+    if mask is not None:
+        gray = cv2.bitwise_and(gray, gray, mask=mask)
     minimum, maximum = sorted((max(1, min_radius), max(1, max_radius)))
     # Hough uses its own Canny step, so pass grayscale rather than the Canny preview.
     circles = cv2.HoughCircles(
@@ -161,21 +165,24 @@ class HoughPreview:
         self.settings[key] = value
         self.dirty = True
 
-    def update(self, frame, points, reference_size):
-        region = (tuple(tuple(point) for point in points), tuple(reference_size))
+    def update(self, frame, points, reference_size, mask_points=None):
+        region = (tuple(tuple(point) for point in points), tuple(reference_size),
+                  None if mask_points is None else tuple(tuple(point) for point in mask_points))
         if frame is self.frame and region == self.region and not self.dirty:
             return
         self.frame, self.region, self.dirty = frame, region, False
-        crop = None if frame is None else canny_preview.crop_rectangle(frame, points, reference_size)
-        if crop is None:
+        region_crop = (None if frame is None else
+                       canny_preview.crop_rectangle(frame, points, reference_size, mask_points))
+        if region_crop is None:
             gray = numpy.zeros((200, 500), dtype=numpy.uint8)
             message = "Waiting for camera frame" if frame is None else "D: use four corners in order"
             cv2.putText(gray, message, (15, 100),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
             overlay = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
         else:
+            crop, mask = region_crop
             gray, circles = detect_circles(
-                crop, **{key: self.settings[key] for key in
+                crop, mask=mask, **{key: self.settings[key] for key in
                          ("blur", "distance", "edge", "votes", "min_radius", "max_radius")})
             circles = filter_circles_hsv(
                 crop, circles, **{key: self.settings[key] for key in
@@ -186,6 +193,7 @@ class HoughPreview:
                 cv2.circle(overlay, (x, y), 1, (0, 0, 255), -1, cv2.LINE_AA)
                 cv2.putText(overlay, str(index), (x + radius + 2, y),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1, cv2.LINE_AA)
+            overlay = cv2.bitwise_and(overlay, overlay, mask=mask)
             label = f"Circle candidates: {len(circles)}"
             (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
             cv2.rectangle(overlay, (4, 22 - height - 4), (12 + width, 26 + baseline), (0, 0, 0), -1)

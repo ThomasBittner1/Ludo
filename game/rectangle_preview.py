@@ -84,6 +84,10 @@ class RectanglePreview(preview_dialog.ImagePreview):
     def image_points(self, name="box_tip"):
         return self.project(self.rectangles[name], name)
 
+    def image_circle_points(self, name="box_tip"):
+        rectangle = self.rectangles[name]
+        return self.project(inscribed_curve(rectangle), name) if len(rectangle) == 4 else []
+
     def project(self, points, name):
         if not points:
             return []

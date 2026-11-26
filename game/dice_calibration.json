@@ -11,7 +11,7 @@
     "min_s": 0,
     "max_s": 255,
     "min_v": 0,
-    "max_v": 161,
-    "circle_average": false
+    "max_v": 113,
+    "circle_average": true
   }
 }

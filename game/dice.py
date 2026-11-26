@@ -34,7 +34,7 @@ OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 ENABLE_CANNY = False
 ENABLE_HOUGH_CIRCLES = True
 DO_RECORD = False
-PLAY_FROM_RECORDING = False # "dice_recording.mp4" #False # "early_morning.mp4"
+PLAY_FROM_RECORDING = "dice_recording.mp4" #False # "early_morning.mp4"
 CAMERA_URL = preview_dialog.DEFAULT_URL
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recording.mp4"
 
@@ -88,8 +88,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender=None):
         box = yaml_helpers.load(BOX_YAML)
         image = rectangle_preview.RectanglePreview(BOX_YAML, box, circle=True)
-        super().__init__("Dice", DICE_PREVIEW_JSON, image=image)
-        self.source = source
+        super().__init__("Dice", DICE_PREVIEW_JSON, image=image, source=source)
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender if sender is not None else ros_scene.PieceSender()
         self.pose = None
@@ -119,8 +118,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         parameters.cornerRefinementWinSize = 3
         self.detector = cv2.aruco.ArucoDetector(
             cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, dictionary_name)), parameters)
-        self.sequence = 0
-        self.frame = None
+        self.preview_dirty = False
         self.camera_preview = None
         self.set_saved_offsets(box.get("joint_offsets", []))
         preview_dialog._configure_preview_fonts()
@@ -146,6 +144,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.controls_layout.addWidget(self.offset_controls)
         controls = QtWidgets.QLabel("Right-click: roll dice / move to dice / delete marker | "
                                    "draw: choose rectangle | Space: pause/resume | "
+                                   "Left/Right: step paused recording | "
                                    "S: save sliders | R: restore sliders | "
                                    "Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
         controls.setWordWrap(True)
@@ -175,7 +174,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             shortcut.activated.connect(callback)
             self.shortcuts.append(shortcut)
         for shortcut in self.shortcuts:
-            if shortcut.key() != QtGui.QKeySequence("Backspace"):
+            if shortcut not in self.frame_shortcuts and shortcut.key() != QtGui.QKeySequence("Backspace"):
                 shortcut.setContext(QtCore.Qt.ApplicationShortcut)
         self.statusBar().showMessage("Waiting for iPhone camera…")
         if DICE_CALIBRATION_JSON.exists():
@@ -443,6 +442,21 @@ class DiceWindow(preview_dialog.PreviewWindow):
         finally:
             self.menu_open = False
 
+    def can_step_frame(self):
+        return super().can_step_frame() and self.image.dragged_index is None
+
+    def on_frame_stepped(self):
+        self.preview_dirty = True
+        self.tick()
+
+    def update_processing_previews(self):
+        if not self.processing_previews:
+            return
+        points = self.image.image_points("box_tip")
+        circle = self.image.image_circle_points("box_tip")
+        for preview in self.processing_previews:
+            preview.update(self.frame, points, self.image.reference_size, mask_points=circle)
+
     def tick(self):
         try:
             message = self.sender.check_updates()
@@ -453,26 +467,27 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.offset_controls.update_offsets()
             if self.robot_message:
                 self.statusBar().showMessage(self.robot_message)
-            for preview in self.processing_previews:
-                preview.update(self.frame, self.image.image_points("box_tip"), self.image.reference_size)
-            if self.paused or self.menu_open or self.image.dragged_index is not None:
+            self.update_processing_previews()
+            if self.menu_open or self.image.dragged_index is not None:
                 return
-            sample = self.source.latest(after_sequence=self.sequence)
-            if sample is None:
+            if not self.paused:
+                sample = self.source.latest(after_sequence=self.sequence)
+                if sample is not None:
+                    self.sequence, self.frame = sample.sequence, sample.image
+                    self.preview_dirty = True
+            if self.frame is None or not self.preview_dirty:
                 return
-            self.sequence = sample.sequence
-            self.frame = sample.image
-            gray = cv2.cvtColor(sample.image, cv2.COLOR_BGR2GRAY)
+            gray = cv2.cvtColor(self.frame, cv2.COLOR_BGR2GRAY)
             corners, ids, _ = self.detector.detectMarkers(gray)
-            preview = sample.image.copy()
+            preview = self.frame.copy()
             if ids is not None:
                 draw_markers(preview, corners, ids)
             matches = [] if ids is None else [
                 (self.marker_positions[int(marker_id)], points)
                 for marker_id, points in zip(ids.flatten(), corners) if int(marker_id) in self.marker_positions]
-            self.camera_model = self.calibration.for_size(sample.image.shape[1::-1])
+            self.camera_model = self.calibration.for_size(self.frame.shape[1::-1])
             self.pose = estimate_pose(matches, *self.camera_model)
-            self.image.set_pose(self.pose, *self.camera_model, sample.image.shape[1::-1])
+            self.image.set_pose(self.pose, *self.camera_model, self.frame.shape[1::-1])
             if len(matches) < 2:
                 self.position_status = f"Pose unavailable: {len(matches)}/4 box markers (need 2)"
             elif self.pose is None:
@@ -485,12 +500,12 @@ class DiceWindow(preview_dialog.PreviewWindow):
                     self.robot_message = ""
             self.camera_preview = preview
             self.show_offset_preview()
-            for preview in self.processing_previews:
-                preview.update(self.frame, self.image.image_points("box_tip"), self.image.reference_size)
-            status = f"Live | {self.position_status}"
+            self.update_processing_previews()
+            status = f"{'PAUSED' if self.paused else 'Live'} | {self.position_status}"
             if self.robot_message:
                 status += " | " + self.robot_message
             self.statusBar().showMessage(status)
+            self.preview_dirty = False
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.pose = None
             if self.frame is not None:

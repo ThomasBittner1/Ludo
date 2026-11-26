@@ -66,13 +66,13 @@ class _PreviewWindow(QtWidgets.QWidget):
         self.image.show_image(image)
 
 
-def crop_rectangle(frame, points, reference_size):
-    """Rectify the selected quadrilateral, excluding everything outside it."""
+def crop_rectangle(frame, points, reference_size, mask_points=None):
+    """Return a rectified color crop and its optional projected boundary mask."""
     if len(points) != 4:
         return None
-    corners = (numpy.asarray(points, dtype=numpy.float32) + 0.5) * (
-        numpy.asarray(frame.shape[1::-1], dtype=numpy.float32)
-        / numpy.asarray(reference_size, dtype=numpy.float32)) - 0.5
+    scale = (numpy.asarray(frame.shape[1::-1], dtype=numpy.float32)
+             / numpy.asarray(reference_size, dtype=numpy.float32))
+    corners = (numpy.asarray(points, dtype=numpy.float32) + 0.5) * scale - 0.5
     if not numpy.isfinite(corners).all() or not cv2.isContourConvex(corners) or cv2.contourArea(corners) < 4:
         return None
     width = round(max(numpy.linalg.norm(corners[1] - corners[0]), numpy.linalg.norm(corners[2] - corners[3]))) + 1
@@ -81,16 +81,38 @@ def crop_rectangle(frame, points, reference_size):
         return None
     target = numpy.array([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]], dtype=numpy.float32)
     transform = cv2.getPerspectiveTransform(corners, target)
-    return cv2.warpPerspective(frame, transform, (width, height))
+    mask = numpy.full((height, width), 255, dtype=numpy.uint8)
+    if mask_points is not None:
+        boundary = numpy.asarray(mask_points, dtype=numpy.float32)
+        if (boundary.ndim != 2 or boundary.shape[1] != 2 or len(boundary) < 3
+                or not numpy.isfinite(boundary).all()):
+            return None
+        boundary = (boundary + 0.5) * scale - 0.5
+        boundary = cv2.perspectiveTransform(boundary.reshape(-1, 1, 2), transform)
+        if not numpy.isfinite(boundary).all() or cv2.contourArea(boundary) < 1:
+            return None
+        mask.fill(0)
+        cv2.fillPoly(mask, [boundary.round().astype(numpy.int32)], 255)
+        if not mask.any():
+            return None
+    crop = cv2.warpPerspective(frame, transform, (width, height))
+    return cv2.bitwise_and(crop, crop, mask=mask), mask
 
 
-def detect_edges(crop, low, high, blur_radius, aperture):
+def detect_edges(crop, low, high, blur_radius, aperture, mask=None):
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    if mask is not None:
+        gray = cv2.bitwise_and(gray, gray, mask=mask)
     if blur_radius:
         kernel = 2 * blur_radius + 1
         gray = cv2.GaussianBlur(gray, (kernel, kernel), 0)
+    if mask is not None:
+        gray = cv2.bitwise_and(gray, gray, mask=mask)
     low, high = sorted((low, high))
-    return gray, cv2.Canny(gray, low, high, apertureSize=aperture, L2gradient=True)
+    edges = cv2.Canny(gray, low, high, apertureSize=aperture, L2gradient=True)
+    if mask is not None:
+        edges = cv2.bitwise_and(edges, edges, mask=mask)
+    return gray, edges
 
 
 class CannyPreview:
@@ -118,21 +140,23 @@ class CannyPreview:
         self.settings[key] = value
         self.dirty = True
 
-    def update(self, frame, points, reference_size):
-        region = (tuple(tuple(point) for point in points), tuple(reference_size))
+    def update(self, frame, points, reference_size, mask_points=None):
+        region = (tuple(tuple(point) for point in points), tuple(reference_size),
+                  None if mask_points is None else tuple(tuple(point) for point in mask_points))
         if frame is self.frame and region == self.region and not self.dirty:
             return
         self.frame, self.region, self.dirty = frame, region, False
-        crop = None if frame is None else crop_rectangle(frame, points, reference_size)
-        if crop is None:
+        region_crop = None if frame is None else crop_rectangle(frame, points, reference_size, mask_points)
+        if region_crop is None:
             gray = numpy.zeros((200, 500), dtype=numpy.uint8)
             message = "Waiting for camera frame" if frame is None else "D: use four corners in order"
             cv2.putText(gray, message, (15, 100),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
             edges = gray
         else:
+            crop, mask = region_crop
             gray, edges = detect_edges(crop, self.settings["low"], self.settings["high"],
-                                       self.settings["blur"], 3 + 2 * self.settings["aperture"])
+                                       self.settings["blur"], 3 + 2 * self.settings["aperture"], mask=mask)
         for name, image in ((self.GRAY_WINDOW, gray), (self.EDGE_WINDOW, edges)):
             self.windows[name].show_image(image)
 

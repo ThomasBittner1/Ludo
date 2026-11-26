@@ -373,8 +373,7 @@ class GameImagePreview(preview_dialog.ImagePreview):
 
 class GameWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender):
-        super().__init__("Game", GAME_PREVIEW_JSON, image=GameImagePreview())
-        self.source = source
+        super().__init__("Game", GAME_PREVIEW_JSON, image=GameImagePreview(), source=source)
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender
         self.debug_dialog = debug_dialog.DebugDialog(self)
@@ -389,8 +388,6 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.last_four_marker_pose = None
         self.last_four_marker_mapping = None
         self.tracking_status = "Pose: waiting | Board: waiting"
-        self.sequence = 0
-        self.frame = None
         display_state = self.saved_settings.get("display_state", {})
         if not isinstance(display_state, dict):
             display_state = {}
@@ -437,25 +434,6 @@ class GameWindow(preview_dialog.PreviewWindow):
         layout.addWidget(self.offset_controls)
         layout.addWidget(self.legend)
         layout.addWidget(controls)
-        self.frame_buttons = []
-        self.frame_shortcuts = []
-        self.frame_position = None
-        if source.play_from_recording:
-            playback_controls = QtWidgets.QHBoxLayout()
-            for label, key, direction in (("← Previous frame", "Left", -1), ("Next frame →", "Right", 1)):
-                button = QtWidgets.QPushButton(label)
-                button.setFocusPolicy(QtCore.Qt.NoFocus)
-                button.clicked.connect(lambda _checked=False, direction=direction: self.step_frame(direction))
-                playback_controls.addWidget(button)
-                self.frame_buttons.append(button)
-                shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
-                shortcut.setAutoRepeat(False)
-                shortcut.activated.connect(lambda direction=direction: self.step_frame(direction))
-                self.frame_shortcuts.append(shortcut)
-            self.frame_position = QtWidgets.QLabel()
-            playback_controls.addWidget(self.frame_position)
-            playback_controls.addStretch()
-            layout.addLayout(playback_controls)
         gripper_controls = QtWidgets.QHBoxLayout()
         default_button = QtWidgets.QPushButton("default")
         default_button.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -559,29 +537,12 @@ class GameWindow(preview_dialog.PreviewWindow):
             f"Joint offsets: {'on' if self.show_joint_offsets else 'off'}")
         self.update_playback_controls()
 
-    def update_playback_controls(self):
-        if self.frame_position is None:
-            return
-        index, count = self.source.frame_index, self.source.frame_count
-        self.frame_position.setText(f"Frame {index + 1}" + (f" / {count}" if count else ""))
-        self.frame_buttons[0].setEnabled(self.paused and index > 0)
-        self.frame_buttons[1].setEnabled(self.paused and (not count or index < count - 1))
-        for shortcut in self.frame_shortcuts:
-            shortcut.setEnabled(self.paused)
-
-    def step_frame(self, direction):
-        if not self.paused or not self.source.play_from_recording or self.menu_open:
-            return
-        try:
-            sample = self.source.step(direction, after_sequence=self.sequence)
-            self.sequence, self.frame = sample.sequence, sample.image
-            # Recalculate camera geometry for the selected frame after seeking.
-            self.last_four_marker_pose = None
-            self.last_four_marker_mapping = None
-            self.preview_dirty = True
-            self.tick()
-        except (OSError, ValueError, RuntimeError, cv2.error) as error:
-            self.statusBar().showMessage(str(error))
+    def on_frame_stepped(self):
+        # Recalculate camera geometry for the selected frame after seeking.
+        self.last_four_marker_pose = None
+        self.last_four_marker_mapping = None
+        self.preview_dirty = True
+        self.tick()
 
     def on_pause_changed(self, _paused):
         self.last_frame_time = time.perf_counter()
