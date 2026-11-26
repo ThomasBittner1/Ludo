@@ -21,14 +21,35 @@ def ordered_corners(points):
     return sorted(rows[:2], key=lambda point: -point[1]) + sorted(rows[2:], key=lambda point: point[1])
 
 
+def inscribed_curve(corners):
+    """Sample four cubic Bezier arcs tangent to the rectangle's side midpoints."""
+    corners = numpy.asarray(corners, dtype=float)
+    midpoints = (corners + numpy.roll(corners, -1, axis=0)) / 2
+    control_scale = 4 * (numpy.sqrt(2) - 1) / 3
+    fraction = numpy.linspace(0, 1, 32, endpoint=False)[:, None]
+    points = []
+    for index, start in enumerate(midpoints):
+        corner = corners[(index + 1) % 4]
+        end = midpoints[(index + 1) % 4]
+        first_control = start + control_scale * (corner - start)
+        second_control = end + control_scale * (corner - end)
+        arc = ((1 - fraction) ** 3 * start
+               + 3 * (1 - fraction) ** 2 * fraction * first_control
+               + 3 * (1 - fraction) * fraction ** 2 * second_control
+               + fraction ** 3 * end)
+        points.extend(arc.tolist())
+    return points
+
+
 class RectanglePreview(preview_dialog.ImagePreview):
     drawing_mode_changed = QtCore.pyqtSignal(bool)
     context_menu = QtCore.pyqtSignal(object, object)
     message = QtCore.pyqtSignal(str)
 
-    def __init__(self, path, config):
+    def __init__(self, path, config, circle=False):
         super().__init__()
         self.path = pathlib.Path(path)
+        self.circle = circle
         rectangles = config.get("rectangles", {})
         if not isinstance(rectangles, dict):
             raise ValueError("Expected named rectangles in the box configuration.")
@@ -75,13 +96,14 @@ class RectanglePreview(preview_dialog.ImagePreview):
         self.reference_size = list(image_size)
         self.update()
 
+    def view_points(self, points, name):
+        return [QtCore.QPointF((pixel[0] + 0.5) * self.display_scale[0] - 0.5,
+                              (pixel[1] + 0.5) * self.display_scale[1] - 0.5)
+                for pixel in self.project(points, name)]
+
     def view_point(self, point, name=None):
-        pixels = self.project([point], name if name is not None else self.active_rectangle)
-        if not pixels:
-            return None
-        pixel = pixels[0]
-        return QtCore.QPointF((pixel[0] + 0.5) * self.display_scale[0] - 0.5,
-                             (pixel[1] + 0.5) * self.display_scale[1] - 0.5)
+        points = self.view_points([point], name if name is not None else self.active_rectangle)
+        return points[0] if points else None
 
     def image_point(self, position):
         if self.pose is None:
@@ -153,12 +175,17 @@ class RectanglePreview(preview_dialog.ImagePreview):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         for name, rectangle in self.rectangles.items():
-            points = [self.view_point(point, name) for point in rectangle]
-            if not points or any(point is None for point in points):
+            points = self.view_points(rectangle, name)
+            if not points:
                 continue
             polygon = QtGui.QPolygonF(points)
             color = QtGui.QColor(RECTANGLE_COLORS[name])
             if len(rectangle) == 4:
+                if self.circle:
+                    painter.setPen(QtGui.QPen(color, 1, QtCore.Qt.DashLine))
+                    painter.drawPolygon(polygon)
+                    curve = self.view_points(inscribed_curve(rectangle), name)
+                    polygon = QtGui.QPolygonF(curve)
                 painter.setPen(QtGui.QPen(QtGui.QColor("black"), 4))
                 painter.drawPolygon(polygon)
                 painter.setPen(QtGui.QPen(color, 2))

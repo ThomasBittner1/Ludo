@@ -32,7 +32,7 @@ OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 ENABLE_CANNY = False
 ENABLE_HOUGH_CIRCLES = False
 DO_RECORD = False
-PLAY_FROM_RECORDING = "early_morning.mp4"
+PLAY_FROM_RECORDING = "dice_recording.mp4" #False # "early_morning.mp4"
 CAMERA_URL = preview_dialog.DEFAULT_URL
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recording.mp4"
 
@@ -85,7 +85,7 @@ def draw_markers(preview, corners, ids):
 class DiceWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender=None):
         box = yaml_helpers.load(BOX_YAML)
-        image = rectangle_preview.RectanglePreview(BOX_YAML, box)
+        image = rectangle_preview.RectanglePreview(BOX_YAML, box, circle=True)
         super().__init__("Dice", DICE_PREVIEW_JSON, image=image)
         self.source = source
         self.calibration = camera_calibration.CameraModel()
