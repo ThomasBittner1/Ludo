@@ -11,7 +11,7 @@
   "display_state": {
     "mask_enabled": false,
     "show_fields": true,
-    "show_arucos": false,
+    "show_arucos": true,
     "show_pieces": true,
     "show_joint_offsets": false,
     "display_elements": {

@@ -14,8 +14,8 @@
     <!-- Keep every named posture within the real finger travel limits. -->
     <xacro:property name="gripper_min_joint" value="-0.011"/>
     <xacro:property name="gripper_max_joint" value="0.020"/>
-    <!-- Widen the total jaw gap by 4 mm: each mirrored finger moves 2 mm outward. -->
-    <xacro:property name="gripper_gap_offset" value="0.004"/>
+    <!-- Widen the total jaw gap by 8 mm: each mirrored finger moves 4 mm outward. -->
+    <xacro:property name="gripper_gap_offset" value="0.008"/>
     <xacro:property name="piece_close_joint" value="${min(gripper_max_joint, gripper_min_joint + gripper_gap_offset / 2)}"/>
     <xacro:property name="piece_open_joint" value="${min(gripper_max_joint, piece_close_joint + 0.0025)}"/>
     <xacro:property name="dice_open_joint" value="${min(gripper_max_joint, piece_open_joint + 0.0025)}"/>

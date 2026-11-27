@@ -471,7 +471,7 @@ srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& r
         if (!request.pieces.empty())
             scene_.allow_contact(gripper_interface_.getLinkNames());
         move_gripper("piece_open");
-        move_arm(lifted_joints, "Approach pickup", 1.0);
+        move_arm(lifted_joints, "Approach pickup", 0.3);
         move_arm(pickup_joints, "Lower to pickup", 0.01);
         if (request.just_move_to)
         {
