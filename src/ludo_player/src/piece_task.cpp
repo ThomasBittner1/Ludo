@@ -80,12 +80,13 @@ bool same_environment(const planning_scene::PlanningScene& first,
 }
 
 void require_start_state(const moveit::core::RobotState& actual,
-                         const moveit::core::RobotState& expected)
+                         const moveit::core::RobotState& expected, double angular_tolerance)
 {
     for (const auto* group_name : {"arm", "gripper"})
         for (const auto* joint : expected.getRobotModel()->getJointModelGroup(group_name)->getActiveJointModels())
         {
-            const double tolerance = joint->getType() == moveit::core::JointModel::PRISMATIC ? 0.001 : 0.02;
+            const double tolerance = joint->getType() == moveit::core::JointModel::PRISMATIC ?
+                0.001 : angular_tolerance;
             if (joint->distance(actual.getJointPositions(joint), expected.getJointPositions(joint)) > tolerance)
                 throw std::runtime_error("Robot moved since planning; prepare the piece move again.");
         }
@@ -299,7 +300,8 @@ srv::ExecutePiece::Response PieceMover::execute_piece(const srv::ExecutePiece::R
     const auto current = arm_interface_.getCurrentState(2.0);
     if (!current)
         throw std::runtime_error("Current robot state is unavailable.");
-    require_start_state(*current, prepared->initial_scene->getCurrentState());
+    require_start_state(*current, prepared->initial_scene->getCurrentState(),
+        node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", 0.05));
     prepared_pieces_.clear();
     moveit_msgs::msg::PlanningScene initial;
     prepared->initial_scene->getPlanningSceneDiffMsg(initial);

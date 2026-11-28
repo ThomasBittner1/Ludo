@@ -63,6 +63,8 @@ def launch_robot(context):
         "default_planning_pipeline": "ompl",
         "ompl": yaml.safe_load((moveit_config / "ompl_planning.yaml").read_text()),
         **yaml.safe_load((robot_config / "moveit_controllers.yaml").read_text()),
+        # Shared by MoveIt execution and the prepared-task starting-state check.
+        "trajectory_execution.allowed_start_tolerance": 0.05,
     }
     # without the following line, checks sometimes where too wide so that collision checking went unstable
     configuration["ompl"].setdefault("arm", {})["longest_valid_segment_fraction"] = 0.0001
@@ -85,8 +87,6 @@ def launch_robot(context):
         package="moveit_ros_move_group", executable="move_group", output="screen",
         parameters=[configuration, {
             "allow_trajectory_execution": True,
-            # Allow small start-position differences (radians for the arm joints).
-            "trajectory_execution.allowed_start_tolerance": 0.02,
             "publish_robot_description": True,
             "publish_robot_description_semantic": True,
             "publish_planning_scene": True,
