@@ -10,6 +10,7 @@ namespace ludo_player
 {
 inline constexpr double BOX_OUTWARD_THICKNESS = 0.010;  // Metres beyond the saved outline.
 inline constexpr double BOX_INWARD_THICKNESS = 0.010;   // Metres into the saved opening.
+inline constexpr double BOX_FLOOR_DEPTH = 0.050;        // Metres below the saved base plane.
 
 // Sample the same four cubic Bezier arcs used by the Dice circle preview.
 // Rectangle corners are in world-frame metres, ordered top-left, top-right,
@@ -18,7 +19,8 @@ std::vector<geometry_msgs::msg::Point> sample_box_circle(
     const std::array<geometry_msgs::msg::Point, 4>& corners);
 
 // Loft the sampled circles linearly from base to mid to tip. Both thicknesses
-// extend in global XY, with closed wall ends and no floor or lid across the opening.
+// extend in global XY, with closed wall ends. A rectangular floor covers the full
+// box footprint below the base plane; the opening has no lid.
 moveit_msgs::msg::CollisionObject make_box_collision(
     const std::array<geometry_msgs::msg::Point, 4>& base,
     const std::array<geometry_msgs::msg::Point, 4>& mid,

@@ -1,6 +1,7 @@
 # Grasp-frame pickup position in world coordinates, in metres.
 # The server approaches from 3 cm above with the reachable bend closest to zero,
-# straightens to grasp vertically at pickup, then releases
+# straightens to grasp vertically at pickup, lifts 3 cm using the near-vertical
+# approach pose, then releases
 # above the same side of the box_mid curve as pickup, biased 75/25 toward drawing
 # point 2 on the right or point 3 on the left. Release Z is pickup Z plus 11.25 cm,
 # with a 90-degree outward bend, before returning to the initial pose.

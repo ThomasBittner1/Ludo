@@ -15,23 +15,26 @@ namespace ludo_player
 {
 namespace
 {
-void check_dice_transfer_rotation(const moveit::planning_interface::MoveGroupInterface::Plan& plan,
+void check_dice_transfer_rotation(const std::vector<const moveit::planning_interface::MoveGroupInterface::Plan*>& plans,
                                   double pickup_angle)
 {
-    const auto& trajectory = plan.trajectory.joint_trajectory;
-    const auto joint = std::find(trajectory.joint_names.begin(), trajectory.joint_names.end(), "joint1");
-    if (joint == trajectory.joint_names.end() || trajectory.points.empty())
-        throw std::runtime_error("Dice transfer has no joint1 trajectory; refusing to start.");
-    const auto index = static_cast<std::size_t>(joint - trajectory.joint_names.begin());
     double previous = pickup_angle;
     double travel = 0.0;
-    for (const auto& point : trajectory.points)
+    for (const auto* plan : plans)
     {
-        if (point.positions.size() <= index || !std::isfinite(point.positions[index]))
-            throw std::runtime_error("Dice transfer has an invalid joint1 trajectory; refusing to start.");
-        // joint1 is bounded: wrapping across +/- pi would hide the long rotation.
-        travel += std::abs(point.positions[index] - previous);
-        previous = point.positions[index];
+        const auto& trajectory = plan->trajectory.joint_trajectory;
+        const auto joint = std::find(trajectory.joint_names.begin(), trajectory.joint_names.end(), "joint1");
+        if (joint == trajectory.joint_names.end() || trajectory.points.empty())
+            throw std::runtime_error("Dice transfer has no joint1 trajectory; refusing to start.");
+        const auto index = static_cast<std::size_t>(joint - trajectory.joint_names.begin());
+        for (const auto& point : trajectory.points)
+        {
+            if (point.positions.size() <= index || !std::isfinite(point.positions[index]))
+                throw std::runtime_error("Dice transfer has an invalid joint1 trajectory; refusing to start.");
+            // joint1 is bounded: wrapping across +/- pi would hide the long rotation.
+            travel += std::abs(point.positions[index] - previous);
+            previous = point.positions[index];
+        }
     }
     if (travel > std::acos(-1.0))
         throw std::runtime_error("Dice transfer would rotate joint1 more than 180 degrees; refusing to start.");
@@ -548,6 +551,7 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     const auto approach_joints = target(approach, *approach_bend, "Dice approach");
     RCLCPP_INFO(node_->get_logger(), "Dice approach bend: %.1f degrees.", *approach_bend * 180 / std::acos(-1.0));
     std::map<std::string, double> release_joints;
+    moveit::planning_interface::MoveGroupInterface::Plan lift_plan;
     moveit::planning_interface::MoveGroupInterface::Plan transfer_plan;
     if (!request.just_move_to)
     {
@@ -558,12 +562,17 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
 
         // Check the carrying motion before any movement, including planner detours.
         // The empty-gripper approach and return home may still require 270-degree turns.
-        moveit::core::RobotState transfer_start(*current);
-        transfer_start.setVariablePositions(pickup_joints);
-        transfer_start.setVariablePositions(gripper_interface_.getNamedTargetValues("dice_close"));
+        moveit::core::RobotState lift_start(*current);
+        lift_start.setVariablePositions(pickup_joints);
+        lift_start.setVariablePositions(gripper_interface_.getNamedTargetValues("dice_close"));
+        lift_start.update();
+        // Reuse the reachable near-vertical approach pose, now with the dice held.
+        lift_plan = plan_arm(approach_joints, "Lift dice 3 cm", SLOW_ARM_SCALING, &lift_start);
+        auto transfer_start = lift_start;
+        transfer_start.setVariablePositions(approach_joints);
         transfer_start.update();
         transfer_plan = plan_arm(release_joints, "Dice transfer above box_mid", FAST_ARM_SCALING, &transfer_start);
-        check_dice_transfer_rotation(transfer_plan, pickup_joints.at("joint1"));
+        check_dice_transfer_rotation({&lift_plan, &transfer_plan}, pickup_joints.at("joint1"));
     }
     auto approach_start = *current;
     approach_start.setVariablePositions(gripper_interface_.getNamedTargetValues("dice_open"));
@@ -585,6 +594,9 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         return response;
     }
     move_gripper("dice_close");
+    wait_for_arm_to_settle(lift_plan, "Lift dice 3 cm");
+    execute_arm(lift_plan, "Lift dice 3 cm");
+    wait_for_arm_to_settle(transfer_plan, "Dice transfer above box_mid");
     execute_arm(transfer_plan, "Checked dice transfer above box_mid with 90-degree outward bend");
     move_gripper("dice_open");
     default_pose();

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include <shape_msgs/msg/mesh.hpp>
+#include <shape_msgs/msg/solid_primitive.hpp>
 
 namespace ludo_player
 {
@@ -20,6 +21,7 @@ constexpr double TURN_EPSILON = 1e-10;
 constexpr std::size_t SAMPLES_PER_ARC = 32;
 static_assert(BOX_OUTWARD_THICKNESS >= 0 && BOX_INWARD_THICKNESS >= 0 &&
               BOX_OUTWARD_THICKNESS + BOX_INWARD_THICKNESS > 0, "Box wall thickness must be positive.");
+static_assert(BOX_FLOOR_DEPTH > 0, "Box floor depth must be positive.");
 
 template<class Points>
 bool convex_clockwise(const Points& points)
@@ -268,6 +270,28 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
     geometry_msgs::msg::Pose pose;
     pose.orientation.w = 1.0;
     object.mesh_poses.push_back(pose);
+
+    double min_x = base_points.front().x;
+    double max_x = min_x;
+    double min_y = base_points.front().y;
+    double max_y = min_y;
+    for (const auto* corners : {&base_points, &mid_points, &tip_points})
+        for (const auto& point : *corners)
+        {
+            min_x = std::min(min_x, point.x);
+            max_x = std::max(max_x, point.x);
+            min_y = std::min(min_y, point.y);
+            max_y = std::max(max_y, point.y);
+        }
+    shape_msgs::msg::SolidPrimitive floor;
+    floor.type = floor.BOX;
+    floor.dimensions = {max_x - min_x + 2 * BOX_OUTWARD_THICKNESS,
+                        max_y - min_y + 2 * BOX_OUTWARD_THICKNESS, BOX_FLOOR_DEPTH};
+    object.primitives.push_back(floor);
+    pose.position.x = (min_x + max_x) / 2;
+    pose.position.y = (min_y + max_y) / 2;
+    pose.position.z = base_points.front().z - BOX_FLOOR_DEPTH / 2;
+    object.primitive_poses.push_back(pose);
     return object;
 }
 }  // namespace ludo_player
