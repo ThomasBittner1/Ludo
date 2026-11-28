@@ -74,7 +74,8 @@ class DebugDialog(QtWidgets.QDialog):
                             ("Move piece: /move_piece", "Move robot: /move_piece",
                              "Move piece: /plan_piece", "Move robot: /plan_piece",
                              "Move piece: /execute_piece", "Move robot: /execute_piece",
-                             "Move robot: /jog_grasp", "Offset: /jog_grasp")]
+                             "Move robot: /jog_grasp", "Offset: /jog_grasp",
+                             "Roll dice: /roll_dice", "Move robot: /roll_dice")]
             for record in self.records:
                 if record["status"] == "Pending":
                     record["status"] = "Unknown"

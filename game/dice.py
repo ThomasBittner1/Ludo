@@ -7,6 +7,7 @@ import json
 import logging
 import pathlib
 import sys
+import time
 
 import cv2
 import numpy
@@ -18,6 +19,7 @@ import yaml_helpers
 import board_mapping
 import camera_calibration
 import canny_preview
+import debug_dialog
 import hough_preview
 import joint_offsets
 import preview_dialog
@@ -31,11 +33,17 @@ BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
 BOARD_YAML = BOX_YAML.with_name("board.yaml")
 DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
-ENABLE_CANNY_PREVIEW = True
-ENABLE_HOUGH_CIRCLES_PREVIEW = False
 DO_RECORD = False
 PLAY_FROM_RECORDING = False #"dice_recording.mp4" #False # "early_morning.mp4"
 CAMERA_URL = preview_dialog.DEFAULT_URL
+DISPLAY_DEFAULTS = {
+    "show_arucos": True,
+    "show_robot_base": True,
+    "show_box_outlines": True,
+    "show_joint_offsets": True,
+    "show_dice_pips": True,
+    "show_fps": True,
+}
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recording.mp4"
 
 
@@ -91,6 +99,19 @@ class DiceWindow(preview_dialog.PreviewWindow):
         super().__init__("Dice", DICE_PREVIEW_JSON, image=image, source=source)
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender if sender is not None else ros_scene.PieceSender()
+        self.debug_dialog = debug_dialog.DebugDialog(
+            self, path=DICE_PREVIEW_JSON.with_name("dice_attempts.json"))
+        self.sender.attempt_logger = self.debug_dialog
+        self.debug_dialog.run_again_requested.connect(self.run_attempt_again)
+        display_state = self.saved_settings.get("display_state", {})
+        if not isinstance(display_state, dict):
+            display_state = {}
+        for name, default in DISPLAY_DEFAULTS.items():
+            value = display_state.get(name, default)
+            setattr(self, name, value if isinstance(value, bool) else default)
+        self.image.show_outlines = self.show_box_outlines
+        self.last_frame_time = time.perf_counter()
+        self.fps = 0.0
         self.pose = None
         self.camera_model = None
         self.position_status = "Waiting for 4x4 box markers 46, 47, 48, 49"
@@ -122,59 +143,41 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.camera_preview = None
         self.set_saved_offsets(box.get("joint_offsets", []))
         preview_dialog._configure_preview_fonts()
+        self.calibration_window = QtWidgets.QDialog(self)
+        self.calibration_window.setWindowTitle("Dice calibration")
+        self.calibration_window.resize(650, 850)
+        calibration_layout = QtWidgets.QVBoxLayout(self.calibration_window)
+        tabs = QtWidgets.QTabWidget()
+        calibration_layout.addWidget(tabs)
         self.calibration_previews = {
-            "canny": canny_preview.CannyPreview(self, show_preview=ENABLE_CANNY_PREVIEW),
-            "hough": hough_preview.HoughPreview(self, show_preview=ENABLE_HOUGH_CIRCLES_PREVIEW),
+            "canny": canny_preview.CannyPreview(self, show_preview=False),
+            "hough": hough_preview.HoughPreview(self, show_preview=False),
         }
+        for preview in self.calibration_previews.values():
+            for name, window in preview.windows.items():
+                window.setParent(tabs)
+                tabs.addTab(window, name.removeprefix("Dice - "))
+            preview.show_preview = True
+        calibration_buttons = QtWidgets.QHBoxLayout()
+        for label, callback in (("Save (S)", self.save_calibration), ("Reload (R)", self.restore_calibration)):
+            button = QtWidgets.QPushButton(label)
+            button.clicked.connect(callback)
+            calibration_buttons.addWidget(button)
+        calibration_layout.addLayout(calibration_buttons)
         self.processing_previews = list(self.calibration_previews.values())
-        drawing_buttons = QtWidgets.QHBoxLayout()
-        self.draw_button = QtWidgets.QPushButton("draw")
-        self.draw_button.setCheckable(True)
-        self.draw_button.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.draw_button.setToolTip("Choose a rectangle to draw or edit; click again to finish.")
-        self.draw_button.clicked.connect(self.choose_drawing)
-        drawing_buttons.addWidget(self.draw_button)
-        drawing_buttons.addStretch()
-        self.controls_layout.addLayout(drawing_buttons)
+        self.offset_window = QtWidgets.QDialog(self)
+        self.offset_window.setWindowTitle("Joint offsets")
+        self.offset_window.resize(460, 250)
         self.offset_controls = joint_offsets.JointOffsetControls(
-            self.sender, bend_for_position=lambda _position: 0.0, parent=self)
+            self.sender, bend_for_position=lambda _position: 0.0,
+            is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
         self.offset_controls.message.connect(self.show_robot_message)
         self.offset_controls.save_button.clicked.connect(self.save_offsets)
-        self.controls_layout.addWidget(self.offset_controls)
-        controls = QtWidgets.QLabel("Right-click: roll dice / move to dice / delete marker | "
-                                   "draw: choose rectangle | Space: pause/resume | "
-                                   "Left/Right: step paused recording | "
-                                   "S: save sliders | R: restore sliders | "
-                                   "Ctrl+ / Ctrl-: zoom | Q / Esc: quit")
-        controls.setWordWrap(True)
-        controls.setMargin(8)
-        self.controls_layout.addWidget(controls)
-        robot_controls = QtWidgets.QHBoxLayout()
-        default_button = QtWidgets.QPushButton("default")
-        default_button.setEnabled(not self.preview_only)
-        default_button.setFocusPolicy(QtCore.Qt.NoFocus)
-        default_button.clicked.connect(self.go_to_default)
-        robot_controls.addWidget(default_button)
-        robot_controls.addStretch()
-        self.controls_layout.addLayout(robot_controls)
-        self.drawing_controls = QtWidgets.QLabel()
-        self.drawing_controls.setWordWrap(True)
-        self.drawing_controls.setMargin(8)
-        self.drawing_controls.hide()
-        self.controls_layout.addWidget(self.drawing_controls)
+        offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
+        offset_layout.addWidget(self.offset_controls)
         self.image.drawing_mode_changed.connect(self.on_drawing_mode_changed)
-        shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Backspace"), self)
-        shortcut.setAutoRepeat(False)
-        shortcut.activated.connect(self.image.undo_corner)
-        self.shortcuts.append(shortcut)
-        for key, callback in (("S", self.save_calibration), ("R", self.restore_calibration)):
-            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
-            shortcut.setAutoRepeat(False)
-            shortcut.activated.connect(callback)
-            self.shortcuts.append(shortcut)
-        for shortcut in self.shortcuts:
-            if shortcut not in self.frame_shortcuts and shortcut.key() != QtGui.QKeySequence("Backspace"):
-                shortcut.setContext(QtCore.Qt.ApplicationShortcut)
+        self.create_menus()
+        self.pause_changed.connect(self.on_pause_changed)
         self.statusBar().showMessage("Waiting for iPhone camera…")
         if DICE_CALIBRATION_JSON.exists():
             self.restore_calibration()
@@ -228,29 +231,145 @@ class DiceWindow(preview_dialog.PreviewWindow):
             return
         self.show_robot_message(f"Restored sliders from {DICE_CALIBRATION_JSON.name}.")
 
-    def choose_drawing(self, _checked):
-        if self.image.drawing_mode:
-            self.image.stop_drawing()
-            return
-        self.draw_button.setChecked(False)
-        self.menu_open = True
-        try:
-            menu = QtWidgets.QMenu(self)
-            actions = {menu.addAction(name): name for name in self.image.heights}
-            selected = menu.exec_(self.draw_button.mapToGlobal(self.draw_button.rect().bottomLeft()))
-            if selected in actions:
-                self.image.start_drawing(actions[selected])
-        finally:
-            self.menu_open = False
+    def create_menus(self):
+        for shortcut in self.shortcuts:
+            shortcut.setEnabled(False)
+        self.frame_shortcuts.clear()
+        for widget in (*self.frame_buttons, self.frame_position):
+            if widget is not None:
+                widget.hide()
+        for key, callback in (("S", self.save_calibration), ("R", self.restore_calibration)):
+            for parent in (self, self.calibration_window):
+                shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), parent)
+                shortcut.setAutoRepeat(False)
+                shortcut.activated.connect(callback)
+                self.shortcuts.append(shortcut)
+
+        file_menu = self.menuBar().addMenu("&File")
+        action = file_menu.addAction("Quit")
+        action.setShortcuts([QtGui.QKeySequence(key) for key in ("Esc", "Ctrl+Q", "Q")])
+        action.setAutoRepeat(False)
+        action.triggered.connect(self.close)
+
+        actions_menu = self.menuBar().addMenu("&Actions")
+        self.default_action = actions_menu.addAction("Default")
+        self.default_action.setEnabled(not self.preview_only)
+        self.default_action.triggered.connect(self.go_to_default)
+        for label, posture in (("Open", "dice_open"), ("Close", "dice_close")):
+            action = actions_menu.addAction(label)
+            action.setEnabled(not self.preview_only)
+            action.triggered.connect(lambda _checked=False, posture=posture:
+                                     self.show_robot_message(self.sender.gripper(posture)))
+        actions_menu.addSeparator()
+        self.pause_action = actions_menu.addAction("Pause")
+        self.pause_action.setCheckable(True)
+        self.pause_action.setShortcut(QtGui.QKeySequence("Space"))
+        self.pause_action.setAutoRepeat(False)
+        self.pause_action.triggered.connect(self.toggle_pause)
+        self.step_actions = []
+        if self.source.play_from_recording:
+            for label, key, direction in (("Previous frame", "Left", -1), ("Next frame", "Right", 1)):
+                action = actions_menu.addAction(label)
+                action.setShortcut(QtGui.QKeySequence(key))
+                action.setAutoRepeat(False)
+                action.triggered.connect(lambda _checked=False, direction=direction: self.step_frame(direction))
+                self.step_actions.append(action)
+        drawing_menu = self.menuBar().addMenu("&Draw rectangle")
+        self.drawing_actions = {}
+        for name in self.image.heights:
+            action = drawing_menu.addAction(name)
+            action.setCheckable(True)
+            action.triggered.connect(lambda checked, name=name:
+                                     self.image.start_drawing(name) if checked else self.image.stop_drawing())
+            self.drawing_actions[name] = action
+        self.finish_drawing_action = drawing_menu.addAction("Finish drawing")
+        self.finish_drawing_action.triggered.connect(self.image.stop_drawing)
+        self.undo_action = drawing_menu.addAction("Undo corner")
+        self.undo_action.setShortcut(QtGui.QKeySequence("Backspace"))
+        self.undo_action.setAutoRepeat(False)
+        self.undo_action.triggered.connect(self.image.undo_corner)
+
+        view_menu = self.menuBar().addMenu("&View")
+        self.display_actions = {}
+        for label, attribute, key in (("ArUco markers", "show_arucos", "A"),
+                                       ("Robot base and axes", "show_robot_base", None),
+                                       ("Box outlines", "show_box_outlines", None),
+                                       ("Joint offset markers", "show_joint_offsets", "B"),
+                                       ("Dice pips", "show_dice_pips", None),
+                                       ("FPS", "show_fps", None)):
+            action = view_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(getattr(self, attribute))
+            action.setAutoRepeat(False)
+            if key is not None:
+                action.setShortcut(QtGui.QKeySequence(key))
+            action.toggled.connect(lambda checked, attribute=attribute: self.set_display_option(attribute, checked))
+            self.display_actions[attribute] = action
+        view_menu.addSeparator()
+        for label, keys, factor in (("Zoom in", ("Ctrl++", "Ctrl+="), 1.1),
+                                    ("Zoom out", ("Ctrl+-",), 1 / 1.1)):
+            action = view_menu.addAction(label)
+            action.setShortcuts([QtGui.QKeySequence(key) for key in keys])
+            action.triggered.connect(lambda _checked=False, factor=factor: self.zoom_image(factor))
+
+        windows_menu = self.menuBar().addMenu("&Windows")
+        self.window_actions = {}
+        for label, window in (("Attempts", self.debug_dialog),
+                               ("Dice calibration", self.calibration_window),
+                               ("Joint offsets", self.offset_window)):
+            action = windows_menu.addAction(label)
+            action.triggered.connect(lambda _checked=False, window=window: self.show_window(window))
+            window.installEventFilter(self)
+            self.window_actions[window] = action
+        self.update_menu_state()
+
+    def show_window(self, window):
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def eventFilter(self, watched, event):
+        action = getattr(self, "window_actions", {}).get(watched)
+        if action is not None:
+            if event.type() == QtCore.QEvent.Show:
+                action.setEnabled(False)
+            elif event.type() in (QtCore.QEvent.Hide, QtCore.QEvent.Close):
+                action.setEnabled(True)
+        return super().eventFilter(watched, event)
+
+    def update_menu_state(self):
+        self.pause_action.setChecked(self.paused)
+        self.update_playback_controls()
+        for action, button in zip(self.step_actions, self.frame_buttons):
+            action.setEnabled(button.isEnabled())
+        self.finish_drawing_action.setEnabled(self.image.drawing_mode)
+        self.undo_action.setEnabled(self.image.drawing_mode)
+
+    def set_display_option(self, attribute, enabled):
+        setattr(self, attribute, enabled)
+        self.image.show_outlines = self.show_box_outlines
+        self.image.update()
+        self.preview_dirty = True
+
+    def on_pause_changed(self, _paused):
+        self.last_frame_time = time.perf_counter()
+        self.preview_dirty = True
+        self.update_menu_state()
 
     def on_drawing_mode_changed(self, enabled):
-        self.draw_button.setChecked(enabled)
-        name = self.image.active_rectangle
-        height = self.image.heights[name] * 1000 if enabled else 0
-        self.drawing_controls.setText(
-            f"DRAWING {name} (Z = {height:g} mm): click four corners in order; drag points to move them. "
-            "Backspace: remove last corner | Click draw to finish editing")
-        self.drawing_controls.setVisible(enabled)
+        for name, action in self.drawing_actions.items():
+            action.setChecked(enabled and name == self.image.active_rectangle)
+        self.update_menu_state()
+        if enabled:
+            self.statusBar().showMessage(f"Editing {self.image.active_rectangle}: select or drag corners.")
+
+    def run_attempt_again(self, record):
+        if self.startup_state != "ready":
+            self.show_robot_message("Wait for the robot's initial position before repeating an attempt.")
+            return
+        self.show_robot_message(self.sender.run_again(record))
+        self.debug_dialog.status_label.setText(self.robot_message)
+        self.offset_controls.update_offsets()
 
     def show_robot_message(self, message):
         self.robot_message = message
@@ -284,16 +403,25 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if self.camera_preview is None:
             return
         preview = self.camera_preview.copy()
-        joint_offsets.draw(preview, self.offset_mapping, self.offset_pixel, self.grasp_height)
-        for record in self.saved_offsets:
-            pixel = self.offset_pixel(record["position"])
-            if pixel is not None:
-                x, y = pixel.round().astype(int)
-                cv2.rectangle(preview, (x - 4, y - 4), (x + 4, y + 4), (0, 0, 0), cv2.FILLED)
-        self.calibration_previews["hough"].draw_circles(preview)
+        if self.show_joint_offsets:
+            joint_offsets.draw(preview, self.offset_mapping, self.offset_pixel, self.grasp_height)
+            for record in self.saved_offsets:
+                pixel = self.offset_pixel(record["position"])
+                if pixel is not None:
+                    x, y = pixel.round().astype(int)
+                    cv2.rectangle(preview, (x - 4, y - 4), (x + 4, y + 4), (0, 0, 0), cv2.FILLED)
+        if self.show_dice_pips:
+            self.calibration_previews["hough"].draw_circles(preview)
+        if self.show_fps:
+            label = f"FPS: {0.0 if self.paused else self.fps:.1f}"
+            for color, thickness in (((0, 0, 0), 3), ((255, 255, 255), 1)):
+                cv2.putText(preview, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
+                            color, thickness, cv2.LINE_AA)
         self.show_frame(preview)
 
     def offset_marker_at(self, image_position):
+        if not self.show_joint_offsets:
+            return None
         point = numpy.array([image_position.x(), image_position.y()])
         for record in reversed(self.saved_offsets):
             pixel = self.offset_pixel(record["position"])
@@ -448,6 +576,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def on_frame_stepped(self):
         self.preview_dirty = True
         self.tick()
+        self.update_menu_state()
 
     def update_processing_previews(self):
         points = self.image.image_points("box_tip")
@@ -475,13 +604,17 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 sample = self.source.latest(after_sequence=self.sequence)
                 if sample is not None:
                     self.sequence, self.frame = sample.sequence, sample.image
+                    now = time.perf_counter()
+                    instant = 1.0 / max(now - self.last_frame_time, 1e-9)
+                    self.fps = instant if not self.fps else 0.9 * self.fps + 0.1 * instant
+                    self.last_frame_time = now
                     self.preview_dirty = True
             if self.frame is None or not self.preview_dirty:
                 return
             gray = cv2.cvtColor(self.frame, cv2.COLOR_BGR2GRAY)
             corners, ids, _ = self.detector.detectMarkers(gray)
             preview = self.frame.copy()
-            if ids is not None:
+            if ids is not None and self.show_arucos:
                 draw_markers(preview, corners, ids)
             matches = [] if ids is None else [
                 (self.marker_positions[int(marker_id)], points)
@@ -496,7 +629,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
             else:
                 self.position_status = (f"Pose: {len(matches)}/4 markers, {self.pose[2]:.1f} px error | "
                                         f"{self.calibration.description}")
-                board_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)
+                if self.show_robot_base:
+                    board_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)
                 if self.robot_message.startswith("Dice position unavailable:"):
                     self.robot_message = ""
             self.camera_preview = preview
@@ -519,6 +653,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.image.finish_drag()
+        self.debug_dialog.close()
+        self.calibration_window.close()
+        self.offset_window.close()
+        self.saved_settings["display_state"] = {name: getattr(self, name) for name in DISPLAY_DEFAULTS}
         for preview in self.processing_previews:
             preview.close()
         self.sender.close()

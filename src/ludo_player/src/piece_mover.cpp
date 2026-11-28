@@ -382,7 +382,7 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         response.message = "Robot moved to dice position.";
         return response;
     }
-    move_gripper("close");
+    move_gripper("dice_close");
     move_arm(lifted_joints, "Lift dice 15 cm with 90-degree outward bend", FAST_ARM_SCALING);
     move_gripper("dice_open");
     default_pose();

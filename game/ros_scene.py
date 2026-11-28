@@ -128,6 +128,15 @@ class PieceSender:
     def run_again(self, record):
         if self.node is None:
             return self.error
+        if record["command"].endswith(": /roll_dice"):
+            try:
+                parameters = record["parameters"]
+                position = parameters["pickup_position"]
+                offsets = numpy.rad2deg(parameters["joint_offsets"])
+                return self.roll_dice([position[axis] for axis in ("x", "y", "z")],
+                                      joint_offsets=offsets, just_move_to=parameters["just_move_to"])
+            except (KeyError, TypeError, ValueError) as error:
+                return f"Cannot repeat attempt: {error}"
         jog = record["command"].endswith(": /jog_grasp")
         error = self.request_error(self.jog_client if jog else self.plan_client)
         if error:

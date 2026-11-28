@@ -6,6 +6,14 @@
   ],
   "scroll_position": [
     0,
-    963
-  ]
+    805
+  ],
+  "display_state": {
+    "show_arucos": true,
+    "show_robot_base": true,
+    "show_box_outlines": true,
+    "show_joint_offsets": true,
+    "show_dice_pips": true,
+    "show_fps": true
+  }
 }

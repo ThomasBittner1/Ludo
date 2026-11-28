@@ -50,6 +50,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
         super().__init__()
         self.path = pathlib.Path(path)
         self.circle = circle
+        self.show_outlines = True
         rectangles = config.get("rectangles", {})
         if not isinstance(rectangles, dict):
             raise ValueError("Expected named rectangles in the box configuration.")
@@ -186,6 +187,8 @@ class RectanglePreview(preview_dialog.ImagePreview):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         for name, rectangle in self.rectangles.items():
+            if not self.show_outlines and name != self.active_rectangle:
+                continue
             points = self.view_points(rectangle, name)
             if not points:
                 continue

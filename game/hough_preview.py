@@ -186,7 +186,7 @@ class HoughPreview:
             self.gray = None
             if self.show_preview:
                 gray = numpy.zeros((200, 500), dtype=numpy.uint8)
-                message = "Waiting for camera frame" if frame is None else "D: use four corners in order"
+                message = "Waiting for camera frame" if frame is None else "Draw rectangle > box_tip"
                 cv2.putText(gray, message, (15, 100),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
                 self.windows[self.GRAY_WINDOW].show_image(gray)
