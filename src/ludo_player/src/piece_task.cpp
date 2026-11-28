@@ -170,10 +170,11 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
     prepared->task.add(std::move(initial));
 
     const auto add_arm = [&](mtc::ContainerBase& container, const std::string& name,
-                             const std::map<std::string, double>& target, double scaling) {
+                             const std::map<std::string, double>& target, double velocity_scaling,
+                             std::optional<double> acceleration_scaling = std::nullopt) {
         auto planner = std::make_shared<mtc::solvers::PipelinePlanner>(node_);
-        planner->setMaxVelocityScalingFactor(scaling);
-        planner->setMaxAccelerationScalingFactor(scaling);
+        planner->setMaxVelocityScalingFactor(velocity_scaling);
+        planner->setMaxAccelerationScalingFactor(acceleration_scaling.value_or(velocity_scaling));
         planner->setProperty("num_planning_attempts", 10u);
         auto move = std::make_unique<mtc::stages::MoveTo>(name, planner);
         move->setGroup("arm");
@@ -239,7 +240,8 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         {
             auto short_path = std::make_unique<mtc::SerialContainer>("Short transfer");
             add_arm(*short_path, "Lift 30%", transfer_lift_joints, SLOW_ARM_SCALING);
-            add_arm(*short_path, "Move to destination", release_joints, SLOW_ARM_SCALING);
+            add_arm(*short_path, "Move to destination", release_joints,
+                    TRANSFER_VELOCITY_SCALING, SLOW_ARM_SCALING);
             transfer->insert(std::move(short_path));
         }
         auto high_path = std::make_unique<mtc::SerialContainer>("High transfer");

@@ -24,7 +24,7 @@ namespace ludo_player
 namespace
 {
 constexpr bool DISABLE_CEILING_COLLISIONS = false;
-constexpr double CEILING_HEIGHT = 0.31;
+constexpr double CEILING_HEIGHT = 0.38;
 
 bool is_piece(const std::string& name)
 {
