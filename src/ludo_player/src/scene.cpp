@@ -25,6 +25,7 @@ namespace
 {
 constexpr bool DISABLE_CEILING_COLLISIONS = false;
 constexpr double CEILING_HEIGHT = 0.38;
+constexpr double PIECE_COLLISION_EXTRA_HEIGHT = 0.005;
 
 bool is_piece(const std::string& name)
 {
@@ -63,7 +64,11 @@ moveit_msgs::msg::CollisionObject piece_object(std::size_t index,
     object.pose = pose;
     object.primitives.resize(1);
     object.primitives[0].type = shape_msgs::msg::SolidPrimitive::CYLINDER;
-    object.primitives[0].dimensions = {PIECE_HEIGHT, PIECE_RADIUS};
+    object.primitives[0].dimensions = {PIECE_HEIGHT + PIECE_COLLISION_EXTRA_HEIGHT, PIECE_RADIUS};
+    // Extend only the top, retaining the physical piece frame and base for grasping.
+    object.primitive_poses.resize(1);
+    object.primitive_poses[0].position.z = PIECE_COLLISION_EXTRA_HEIGHT / 2;
+    object.primitive_poses[0].orientation.w = 1.0;
     return object;
 }
 
