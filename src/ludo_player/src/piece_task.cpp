@@ -254,6 +254,7 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         auto detach = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
         detach->detachObject("ludo_piece_0", "piece_grasp_frame");
         prepared->task.add(std::move(detach));
+        add_gripper("Open gripper after placement", "piece_open", 0.3);
         add_arm(stages, "Lift after release", destination_lift_joints, FAST_ARM_SCALING);
         add_arm(stages, "Default pose", default_joints_, 1.0);
     }
