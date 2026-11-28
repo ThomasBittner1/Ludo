@@ -7,6 +7,7 @@
 
 #include <ludo_player/msg/detected_piece.hpp>
 #include <moveit/planning_scene_interface/planning_scene_interface.hpp>
+#include <moveit/robot_trajectory/robot_trajectory.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <moveit_msgs/srv/get_planning_scene.hpp>
@@ -30,6 +31,7 @@ public:
     bool held_piece() const { return attached_.has_value(); }
     void allow_contact(const std::vector<std::string>& link_names, bool all_pieces = false);
     void restore_collisions();
+    bool trajectory_is_collision_free(const robot_trajectory::RobotTrajectory& trajectory);
     void attach(const geometry_msgs::msg::Pose& grasp_pose,
                 const std::vector<std::string>& touch_link_names);
     void place(const geometry_msgs::msg::Pose& grasp_pose);

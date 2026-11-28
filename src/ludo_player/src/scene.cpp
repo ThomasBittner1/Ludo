@@ -2,6 +2,7 @@
 #include <ludo_player/box_collision.hpp>
 #include <ludo_player/transfer_floor.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <chrono>
@@ -14,6 +15,7 @@
 #include <Eigen/Geometry>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <moveit/collision_detection/collision_matrix.hpp>
+#include <moveit/planning_scene/planning_scene.hpp>
 #include <yaml-cpp/yaml.h>
 
 namespace ludo_player
@@ -336,6 +338,99 @@ void Scene::restore_collisions()
     if (!interface_.applyPlanningScene(update))
         throw std::runtime_error("Could not restore collision permissions.");
     saved_collision_matrix_.reset();
+}
+
+bool Scene::trajectory_is_collision_free(const robot_trajectory::RobotTrajectory& trajectory)
+{
+    if (trajectory.empty())
+        throw std::invalid_argument("Cannot collision-check an empty trajectory.");
+    auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
+    request->components.components = moveit_msgs::msg::PlanningSceneComponents::ROBOT_STATE |
+        moveit_msgs::msg::PlanningSceneComponents::ROBOT_STATE_ATTACHED_OBJECTS |
+        moveit_msgs::msg::PlanningSceneComponents::WORLD_OBJECT_GEOMETRY |
+        moveit_msgs::msg::PlanningSceneComponents::OCTOMAP |
+        moveit_msgs::msg::PlanningSceneComponents::TRANSFORMS |
+        moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX |
+        moveit_msgs::msg::PlanningSceneComponents::LINK_PADDING_AND_SCALING;
+    auto future = scene_client_->async_send_request(request);
+    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+    {
+        scene_client_->remove_pending_request(future);
+        throw std::runtime_error("Could not read the scene for trajectory collision checking.");
+    }
+    planning_scene::PlanningScene scene(trajectory.getRobotModel());
+    if (!scene.setPlanningSceneMsg(future.get()->scene))
+        throw std::runtime_error("Could not construct the trajectory collision scene.");
+
+    moveit_msgs::msg::RobotTrajectory message;
+    trajectory.getRobotTrajectoryMsg(message);
+    const auto& names = message.joint_trajectory.joint_names;
+    const auto& points = message.joint_trajectory.points;
+    if (names.empty() || points.empty())
+        throw std::invalid_argument("Trajectory collision checking needs joint waypoints.");
+    moveit::core::RobotState sample(trajectory.getFirstWayPoint());
+    if (attached_ && !sample.hasAttachedBody(attached_->object.id))
+        throw std::runtime_error("The carried piece is missing from the trajectory collision check.");
+    const auto collision_free = [&](const std::vector<double>& positions, double time) {
+        if (positions.size() != names.size())
+            throw std::invalid_argument("Trajectory waypoint dimensions do not match its joints.");
+        sample.setVariablePositions(names, positions);
+        sample.update();
+        if (!scene.isStateColliding(sample, trajectory.getGroupName()))
+            return true;
+        RCLCPP_WARN(node_->get_logger(), "Combined arm trajectory collides at %.3f seconds.", time);
+        return false;
+    };
+    if (!collision_free(points.front().positions, rclcpp::Duration(points.front().time_from_start).seconds()))
+        return false;
+    for (std::size_t index = 1; index < points.size(); ++index)
+    {
+        const auto& first = points[index - 1];
+        const auto& last = points[index];
+        const double start = rclcpp::Duration(first.time_from_start).seconds();
+        const double duration = rclcpp::Duration(last.time_from_start).seconds() - start;
+        if (duration <= 0.0 || first.positions.size() != names.size() || last.positions.size() != names.size())
+            throw std::invalid_argument("Trajectory waypoints need matching joints and increasing times.");
+        const bool velocities = first.velocities.size() == names.size() && last.velocities.size() == names.size();
+        const bool accelerations = velocities && first.accelerations.size() == names.size() &&
+                                   last.accelerations.size() == names.size();
+        const int steps = std::max(1, static_cast<int>(std::ceil(duration / 0.005)));
+        std::vector<double> positions(names.size());
+        for (int step = 1; step <= steps; ++step)
+        {
+            const double u = static_cast<double>(step) / steps;
+            for (std::size_t joint = 0; joint < names.size(); ++joint)
+            {
+                const double c0 = first.positions[joint];
+                const double delta = last.positions[joint] - c0;
+                if (!velocities)
+                {
+                    positions[joint] = c0 + delta * u;
+                    continue;
+                }
+                const double c1 = first.velocities[joint] * duration;
+                const double end_velocity = last.velocities[joint] * duration;
+                if (!accelerations)
+                {
+                    const double c2 = 3 * delta - 2 * c1 - end_velocity;
+                    const double c3 = -2 * delta + c1 + end_velocity;
+                    positions[joint] = c0 + u * (c1 + u * (c2 + u * c3));
+                    continue;
+                }
+                const double c2 = first.accelerations[joint] * duration * duration / 2;
+                const double d0 = delta - c1 - c2;
+                const double d1 = end_velocity - c1 - 2 * c2;
+                const double d2 = last.accelerations[joint] * duration * duration - 2 * c2;
+                const double c3 = 10 * d0 - 4 * d1 + d2 / 2;
+                const double c4 = -15 * d0 + 7 * d1 - d2;
+                const double c5 = 6 * d0 - 3 * d1 + d2 / 2;
+                positions[joint] = c0 + u * (c1 + u * (c2 + u * (c3 + u * (c4 + u * c5))));
+            }
+            if (!collision_free(positions, start + duration * u))
+                return false;
+        }
+    }
+    return true;
 }
 
 void Scene::attach(const geometry_msgs::msg::Pose& grasp_pose,

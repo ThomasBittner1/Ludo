@@ -1,23 +1,23 @@
 {
   "image_scale": 1.4641000000000022,
   "window_size": [
-    2663,
-    1828
+    2678,
+    1960
   ],
   "scroll_position": [
     0,
-    751
+    517
   ],
   "display_state": {
     "mask_enabled": false,
     "show_fields": true,
     "show_arucos": true,
     "show_pieces": true,
-    "show_joint_offsets": false,
+    "show_joint_offsets": true,
     "display_elements": {
-      "contours": true,
-      "lines": true,
-      "labels": true,
+      "contours": false,
+      "lines": false,
+      "labels": false,
       "base_centers": true
     },
     "blend_percents": {

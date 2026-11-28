@@ -12,3 +12,9 @@ So, when you implement it, tell me first if you do a complete and heavy restruct
 
 Later I'd like to calculate 6 possible tasks at the same time, and once finished, choose one of them.
 
+
+
+
+
+
+can we get rid of trajectory_is_collision_free??

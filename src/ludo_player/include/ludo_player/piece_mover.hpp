@@ -31,6 +31,7 @@ public:
 private:
     static constexpr double SLOW_ARM_SCALING = 0.025;
     static constexpr double FAST_ARM_SCALING = 0.10;
+    static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry
     {
         Eigen::Vector3d shoulder;
@@ -53,8 +54,9 @@ private:
         double bend) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                   double motion_scaling);
-    // Planning failure returns false; invalid targets and execution failures throw.
-    bool try_move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
+    // Plan the entire sequence and execute it as one trajectory. Planning failure returns false;
+    // invalid targets and execution failures throw.
+    bool try_move_arm(const std::vector<std::map<std::string, double>>& targets, const std::string& stage_name,
                       double motion_scaling);
     void move_gripper(const std::string& posture_name, double motion_scaling = 0.3);
     void move_gripper_gradually(double start, double target, double motion_scaling);
