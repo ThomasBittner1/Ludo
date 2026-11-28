@@ -241,7 +241,7 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
             auto short_path = std::make_unique<mtc::SerialContainer>("Short transfer");
             add_arm(*short_path, "Lift 30%", transfer_lift_joints, SLOW_ARM_SCALING);
             add_arm(*short_path, "Move to destination", release_joints,
-                    TRANSFER_VELOCITY_SCALING, SLOW_ARM_SCALING);
+                    TRANSFER_VELOCITY_SCALING, TRANSFER_VELOCITY_SCALING);
             transfer->insert(std::move(short_path));
         }
         auto high_path = std::make_unique<mtc::SerialContainer>("High transfer");

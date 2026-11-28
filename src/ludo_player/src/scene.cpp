@@ -192,6 +192,27 @@ void Scene::initialize()
         throw std::runtime_error("Could not initialize the collision ceiling.");
     if (!objects.empty())
         ++revision_;
+
+    auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
+    request->components.components = moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX;
+    auto future = scene_client_->async_send_request(request);
+    // initialize() runs before the node's main executor starts.
+    if (rclcpp::spin_until_future_complete(node_, future, std::chrono::seconds(5)) !=
+        rclcpp::FutureReturnCode::SUCCESS)
+    {
+        scene_client_->remove_pending_request(future);
+        throw std::runtime_error("Could not read startup collision permissions.");
+    }
+    collision_detection::AllowedCollisionMatrix collisions(future.get()->scene.allowed_collision_matrix);
+    // link1 is fixed to world: ignore it for existing pairs and future objects.
+    collisions.setEntry("link1", true);
+    collisions.setDefaultEntry("link1", true);
+    moveit_msgs::msg::PlanningScene update;
+    update.is_diff = true;
+    collisions.getMessage(update.allowed_collision_matrix);
+    if (!interface_.applyPlanningScene(update))
+        throw std::runtime_error("Could not exclude the fixed base from collision checking.");
+    ++revision_;
     try
     {
         update_box();
