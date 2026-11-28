@@ -1,11 +1,13 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
 #include <Eigen/Geometry>
 
 #include <ludo_player/msg/detected_piece.hpp>
+#include <moveit/planning_scene/planning_scene.hpp>
 #include <moveit/planning_scene_interface/planning_scene_interface.hpp>
 #include <moveit/robot_trajectory/robot_trajectory.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -25,19 +27,21 @@ public:
     void initialize();
     void update_box();
     void clear_pieces();
-    void replace(const std::vector<msg::DetectedPiece>& detections,
-                 const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
-                 const std::optional<Eigen::Isometry3d>& piece_transfer);
+    planning_scene::PlanningScenePtr snapshot(const moveit::core::RobotModelConstPtr& model) const;
+    planning_scene::PlanningScenePtr piece_scene(
+        const moveit::core::RobotModelConstPtr& model,
+        const std::vector<msg::DetectedPiece>& detections,
+        const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
+        const std::optional<Eigen::Isometry3d>& piece_transfer) const;
+    void apply_task_scene(const moveit_msgs::msg::PlanningScene& update);
+    std::size_t revision() const { return revision_; }
     bool held_piece() const { return attached_.has_value(); }
     void allow_contact(const std::vector<std::string>& link_names, bool all_pieces = false);
     void restore_collisions();
-    bool trajectory_is_collision_free(const robot_trajectory::RobotTrajectory& trajectory);
-    void attach(const geometry_msgs::msg::Pose& grasp_pose,
-                const std::vector<std::string>& touch_link_names);
-    void place(const geometry_msgs::msg::Pose& grasp_pose);
+    bool trajectory_is_collision_free(const robot_trajectory::RobotTrajectory& trajectory,
+                                     const planning_scene::PlanningSceneConstPtr& scene) const;
 
 private:
-    const moveit_msgs::msg::CollisionObject& first_piece() const;
     void publish_environment();
 
     rclcpp::Node::SharedPtr node_;
@@ -50,5 +54,6 @@ private:
     std::vector<moveit_msgs::msg::CollisionObject> pieces_;
     std::optional<moveit_msgs::msg::AttachedCollisionObject> attached_;
     std::optional<moveit_msgs::msg::AllowedCollisionMatrix> saved_collision_matrix_;
+    std::size_t revision_ = 0;
 };
 }  // namespace ludo_player

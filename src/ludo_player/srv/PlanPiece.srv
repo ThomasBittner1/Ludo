@@ -1,0 +1,25 @@
+# Plan a complete piece move without moving the robot or changing the live scene.
+# Grasp-frame positions in world coordinates, in metres. Lift vertically above pickup.
+geometry_msgs/Point pickup_position
+geometry_msgs/Point lifted_position
+# Gripper bend from vertically down at each position, in radians.
+float64 pickup_bend
+float64 lifted_bend
+# Additive offsets at both positions, joint1 through joint4, in radians.
+float64[4] joint_offsets
+# Stop after approaching and lowering, leaving the gripper open.
+bool just_move_to
+# Optional destination. If false, release at the original pickup position.
+bool has_destination
+geometry_msgs/Point destination_position
+geometry_msgs/Point lifted_destination_position
+float64 destination_bend
+float64 lifted_destination_bend
+float64[4] destination_joint_offsets
+# Complete camera snapshot, ordered with the pickup piece first.
+# Required for pickup.
+ludo_player/DetectedPiece[] pieces
+---
+bool success
+string message
+string plan_id

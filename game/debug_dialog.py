@@ -72,6 +72,8 @@ class DebugDialog(QtWidgets.QDialog):
                 raise ValueError("Expected a list of attempt records.")
             self.records = [record for record in records if record["command"] in
                             ("Move piece: /move_piece", "Move robot: /move_piece",
+                             "Move piece: /plan_piece", "Move robot: /plan_piece",
+                             "Move piece: /execute_piece", "Move robot: /execute_piece",
                              "Move robot: /jog_grasp", "Offset: /jog_grasp")]
             for record in self.records:
                 if record["status"] == "Pending":

@@ -6,6 +6,7 @@ find_package(ament_index_cpp REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
 find_package(moveit_core REQUIRED)
+find_package(moveit_task_constructor_core REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(control_msgs REQUIRED)
@@ -17,6 +18,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/BendRange.msg"
   "msg/DetectedPiece.msg"
   "srv/MovePiece.srv"
+  "srv/PlanPiece.srv"
+  "srv/ExecutePiece.srv"
   "srv/RollDice.srv"
   "srv/JogGrasp.srv"
   "srv/DefaultPose.srv"
@@ -26,13 +29,13 @@ rosidl_generate_interfaces(${PROJECT_NAME}
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)
 
 add_executable(ludo_player_node src/ludo_player_node.cpp src/scene.cpp src/box_collision.cpp
-  src/transfer_floor.cpp src/piece_mover.cpp)
+  src/transfer_floor.cpp src/piece_mover.cpp src/piece_task.cpp)
 target_include_directories(ludo_player_node PRIVATE include)
 target_compile_definitions(ludo_player_node PRIVATE
   LUDO_BOX_YAML="${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/box.yaml")
 target_compile_features(ludo_player_node PUBLIC cxx_std_17)
 target_compile_options(ludo_player_node PRIVATE -Wall -Wextra -Wpedantic)
-ament_target_dependencies(ludo_player_node moveit_ros_planning_interface moveit_core
+ament_target_dependencies(ludo_player_node moveit_ros_planning_interface moveit_core moveit_task_constructor_core
   rclcpp rclcpp_action control_msgs visualization_msgs geometry_msgs ament_index_cpp)
 target_link_libraries(ludo_player_node "${cpp_typesupport_target}" yaml-cpp::yaml-cpp)
 install(TARGETS ludo_player_node DESTINATION lib/${PROJECT_NAME})

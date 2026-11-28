@@ -38,7 +38,7 @@ COLORS = False
 PLAYER_COLORS = ((210, 139, 22), (64, 68, 215), (21, 173, 224), (91, 150, 36))  # BGR
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = False # "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
+PLAY_FROM_RECORDING = "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
 CAMERA_URL = preview_dialog.DEFAULT_URL
 
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
@@ -588,9 +588,10 @@ class GameWindow(preview_dialog.PreviewWindow):
         # Match the three decimals displayed by the degree controls.
         offsets = numpy.round(joint_offsets.interpolate(target, self.offset_mapping), 3)
         previous = self.sender.pending
-        message = self.sender.move(target, lifted, pickup_bend=bend, lifted_bend=lifted_bend,
+        message = self.sender.plan(target, lifted, pickup_bend=bend, lifted_bend=lifted_bend,
                                    joint_offsets=offsets, just_move_to=True,
-                                   pieces=pieces, grasp_height=PICKUP_HEIGHT)
+                                   pieces=pieces, grasp_height=PICKUP_HEIGHT,
+                                   on_planned=self.sender.execute)
         self.statusBar().showMessage(message)
         if self.sender.pending is not previous:
             self.offset_controls.update_offsets()
@@ -635,9 +636,10 @@ class GameWindow(preview_dialog.PreviewWindow):
             self.statusBar().showMessage(f"Cannot move piece: {error}.")
             return
         offsets = numpy.round(joint_offsets.interpolate(pickup, self.offset_mapping), 3)
-        message = self.sender.move(pickup, lifted, pickup_bend=pickup_bend,
+        message = self.sender.plan(pickup, lifted, pickup_bend=pickup_bend,
                                    lifted_bend=lifted_bend, joint_offsets=offsets,
-                                   pieces=pieces, grasp_height=PICKUP_HEIGHT, **destination_args)
+                                   pieces=pieces, grasp_height=PICKUP_HEIGHT,
+                                   on_planned=self.sender.execute, **destination_args)
         self.statusBar().showMessage(message)
         self.offset_controls.update_offsets()
 

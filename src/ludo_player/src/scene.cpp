@@ -8,6 +8,7 @@
 #include <chrono>
 #include <filesystem>
 #include <future>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -24,6 +25,11 @@ namespace
 {
 constexpr bool DISABLE_CEILING_COLLISIONS = false;
 constexpr double CEILING_HEIGHT = 0.31;
+
+bool is_piece(const std::string& name)
+{
+    return name.compare(0, 11, "ludo_piece_") == 0;
+}
 
 std_msgs::msg::ColorRGBA piece_color(const std::string& name)
 {
@@ -70,18 +76,54 @@ Eigen::Isometry3d transform(const geometry_msgs::msg::Pose& pose)
     return result;
 }
 
-geometry_msgs::msg::Pose pose_message(const Eigen::Isometry3d& value)
+moveit_msgs::msg::PlanningScene detected_piece_update(
+    const std::vector<msg::DetectedPiece>& detections,
+    const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
+    const std::optional<Eigen::Isometry3d>& piece_transfer,
+    const std::vector<std::string>& old_objects)
 {
-    geometry_msgs::msg::Pose pose;
-    pose.position.x = value.translation().x();
-    pose.position.y = value.translation().y();
-    pose.position.z = value.translation().z();
-    const Eigen::Quaterniond rotation(value.rotation());
-    pose.orientation.x = rotation.x();
-    pose.orientation.y = rotation.y();
-    pose.orientation.z = rotation.z();
-    pose.orientation.w = rotation.w();
-    return pose;
+    if (detections.size() != corrected_centers.size())
+        throw std::invalid_argument("Every detected piece needs a corrected scene pose.");
+    moveit_msgs::msg::PlanningScene update;
+    update.is_diff = true;
+    update.robot_state.is_diff = true;
+    for (const auto& name : old_objects)
+    {
+        if (!is_piece(name) && name != TRANSFER_FLOOR_ID)
+            continue;
+        moveit_msgs::msg::CollisionObject removal;
+        removal.id = name;
+        removal.header.frame_id = "world";
+        removal.operation = removal.REMOVE;
+        update.world.collision_objects.push_back(removal);
+    }
+    for (std::size_t index = 0; index < detections.size(); ++index)
+    {
+        const auto& detection = detections[index];
+        const auto& base = detection.base.point;
+        if (detection.base.header.frame_id != "world" ||
+            !std::isfinite(base.x) || !std::isfinite(base.y) || !std::isfinite(base.z))
+            throw std::invalid_argument("Detected pieces need finite world base positions.");
+        validate_piece_pose(corrected_centers[index]);
+        auto object = piece_object(index, corrected_centers[index]);
+        moveit_msgs::msg::ObjectColor color;
+        color.id = object.id;
+        color.color = piece_color(detection.color);
+        update.object_colors.push_back(color);
+        update.world.collision_objects.push_back(std::move(object));
+    }
+    if (piece_transfer && !detections.empty())
+    {
+        const auto pickup = transform(corrected_centers.front());
+        update.world.collision_objects.push_back(make_transfer_floor(pickup, *piece_transfer * pickup));
+        moveit_msgs::msg::ObjectColor color;
+        color.id = TRANSFER_FLOOR_ID;
+        color.color.g = 0.7;
+        color.color.b = 1.0;
+        color.color.a = 0.4;
+        update.object_colors.push_back(color);
+    }
+    return update;
 }
 
 std::array<geometry_msgs::msg::Point, 4> box_corners(const YAML::Node& rectangle, const std::string& name)
@@ -148,6 +190,8 @@ void Scene::initialize()
     }
     if (!objects.empty() && !interface_.applyCollisionObjects(objects))
         throw std::runtime_error("Could not initialize the collision ceiling.");
+    if (!objects.empty())
+        ++revision_;
     try
     {
         update_box();
@@ -182,6 +226,7 @@ void Scene::update_box()
         const auto box = make_box_collision(base, mid, tip);
         if (!interface_.applyCollisionObject(box))
             throw std::runtime_error("MoveIt rejected the box walls.");
+        ++revision_;
         box_geometry_ = geometry;
         box_tip_outline_ = sample_box_circle(tip);
         box_tip_outline_.push_back(box_tip_outline_.front());
@@ -230,72 +275,113 @@ void Scene::clear_pieces()
     pieces_.clear();
     attached_.reset();
     saved_collision_matrix_.reset();
+    ++revision_;
 }
 
-void Scene::replace(const std::vector<msg::DetectedPiece>& detections,
-                    const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
-                    const std::optional<Eigen::Isometry3d>& piece_transfer)
+planning_scene::PlanningScenePtr Scene::snapshot(const moveit::core::RobotModelConstPtr& model) const
+{
+    auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
+    request->components.components = moveit_msgs::msg::PlanningSceneComponents::SCENE_SETTINGS |
+        moveit_msgs::msg::PlanningSceneComponents::ROBOT_STATE |
+        moveit_msgs::msg::PlanningSceneComponents::ROBOT_STATE_ATTACHED_OBJECTS |
+        moveit_msgs::msg::PlanningSceneComponents::WORLD_OBJECT_GEOMETRY |
+        moveit_msgs::msg::PlanningSceneComponents::OCTOMAP |
+        moveit_msgs::msg::PlanningSceneComponents::TRANSFORMS |
+        moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX |
+        moveit_msgs::msg::PlanningSceneComponents::LINK_PADDING_AND_SCALING |
+        moveit_msgs::msg::PlanningSceneComponents::OBJECT_COLORS;
+    auto future = scene_client_->async_send_request(request);
+    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+    {
+        scene_client_->remove_pending_request(future);
+        throw std::runtime_error("Could not read the planning scene.");
+    }
+    auto result = std::make_shared<planning_scene::PlanningScene>(model);
+    if (!result->setPlanningSceneMsg(future.get()->scene))
+        throw std::runtime_error("Could not construct the planning scene snapshot.");
+    return result;
+}
+
+planning_scene::PlanningScenePtr Scene::piece_scene(
+    const moveit::core::RobotModelConstPtr& model,
+    const std::vector<msg::DetectedPiece>& detections,
+    const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
+    const std::optional<Eigen::Isometry3d>& piece_transfer) const
 {
     if (held_piece())
         throw std::invalid_argument("Place the held piece before updating the detected pieces.");
     if (saved_collision_matrix_)
         throw std::runtime_error("Restore collision permissions before updating the detected pieces.");
-    if (detections.size() != corrected_centers.size())
-        throw std::invalid_argument("Every detected piece needs a corrected scene pose.");
-
-    std::vector<moveit_msgs::msg::CollisionObject> pieces;
-    pieces.reserve(detections.size());
-    moveit_msgs::msg::PlanningScene update;
-    update.is_diff = true;
-    update.robot_state.is_diff = true;
-    for (std::size_t index = 0; index < detections.size(); ++index)
+    auto result = snapshot(model)->diff();
+    std::vector<const moveit::core::AttachedBody*> attached;
+    result->getCurrentState().getAttachedBodies(attached);
+    for (const auto* body : attached)
     {
-        const auto& detection = detections[index];
-        const auto& base = detection.base.point;
-        if (detection.base.header.frame_id != "world" ||
-            !std::isfinite(base.x) || !std::isfinite(base.y) || !std::isfinite(base.z))
-            throw std::invalid_argument("Detected pieces need finite world base positions.");
-        validate_piece_pose(corrected_centers[index]);
-        auto object = piece_object(index, corrected_centers[index]);
-        pieces.push_back(object);
-        moveit_msgs::msg::ObjectColor color;
-        color.id = object.id;
-        color.color = piece_color(detection.color);
-        update.object_colors.push_back(color);
-    }
-
-    const std::string prefix = "ludo_piece_";
-    for (const auto& [name, object] : interface_.getObjects())
-    {
-        if (name.compare(0, prefix.size(), prefix) != 0 && name != TRANSFER_FLOOR_ID)
+        if (!is_piece(body->getName()))
             continue;
-        auto removal = object;
-        removal.operation = removal.REMOVE;
-        update.world.collision_objects.push_back(removal);
+        moveit_msgs::msg::AttachedCollisionObject removal;
+        removal.link_name = body->getAttachedLinkName();
+        removal.object.id = body->getName();
+        removal.object.operation = removal.object.REMOVE;
+        if (!result->processAttachedCollisionObjectMsg(removal))
+            throw std::runtime_error("Could not clear a previous piece attachment in the task scene.");
     }
-    for (const auto& object : pieces)
-        update.world.collision_objects.push_back(object);
-    if (piece_transfer && !pieces.empty())
-    {
-        const auto pickup = transform(corrected_centers.front());
-        update.world.collision_objects.push_back(make_transfer_floor(pickup, *piece_transfer * pickup));
-        moveit_msgs::msg::ObjectColor color;
-        color.id = TRANSFER_FLOOR_ID;
-        color.color.g = 0.7;
-        color.color.b = 1.0;
-        color.color.a = 0.4;
-        update.object_colors.push_back(color);
-    }
-    if (!interface_.applyPlanningScene(update))
-        throw std::runtime_error("MoveIt rejected the detected-piece update; the previous snapshot is retained.");
-    pieces_ = std::move(pieces);
+    const auto update = detected_piece_update(
+        detections, corrected_centers, piece_transfer, result->getWorld()->getObjectIds());
+    if (!result->setPlanningSceneDiffMsg(update))
+        throw std::runtime_error("Could not construct the detected-piece task scene.");
+    return result;
 }
 
-const moveit_msgs::msg::CollisionObject& Scene::first_piece() const
+void Scene::apply_task_scene(const moveit_msgs::msg::PlanningScene& update)
 {
-    if (pieces_.empty())
-        throw std::invalid_argument("The pickup snapshot must contain a piece.");
-    return pieces_.front();
+    auto changes = update;
+    changes.robot_state.joint_state = sensor_msgs::msg::JointState();
+    changes.robot_state.multi_dof_joint_state = sensor_msgs::msg::MultiDOFJointState();
+    changes.robot_state.is_diff = true;
+    if (!interface_.applyPlanningScene(changes))
+        throw std::runtime_error("MoveIt rejected a task planning-scene update.");
+    ++revision_;
+
+    std::map<std::string, moveit_msgs::msg::CollisionObject> pieces;
+    if (update.is_diff)
+        for (const auto& object : pieces_)
+            pieces[object.id] = object;
+    else
+        attached_.reset();
+    for (const auto& attachment : changes.robot_state.attached_collision_objects)
+    {
+        const auto& name = attachment.object.id;
+        if (!is_piece(name))
+            continue;
+        if (attachment.object.operation == attachment.object.REMOVE)
+        {
+            if (attached_ && attached_->object.id == name)
+                attached_.reset();
+        }
+        else
+        {
+            attached_ = attachment;
+            // Keep the last world pose; the attachment pose is expressed in the grasp frame.
+            if (pieces.count(name) == 0)
+                pieces[name] = attachment.object;
+        }
+    }
+    for (const auto& object : changes.world.collision_objects)
+    {
+        if (!is_piece(object.id))
+            continue;
+        if (object.operation == object.REMOVE)
+        {
+            if (!attached_ || attached_->object.id != object.id)
+                pieces.erase(object.id);
+        }
+        else
+            pieces[object.id] = object;
+    }
+    pieces_.clear();
+    for (const auto& [name, object] : pieces)
+        pieces_.push_back(object);
 }
 
 void Scene::allow_contact(const std::vector<std::string>& link_names, bool all_pieces)
@@ -326,6 +412,7 @@ void Scene::allow_contact(const std::vector<std::string>& link_names, bool all_p
     if (!interface_.applyPlanningScene(scene_update))
         throw std::runtime_error("Could not allow grasp contact.");
     saved_collision_matrix_ = original_matrix;
+    ++revision_;
 }
 
 void Scene::restore_collisions()
@@ -338,30 +425,14 @@ void Scene::restore_collisions()
     if (!interface_.applyPlanningScene(update))
         throw std::runtime_error("Could not restore collision permissions.");
     saved_collision_matrix_.reset();
+    ++revision_;
 }
 
-bool Scene::trajectory_is_collision_free(const robot_trajectory::RobotTrajectory& trajectory)
+bool Scene::trajectory_is_collision_free(const robot_trajectory::RobotTrajectory& trajectory,
+                                        const planning_scene::PlanningSceneConstPtr& scene) const
 {
-    if (trajectory.empty())
-        throw std::invalid_argument("Cannot collision-check an empty trajectory.");
-    auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
-    request->components.components = moveit_msgs::msg::PlanningSceneComponents::ROBOT_STATE |
-        moveit_msgs::msg::PlanningSceneComponents::ROBOT_STATE_ATTACHED_OBJECTS |
-        moveit_msgs::msg::PlanningSceneComponents::WORLD_OBJECT_GEOMETRY |
-        moveit_msgs::msg::PlanningSceneComponents::OCTOMAP |
-        moveit_msgs::msg::PlanningSceneComponents::TRANSFORMS |
-        moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX |
-        moveit_msgs::msg::PlanningSceneComponents::LINK_PADDING_AND_SCALING;
-    auto future = scene_client_->async_send_request(request);
-    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
-    {
-        scene_client_->remove_pending_request(future);
-        throw std::runtime_error("Could not read the scene for trajectory collision checking.");
-    }
-    planning_scene::PlanningScene scene(trajectory.getRobotModel());
-    if (!scene.setPlanningSceneMsg(future.get()->scene))
-        throw std::runtime_error("Could not construct the trajectory collision scene.");
-
+    if (trajectory.empty() || !scene)
+        throw std::invalid_argument("Trajectory collision checking needs a scene and nonempty trajectory.");
     moveit_msgs::msg::RobotTrajectory message;
     trajectory.getRobotTrajectoryMsg(message);
     const auto& names = message.joint_trajectory.joint_names;
@@ -369,16 +440,19 @@ bool Scene::trajectory_is_collision_free(const robot_trajectory::RobotTrajectory
     if (names.empty() || points.empty())
         throw std::invalid_argument("Trajectory collision checking needs joint waypoints.");
     moveit::core::RobotState sample(trajectory.getFirstWayPoint());
-    if (attached_ && !sample.hasAttachedBody(attached_->object.id))
-        throw std::runtime_error("The carried piece is missing from the trajectory collision check.");
+    std::vector<const moveit::core::AttachedBody*> attachments;
+    scene->getCurrentState().getAttachedBodies(attachments);
+    for (const auto* attachment : attachments)
+        if (!sample.hasAttachedBody(attachment->getName()))
+            throw std::runtime_error("A carried object is missing from the trajectory collision check.");
     const auto collision_free = [&](const std::vector<double>& positions, double time) {
         if (positions.size() != names.size())
             throw std::invalid_argument("Trajectory waypoint dimensions do not match its joints.");
         sample.setVariablePositions(names, positions);
         sample.update();
-        if (!scene.isStateColliding(sample, trajectory.getGroupName()))
+        if (!scene->isStateColliding(sample, trajectory.getGroupName()))
             return true;
-        RCLCPP_WARN(node_->get_logger(), "Combined arm trajectory collides at %.3f seconds.", time);
+        RCLCPP_WARN(node_->get_logger(), "Planned trajectory collides at %.3f seconds.", time);
         return false;
     };
     if (!collision_free(points.front().positions, rclcpp::Duration(points.front().time_from_start).seconds()))
@@ -431,43 +505,6 @@ bool Scene::trajectory_is_collision_free(const robot_trajectory::RobotTrajectory
         }
     }
     return true;
-}
-
-void Scene::attach(const geometry_msgs::msg::Pose& grasp_pose,
-                   const std::vector<std::string>& touch_link_names)
-{
-    if (held_piece())
-        throw std::invalid_argument("A piece is already attached to the gripper.");
-    moveit_msgs::msg::AttachedCollisionObject attachment;
-    attachment.link_name = "piece_grasp_frame";
-    attachment.touch_links = touch_link_names;
-    attachment.object = first_piece();
-    attachment.object.header.frame_id = attachment.link_name;
-    attachment.object.pose = pose_message(transform(grasp_pose).inverse() * transform(first_piece().pose));
-    if (!interface_.applyAttachedCollisionObject(attachment))
-        throw std::runtime_error("Could not attach the piece to the gripper.");
-    attached_ = std::move(attachment);
-}
-
-void Scene::place(const geometry_msgs::msg::Pose& grasp_pose)
-{
-    if (!held_piece())
-        throw std::invalid_argument("There is no attached piece to place.");
-    auto object = first_piece();
-    object.pose = pose_message(transform(grasp_pose) * transform(attached_->object.pose));
-    moveit_msgs::msg::AttachedCollisionObject removal;
-    removal.link_name = "piece_grasp_frame";
-    removal.object.id = object.id;
-    removal.object.operation = removal.object.REMOVE;
-    moveit_msgs::msg::PlanningScene update;
-    update.is_diff = true;
-    update.robot_state.is_diff = true;
-    update.robot_state.attached_collision_objects.push_back(removal);
-    update.world.collision_objects.push_back(object);
-    if (!interface_.applyPlanningScene(update))
-        throw std::runtime_error("Could not detach the placed piece.");
-    pieces_.front() = std::move(object);
-    attached_.reset();
 }
 
 void Scene::publish_environment()

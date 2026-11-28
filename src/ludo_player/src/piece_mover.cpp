@@ -3,35 +3,16 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
-#include <optional>
 #include <stdexcept>
 #include <Eigen/Geometry>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
 #include <control_msgs/action/gripper_command.hpp>
-#include <moveit/robot_trajectory/robot_trajectory.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 
 namespace ludo_player
 {
-namespace
-{
-void set_start_to_plan_end(moveit::planning_interface::MoveGroupInterface& arm_interface,
-                           const moveit::planning_interface::MoveGroupInterface::Plan& plan,
-                           const std::string& stage_name)
-{
-    // Plan onward from this leg's endpoint, retaining the attached piece.
-    moveit::core::RobotState reference(arm_interface.getRobotModel());
-    reference.setToDefaultValues();
-    robot_trajectory::RobotTrajectory trajectory(arm_interface.getRobotModel(), "arm");
-    trajectory.setRobotTrajectoryMsg(reference, plan.start_state, plan.trajectory);
-    if (trajectory.empty())
-        throw std::runtime_error(stage_name + ": planned segment has no waypoints.");
-    arm_interface.setStartState(trajectory.getLastWayPoint());
-}
-}  // namespace
-
 PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
-    : scene_(scene), arm_interface_(node, "arm"), gripper_interface_(node, "gripper")
+    : node_(node), scene_(scene), arm_interface_(node, "arm"), gripper_interface_(node, "gripper")
 {
     if (node->has_parameter("default_joint_positions"))
     {
@@ -248,76 +229,18 @@ srv::GetBendRanges::Response PieceMover::bend_ranges(const srv::GetBendRanges::R
 void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                           double motion_scaling)
 {
-    if (!try_move_arm({target}, stage_name, motion_scaling))
-        throw std::runtime_error(stage_name + ": no collision-free plan.");
-}
-
-bool PieceMover::try_move_arm(const std::vector<std::map<std::string, double>>& targets,
-                              const std::string& stage_name,
-                              double motion_scaling)
-{
-    if (targets.empty())
-        throw std::invalid_argument(stage_name + ": no joint targets.");
-    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "%s (arm scaling %.3f).", stage_name.c_str(), motion_scaling);
+    RCLCPP_INFO(node_->get_logger(), "%s (arm scaling %.3f).", stage_name.c_str(), motion_scaling);
     arm_interface_.setMaxVelocityScalingFactor(motion_scaling);
     arm_interface_.setMaxAccelerationScalingFactor(motion_scaling);
     arm_interface_.setStartStateToCurrentState();
-    std::vector<moveit::planning_interface::MoveGroupInterface::Plan> plans(targets.size());
-    try
-    {
-        for (std::size_t index = 0; index < targets.size(); ++index)
-        {
-            if (!arm_interface_.setJointValueTarget(targets[index]))
-                throw std::runtime_error(stage_name + ": invalid joint target.");
-            const auto planned = arm_interface_.plan(plans[index]);
-            if (planned != moveit::core::MoveItErrorCode::SUCCESS)
-            {
-                arm_interface_.setStartStateToCurrentState();
-                RCLCPP_WARN(rclcpp::get_logger("ludo_player"),
-                            "%s: no collision-free plan for segment %zu/%zu (%d).",
-                            stage_name.c_str(), index + 1, targets.size(), planned.val);
-                return false;
-            }
-            if (index < targets.size() - 1) // not the last one
-                set_start_to_plan_end(arm_interface_, plans[index], stage_name);
-        }
-    }
-    catch (...)
-    {
-        arm_interface_.setStartStateToCurrentState();
-        throw;
-    }
-    arm_interface_.setStartStateToCurrentState();
-    auto& plan = plans.front();
-    if (plans.size() > 1)
-    {
-        moveit::core::RobotState reference(arm_interface_.getRobotModel());
-        reference.setToDefaultValues();
-        robot_trajectory::RobotTrajectory combined(arm_interface_.getRobotModel(), "arm");
-        combined.setRobotTrajectoryMsg(reference, plan.start_state, plan.trajectory);
-        for (std::size_t index = 1; index < plans.size(); ++index)
-        {
-            robot_trajectory::RobotTrajectory segment(arm_interface_.getRobotModel(), "arm");
-            segment.setRobotTrajectoryMsg(reference, plans[index].start_state, plans[index].trajectory);
-            if (segment.empty() ||
-                combined.getLastWayPoint().distance(segment.getFirstWayPoint(), combined.getGroup()) > 1e-6)
-                throw std::runtime_error(stage_name + ": planned segments do not share an endpoint.");
-            // Skip the duplicate endpoint and retain each leg's time intervals.
-            if (segment.getWayPointCount() > 1)
-                combined.append(segment, segment.getWayPointDurationFromPrevious(1), 1);
-            plan.planning_time += plans[index].planning_time;
-        }
-        if (!scene_.trajectory_is_collision_free(combined))
-        {
-            RCLCPP_WARN(rclcpp::get_logger("ludo_player"), "%s: joined trajectory is in collision.", stage_name.c_str());
-            return false;
-        }
-        combined.getRobotTrajectoryMsg(plan.trajectory);
-    }
+    if (!arm_interface_.setJointValueTarget(target))
+        throw std::runtime_error(stage_name + ": invalid joint target.");
+    moveit::planning_interface::MoveGroupInterface::Plan plan;
+    if (arm_interface_.plan(plan) != moveit::core::MoveItErrorCode::SUCCESS)
+        throw std::runtime_error(stage_name + ": no collision-free plan.");
     const auto executed = arm_interface_.execute(plan);
     if (executed != moveit::core::MoveItErrorCode::SUCCESS)
         throw std::runtime_error(stage_name + ": execution failed (" + std::to_string(executed.val) + ").");
-    return true;
 }
 
 void PieceMover::move_gripper(const std::string& posture_name, double motion_scaling)
@@ -470,107 +393,4 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     return response;
 }
 
-srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& request)
-{
-    if (scene_.held_piece())
-        throw std::invalid_argument("Place the held piece before starting another movement.");
-    if (!request.just_move_to && request.pieces.empty())
-        throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
-    if (!request.just_move_to && default_joints_.empty())
-        throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
-    const auto& pickup = request.pickup_position;
-    const auto& lifted = request.lifted_position;
-    const auto& release = request.has_destination ? request.destination_position : pickup;
-    const auto& lifted_destination = request.has_destination ? request.lifted_destination_position : lifted;
-    for (const auto& point : {pickup, lifted, release, lifted_destination})
-    {
-        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
-            throw std::invalid_argument("Pickup and destination positions must contain finite world coordinates.");
-    }
-    if (std::hypot(pickup.x - lifted.x, pickup.y - lifted.y) > 1e-9 || lifted.z <= pickup.z)
-        throw std::invalid_argument("The lifted position must be vertically above the pickup position.");
-    if (std::hypot(release.x - lifted_destination.x, release.y - lifted_destination.y) > 1e-9 ||
-        lifted_destination.z <= release.z)
-        throw std::invalid_argument("The lifted destination must be vertically above the release position.");
-    if (!arm_interface_.getCurrentState(2.0))
-        throw std::runtime_error("Current robot state is unavailable.");
-    // Validate pickup and destination poses before the first gripper or arm motion.
-    const auto pickup_joints = arm_target(pickup, request.joint_offsets, request.pickup_bend);
-    const auto lifted_joints = arm_target(lifted, request.joint_offsets, request.lifted_bend);
-    auto transfer_lift_joints = pickup_joints;
-    for (auto& [name, position] : transfer_lift_joints)
-        position += TRANSFER_LIFT_FRACTION * (lifted_joints.at(name) - position);
-    const auto release_joints = request.has_destination ?
-        arm_target(release, request.destination_joint_offsets, request.destination_bend) : pickup_joints;
-    const auto lifted_joints_destination = request.has_destination ?
-        arm_target(lifted_destination, request.destination_joint_offsets, request.lifted_destination_bend) : lifted_joints;
-    if (!request.pieces.empty())
-    {
-        auto pieces = request.pieces;
-        auto& first = pieces.front();
-        if (std::hypot(pickup.x - first.base.point.x, pickup.y - first.base.point.y) > 1e-9)
-            throw std::invalid_argument("The first snapshot piece must match the pickup position.");
-        // Use the actual movement calibration for the selected piece's scene proxy.
-        first.grasp_height = pickup.z - first.base.point.z;
-        first.bend = request.pickup_bend;
-        first.joint_offsets = request.joint_offsets;
-        std::vector<geometry_msgs::msg::Pose> poses;
-        poses.reserve(pieces.size());
-        for (const auto& piece : pieces)
-            poses.push_back(corrected_piece_pose(piece));
-        std::optional<Eigen::Isometry3d> piece_transfer;
-        if (request.has_destination)
-        {
-            moveit::core::RobotState state(arm_interface_.getRobotModel());
-            state.setToDefaultValues();
-            state.setVariablePositions(pickup_joints);
-            state.update();
-            const Eigen::Isometry3d pickup_grasp = state.getGlobalLinkTransform("piece_grasp_frame");
-            state.setVariablePositions(release_joints);
-            state.update();
-            piece_transfer = state.getGlobalLinkTransform("piece_grasp_frame") * pickup_grasp.inverse();
-        }
-        scene_.replace(pieces, poses, piece_transfer);
-    }
-    try
-    {
-        if (!request.pieces.empty())
-            scene_.allow_contact(gripper_interface_.getLinkNames());
-        move_gripper("piece_open");
-        move_arm(lifted_joints, "Approach pickup", 0.3);
-        move_arm(pickup_joints, "Lower to pickup", 0.01);
-        if (request.just_move_to)
-        {
-            scene_.restore_collisions();
-            srv::MovePiece::Response response;
-            response.success = true;
-            response.message = "Robot moved to pickup position.";
-            return response;
-        }
-        move_gripper("close");
-        scene_.attach(current_grasp_pose(), gripper_interface_.getLinkNames());
-        if (!request.has_destination ||
-            !try_move_arm({transfer_lift_joints, release_joints}, "Lift 30% and move to destination", SLOW_ARM_SCALING))
-        {
-            move_arm(lifted_joints, "Lift from pickup", FAST_ARM_SCALING);
-            if (request.has_destination)
-                move_arm(lifted_joints_destination, "Move above destination", FAST_ARM_SCALING);
-            move_arm(release_joints, request.has_destination ? "Lower to destination" : "Return to pickup", SLOW_ARM_SCALING);
-        }
-        move_gripper("piece_open_half", 0.05);
-        scene_.place(current_grasp_pose());
-        move_arm(lifted_joints_destination, "Lift after release", FAST_ARM_SCALING);
-        default_pose();
-    }
-    catch (...)
-    {
-        scene_.restore_collisions();
-        throw;
-    }
-    scene_.restore_collisions();
-    srv::MovePiece::Response response;
-    response.success = true;
-    response.message = request.has_destination ? "Piece moved to destination." : "Pickup-and-return motion sequence completed.";
-    return response;
-}
 }  // namespace ludo_player
