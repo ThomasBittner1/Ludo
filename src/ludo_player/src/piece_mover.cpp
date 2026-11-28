@@ -550,6 +550,9 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         throw std::runtime_error("Dice approach: no reachable bend at 3 cm above pickup.");
     const auto approach_joints = target(approach, *approach_bend, "Dice approach");
     RCLCPP_INFO(node_->get_logger(), "Dice approach bend: %.1f degrees.", *approach_bend * 180 / std::acos(-1.0));
+    const auto with_bowl_contact = [&](const auto& operation) {
+        scene_.with_bowl_collisions_disabled(arm_interface_.getRobotModel()->getLinkModelNames(), operation);
+    };
     std::map<std::string, double> release_joints;
     moveit::planning_interface::MoveGroupInterface::Plan lift_plan;
     moveit::planning_interface::MoveGroupInterface::Plan transfer_plan;
@@ -567,7 +570,9 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         lift_start.setVariablePositions(gripper_interface_.getNamedTargetValues("dice_close"));
         lift_start.update();
         // Reuse the reachable near-vertical approach pose, now with the dice held.
-        lift_plan = plan_arm(approach_joints, "Lift dice 3 cm", SLOW_ARM_SCALING, &lift_start);
+        with_bowl_contact([&] {
+            lift_plan = plan_arm(approach_joints, "Lift dice 3 cm", SLOW_ARM_SCALING, &lift_start);
+        });
         auto transfer_start = lift_start;
         transfer_start.setVariablePositions(approach_joints);
         transfer_start.update();
@@ -581,11 +586,22 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     auto lower_start = approach_start;
     lower_start.setVariablePositions(approach_joints);
     lower_start.update();
-    const auto lower_plan = plan_arm(pickup_joints, "Lower to dice", 0.01, &lower_start);
+    moveit::planning_interface::MoveGroupInterface::Plan lower_plan;
+    with_bowl_contact([&] {
+        lower_plan = plan_arm(pickup_joints, "Lower to dice", 0.01, &lower_start);
+    });
     move_gripper("dice_open");
     execute_arm(approach_plan, "Approach dice");
     wait_for_arm_to_settle(lower_plan, "Lower to dice");
-    execute_arm(lower_plan, "Lower to dice");
+    with_bowl_contact([&] {
+        execute_arm(lower_plan, "Lower to dice");
+        if (!request.just_move_to)
+        {
+            move_gripper("dice_close");
+            wait_for_arm_to_settle(lift_plan, "Lift dice 3 cm");
+            execute_arm(lift_plan, "Lift dice 3 cm");
+        }
+    });
     if (request.just_move_to)
     {
         srv::RollDice::Response response;
@@ -593,9 +609,6 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         response.message = "Robot moved to dice position.";
         return response;
     }
-    move_gripper("dice_close");
-    wait_for_arm_to_settle(lift_plan, "Lift dice 3 cm");
-    execute_arm(lift_plan, "Lift dice 3 cm");
     wait_for_arm_to_settle(transfer_plan, "Dice transfer above box_mid");
     execute_arm(transfer_plan, "Checked dice transfer above box_mid with 90-degree outward bend");
     move_gripper("dice_open");

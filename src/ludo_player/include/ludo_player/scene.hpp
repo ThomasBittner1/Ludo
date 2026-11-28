@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -40,12 +41,15 @@ public:
     std::size_t revision() const { return revision_; }
     bool held_piece() const { return attached_.has_value(); }
     void allow_contact(const std::vector<std::string>& link_names, bool all_pieces = false);
+    void with_bowl_collisions_disabled(const std::vector<std::string>& robot_links,
+                                      const std::function<void()>& operation);
     void restore_collisions();
     bool trajectory_is_collision_free(const robot_trajectory::RobotTrajectory& trajectory,
                                      const planning_scene::PlanningSceneConstPtr& scene) const;
 
 private:
     void publish_environment();
+    void allow_collisions(const std::vector<std::string>& object_ids, const std::vector<std::string>& link_names);
 
     rclcpp::Node::SharedPtr node_;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_publisher_;

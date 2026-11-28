@@ -231,6 +231,8 @@ void Scene::initialize()
 
 void Scene::update_box()
 {
+    // Retry any interrupted contact scope before another request can plan or move.
+    restore_collisions();
     try
     {
         const auto rectangles = YAML::LoadFile(box_yaml_)["rectangles"];
@@ -435,9 +437,22 @@ void Scene::apply_task_scene(const moveit_msgs::msg::PlanningScene& update)
 
 void Scene::allow_contact(const std::vector<std::string>& link_names, bool all_pieces)
 {
+    std::vector<std::string> objects;
+    for (const auto& object : pieces_)
+    {
+        objects.push_back(object.id);
+        if (!all_pieces)
+            break;
+    }
+    allow_collisions(objects, link_names);
+}
+
+void Scene::allow_collisions(const std::vector<std::string>& object_ids,
+                            const std::vector<std::string>& link_names)
+{
     if (saved_collision_matrix_)
         throw std::runtime_error("Contact permissions have not been restored.");
-    if (pieces_.empty())
+    if (object_ids.empty())
         return;
     auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     request->components.components = moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX;
@@ -449,19 +464,34 @@ void Scene::allow_contact(const std::vector<std::string>& link_names, bool all_p
     }
     const auto original_matrix = future.get()->scene.allowed_collision_matrix;
     collision_detection::AllowedCollisionMatrix editable_matrix(original_matrix);
-    for (const auto& object : pieces_)
-    {
-        editable_matrix.setEntry(object.id, link_names, true);
-        if (!all_pieces)
-            break;
-    }
+    for (const auto& object : object_ids)
+        editable_matrix.setEntry(object, link_names, true);
     moveit_msgs::msg::PlanningScene scene_update;
     scene_update.is_diff = true;
     editable_matrix.getMessage(scene_update.allowed_collision_matrix);
-    if (!interface_.applyPlanningScene(scene_update))
-        throw std::runtime_error("Could not allow grasp contact.");
+    // Keep the backup even if applying the change fails after reaching MoveIt.
     saved_collision_matrix_ = original_matrix;
+    if (!interface_.applyPlanningScene(scene_update))
+        throw std::runtime_error("Could not update collision permissions.");
     ++revision_;
+}
+
+void Scene::with_bowl_collisions_disabled(const std::vector<std::string>& robot_links,
+                                         const std::function<void()>& operation)
+{
+    if (saved_collision_matrix_)
+        throw std::runtime_error("Contact permissions have not been restored.");
+    try
+    {
+        allow_collisions({"ludo_box"}, robot_links);
+        operation();
+    }
+    catch (...)
+    {
+        restore_collisions();
+        throw;
+    }
+    restore_collisions();
 }
 
 void Scene::restore_collisions()
