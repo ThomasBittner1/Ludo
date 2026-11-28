@@ -134,22 +134,31 @@ def draw(image, offset_map, project, board_height):
 class JointOffsetControls(QtWidgets.QWidget):
     message = QtCore.pyqtSignal(str)
 
-    def __init__(self, sender, *, bend_for_position, parent=None):
+    def __init__(self, sender, *, bend_for_position, is_menu_open=None, compact=False, parent=None):
         super().__init__(parent)
         self.sender = sender
         self.bend_for_position = bend_for_position
+        self.is_menu_open = is_menu_open or (lambda: getattr(self.window(), "menu_open", False))
         self.last_move_position = None
-        layout = QtWidgets.QHBoxLayout(self)
+        layout = QtWidgets.QGridLayout(self) if compact else QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.position_label = QtWidgets.QLabel("Last move to position: —")
-        layout.addWidget(self.position_label, 1)
+        self.position_label.setWordWrap(compact)
+        if compact:
+            layout.addWidget(self.position_label, 0, 0, 1, 2)
+        else:
+            layout.addWidget(self.position_label, 1)
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(350)
         self.timer.timeout.connect(self.apply_offsets)
         self.edits = []
-        for joint in ARM_JOINTS:
-            layout.addWidget(QtWidgets.QLabel(f"{joint} offset (°)"))
+        for index, joint in enumerate(ARM_JOINTS, start=1):
+            label = QtWidgets.QLabel(f"{joint} offset (°)")
+            if compact:
+                layout.addWidget(label, index, 0)
+            else:
+                layout.addWidget(label)
             edit = QtWidgets.QLineEdit("0")
             edit.setObjectName(f"offset_{joint}")
             edit.setMaximumWidth(90)
@@ -160,11 +169,17 @@ class JointOffsetControls(QtWidgets.QWidget):
             edit.setValidator(validator)
             edit.setEnabled(False)
             edit.textChanged.connect(lambda _text: self.timer.start())
-            layout.addWidget(edit)
+            if compact:
+                layout.addWidget(edit, index, 1)
+            else:
+                layout.addWidget(edit)
             self.edits.append(edit)
         self.save_button = QtWidgets.QPushButton("save offsets")
         self.save_button.setEnabled(False)
-        layout.addWidget(self.save_button)
+        if compact:
+            layout.addWidget(self.save_button, len(ARM_JOINTS) + 1, 0, 1, 2)
+        else:
+            layout.addWidget(self.save_button)
 
     def values(self):
         if self.last_move_position is None or not all(edit.hasAcceptableInput() for edit in self.edits):
@@ -201,7 +216,7 @@ class JointOffsetControls(QtWidgets.QWidget):
         offsets = self.values()
         if offsets is None or self.last_move_position is not self.sender.last_move_position:
             return
-        if self.sender.pending is not None or getattr(self.window(), "menu_open", False):
+        if self.sender.pending is not None or self.is_menu_open():
             self.timer.start()
             return
         if self.sender.joint_offsets is not None and numpy.allclose(

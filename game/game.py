@@ -29,6 +29,7 @@ DISPLAY_DEFAULTS = {
     "show_arucos": True,
     "show_pieces": True,
     "show_joint_offsets": True,
+    "show_fps": True,
 }
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = joint_offsets.ARM_JOINTS
@@ -218,7 +219,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
     if show_pieces:
         if piece_settings is None:
             piece_settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
-        # Detection always uses the board region; M only changes the displayed crop.
+        # Detection always uses the board region; the mask only changes the displayed crop.
         if mapping is not None:
             region = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
             cv2.fillConvexPoly(region, numpy.asarray(mapping[1]).round().astype(numpy.int32), 255)
@@ -272,13 +273,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
         status += f" | {len(matches)} markers | {pose_status}"
     status += " | " + camera_label
     mapping_status = "Board mapped" if mapping is not None else "Board mapping unavailable"
-    title = (f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
-             f" | M: mask {'on' if mask_enabled else 'off'}"
-             f" | F: fields {'on' if show_fields else 'off'}"
-             f" | A: ArUco {'on' if show_arucos else 'off'}"
-             f" | P: pieces {'on' if show_pieces else 'off'}"
-             f" | B: joint offsets {'on' if show_joint_offsets else 'off'}"
-             f" | Q: quit")
+    title = f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
     if mask_enabled:
         preview = board_mapping.mask_rectangle(preview, rectangle)
     if piece_views is not None:
@@ -399,76 +394,116 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.last_frame_time = time.perf_counter()
         self.fps = 0.0
         piece_settings = setup.piece_detection.default_settings()
-        piece_message = "Using defaults. Press S to save them."
+        piece_message = "Using default piece settings."
         if setup.piece_detection.SETTINGS_FILE.exists():
             try:
                 piece_settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
                 piece_message = "Loaded saved piece settings."
             except (OSError, ValueError) as error:
                 piece_message = f"Could not load piece settings; using defaults: {error}"
+        self.piece_calibration_window = QtWidgets.QDialog(self)
+        self.piece_calibration_window.setWindowTitle("Piece calibration")
+        self.piece_calibration_window.resize(520, 900)
         self.piece_controls = setup.piece_detection.ControlsDialog(
-            piece_settings, setup.piece_detection.SETTINGS_FILE, parent=self,
+            piece_settings, setup.piece_detection.SETTINGS_FILE, parent=self.piece_calibration_window,
             display_settings=display_state)
         self.piece_controls.status.setText(piece_message)
-        self.piece_dock = QtWidgets.QDockWidget("Piece calibration", self)
-        self.piece_dock.setWidget(self.piece_controls)
-        self.addDockWidget(QtCore.Qt.RightDockWidgetArea, self.piece_dock)
+        calibration_layout = QtWidgets.QVBoxLayout(self.piece_calibration_window)
+        calibration_layout.addWidget(self.piece_controls)
         self.piece_controls.settings_changed.connect(self.invalidate_pieces)
         self.piece_controls.save_requested.connect(self.save_piece_settings)
         self.piece_controls.reload_requested.connect(self.reload_piece_settings)
         self.image.context_menu.connect(self.show_context_menu)
-        self.legend = QtWidgets.QLabel()
-        self.legend.setMargin(8)
-        controls = QtWidgets.QLabel("Space: pause/resume | M: mask | F: fields | "
-                                   "A: ArUco | P: pieces | B: joint offsets | S: save pieces | R: reload pieces | Ctrl+ / Ctrl-: zoom | "
-                                   "Left/Right: step paused recording | "
-                                   "Right-click: Move piece to same place / Move piece to field / Move robot / delete marker | "
-                                   "Q / Esc: quit")
-        controls.setWordWrap(True)
-        controls.setMargin(8)
-        layout = self.controls_layout
+        self.offset_window = QtWidgets.QDialog(self)
+        self.offset_window.setWindowTitle("Joint offsets")
+        self.offset_window.resize(460, 250)
         self.offset_controls = joint_offsets.JointOffsetControls(
-            sender, bend_for_position=self.automatic_bend, parent=self)
+            sender, bend_for_position=self.automatic_bend,
+            is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
         self.offset_controls.message.connect(self.statusBar().showMessage)
         self.offset_controls.save_button.clicked.connect(self.save_offsets)
-        layout.addWidget(self.offset_controls)
-        layout.addWidget(self.legend)
-        layout.addWidget(controls)
-        gripper_controls = QtWidgets.QHBoxLayout()
-        default_button = QtWidgets.QPushButton("default")
-        default_button.setFocusPolicy(QtCore.Qt.NoFocus)
-        default_button.clicked.connect(
-            lambda _checked=False: self.statusBar().showMessage(self.sender.default_pose()))
-        gripper_controls.addWidget(default_button)
-        for label, posture in (("open", "piece_open"), ("close", "close")):
-            button = QtWidgets.QPushButton(label)
-            button.setFocusPolicy(QtCore.Qt.NoFocus)
-            button.clicked.connect(lambda _checked=False, posture=posture:
-                                   self.statusBar().showMessage(self.sender.gripper(posture)))
-            gripper_controls.addWidget(button)
-        attempts_button = QtWidgets.QPushButton("Attempts")
-        attempts_button.setFocusPolicy(QtCore.Qt.NoFocus)
-        attempts_button.clicked.connect(self.show_attempts)
-        gripper_controls.addWidget(attempts_button)
-        gripper_controls.addStretch()
-        layout.addLayout(gripper_controls)
-        self.statusBar().showMessage(sender.error or "Right-click to move a piece or move the robot to a piece or position.")
+        offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
+        offset_layout.addWidget(self.offset_controls)
+        self.create_menus()
+        self.statusBar().showMessage(sender.error or "Ready.")
         self.pause_changed.connect(self.on_pause_changed)
-        for key in ("M", "F", "A", "P", "B"):
-            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
-            shortcut.setAutoRepeat(False)
-            shortcut.activated.connect(lambda key=key: self.handle_key(key))
-            self.shortcuts.append(shortcut)
-        for key, callback in (("S", self.save_piece_settings), ("R", self.reload_piece_settings)):
-            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
-            shortcut.setAutoRepeat(False)
-            shortcut.activated.connect(callback)
-            self.shortcuts.append(shortcut)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(30)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
-        self.update_legend()
+        self.update_menu_state()
+
+    def create_menus(self):
+        # Actions own these shortcuts now, replacing the shared preview's shortcuts.
+        for shortcut in self.shortcuts:
+            if shortcut.key().toString() in ("Space", "Q", "Esc", "Ctrl++", "Ctrl+=", "Ctrl+-"):
+                shortcut.setEnabled(False)
+
+        for key, callback in (("S", self.save_piece_settings), ("R", self.reload_piece_settings)):
+            for parent in (self, self.piece_calibration_window):
+                shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), parent)
+                shortcut.setAutoRepeat(False)
+                shortcut.activated.connect(callback)
+                self.shortcuts.append(shortcut)
+
+        file_menu = self.menuBar().addMenu("&File")
+        quit_action = file_menu.addAction("Quit")
+        quit_action.setShortcuts([QtGui.QKeySequence(key) for key in ("Esc", "Ctrl+Q", "Q")])
+        quit_action.setAutoRepeat(False)
+        quit_action.triggered.connect(self.close)
+
+        actions_menu = self.menuBar().addMenu("&Actions")
+        default_action = actions_menu.addAction("Default")
+        default_action.triggered.connect(
+            lambda _checked=False: self.statusBar().showMessage(self.sender.default_pose()))
+        for label, posture in (("Open", "piece_open"), ("Close", "close")):
+            action = actions_menu.addAction(label)
+            action.triggered.connect(lambda _checked=False, posture=posture:
+                                     self.statusBar().showMessage(self.sender.gripper(posture)))
+        actions_menu.addSeparator()
+        self.pause_action = actions_menu.addAction("Pause")
+        self.pause_action.setCheckable(True)
+        self.pause_action.setShortcut(QtGui.QKeySequence("Space"))
+        self.pause_action.setAutoRepeat(False)
+        self.pause_action.triggered.connect(self.toggle_pause)
+
+        view_menu = self.menuBar().addMenu("&View")
+        self.display_actions = {}
+        for label, attribute, key in (("Mask", "mask_enabled", "M"),
+                                       ("Fields", "show_fields", "F"),
+                                       ("ArUco markers", "show_arucos", "A"),
+                                       ("Pieces", "show_pieces", "P"),
+                                       ("Joint offset markers", "show_joint_offsets", "B"),
+                                       ("FPS", "show_fps", None)):
+            action = view_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(getattr(self, attribute))
+            action.setAutoRepeat(False)
+            if key is not None:
+                action.setShortcut(QtGui.QKeySequence(key))
+            action.toggled.connect(lambda checked, attribute=attribute: self.set_display_option(attribute, checked))
+            self.display_actions[attribute] = action
+        view_menu.addSeparator()
+        for label, keys, factor in (("Zoom in", ("Ctrl++", "Ctrl+="), 1.1),
+                                    ("Zoom out", ("Ctrl+-",), 1 / 1.1)):
+            action = view_menu.addAction(label)
+            action.setShortcuts([QtGui.QKeySequence(key) for key in keys])
+            action.triggered.connect(lambda _checked=False, factor=factor: self.zoom_image(factor))
+
+        windows_menu = self.menuBar().addMenu("&Windows")
+        self.window_actions = {}
+        for label, dialog in (("Attempts", self.debug_dialog),
+                               ("Piece calibration", self.piece_calibration_window),
+                               ("Joint offsets", self.offset_window)):
+            action = windows_menu.addAction(label)
+            action.triggered.connect(lambda _checked=False, dialog=dialog, action=action:
+                                     self.show_window(dialog, action))
+            dialog.finished.connect(lambda _result, action=action: action.setEnabled(True))
+            self.window_actions[label] = action
+
+    def set_display_option(self, attribute, enabled):
+        setattr(self, attribute, enabled)
+        self.preview_dirty = True
 
     def invalidate_pieces(self):
         self.preview_dirty = True
@@ -523,18 +558,14 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.debug_dialog.status_label.setText(message)
         self.offset_controls.update_offsets()
 
-    def show_attempts(self):
-        self.debug_dialog.show()
-        self.debug_dialog.raise_()
-        self.debug_dialog.activateWindow()
+    def show_window(self, dialog, action):
+        action.setEnabled(False)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
-    def update_legend(self):
-        self.legend.setText(
-            f"{'PAUSED' if self.paused else 'LIVE'} | FPS: {self.fps:.1f} | "
-            f"{self.tracking_status} | "
-            f"Mask: {'on' if self.mask_enabled else 'off'} | Fields: {'on' if self.show_fields else 'off'} | "
-            f"ArUco: {'on' if self.show_arucos else 'off'} | Pieces: {'on' if self.show_pieces else 'off'} | "
-            f"Joint offsets: {'on' if self.show_joint_offsets else 'off'}")
+    def update_menu_state(self):
+        self.pause_action.setChecked(self.paused)
         self.update_playback_controls()
 
     def on_frame_stepped(self):
@@ -546,15 +577,8 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def on_pause_changed(self, _paused):
         self.last_frame_time = time.perf_counter()
-        self.update_legend()
-
-    def handle_key(self, key):
-        attribute = {"M": "mask_enabled", "F": "show_fields",
-                     "A": "show_arucos", "P": "show_pieces", "B": "show_joint_offsets"}.get(key)
-        if attribute is not None:
-            setattr(self, attribute, not getattr(self, attribute))
-            self.preview_dirty = True
-        self.update_legend()
+        self.preview_dirty = True
+        self.update_menu_state()
 
     def automatic_bend(self, position):
         try:
@@ -805,11 +829,13 @@ class GameWindow(preview_dialog.PreviewWindow):
             radius = self.sender.zero_bend_distances.get(BEND_TABLE_HEIGHTS[0])
             if radius is not None:
                 draw_bend_circle(preview, projection, self.sender.bend_ranges.shoulder, radius)
+            if self.show_fps:
+                draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
             self.image.set_targets(views, projection, markers, fields)
             self.show_frame(preview)
-            self.setWindowTitle(title)
+            self.setWindowTitle(f"{title} | {self.tracking_status}")
             self.preview_dirty = False
-            self.update_legend()
+            self.update_menu_state()
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             print(error, file=sys.stderr)
             self.timer.stop()
@@ -818,6 +844,8 @@ class GameWindow(preview_dialog.PreviewWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.debug_dialog.close()
+        self.piece_calibration_window.close()
+        self.offset_window.close()
         piece_settings = self.piece_settings()
         self.saved_settings["display_state"] = {
             **{name: getattr(self, name) for name in DISPLAY_DEFAULTS},

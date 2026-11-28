@@ -1,19 +1,20 @@
 {
   "image_scale": 1.4641000000000022,
   "window_size": [
-    2678,
-    1960
+    1551,
+    1979
   ],
   "scroll_position": [
     0,
-    517
+    874
   ],
   "display_state": {
     "mask_enabled": false,
     "show_fields": true,
-    "show_arucos": true,
+    "show_arucos": false,
     "show_pieces": true,
     "show_joint_offsets": true,
+    "show_fps": true,
     "display_elements": {
       "contours": false,
       "lines": false,

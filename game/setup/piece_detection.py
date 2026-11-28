@@ -1,4 +1,4 @@
-"""Piece detection, calibration settings, and controls embedded in the game."""
+"""Piece detection, calibration settings, and controls for the game."""
 
 import json
 import math
@@ -549,7 +549,6 @@ class ControlsDialog(QtWidgets.QWidget):
         self.color_range_groups = {}
         layout = QtWidgets.QVBoxLayout(self)
         instructions = QtWidgets.QLabel(
-            "Q: quit   |   S: save   |   R: reload saved   |   Space: pause/resume\n"
             "Per-color Mask: 0% hides its mask, 100% shows it white; overlays stay visible.\n"
             "Set all enabled masks to 0% to show the original image.\n"
             "Enabled: detect this color and display its selected overlays.\n"
