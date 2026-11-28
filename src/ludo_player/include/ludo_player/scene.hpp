@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -26,6 +27,8 @@ public:
     explicit Scene(const rclcpp::Node::SharedPtr& node);
     void initialize();
     void update_box();
+    // Right favors drawing point 2; left favors point 3, projected onto the curve.
+    geometry_msgs::msg::Point dice_release_position(double release_height, bool right_side) const;
     void clear_pieces();
     planning_scene::PlanningScenePtr snapshot(const moveit::core::RobotModelConstPtr& model) const;
     planning_scene::PlanningScenePtr piece_scene(
@@ -50,6 +53,7 @@ private:
     moveit::planning_interface::PlanningSceneInterface interface_;
     std::string box_yaml_;
     std::string box_geometry_;
+    std::optional<std::array<geometry_msgs::msg::Point, 2>> dice_release_positions_;
     std::vector<geometry_msgs::msg::Point> box_tip_outline_;
     std::vector<moveit_msgs::msg::CollisionObject> pieces_;
     std::optional<moveit_msgs::msg::AttachedCollisionObject> attached_;

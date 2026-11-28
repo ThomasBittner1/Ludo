@@ -11,6 +11,31 @@
 
 namespace ludo_player
 {
+namespace
+{
+void check_dice_transfer_rotation(const moveit::planning_interface::MoveGroupInterface::Plan& plan,
+                                  double pickup_angle)
+{
+    const auto& trajectory = plan.trajectory.joint_trajectory;
+    const auto joint = std::find(trajectory.joint_names.begin(), trajectory.joint_names.end(), "joint1");
+    if (joint == trajectory.joint_names.end() || trajectory.points.empty())
+        throw std::runtime_error("Dice transfer has no joint1 trajectory; refusing to start.");
+    const auto index = static_cast<std::size_t>(joint - trajectory.joint_names.begin());
+    double previous = pickup_angle;
+    double travel = 0.0;
+    for (const auto& point : trajectory.points)
+    {
+        if (point.positions.size() <= index || !std::isfinite(point.positions[index]))
+            throw std::runtime_error("Dice transfer has an invalid joint1 trajectory; refusing to start.");
+        // joint1 is bounded: wrapping across +/- pi would hide the long rotation.
+        travel += std::abs(point.positions[index] - previous);
+        previous = point.positions[index];
+    }
+    if (travel > std::acos(-1.0))
+        throw std::runtime_error("Dice transfer would rotate joint1 more than 180 degrees; refusing to start.");
+}
+}  // namespace
+
 PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     : node_(node), scene_(scene), arm_interface_(node, "arm"), gripper_interface_(node, "gripper")
 {
@@ -358,20 +383,49 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         throw std::invalid_argument("Cannot roll dice while holding a piece.");
     if (default_joints_.empty())
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
-    if (!arm_interface_.getCurrentState(2.0))
+    const auto current = arm_interface_.getCurrentState(2.0);
+    if (!current)
         throw std::runtime_error("Current robot state is unavailable.");
 
     auto approach = pickup;
     approach.z += 0.03;
-    auto lifted = pickup;
-    lifted.z += 0.15;
     const double release_bend = -std::acos(-1.0) / 2;  // Tilt 90 degrees outward from vertically down.
     // Validate the requested poses before the first gripper or arm motion.
     const auto pickup_joints = arm_target(pickup, request.joint_offsets, 0.0);
     const auto approach_joints = arm_target(approach, request.joint_offsets, 0.0);
-    std::map<std::string, double> lifted_joints;
+    std::map<std::string, double> release_joints;
+    moveit::planning_interface::MoveGroupInterface::Plan transfer_plan;
     if (!request.just_move_to)
-        lifted_joints = arm_target(lifted, request.joint_offsets, release_bend);
+    {
+        const auto release = scene_.dice_release_position(pickup.z + 0.15, pickup_joints.at("joint1") < 0.0);
+        try
+        {
+            release_joints = arm_target(release, request.joint_offsets, release_bend);
+        }
+        catch (const std::invalid_argument& error)
+        {
+            throw std::invalid_argument(std::string("Dice release above box_mid: ") + error.what());
+        }
+        if (std::abs(release_joints.at("joint1") - pickup_joints.at("joint1")) > std::acos(-1.0))
+            throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
+
+        // Check the carrying motion before any movement, including planner detours.
+        // The empty-gripper approach and return home may still require 270-degree turns.
+        moveit::core::RobotState transfer_start(*current);
+        transfer_start.setVariablePositions(pickup_joints);
+        transfer_start.setVariablePositions(gripper_interface_.getNamedTargetValues("dice_close"));
+        transfer_start.update();
+        arm_interface_.setMaxVelocityScalingFactor(FAST_ARM_SCALING);
+        arm_interface_.setMaxAccelerationScalingFactor(FAST_ARM_SCALING);
+        if (!arm_interface_.setJointValueTarget(release_joints))
+            throw std::runtime_error("Dice release above box_mid: invalid joint target.");
+        arm_interface_.setStartState(transfer_start);
+        const auto planned = arm_interface_.plan(transfer_plan);
+        arm_interface_.setStartStateToCurrentState();
+        if (planned != moveit::core::MoveItErrorCode::SUCCESS)
+            throw std::runtime_error("Dice transfer above box_mid: no collision-free plan.");
+        check_dice_transfer_rotation(transfer_plan, pickup_joints.at("joint1"));
+    }
     move_gripper("dice_open");
     move_arm(approach_joints, "Approach dice", 1.0);
     move_arm(pickup_joints, "Lower to dice", 0.01);
@@ -383,13 +437,16 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         return response;
     }
     move_gripper("dice_close");
-    move_arm(lifted_joints, "Lift dice 15 cm with 90-degree outward bend", FAST_ARM_SCALING);
+    RCLCPP_INFO(node_->get_logger(), "Executing checked dice transfer above box_mid with 90-degree outward bend.");
+    const auto executed = arm_interface_.execute(transfer_plan);
+    if (executed != moveit::core::MoveItErrorCode::SUCCESS)
+        throw std::runtime_error("Dice transfer execution failed (" + std::to_string(executed.val) + ").");
     move_gripper("dice_open");
     default_pose();
 
     srv::RollDice::Response response;
     response.success = true;
-    response.message = "Dice released 15 cm above pickup with a 90-degree outward bend; robot returned to its initial position.";
+    response.message = "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.";
     return response;
 }
 

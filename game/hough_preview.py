@@ -139,6 +139,7 @@ class HoughPreview:
         self.region = None
         self.gray = None
         self.circles = numpy.empty((0, 3), dtype=float)
+        self.center = None
         self.inverse_transform = None
         self.circle_contours = []
         self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview)
@@ -178,6 +179,7 @@ class HoughPreview:
             return False
         self.frame, self.region, self.dirty = frame, region, False
         self.circles = numpy.empty((0, 3), dtype=float)
+        self.center = None
         self.inverse_transform = None
         self.circle_contours = []
         region_crop = (None if frame is None else
@@ -201,6 +203,12 @@ class HoughPreview:
                                   ("min_h", "max_h", "min_s", "max_s", "min_v", "max_v", "circle_average")})
             self.gray, self.circles = gray, circles
             self.inverse_transform = numpy.linalg.inv(transform)
+            if len(circles):
+                # Average in the rectified plane before mapping back to camera pixels.
+                center = cv2.perspectiveTransform(
+                    circles[:, :2].mean(axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
+                if numpy.isfinite(center).all():
+                    self.center = tuple(float(value) for value in center)
             angles = numpy.linspace(0, 2 * numpy.pi, 64, endpoint=False)
             unit_circle = numpy.column_stack((numpy.cos(angles), numpy.sin(angles)))
             for x, y, radius in circles:

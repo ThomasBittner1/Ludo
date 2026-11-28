@@ -254,6 +254,20 @@ void Scene::update_box()
             throw std::runtime_error("MoveIt rejected the box walls.");
         ++revision_;
         box_geometry_ = geometry;
+        const auto curve = sample_box_circle(mid);
+        std::array<geometry_msgs::msg::Point, 2> releases;
+        for (std::size_t side = 0; side < releases.size(); ++side)
+        {
+            // Favor point 2 on the right and point 3 on the left by 75/25.
+            const double right_weight = side == 0 ? 0.75 : 0.25;
+            const double x = right_weight * mid[2].x + (1 - right_weight) * mid[3].x;
+            const double y = right_weight * mid[2].y + (1 - right_weight) * mid[3].y;
+            const auto distance = [x, y](const auto& point) { return std::hypot(point.x - x, point.y - y); };
+            // The weighted corner point lies on the rectangle edge: use the closest curve sample.
+            releases[side] = *std::min_element(curve.begin(), curve.end(),
+                [&distance](const auto& first, const auto& second) { return distance(first) < distance(second); });
+        }
+        dice_release_positions_ = releases;
         box_tip_outline_ = sample_box_circle(tip);
         box_tip_outline_.push_back(box_tip_outline_.front());
         publish_environment();
@@ -264,6 +278,15 @@ void Scene::update_box()
     {
         throw std::runtime_error("Cannot load box collisions from " + box_yaml_ + ": " + error.what());
     }
+}
+
+geometry_msgs::msg::Point Scene::dice_release_position(double release_height, bool right_side) const
+{
+    if (!dice_release_positions_)
+        throw std::runtime_error("Load the box_mid geometry before rolling dice.");
+    auto result = (*dice_release_positions_)[right_side ? 0 : 1];
+    result.z = release_height;
+    return result;
 }
 
 void Scene::clear_pieces()

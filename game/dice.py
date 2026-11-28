@@ -260,6 +260,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
             action.setEnabled(not self.preview_only)
             action.triggered.connect(lambda _checked=False, posture=posture:
                                      self.show_robot_message(self.sender.gripper(posture)))
+        self.roll_action = actions_menu.addAction("Roll dice")
+        self.roll_action.triggered.connect(self.roll_detected_dice)
         actions_menu.addSeparator()
         self.pause_action = actions_menu.addAction("Pause")
         self.pause_action.setCheckable(True)
@@ -344,6 +346,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
             action.setEnabled(button.isEnabled())
         self.finish_drawing_action.setEnabled(self.image.drawing_mode)
         self.undo_action.setEnabled(self.image.drawing_mode)
+        center = self.calibration_previews["hough"].center
+        self.roll_action.setEnabled(
+            not self.preview_only and self.startup_state == "ready" and self.sender.pending is None
+            and not self.image.drawing_mode and center is not None and self.dice_position(center) is not None)
 
     def set_display_option(self, attribute, enabled):
         setattr(self, attribute, enabled)
@@ -410,12 +416,21 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 if pixel is not None:
                     x, y = pixel.round().astype(int)
                     cv2.rectangle(preview, (x - 4, y - 4), (x + 4, y + 4), (0, 0, 0), cv2.FILLED)
+        labels = []
+        hough = self.calibration_previews["hough"]
         if self.show_dice_pips:
-            self.calibration_previews["hough"].draw_circles(preview)
+            hough.draw_circles(preview)
+            if len(hough.circles):
+                labels.append(f"Dots: {len(hough.circles)}")
+            if hough.center is not None:
+                center = tuple(int(round(value)) for value in hough.center)
+                cv2.circle(preview, center, 7, (0, 0, 0), -1, cv2.LINE_AA)
+                cv2.circle(preview, center, 5, (255, 0, 0), -1, cv2.LINE_AA)
         if self.show_fps:
-            label = f"FPS: {0.0 if self.paused else self.fps:.1f}"
+            labels.append(f"FPS: {0.0 if self.paused else self.fps:.1f}")
+        for index, label in enumerate(labels):
             for color, thickness in (((0, 0, 0), 3), ((255, 255, 255), 1)):
-                cv2.putText(preview, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
+                cv2.putText(preview, label, (10, 30 + index * 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                             color, thickness, cv2.LINE_AA)
         self.show_frame(preview)
 
@@ -524,6 +539,13 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if point is not None:
             point[2] = self.grasp_height
         return point
+
+    def roll_detected_dice(self):
+        center = self.calibration_previews["hough"].center
+        if center is None:
+            self.show_robot_message("No dice dots detected.")
+            return
+        self.roll_dice(center)
 
     def roll_dice(self, image_position, *, just_move_to=False):
         """Roll or move to dice at an original-camera image position."""
@@ -649,6 +671,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
             logging.error("%s", error)
             self.timer.stop()
             self.statusBar().showMessage(str(error))
+        finally:
+            self.update_menu_state()
 
     def closeEvent(self, event):
         self.timer.stop()
