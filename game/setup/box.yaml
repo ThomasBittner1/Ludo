@@ -27,7 +27,25 @@ aruco_markers:
       - [-0.209, -0.161, 0.0]
       - [-0.232, -0.161, 0.0]
       - [-0.232, -0.138, 0.0]
-joint_offsets: []
+joint_offsets:
+  - position: [-0.13478503231124228, -0.06209291265245398, 0.02]
+    joint_offsets_deg:
+      joint1: -1.0
+      joint2: 1.0
+      joint3: 0.0
+      joint4: 0.0
+  - position: [-0.13130282875035215, 0.05889288803898922, 0.02]
+    joint_offsets_deg:
+      joint1: -1.0
+      joint2: 1.0
+      joint3: 0.0
+      joint4: 0.0
+  - position: [-0.19207591228827375, 0.0023217897842620428, 0.02]
+    joint_offsets_deg:
+      joint1: -1.0
+      joint2: 0.0
+      joint3: 0.0
+      joint4: -1.0
 rectangles:
   box_base:
     z: 0.003
