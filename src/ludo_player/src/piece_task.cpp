@@ -304,7 +304,7 @@ srv::ExecutePiece::Response PieceMover::execute_piece(const srv::ExecutePiece::R
     if (!current)
         throw std::runtime_error("Current robot state is unavailable.");
     require_start_state(*current, prepared->initial_scene->getCurrentState(),
-        node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", 0.05));
+        node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", std::acos(-1.0) / 180));
     prepared_pieces_.clear();
     moveit_msgs::msg::PlanningScene initial;
     prepared->initial_scene->getPlanningSceneDiffMsg(initial);

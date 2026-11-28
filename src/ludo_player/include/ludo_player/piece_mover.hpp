@@ -56,13 +56,20 @@ private:
         const geometry_msgs::msg::Point& point, double bend, moveit::core::RobotState& state) const;
     msg::BendRange bend_intervals(
         const geometry_msgs::msg::Point& point, double min_bend, double max_bend,
-        moveit::core::RobotState& state) const;
+        moveit::core::RobotState& state, const std::array<double, 4>* joint_offsets = nullptr) const;
     // Bend from vertically down, in radians; negative values tilt forward.
     std::map<std::string, double> arm_target(
         const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
         double bend) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                   double motion_scaling);
+    moveit::planning_interface::MoveGroupInterface::Plan plan_arm(
+        const std::map<std::string, double>& target, const std::string& stage_name,
+        double motion_scaling, const moveit::core::RobotState* start_state = nullptr);
+    void execute_arm(const moveit::planning_interface::MoveGroupInterface::Plan& plan,
+                     const std::string& stage_name);
+    void wait_for_arm_to_settle(const moveit::planning_interface::MoveGroupInterface::Plan& next_plan,
+                               const std::string& stage_name);
     void move_gripper(const std::string& posture_name, double motion_scaling = 0.3);
     void move_gripper_gradually(double start, double target, double motion_scaling);
 

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <Eigen/Geometry>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
@@ -189,7 +191,7 @@ geometry_msgs::msg::Pose PieceMover::current_grasp_pose()
 
 msg::BendRange PieceMover::bend_intervals(
     const geometry_msgs::msg::Point& point, double min_bend, double max_bend,
-    moveit::core::RobotState& state) const
+    moveit::core::RobotState& state, const std::array<double, 4>* joint_offsets) const
 {
     msg::BendRange result;
     result.distance = std::hypot(point.x - geometry_.shoulder.x(), point.y - geometry_.shoulder.y());
@@ -201,7 +203,15 @@ msg::BendRange PieceMover::bend_intervals(
         const double bend = min_bend + (max_bend - min_bend) * index / steps;
         try
         {
-            nominal_arm_target(point, bend, state);
+            auto target = nominal_arm_target(point, bend, state);
+            if (joint_offsets)
+            {
+                for (std::size_t joint = 0; joint < joint_offsets->size(); ++joint)
+                    target.at("joint" + std::to_string(joint + 1)) += (*joint_offsets)[joint];
+                state.setVariablePositions(target);
+                if (!state.satisfiesBounds(state.getJointModelGroup("arm")))
+                    throw std::invalid_argument("Calibrated arm target exceeds joint limits.");
+            }
             if (!in_interval)
             {
                 result.min_bends.push_back(bend);
@@ -254,18 +264,129 @@ srv::GetBendRanges::Response PieceMover::bend_ranges(const srv::GetBendRanges::R
 void PieceMover::move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                           double motion_scaling)
 {
-    RCLCPP_INFO(node_->get_logger(), "%s (arm scaling %.3f).", stage_name.c_str(), motion_scaling);
+    execute_arm(plan_arm(target, stage_name, motion_scaling), stage_name);
+}
+
+moveit::planning_interface::MoveGroupInterface::Plan PieceMover::plan_arm(
+    const std::map<std::string, double>& target, const std::string& stage_name,
+    double motion_scaling, const moveit::core::RobotState* start_state)
+{
+    RCLCPP_INFO(node_->get_logger(), "Planning %s (arm scaling %.3f).", stage_name.c_str(), motion_scaling);
     arm_interface_.setMaxVelocityScalingFactor(motion_scaling);
     arm_interface_.setMaxAccelerationScalingFactor(motion_scaling);
-    arm_interface_.setStartStateToCurrentState();
+    if (start_state)
+        arm_interface_.setStartState(*start_state);
+    else
+        arm_interface_.setStartStateToCurrentState();
     if (!arm_interface_.setJointValueTarget(target))
         throw std::runtime_error(stage_name + ": invalid joint target.");
     moveit::planning_interface::MoveGroupInterface::Plan plan;
-    if (arm_interface_.plan(plan) != moveit::core::MoveItErrorCode::SUCCESS)
+    const auto planned = arm_interface_.plan(plan);
+    arm_interface_.setStartStateToCurrentState();
+    if (planned != moveit::core::MoveItErrorCode::SUCCESS)
         throw std::runtime_error(stage_name + ": no collision-free plan.");
+    return plan;
+}
+
+void PieceMover::execute_arm(const moveit::planning_interface::MoveGroupInterface::Plan& plan,
+                             const std::string& stage_name)
+{
+    RCLCPP_INFO(node_->get_logger(), "Executing %s.", stage_name.c_str());
     const auto executed = arm_interface_.execute(plan);
     if (executed != moveit::core::MoveItErrorCode::SUCCESS)
         throw std::runtime_error(stage_name + ": execution failed (" + std::to_string(executed.val) + ").");
+}
+
+void PieceMover::wait_for_arm_to_settle(const moveit::planning_interface::MoveGroupInterface::Plan& next_plan,
+                                       const std::string& stage_name)
+{
+    const auto& trajectory = next_plan.trajectory.joint_trajectory;
+    if (trajectory.joint_names.empty() || trajectory.points.empty() ||
+        trajectory.points.front().positions.size() != trajectory.joint_names.size())
+        throw std::runtime_error(stage_name + ": missing planned start positions.");
+    const auto& expected = trajectory.points.front().positions;
+    if (!std::all_of(expected.begin(), expected.end(), [](double position) { return std::isfinite(position); }))
+        throw std::runtime_error(stage_name + ": invalid planned start positions.");
+    // Settle within the same one-degree tolerance used for execution.
+    const double position_tolerance =
+        node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", std::acos(-1.0) / 180);
+    constexpr double movement_tolerance = 0.005;
+    constexpr auto settling_timeout = std::chrono::seconds(20);
+    const auto started = std::chrono::steady_clock::now();
+    const auto deadline = started + settling_timeout;
+    std::optional<std::chrono::steady_clock::time_point> stable_since;
+    std::optional<std::chrono::steady_clock::time_point> last_sample;
+    std::vector<double> anchor;
+    std::vector<double> measured;
+    RCLCPP_INFO(node_->get_logger(), "%s: waiting up to %d seconds for arm joints to settle.",
+                stage_name.c_str(), static_cast<int>(settling_timeout.count()));
+    while (rclcpp::ok() && std::chrono::steady_clock::now() < deadline)
+    {
+        const double remaining = std::chrono::duration<double>(deadline - std::chrono::steady_clock::now()).count();
+        const auto state = arm_interface_.getCurrentState(std::min(0.1, std::max(0.0, remaining)));
+        if (!rclcpp::ok())
+            throw std::runtime_error(stage_name + ": settling wait interrupted.");
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline)
+            break;
+        if (state)
+        {
+            measured.clear();
+            double error = 0.0;
+            bool finite = true;
+            for (std::size_t index = 0; index < expected.size(); ++index)
+            {
+                const double position = state->getVariablePosition(trajectory.joint_names[index]);
+                measured.push_back(position);
+                finite = finite && std::isfinite(position);
+                error = std::max(error, std::abs(position - expected[index]));
+            }
+            last_sample = now;
+            if (finite && error <= position_tolerance)
+            {
+                bool moving = false;
+                if (stable_since)
+                    for (std::size_t index = 0; index < measured.size(); ++index)
+                        moving = moving || std::abs(measured[index] - anchor[index]) > movement_tolerance;
+                if (!stable_since || moving)
+                {
+                    anchor = measured;
+                    stable_since = now;
+                }
+                if (now - *stable_since >= std::chrono::milliseconds(200))
+                {
+                    RCLCPP_INFO(node_->get_logger(), "%s: joints settled after %.2f s; maximum error %.6f rad.",
+                                stage_name.c_str(), std::chrono::duration<double>(now - started).count(), error);
+                    return;
+                }
+            }
+            else
+                stable_since.reset();
+        }
+        else
+            stable_since.reset();
+        const auto pause = std::min(deadline - std::chrono::steady_clock::now(),
+                                    std::chrono::steady_clock::duration(std::chrono::milliseconds(50)));
+        if (pause > std::chrono::steady_clock::duration::zero() && !rclcpp::sleep_for(pause))
+            throw std::runtime_error(stage_name + ": settling wait interrupted.");
+    }
+    if (!rclcpp::ok())
+        throw std::runtime_error(stage_name + ": settling wait interrupted.");
+    std::ostringstream message;
+    message << stage_name << ": arm joints did not settle within " << settling_timeout.count() << " seconds.";
+    if (last_sample)
+    {
+        message << " Last feedback "
+                << std::chrono::duration<double>(std::chrono::steady_clock::now() - *last_sample).count()
+                << " s ago; positions/errors in radians:";
+        for (std::size_t index = 0; index < measured.size(); ++index)
+            message << " " << trajectory.joint_names[index] << " expected=" << expected[index]
+                    << " measured=" << measured[index] << " error=" << std::abs(measured[index] - expected[index]) << ";";
+    }
+    else
+        message << " No fresh joint feedback received.";
+    RCLCPP_ERROR(node_->get_logger(), "%s", message.str().c_str());
+    throw std::runtime_error(message.str());
 }
 
 void PieceMover::move_gripper(const std::string& posture_name, double motion_scaling)
@@ -391,21 +512,47 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     approach.z += 0.03;
     const double release_bend = -std::acos(-1.0) / 2;  // Tilt 90 degrees outward from vertically down.
     // Validate the requested poses before the first gripper or arm motion.
-    const auto pickup_joints = arm_target(pickup, request.joint_offsets, 0.0);
-    const auto approach_joints = arm_target(approach, request.joint_offsets, 0.0);
+    const auto target = [&](const geometry_msgs::msg::Point& point, double bend, const std::string& stage) {
+        try
+        {
+            return arm_target(point, request.joint_offsets, bend);
+        }
+        catch (const std::invalid_argument& error)
+        {
+            throw std::invalid_argument(stage + ": " + error.what());
+        }
+    };
+    const auto pickup_joints = target(pickup, 0.0, "Dice pickup");
+    double min_bend = -std::acos(-1.0) / 2;
+    double max_bend = min_bend;
+    for (const auto* name : {"joint2", "joint3", "joint4"})
+    {
+        const auto& bounds = arm_interface_.getRobotModel()->getVariableBounds(name);
+        min_bend += bounds.min_position_;
+        max_bend += bounds.max_position_;
+    }
+    auto reference = *current;
+    const auto intervals = bend_intervals(approach, min_bend, max_bend, reference, &request.joint_offsets);
+    std::optional<double> approach_bend;
+    for (std::size_t index = 0; index < intervals.min_bends.size(); ++index)
+    {
+        const double low = intervals.min_bends[index];
+        const double high = intervals.max_bends[index];
+        const double margin = std::min(std::acos(-1.0) / 1800, (high - low) / 2);  // 0.1 degrees.
+        const double candidate = std::clamp(0.0, low + margin, high - margin);
+        if (!approach_bend || std::abs(candidate) < std::abs(*approach_bend))
+            approach_bend = candidate;
+    }
+    if (!approach_bend)
+        throw std::runtime_error("Dice approach: no reachable bend at 3 cm above pickup.");
+    const auto approach_joints = target(approach, *approach_bend, "Dice approach");
+    RCLCPP_INFO(node_->get_logger(), "Dice approach bend: %.1f degrees.", *approach_bend * 180 / std::acos(-1.0));
     std::map<std::string, double> release_joints;
     moveit::planning_interface::MoveGroupInterface::Plan transfer_plan;
     if (!request.just_move_to)
     {
-        const auto release = scene_.dice_release_position(pickup.z + 0.15, pickup_joints.at("joint1") < 0.0);
-        try
-        {
-            release_joints = arm_target(release, request.joint_offsets, release_bend);
-        }
-        catch (const std::invalid_argument& error)
-        {
-            throw std::invalid_argument(std::string("Dice release above box_mid: ") + error.what());
-        }
+        const auto release = scene_.dice_release_position(pickup.z + 0.1125, pickup_joints.at("joint1") < 0.0);
+        release_joints = target(release, release_bend, "Dice release above box_mid");
         if (std::abs(release_joints.at("joint1") - pickup_joints.at("joint1")) > std::acos(-1.0))
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
 
@@ -415,20 +562,21 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         transfer_start.setVariablePositions(pickup_joints);
         transfer_start.setVariablePositions(gripper_interface_.getNamedTargetValues("dice_close"));
         transfer_start.update();
-        arm_interface_.setMaxVelocityScalingFactor(FAST_ARM_SCALING);
-        arm_interface_.setMaxAccelerationScalingFactor(FAST_ARM_SCALING);
-        if (!arm_interface_.setJointValueTarget(release_joints))
-            throw std::runtime_error("Dice release above box_mid: invalid joint target.");
-        arm_interface_.setStartState(transfer_start);
-        const auto planned = arm_interface_.plan(transfer_plan);
-        arm_interface_.setStartStateToCurrentState();
-        if (planned != moveit::core::MoveItErrorCode::SUCCESS)
-            throw std::runtime_error("Dice transfer above box_mid: no collision-free plan.");
+        transfer_plan = plan_arm(release_joints, "Dice transfer above box_mid", FAST_ARM_SCALING, &transfer_start);
         check_dice_transfer_rotation(transfer_plan, pickup_joints.at("joint1"));
     }
+    auto approach_start = *current;
+    approach_start.setVariablePositions(gripper_interface_.getNamedTargetValues("dice_open"));
+    approach_start.update();
+    const auto approach_plan = plan_arm(approach_joints, "Approach dice", 1.0, &approach_start);
+    auto lower_start = approach_start;
+    lower_start.setVariablePositions(approach_joints);
+    lower_start.update();
+    const auto lower_plan = plan_arm(pickup_joints, "Lower to dice", 0.01, &lower_start);
     move_gripper("dice_open");
-    move_arm(approach_joints, "Approach dice", 1.0);
-    move_arm(pickup_joints, "Lower to dice", 0.01);
+    execute_arm(approach_plan, "Approach dice");
+    wait_for_arm_to_settle(lower_plan, "Lower to dice");
+    execute_arm(lower_plan, "Lower to dice");
     if (request.just_move_to)
     {
         srv::RollDice::Response response;
@@ -437,16 +585,13 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         return response;
     }
     move_gripper("dice_close");
-    RCLCPP_INFO(node_->get_logger(), "Executing checked dice transfer above box_mid with 90-degree outward bend.");
-    const auto executed = arm_interface_.execute(transfer_plan);
-    if (executed != moveit::core::MoveItErrorCode::SUCCESS)
-        throw std::runtime_error("Dice transfer execution failed (" + std::to_string(executed.val) + ").");
+    execute_arm(transfer_plan, "Checked dice transfer above box_mid with 90-degree outward bend");
     move_gripper("dice_open");
     default_pose();
 
     srv::RollDice::Response response;
     response.success = true;
-    response.message = "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.";
+    response.message = "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.";
     return response;
 }
 
