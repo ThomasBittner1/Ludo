@@ -25,6 +25,9 @@ namespace
 {
 constexpr bool DISABLE_CEILING_COLLISIONS = false;
 constexpr double CEILING_HEIGHT = 0.38;
+constexpr double CEILING_SIZE = 1.0;
+constexpr double CEILING_THICKNESS = 0.2;
+constexpr double CEILING_MIN_Y = 0.01425;
 constexpr double PIECE_COLLISION_EXTRA_HEIGHT = 0.005;
 
 bool is_piece(const std::string& name)
@@ -178,12 +181,12 @@ void Scene::initialize()
     ceiling.id = "ludo_ceiling";
     ceiling.header.frame_id = "world";
     ceiling.operation = DISABLE_CEILING_COLLISIONS ? ceiling.REMOVE : ceiling.ADD;
-    ceiling.pose.position.x = 0.02325 + 1.0 / 2;
-    ceiling.pose.position.z = CEILING_HEIGHT + 0.1;
+    ceiling.pose.position.y = CEILING_MIN_Y + CEILING_SIZE / 2;
+    ceiling.pose.position.z = CEILING_HEIGHT + CEILING_THICKNESS / 2;
     ceiling.pose.orientation.w = 1.0;
     ceiling.primitives.resize(1);
     ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
-    ceiling.primitives[0].dimensions = {1.0, 1.0, 0.2};
+    ceiling.primitives[0].dimensions = {CEILING_SIZE, CEILING_SIZE, CEILING_THICKNESS};
     std::vector<moveit_msgs::msg::CollisionObject> objects;
     if (!DISABLE_CEILING_COLLISIONS || !interface_.getObjects({ceiling.id}).empty())
         objects.push_back(ceiling);
@@ -256,20 +259,13 @@ void Scene::update_box()
             throw std::runtime_error("MoveIt rejected the box walls.");
         ++revision_;
         box_geometry_ = geometry;
-        const auto curve = sample_box_circle(mid);
-        std::array<geometry_msgs::msg::Point, 2> releases;
-        for (std::size_t side = 0; side < releases.size(); ++side)
-        {
-            // Favor point 2 on the right and point 3 on the left by 75/25.
-            const double right_weight = side == 0 ? 0.75 : 0.25;
-            const double x = right_weight * mid[2].x + (1 - right_weight) * mid[3].x;
-            const double y = right_weight * mid[2].y + (1 - right_weight) * mid[3].y;
-            const auto distance = [x, y](const auto& point) { return std::hypot(point.x - x, point.y - y); };
-            // The weighted corner point lies on the rectangle edge: use the closest curve sample.
-            releases[side] = *std::min_element(curve.begin(), curve.end(),
-                [&distance](const auto& first, const auto& second) { return distance(first) < distance(second); });
-        }
-        dice_release_positions_ = releases;
+        const auto& first = mid[DICE_RELEASE_CORNERS[0]];
+        const auto& second = mid[DICE_RELEASE_CORNERS[1]];
+        auto release = first;
+        // Every edge midpoint is a tangent point on the inscribed curve.
+        release.x = (first.x + second.x) / 2;
+        release.y = (first.y + second.y) / 2;
+        dice_release_position_ = release;
         box_tip_outline_ = sample_box_circle(tip);
         box_tip_outline_.push_back(box_tip_outline_.front());
         publish_environment();
@@ -282,11 +278,11 @@ void Scene::update_box()
     }
 }
 
-geometry_msgs::msg::Point Scene::dice_release_position(double release_height, bool right_side) const
+geometry_msgs::msg::Point Scene::dice_release_position(double release_height) const
 {
-    if (!dice_release_positions_)
+    if (!dice_release_position_)
         throw std::runtime_error("Load the box_mid geometry before rolling dice.");
-    auto result = (*dice_release_positions_)[right_side ? 0 : 1];
+    auto result = *dice_release_position_;
     result.z = release_height;
     return result;
 }
@@ -610,12 +606,12 @@ void Scene::publish_environment()
     ceiling.id = 0;
     ceiling.type = ceiling.CUBE;
     ceiling.action = ceiling.ADD;
-    ceiling.pose.position.x = 0.02325 + 1.0 / 2;
-    ceiling.pose.position.z = CEILING_HEIGHT + 0.1;
+    ceiling.pose.position.y = CEILING_MIN_Y + CEILING_SIZE / 2;
+    ceiling.pose.position.z = CEILING_HEIGHT + CEILING_THICKNESS / 2;
     ceiling.pose.orientation.w = 1.0;
-    ceiling.scale.x = 1.0;
-    ceiling.scale.y = 1.0;
-    ceiling.scale.z = 0.2;
+    ceiling.scale.x = CEILING_SIZE;
+    ceiling.scale.y = CEILING_SIZE;
+    ceiling.scale.z = CEILING_THICKNESS;
     ceiling.color.r = 0.3;
     ceiling.color.g = 0.6;
     ceiling.color.b = 1.0;

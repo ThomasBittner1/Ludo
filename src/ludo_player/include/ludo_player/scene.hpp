@@ -21,6 +21,12 @@ namespace ludo_player
 inline constexpr double PIECE_HEIGHT = 0.024;
 inline constexpr double PIECE_RADIUS = 0.004;
 inline constexpr double PIECE_CENTER_HEIGHT = PIECE_HEIGHT / 2;
+// Zero-based box_mid corner labels shown in the dice preview.
+inline constexpr std::array<std::size_t, 2> DICE_RELEASE_CORNERS = {1, 2};
+static_assert(DICE_RELEASE_CORNERS[0] < 4 && DICE_RELEASE_CORNERS[1] < 4 &&
+              ((DICE_RELEASE_CORNERS[0] + 1) % 4 == DICE_RELEASE_CORNERS[1] ||
+               (DICE_RELEASE_CORNERS[1] + 1) % 4 == DICE_RELEASE_CORNERS[0]),
+              "Dice release corners must form a box edge.");
 
 class Scene
 {
@@ -28,8 +34,8 @@ public:
     explicit Scene(const rclcpp::Node::SharedPtr& node);
     void initialize();
     void update_box();
-    // Right favors drawing point 2; left favors point 3, projected onto the curve.
-    geometry_msgs::msg::Point dice_release_position(double release_height, bool right_side) const;
+    // The configured edge midpoint lies on the box_mid curve.
+    geometry_msgs::msg::Point dice_release_position(double release_height) const;
     void clear_pieces();
     planning_scene::PlanningScenePtr snapshot(const moveit::core::RobotModelConstPtr& model) const;
     planning_scene::PlanningScenePtr piece_scene(
@@ -57,7 +63,7 @@ private:
     moveit::planning_interface::PlanningSceneInterface interface_;
     std::string box_yaml_;
     std::string box_geometry_;
-    std::optional<std::array<geometry_msgs::msg::Point, 2>> dice_release_positions_;
+    std::optional<geometry_msgs::msg::Point> dice_release_position_;
     std::vector<geometry_msgs::msg::Point> box_tip_outline_;
     std::vector<moveit_msgs::msg::CollisionObject> pieces_;
     std::optional<moveit_msgs::msg::AttachedCollisionObject> attached_;

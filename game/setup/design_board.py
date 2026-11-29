@@ -30,6 +30,7 @@ FIELD_DIAMETER_MM = 15.0
 START_ARROW_GAP_MM = 4.0
 START_ARROW_LENGTH_MM = 12.0
 ROBOT_FRONT_MM = 23.25
+ROBOT_LEFT_MM = 14.25
 BOARD_HEIGHT_MM = 0.0
 
 
@@ -110,8 +111,8 @@ class BoardLayout:
 def calculate_robot_coordinates(layout):
     """Return printed fields and detector-ordered marker corners in ROS robot metres.
 
-    The robot faces page-right with its front at the midpoint of the left page
-    edge. Its origin is 23.25 mm outside that edge; page-up is robot +Y.
+    The robot faces page-down with its left side at the midpoint of the left
+    page edge. Its origin is 14.25 mm outside that edge; page-right is robot +Y.
     Field IDs are the indices in field_positions, as in the photo annotations.
     """
     layout.validate()
@@ -119,11 +120,11 @@ def calculate_robot_coordinates(layout):
     def positions(points):
         points = numpy.asarray(points, dtype=numpy.float64).reshape(-1, 2)
         xyz = numpy.column_stack((
-            points[:, 0] + PAGE_MARGIN_MM + ROBOT_FRONT_MM,
-            PAGE_SIZE_MM / 2 - PAGE_MARGIN_MM - points[:, 1],
+            points[:, 1] + PAGE_MARGIN_MM - PAGE_SIZE_MM / 2,
+            points[:, 0] + PAGE_MARGIN_MM + ROBOT_LEFT_MM,
             numpy.full(len(points), BOARD_HEIGHT_MM),
         )) / 1000
-        return xyz.round(9).tolist()
+        return xyz.round(5).tolist()
 
     markers = []
     marker_ids = set()
@@ -136,10 +137,11 @@ def calculate_robot_coordinates(layout):
                         "center": positions([corners.mean(axis=0)])[0]})
     return {
         "units": "m",
-        "axes": {"+X": "forward / page right", "+Y": "left / page up", "+Z": "up"},
+        "axes": {"+X": "forward / page down", "+Y": "left / page right", "+Z": "up"},
         "page_size_mm": [PAGE_SIZE_MM, PAGE_SIZE_MM],
-        "robot_origin_page_mm": [-ROBOT_FRONT_MM, PAGE_SIZE_MM / 2, 0.0],
-        "robot_front_page_mm": [0.0, PAGE_SIZE_MM / 2, 0.0],
+        "robot_origin_page_mm": [-ROBOT_LEFT_MM, PAGE_SIZE_MM / 2, 0.0],
+        "robot_front_page_mm": [-ROBOT_LEFT_MM, PAGE_SIZE_MM / 2 + ROBOT_FRONT_MM, 0.0],
+        "robot_left_page_mm": [0.0, PAGE_SIZE_MM / 2, 0.0],
         "board_height_mm": BOARD_HEIGHT_MM,
         "field_positions": positions(layout.fields),
         "rectangle_points": positions([[BOARD_SIZE_MM, BOARD_SIZE_MM], [BOARD_SIZE_MM, 0],
@@ -314,7 +316,7 @@ class BoardPreview(QtWidgets.QWidget):
     def paintEvent(self, _event):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), QtGui.QColor("#e9edf2"))
-        robot_margin = ROBOT_FRONT_MM + 30 if self.show_info else 0
+        robot_margin = ROBOT_LEFT_MM + 30 if self.show_info else 0
         ruler_margin = 9 if self.show_info else 0
         scale = min((self.width() - 48) / (PAGE_SIZE_MM + robot_margin + 2 * ruler_margin),
                     (self.height() - 48) / (PAGE_SIZE_MM + 2 * ruler_margin))
@@ -390,10 +392,11 @@ class BoardPreview(QtWidgets.QWidget):
 
     @staticmethod
     def draw_robot_info(painter):
-        origin = QtCore.QPointF(-PAGE_MARGIN_MM - ROBOT_FRONT_MM, BOARD_SIZE_MM / 2)
-        front = QtCore.QPointF(-PAGE_MARGIN_MM, BOARD_SIZE_MM / 2)
-        for direction, color, label in ((QtCore.QPointF(43, 0), "#d74440", "+X forward"),
-                                        (QtCore.QPointF(0, -30), "#24965b", "+Y left")):
+        origin = QtCore.QPointF(-PAGE_MARGIN_MM - ROBOT_LEFT_MM, BOARD_SIZE_MM / 2)
+        front = origin + QtCore.QPointF(0, ROBOT_FRONT_MM)
+        left = origin + QtCore.QPointF(ROBOT_LEFT_MM, 0)
+        for direction, color, label in ((QtCore.QPointF(0, 43), "#d74440", "+X forward"),
+                                        (QtCore.QPointF(30, 0), "#24965b", "+Y left")):
             tip = origin + direction
             unit = direction / numpy.hypot(direction.x(), direction.y())
             across = QtCore.QPointF(-unit.y(), unit.x())
@@ -408,9 +411,11 @@ class BoardPreview(QtWidgets.QWidget):
         painter.setBrush(QtGui.QColor("#075c88"))
         painter.drawEllipse(origin, 0.5, 0.5)
         painter.drawEllipse(front, 1, 1)
+        painter.drawEllipse(left, 1, 1)
         painter.drawText(origin + QtCore.QPointF(-19, 8), "OpenMANIPULATOR-X")
         painter.drawText(origin + QtCore.QPointF(-19, 13), "Origin (0, 0, 0) · +Z up")
         painter.drawText(front + QtCore.QPointF(2, 5), f"Front ({ROBOT_FRONT_MM:g}, 0, 0) mm")
+        painter.drawText(left + QtCore.QPointF(2, -5), f"Left (0, {ROBOT_LEFT_MM:g}, 0) mm")
 
 
 class DesignWindow(QtWidgets.QMainWindow):
@@ -445,10 +450,10 @@ class DesignWindow(QtWidgets.QMainWindow):
                                   f"   ·   {len(layout.fields)} fields   ·   {len(layout.marker_corners)} markers")
         column.addWidget(summary)
         self.robot_info = QtWidgets.QLabel(
-            f"OpenMANIPULATOR-X: origin on page (−{ROBOT_FRONT_MM:g}, {PAGE_SIZE_MM / 2:g}) mm; "
-            f"front touches the left edge at (0, {PAGE_SIZE_MM / 2:g}) mm.\n"
+            f"OpenMANIPULATOR-X: origin on page (−{ROBOT_LEFT_MM:g}, {PAGE_SIZE_MM / 2:g}) mm; "
+            f"left side touches the left edge at (0, {PAGE_SIZE_MM / 2:g}) mm.\n"
             f"Robot front: ({ROBOT_FRONT_MM:g}, 0, 0) mm. "
-            f"+X → page right / center; +Y ↑ page up; +Z up from the page. Board Z = {BOARD_HEIGHT_MM:g} mm.")
+            f"+X ↓ page down; +Y → page right / center; +Z up from the page. Board Z = {BOARD_HEIGHT_MM:g} mm.")
         self.robot_info.setWordWrap(True)
         self.robot_info.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.robot_info.setVisible(False)

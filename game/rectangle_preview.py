@@ -161,7 +161,8 @@ class RectanglePreview(preview_dialog.ImagePreview):
                 if len(points) == 4:
                     self.rectangles[name] = ordered_corners(points)
             config["rectangles"] = {
-                name: {"z": self.heights[name], "corners": points if len(points) == 4 else []}
+                name: {"z": round(self.heights[name], 5),
+                       "corners": numpy.round(points, 5).tolist() if len(points) == 4 else []}
                 for name, points in self.rectangles.items()}
             yaml_helpers.save(self.path, config)
         except (OSError, ValueError) as error:

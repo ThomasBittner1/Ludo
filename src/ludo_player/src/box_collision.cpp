@@ -212,10 +212,15 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
     if (mid_points.front().z <= base_points.front().z + EPSILON ||
         tip_points.front().z <= mid_points.front().z + EPSILON)
         throw std::invalid_argument("Box heights must satisfy box_base < box_mid < box_tip.");
-    const std::array<Ring, 3> circles{
-        sample_box_circle(base_points), sample_box_circle(mid_points), sample_box_circle(tip_points)};
-    std::array<Ring, 3> inside;
-    std::array<Ring, 3> outside;
+    auto raised_tip = tip_points;
+    for (auto& point : raised_tip)
+        point.z += BOX_TOP_CLEARANCE;
+    constexpr std::size_t levels = 4;
+    const std::array<Ring, levels> circles{
+        sample_box_circle(base_points), sample_box_circle(mid_points),
+        sample_box_circle(tip_points), sample_box_circle(raised_tip)};
+    std::array<Ring, levels> inside;
+    std::array<Ring, levels> outside;
     for (std::size_t level = 0; level < circles.size(); ++level)
     {
         inside[level] = offset_ring(circles[level], -BOX_INWARD_THICKNESS);
@@ -235,14 +240,14 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
     for (const auto& ring : outside)
         wall.vertices.insert(wall.vertices.end(), ring.begin(), ring.end());
     const auto vertex = [count](std::size_t side, std::size_t level, std::size_t point) {
-        return static_cast<std::uint32_t>((side * 3 + level) * count + point);
+        return static_cast<std::uint32_t>((side * levels + level) * count + point);
     };
     const auto triangle = [&wall](std::uint32_t first, std::uint32_t second, std::uint32_t third) {
         shape_msgs::msg::MeshTriangle face;
         face.vertex_indices = {first, second, third};
         wall.triangles.push_back(face);
     };
-    wall.triangles.reserve(12 * count);
+    wall.triangles.reserve(4 * levels * count);
     for (std::size_t index = 0; index < count; ++index)
     {
         const auto next = (index + 1) % count;
@@ -257,8 +262,8 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
         // Close only the wall thickness at the base and rim, leaving the center open.
         triangle(vertex(0, 0, index), vertex(1, 0, next), vertex(0, 0, next));
         triangle(vertex(0, 0, index), vertex(1, 0, index), vertex(1, 0, next));
-        triangle(vertex(0, 2, index), vertex(0, 2, next), vertex(1, 2, next));
-        triangle(vertex(0, 2, index), vertex(1, 2, next), vertex(1, 2, index));
+        triangle(vertex(0, levels - 1, index), vertex(0, levels - 1, next), vertex(1, levels - 1, next));
+        triangle(vertex(0, levels - 1, index), vertex(1, levels - 1, next), vertex(1, levels - 1, index));
     }
 
     moveit_msgs::msg::CollisionObject object;

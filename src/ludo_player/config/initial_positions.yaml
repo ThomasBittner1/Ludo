@@ -7,7 +7,7 @@ joint_trajectory_executor:
       - joint4
 
     step_names: [home]
-    home: [-1.5707963267948966, -1.0, -0.35, 1.9]  # joint1 through joint4, in radians; base turned 90 degrees right.
+    home: [0.0, -1.0, -0.35, 1.9]  # joint1 through joint4, in radians; base turned 90 degrees right.
 
     duration: 3.0
     epsilon: 0.01

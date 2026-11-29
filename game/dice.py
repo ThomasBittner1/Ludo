@@ -34,7 +34,7 @@ BOARD_YAML = BOX_YAML.with_name("board.yaml")
 DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 DO_RECORD = False
-PLAY_FROM_RECORDING = False #"dice_recording.mp4" #False # "early_morning.mp4"
+PLAY_FROM_RECORDING = "dice_recording.mp4" #False # "early_morning.mp4"
 CAMERA_URL = preview_dialog.DEFAULT_URL
 DISPLAY_DEFAULTS = {
     "show_arucos": True,
@@ -460,7 +460,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 nearest = int(numpy.argmin(distances))
                 if distances[nearest] <= OFFSET_MATCH_DISTANCE:
                     existing = nearest
-            record = {"position": position.tolist(),
+            record = {"position": numpy.round(position, 5).tolist(),
                       "joint_offsets_deg": dict(zip(joint_offsets.ARM_JOINTS, self.sender.joint_offsets.tolist()))}
             if existing is not None:
                 answer = QtWidgets.QMessageBox.question(

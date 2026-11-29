@@ -553,13 +553,12 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     const auto with_bowl_contact = [&](const auto& operation) {
         scene_.with_bowl_collisions_disabled(arm_interface_.getRobotModel()->getLinkModelNames(), operation);
     };
-    std::map<std::string, double> release_joints;
     moveit::planning_interface::MoveGroupInterface::Plan lift_plan;
     moveit::planning_interface::MoveGroupInterface::Plan transfer_plan;
     if (!request.just_move_to)
     {
-        const auto release = scene_.dice_release_position(pickup.z + 0.1125, pickup_joints.at("joint1") < 0.0);
-        release_joints = target(release, release_bend, "Dice release above box_mid");
+        const auto release = scene_.dice_release_position(pickup.z + 0.1125);
+        const auto release_joints = target(release, release_bend, "Dice release above box_mid");
         if (std::abs(release_joints.at("joint1") - pickup_joints.at("joint1")) > std::acos(-1.0))
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
 
@@ -616,7 +615,9 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
 
     srv::RollDice::Response response;
     response.success = true;
-    response.message = "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.";
+    response.message = "Dice released at the midpoint of box_mid points " +
+        std::to_string(DICE_RELEASE_CORNERS[0]) + " and " + std::to_string(DICE_RELEASE_CORNERS[1]) +
+        ", 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.";
     return response;
 }
 

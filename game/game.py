@@ -34,12 +34,12 @@ DISPLAY_DEFAULTS = {
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = joint_offsets.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
-BOARD_X_OFFSET = 0.012  # Board is this much farther from the robot in +X, metres.
+BOARD_Y_OFFSET = 0.012  # Board is this much farther from the robot in +Y, metres.
 COLORS = False
 PLAYER_COLORS = ((210, 139, 22), (64, 68, 215), (21, 173, 224), (91, 150, 36))  # BGR
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = False # "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
+PLAY_FROM_RECORDING = "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
 CAMERA_URL = preview_dialog.DEFAULT_URL
 
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
@@ -47,7 +47,7 @@ RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.
 BASE_CORNERS = numpy.asarray(BOARD_DATA["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
 BOARD_HEIGHT = BOARD_DATA["robot_coordinates"]["board_height_mm"] / 1000
 FIELD_POSITIONS = numpy.asarray(BOARD_DATA["robot_coordinates"]["field_positions"], dtype=float).copy()
-FIELD_POSITIONS[:, 0] += BOARD_X_OFFSET
+FIELD_POSITIONS[:, 1] += BOARD_Y_OFFSET
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
 LIFT_HEIGHT = 0.030  # Vertical lift in metres.
 BEND_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
@@ -90,7 +90,7 @@ def estimate_pose(matches, camera_matrix, distortion):
         return None
     object_points = numpy.concatenate([numpy.asarray(points, dtype=numpy.float64) for points, _ in known])
     # Express marker coordinates in robot space before solving the pose.
-    object_points[:, 0] += BOARD_X_OFFSET
+    object_points[:, 1] += BOARD_Y_OFFSET
     image_points = numpy.concatenate([corners.reshape(4, 2) for _, corners in known]).astype(numpy.float64)
     try:
         success, rotation, translation = cv2.solvePnP(
