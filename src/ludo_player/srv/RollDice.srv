@@ -1,9 +1,9 @@
 # Grasp-frame pickup position in world coordinates, in metres.
-# The server approaches from 3 cm above with the reachable bend closest to zero,
+# The server approaches from 3 cm above with the reachable tilt closest to zero,
 # straightens to grasp vertically at pickup, lifts 3 cm using the near-vertical
 # approach pose, then releases above the configured edge midpoint on the box_mid
 # curve (DICE_RELEASE_CORNERS in scene.hpp). Release Z is pickup Z plus 11.25 cm,
-# with a 45-degree outward bend, before returning to the initial pose.
+# with a 45-degree outward tilt, before returning to the initial pose.
 # The physical bowl extension is 3 cm. While lifting and transferring, the held
 # dice point stays inside the bowl footprint. During transfer, the 15 cm
 # release-side arc checks collisions only against the two gripper pads.

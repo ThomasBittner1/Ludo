@@ -1,4 +1,4 @@
-"""Send world positions in metres and convert bend and arm offsets to ROS radians."""
+"""Send world positions in metres and convert tilt and arm offsets to ROS radians."""
 
 import copy
 import time
@@ -8,7 +8,7 @@ import xml.etree.ElementTree
 
 import numpy
 
-BEND_MARGIN_DEGREES = 0.1
+TILT_MARGIN_DEGREES = 0.1
 
 
 class PieceSender:
@@ -32,11 +32,11 @@ class PieceSender:
         self.gripper_goal = None
         self.last_move_position = None
         self.joint_offsets = None
-        self.bend_heights = None
-        self.bend_ranges = None
-        self.zero_bend_distances = {}
-        self.bend_pending = None
-        self.bend_error = "waiting for the robot"
+        self.tilt_heights = None
+        self.tilt_ranges = None
+        self.zero_tilt_distances = {}
+        self.tilt_pending = None
+        self.tilt_error = "waiting for the robot"
         self.error = ""
         try:
             import rclpy
@@ -52,7 +52,7 @@ class PieceSender:
         except ImportError:
             self.error = "ROS scene unavailable. Source ludo_ws/install/setup.bash before starting the game."
             return
-        if not all(hasattr(ludo_player.srv, name) for name in ("PlanPiece", "ExecutePiece")):
+        if not all(hasattr(ludo_player.srv, name) for name in ("PlanPiece", "ExecutePiece", "GetTiltRanges")):
             self.error = "Planning interfaces unavailable. Rebuild ludo_player and source install/setup.bash."
             return
         self.context = rclpy.context.Context()
@@ -70,7 +70,7 @@ class PieceSender:
         self.move_client = self.node.create_client(ludo_player.srv.MovePiece, "/move_piece")
         self.plan_client = self.node.create_client(ludo_player.srv.PlanPiece, "/plan_piece")
         self.execute_client = self.node.create_client(ludo_player.srv.ExecutePiece, "/execute_piece")
-        self.bend_client = self.node.create_client(ludo_player.srv.GetBendRanges, "/get_bend_ranges")
+        self.tilt_client = self.node.create_client(ludo_player.srv.GetTiltRanges, "/get_tilt_ranges")
 
     def update_joint_state(self, message):
         self.joint_state = {
@@ -133,6 +133,15 @@ class PieceSender:
             parameters = copy.deepcopy(dict(record["parameters"]))
             if "just_move_to" in parameters:
                 parameters.setdefault("move_to_pickup_only", parameters.pop("just_move_to"))
+            for fields in (parameters, *parameters.get("pieces", [])):
+                for old_name, new_name in (
+                        ("bend", "gripper_tilt_radians"),
+                        ("pickup_bend", "pickup_tilt_radians"),
+                        ("lifted_bend", "lifted_tilt_radians"),
+                        ("destination_bend", "destination_tilt_radians"),
+                        ("lifted_destination_bend", "lifted_destination_tilt_radians")):
+                    if old_name in fields:
+                        fields.setdefault(new_name, fields.pop(old_name))
         except (KeyError, TypeError, ValueError) as error:
             return f"Cannot repeat attempt: {error}"
         if record["command"].endswith(": /roll_dice"):
@@ -172,63 +181,63 @@ class PieceSender:
                  self.submit_plan(request, kind, self.execute))
         return error or "Running saved movement attempt…"
 
-    def prepare_bend_ranges(self, heights):
-        self.bend_heights = tuple(heights)
-        self.bend_ranges = None
-        self.zero_bend_distances = {}
-        self.bend_error = "waiting for the robot"
+    def prepare_tilt_ranges(self, heights):
+        self.tilt_heights = tuple(heights)
+        self.tilt_ranges = None
+        self.zero_tilt_distances = {}
+        self.tilt_error = "waiting for the robot"
 
-    def refresh_bend_ranges(self):
-        if self.bend_heights is None or self.bend_ranges is not None:
+    def refresh_tilt_ranges(self):
+        if self.tilt_heights is None or self.tilt_ranges is not None:
             return None
-        if self.bend_pending is None:
-            if not self.bend_client.service_is_ready():
+        if self.tilt_pending is None:
+            if not self.tilt_client.service_is_ready():
                 return None
             import ludo_player.srv
 
-            request = ludo_player.srv.GetBendRanges.Request()
-            request.heights = self.bend_heights
-            print(f"sending service /get_bend_ranges: heights={list(self.bend_heights)} (world m)", flush=True)
-            self.bend_pending = self.bend_client.call_async(request)
-            self.bend_deadline = time.monotonic() + 120.0
-            self.bend_error = "calculating…"
-        if self.bend_pending.done():
-            future, self.bend_pending = self.bend_pending, None
+            request = ludo_player.srv.GetTiltRanges.Request()
+            request.heights = self.tilt_heights
+            print(f"sending service /get_tilt_ranges: heights={list(self.tilt_heights)} (world m)", flush=True)
+            self.tilt_pending = self.tilt_client.call_async(request)
+            self.tilt_deadline = time.monotonic() + 120.0
+            self.tilt_error = "calculating…"
+        if self.tilt_pending.done():
+            future, self.tilt_pending = self.tilt_pending, None
             try:
                 response = future.result()
                 if not response.success:
                     raise RuntimeError(response.message)
-                self.bend_ranges = response
+                self.tilt_ranges = response
                 for row in response.ranges:
-                    if any(low <= 0 <= high for low, high in zip(row.min_bends, row.max_bends)):
-                        self.zero_bend_distances[row.height] = max(
-                            self.zero_bend_distances.get(row.height, 0.0), row.distance)
-                return "Bend ranges ready."
+                    if any(low_tilt_radians <= 0 <= high_tilt_radians for low_tilt_radians, high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians)):
+                        self.zero_tilt_distances[row.height] = max(
+                            self.zero_tilt_distances.get(row.height, 0.0), row.distance)
+                return "Tilt ranges ready."
             except Exception as error:
-                self.bend_error = f"unavailable: {error}"
-                self.bend_heights = None
-                return "Bend range calculation failed: " + str(error)
-        if time.monotonic() >= self.bend_deadline:
-            self.bend_client.remove_pending_request(self.bend_pending)
-            self.bend_pending.cancel()
-            self.bend_pending = self.bend_heights = None
-            self.bend_error = "calculation timed out"
-            return "Bend range calculation timed out."
+                self.tilt_error = f"unavailable: {error}"
+                self.tilt_heights = None
+                return "Tilt range calculation failed: " + str(error)
+        if time.monotonic() >= self.tilt_deadline:
+            self.tilt_client.remove_pending_request(self.tilt_pending)
+            self.tilt_pending.cancel()
+            self.tilt_pending = self.tilt_heights = None
+            self.tilt_error = "calculation timed out"
+            return "Tilt range calculation timed out."
         return None
 
     def robot_distance(self, position):
-        if position is None or self.bend_ranges is None:
+        if position is None or self.tilt_ranges is None:
             return None
-        shoulder = self.bend_ranges.shoulder
+        shoulder = self.tilt_ranges.shoulder
         return float(numpy.hypot(position[0] - shoulder.x, position[1] - shoulder.y))
 
-    def bend_range_row(self, position, height):
+    def tilt_range_row(self, position, height):
         if position is None:
             raise ValueError("position unavailable")
-        if self.bend_ranges is None:
-            raise ValueError(self.bend_error if self.node is not None else self.error)
+        if self.tilt_ranges is None:
+            raise ValueError(self.tilt_error if self.node is not None else self.error)
         distance = self.robot_distance(position)
-        rows = [row for row in self.bend_ranges.ranges if abs(row.height - height) < 1e-9]
+        rows = [row for row in self.tilt_ranges.ranges if abs(row.height - height) < 1e-9]
         if not rows:
             raise ValueError("height unavailable")
         if distance < rows[0].distance - 1e-9 or distance > rows[-1].distance + 1e-9:
@@ -236,42 +245,45 @@ class PieceSender:
         # Round up to the next sampled distance, tolerating floating-point noise at grid points.
         return next(row for row in rows if row.distance >= distance - 1e-9)
 
-    def automatic_bend_degrees(self, position, height):
-        row = self.bend_range_row(position, height)
-        if self.robot_distance(position) <= self.zero_bend_distances.get(height, 0.0) + 1e-9:
+    def automatic_tilt_degrees(self, position, height):
+        row = self.tilt_range_row(position, height)
+        if self.robot_distance(position) <= self.zero_tilt_distances.get(height, 0.0) + 1e-9:
             return 0.0
-        if not row.min_bends:
+        if not row.min_tilts_radians:
             raise ValueError("position is unreachable")
-        candidates = []
-        for low, high in zip(row.min_bends, row.max_bends):
-            margin = min(numpy.deg2rad(BEND_MARGIN_DEGREES), (high - low) / 2)
-            candidates.append(numpy.clip(0.0, low + margin, high - margin))
-        return float(numpy.rad2deg(min(candidates, key=abs)))
+        candidate_tilts_radians = []
+        for low_tilt_radians, high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians):
+            margin_radians = min(numpy.deg2rad(TILT_MARGIN_DEGREES), (high_tilt_radians - low_tilt_radians) / 2)
+            candidate_tilts_radians.append(numpy.clip(0.0, low_tilt_radians + margin_radians, high_tilt_radians - margin_radians))
+        return float(numpy.rad2deg(min(candidate_tilts_radians, key=abs)))
 
-    def common_bend_degrees(self, positions):
-        """Choose the bend nearest zero in the intersection of all requested ranges."""
+    def common_tilt_degrees(self, positions):
+        """Choose the tilt nearest zero in the intersection of all requested ranges."""
         if not positions:
-            raise ValueError("No positions supplied for a common bend.")
-        ranges = [(-numpy.inf, numpy.inf)]
+            raise ValueError("No positions supplied for a common tilt.")
+        tilt_intervals_radians = [(-numpy.inf, numpy.inf)]
         for position, height in positions:
-            row = self.bend_range_row(position, height)
-            ranges = [(max(low, other_low), min(high, other_high))
-                      for low, high in ranges
-                      for other_low, other_high in zip(row.min_bends, row.max_bends)
-                      if max(low, other_low) <= min(high, other_high)]
-            if not ranges:
-                raise ValueError("No common bend is reachable at these positions.")
-        return float(numpy.rad2deg(min((numpy.clip(0.0, low, high) for low, high in ranges), key=abs)))
+            row = self.tilt_range_row(position, height)
+            tilt_intervals_radians = [
+                (max(low_tilt_radians, other_low_tilt_radians), min(high_tilt_radians, other_high_tilt_radians))
+                for low_tilt_radians, high_tilt_radians in tilt_intervals_radians
+                for other_low_tilt_radians, other_high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians)
+                if max(low_tilt_radians, other_low_tilt_radians) <= min(high_tilt_radians, other_high_tilt_radians)]
+            if not tilt_intervals_radians:
+                raise ValueError("No common tilt is reachable at these positions.")
+        return float(numpy.rad2deg(min(
+            (numpy.clip(0.0, low_tilt_radians, high_tilt_radians)
+             for low_tilt_radians, high_tilt_radians in tilt_intervals_radians), key=abs)))
 
-    def bend_range_text(self, position, height):
+    def tilt_range_text(self, position, height):
         try:
-            row = self.bend_range_row(position, height)
+            row = self.tilt_range_row(position, height)
         except ValueError as error:
             return str(error)
-        if not row.min_bends:
+        if not row.min_tilts_radians:
             return "unreachable"
-        return " or ".join(f"{numpy.rad2deg(low):.1f}° to {numpy.rad2deg(high):.1f}°"
-                           for low, high in zip(row.min_bends, row.max_bends))
+        return " or ".join(f"{numpy.rad2deg(low_tilt_radians):.1f}° to {numpy.rad2deg(high_tilt_radians):.1f}°"
+                           for low_tilt_radians, high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians))
 
     def request_error(self, client):
         if self.pending is not None:
@@ -284,9 +296,9 @@ class PieceSender:
         """Prepare a complete move and execute it when planning succeeds."""
         return self.plan(*args, on_planned=self.execute, **kwargs)
 
-    def plan(self, pickup_position, lifted_position, *, pickup_bend, lifted_bend, joint_offsets=None,
+    def plan(self, pickup_position, lifted_position, *, pickup_tilt_degrees, lifted_tilt_degrees, joint_offsets=None,
              move_to_pickup_only=False, destination_position=None, lifted_destination_position=None,
-             destination_bend=0.0, lifted_destination_bend=0.0, destination_joint_offsets=None,
+             destination_tilt_degrees=0.0, lifted_destination_tilt_degrees=0.0, destination_joint_offsets=None,
              pieces=(), grasp_height=None, on_planned=None):
         """Prepare a move without moving; optionally call on_planned(plan_id) on success."""
         if self.node is None:
@@ -300,13 +312,14 @@ class PieceSender:
         lifted = numpy.asarray(lifted_position, dtype=numpy.float64)
         if any(position.shape != (3,) or not numpy.isfinite(position).all() for position in (pickup, lifted)):
             return "Pickup and lifted positions must contain three finite world coordinates."
-        if not numpy.isfinite([pickup_bend, lifted_bend]).all():
-            return "Supply finite pickup and lifted bend angles in degrees."
+        if not numpy.isfinite([pickup_tilt_degrees, lifted_tilt_degrees]).all():
+            return "Supply finite pickup and lifted tilt angles in degrees."
         offsets = numpy.zeros(4) if joint_offsets is None else numpy.asarray(joint_offsets, dtype=float)
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.PlanPiece.Request()
-        if not hasattr(request, "pieces") or not hasattr(request, "move_to_pickup_only"):
+        if (not hasattr(request, "pieces") or not hasattr(request, "move_to_pickup_only")
+                or not hasattr(request, "pickup_tilt_radians")):
             return "PlanPiece interface outdated. Rebuild ludo_player and source install/setup.bash."
         if not move_to_pickup_only and not pieces:
             return "Pickup requires a camera snapshot with the selected piece first."
@@ -315,25 +328,25 @@ class PieceSender:
                 return "Grasp height must be a positive finite distance in metres."
             import ludo_player.msg
 
-            for piece, piece_offsets, piece_bend in pieces:
+            for piece, piece_offsets, piece_tilt_degrees in pieces:
                 position = numpy.asarray(piece.board_position, dtype=float)
                 piece_offsets = numpy.asarray(piece_offsets, dtype=float)
                 if position.shape != (3,) or not numpy.isfinite(position).all():
                     return "Every piece needs three finite measured world coordinates."
                 if (piece_offsets.shape != (4,) or not numpy.isfinite(piece_offsets).all()
-                        or not numpy.isfinite(piece_bend)):
-                    return "Every piece needs four finite joint offsets and a finite bend in degrees."
+                        or not numpy.isfinite(piece_tilt_degrees)):
+                    return "Every piece needs four finite joint offsets and a finite tilt in degrees."
                 entry = ludo_player.msg.DetectedPiece()
                 entry.color = piece.color
                 entry.base.header.frame_id = "world"
                 entry.base.point.x, entry.base.point.y, entry.base.point.z = map(float, position)
                 entry.joint_offsets = numpy.deg2rad(piece_offsets).tolist()
-                entry.bend = float(numpy.deg2rad(piece_bend))
+                entry.gripper_tilt_radians = float(numpy.deg2rad(piece_tilt_degrees))
                 entry.grasp_height = float(grasp_height)
                 request.pieces.append(entry)
         request.move_to_pickup_only = move_to_pickup_only
-        request.pickup_bend = float(numpy.deg2rad(pickup_bend))
-        request.lifted_bend = float(numpy.deg2rad(lifted_bend))
+        request.pickup_tilt_radians = float(numpy.deg2rad(pickup_tilt_degrees))
+        request.lifted_tilt_radians = float(numpy.deg2rad(lifted_tilt_degrees))
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
         request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, pickup)
         request.lifted_position.x, request.lifted_position.y, request.lifted_position.z = map(float, lifted)
@@ -345,17 +358,17 @@ class PieceSender:
             if any(point.shape != (3,) or not numpy.isfinite(point).all()
                    for point in (destination, lifted_destination)):
                 return "Destination and lifted destination must contain three finite world coordinates."
-            if not numpy.isfinite([destination_bend, lifted_destination_bend]).all():
-                return "Supply finite destination bend angles in degrees."
+            if not numpy.isfinite([destination_tilt_degrees, lifted_destination_tilt_degrees]).all():
+                return "Supply finite destination tilt angles in degrees."
             if destination_offsets.shape != (4,) or not numpy.isfinite(destination_offsets).all():
                 return "Supply four finite destination joint offsets in degrees."
             request.destination_position.x, request.destination_position.y, request.destination_position.z = map(float, destination)
             request.lifted_destination_position.x, request.lifted_destination_position.y, request.lifted_destination_position.z = map(float, lifted_destination)
-            request.destination_bend = float(numpy.deg2rad(destination_bend))
-            request.lifted_destination_bend = float(numpy.deg2rad(lifted_destination_bend))
+            request.destination_tilt_radians = float(numpy.deg2rad(destination_tilt_degrees))
+            request.lifted_destination_tilt_radians = float(numpy.deg2rad(lifted_destination_tilt_degrees))
             request.destination_joint_offsets = numpy.deg2rad(destination_offsets).tolist()
         print(f"sending service /plan_piece: pickup={pickup.tolist()}, lifted={lifted.tolist()} (world m), "
-              f"pickup_bend_deg={pickup_bend}, lifted_bend_deg={lifted_bend}, "
+              f"pickup_tilt_degrees={pickup_tilt_degrees}, lifted_tilt_degrees={lifted_tilt_degrees}, "
               f"joint_offsets_deg={offsets.tolist()}, move_to_pickup_only={move_to_pickup_only}, "
               f"destination={destination_position}, pieces={len(request.pieces)}", flush=True)
         if move_to_pickup_only:
@@ -425,7 +438,7 @@ class PieceSender:
         error = self.submit_move(request, "Move robot" if move_to_pickup_only else "Roll dice", client=self.roll_client)
         return error or ("Moving to dice…" if move_to_pickup_only else "Rolling dice…")
 
-    def adjust(self, target, *, bend, joint_offsets=None):
+    def adjust(self, target, *, gripper_tilt_degrees, joint_offsets=None):
         if self.node is None:
             return self.error
         error = self.request_error(self.jog_client)
@@ -436,19 +449,19 @@ class PieceSender:
         position = numpy.asarray(target, dtype=numpy.float64)
         if position.shape != (3,) or not numpy.isfinite(position).all():
             return "Grasp target must contain three finite coordinates."
-        if not numpy.isfinite(bend):
-            return "Supply a finite bend angle in degrees."
+        if not numpy.isfinite(gripper_tilt_degrees):
+            return "Supply a finite tilt angle in degrees."
         offsets = numpy.zeros(4) if joint_offsets is None else numpy.asarray(joint_offsets, dtype=float)
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.JogGrasp.Request()
-        request.bend = float(numpy.deg2rad(bend))
+        request.gripper_tilt_radians = float(numpy.deg2rad(gripper_tilt_degrees))
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
         self.pending_joint_offsets = offsets.copy()
         request.target.x, request.target.y, request.target.z = map(float, position)
         self.joint_offsets = None
         print(f"sending service /jog_grasp: target={position.tolist()} (world m), "
-              f"bend_deg={bend}, joint_offsets_deg={offsets.tolist()}", flush=True)
+              f"gripper_tilt_degrees={gripper_tilt_degrees}, joint_offsets_deg={offsets.tolist()}", flush=True)
         error = self.submit_move(request, "Offset")
         return error or "Adjusting joint offsets…"
 
@@ -573,9 +586,9 @@ class PieceSender:
         if self.node is None:
             return None
         self.executor.spin_once(timeout_sec=0.0)
-        bend_message = self.refresh_bend_ranges()
+        tilt_message = self.refresh_tilt_ranges()
         if self.pending is None:
-            return bend_message
+            return tilt_message
         if self.pending.done():
             future, self.pending = self.pending, None
             try:
@@ -607,9 +620,9 @@ class PieceSender:
 
     def close(self):
         if self.node is not None:
-            if self.bend_pending is not None:
-                self.bend_client.remove_pending_request(self.bend_pending)
-                self.bend_pending.cancel()
+            if self.tilt_pending is not None:
+                self.tilt_client.remove_pending_request(self.tilt_pending)
+                self.tilt_pending.cancel()
             if self.pending is not None:
                 self.cancel_pending()
             self.executor.shutdown()

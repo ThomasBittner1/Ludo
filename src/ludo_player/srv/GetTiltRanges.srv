@@ -4,4 +4,4 @@ float64[2] heights
 bool success
 string message
 geometry_msgs/Point shoulder
-ludo_player/BendRange[] ranges
+ludo_player/TiltRange[] ranges

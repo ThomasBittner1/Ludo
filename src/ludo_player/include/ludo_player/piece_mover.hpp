@@ -17,7 +17,7 @@
 #include <ludo_player/srv/roll_dice.hpp>
 #include <ludo_player/srv/jog_grasp.hpp>
 #include <ludo_player/srv/default_pose.hpp>
-#include <ludo_player/srv/get_bend_ranges.hpp>
+#include <ludo_player/srv/get_tilt_ranges.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
 
 namespace ludo_player
@@ -32,7 +32,7 @@ public:
     srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
     srv::JogGrasp::Response jog(const srv::JogGrasp::Request& request);
     srv::DefaultPose::Response default_pose();
-    srv::GetBendRanges::Response bend_ranges(const srv::GetBendRanges::Request& request) const;
+    srv::GetTiltRanges::Response tilt_ranges(const srv::GetTiltRanges::Request& request) const;
 
 private:
     struct PreparedPiece;
@@ -50,14 +50,14 @@ private:
     geometry_msgs::msg::Pose corrected_piece_pose(const msg::DetectedPiece& piece) const;
     geometry_msgs::msg::Pose current_grasp_pose();
     std::map<std::string, double> nominal_arm_target(
-        const geometry_msgs::msg::Point& point, double bend, moveit::core::RobotState& state) const;
-    msg::BendRange bend_intervals(
-        const geometry_msgs::msg::Point& point, double min_bend, double max_bend,
+        const geometry_msgs::msg::Point& point, double gripper_tilt_radians, moveit::core::RobotState& state) const;
+    msg::TiltRange tilt_intervals(
+        const geometry_msgs::msg::Point& point, double min_tilt_radians, double max_tilt_radians,
         moveit::core::RobotState& state, const std::array<double, 4>* joint_offsets = nullptr) const;
-    // Bend from vertically down, in radians; negative values tilt forward.
+    // Tilt from vertically down, in radians; negative values tilt forward.
     std::map<std::string, double> arm_target(
         const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
-        double bend) const;
+        double gripper_tilt_radians) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                   double motion_scaling);
     moveit::planning_interface::MoveGroupInterface::Plan plan_arm(

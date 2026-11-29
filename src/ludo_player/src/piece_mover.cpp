@@ -89,26 +89,26 @@ void PieceMover::initialize_arm_geometry()
 }
 
 std::map<std::string, double> PieceMover::nominal_arm_target(
-    const geometry_msgs::msg::Point& point, double bend, moveit::core::RobotState& state) const
+    const geometry_msgs::msg::Point& point, double gripper_tilt_radians, moveit::core::RobotState& state) const
 {
     // The vendor's position-only IK does not constrain the grasp-frame orientation.
     const auto& [shoulder, upper, lower, tool, upper_angle] = geometry_;
-    const double radial = std::hypot(point.x - shoulder.x(), point.y - shoulder.y()) + tool * std::sin(bend);
-    const double height = point.z + tool * std::cos(bend) - shoulder.z();
+    const double radial = std::hypot(point.x - shoulder.x(), point.y - shoulder.y()) + tool * std::sin(gripper_tilt_radians);
+    const double height = point.z + tool * std::cos(gripper_tilt_radians) - shoulder.z();
     const double cosine = (radial * radial + height * height - upper * upper - lower * lower) /
                           (2 * upper * lower);
     if (std::abs(cosine) > 1.0 + 1e-9)
         throw std::invalid_argument("That position is outside the robot's reach.");
-    for (const double elbow_bend : {-std::acos(std::clamp(cosine, -1.0, 1.0)),
+    for (const double elbow_angle_radians : {-std::acos(std::clamp(cosine, -1.0, 1.0)),
                                     std::acos(std::clamp(cosine, -1.0, 1.0))})
     {
         const double shoulder_angle = std::atan2(height, radial) -
-                                      std::atan2(lower * std::sin(elbow_bend), upper + lower * std::cos(elbow_bend));
+                                      std::atan2(lower * std::sin(elbow_angle_radians), upper + lower * std::cos(elbow_angle_radians));
         const double joint2 = upper_angle - shoulder_angle;
-        const double joint3 = -elbow_bend - upper_angle;
+        const double joint3 = -elbow_angle_radians - upper_angle;
         std::map<std::string, double> target = {
             {"joint1", std::atan2(point.y - shoulder.y(), point.x - shoulder.x())},
-            {"joint2", joint2}, {"joint3", joint3}, {"joint4", std::acos(-1.0) / 2 + bend - joint2 - joint3}};
+            {"joint2", joint2}, {"joint3", joint3}, {"joint4", std::acos(-1.0) / 2 + gripper_tilt_radians - joint2 - joint3}};
         state.setVariablePositions(target);
         state.update();
         const Eigen::Vector3d expected(point.x, point.y, point.z);
@@ -116,21 +116,21 @@ std::map<std::string, double> PieceMover::nominal_arm_target(
             (state.getGlobalLinkTransform("piece_grasp_frame").translation() - expected).norm() < 1e-6)
             return target;
     }
-    throw std::invalid_argument("The robot cannot reach that position with the requested gripper bend.");
+    throw std::invalid_argument("The robot cannot reach that position with the requested gripper tilt.");
 }
 
 std::map<std::string, double> PieceMover::arm_target(
     const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
-    double bend) const
+    double gripper_tilt_radians) const
 {
-    if (!std::isfinite(bend))
-        throw std::invalid_argument("Gripper bend must be a finite angle in radians.");
+    if (!std::isfinite(gripper_tilt_radians))
+        throw std::invalid_argument("Gripper tilt must be a finite angle in radians.");
     if (!std::all_of(joint_offsets.begin(), joint_offsets.end(),
                      [](double value) { return std::isfinite(value); }))
         throw std::invalid_argument("Joint offsets must contain four finite angles in radians.");
     moveit::core::RobotState state(arm_interface_.getRobotModel());
     state.setToDefaultValues();
-    auto target = nominal_arm_target(point, bend, state);
+    auto target = nominal_arm_target(point, gripper_tilt_radians, state);
     for (std::size_t index = 0; index < joint_offsets.size(); ++index)
         target.at("joint" + std::to_string(index + 1)) += joint_offsets[index];
     state.setVariablePositions(target);
@@ -151,11 +151,11 @@ geometry_msgs::msg::Pose PieceMover::corrected_piece_pose(const msg::DetectedPie
         throw std::invalid_argument("Piece grasp height must be a positive finite distance above its base.");
     auto pickup = base;
     pickup.z += piece.grasp_height;
-    const auto corrected_joints = arm_target(pickup, piece.joint_offsets, piece.bend);
+    const auto corrected_joints = arm_target(pickup, piece.joint_offsets, piece.gripper_tilt_radians);
 
     moveit::core::RobotState state(arm_interface_.getRobotModel());
     state.setToDefaultValues();
-    nominal_arm_target(pickup, piece.bend, state);
+    nominal_arm_target(pickup, piece.gripper_tilt_radians, state);
     const Eigen::Isometry3d nominal_grasp = state.getGlobalLinkTransform("piece_grasp_frame");
     state.setVariablePositions(corrected_joints);
     state.update();
@@ -193,21 +193,21 @@ geometry_msgs::msg::Pose PieceMover::current_grasp_pose()
     return pose;
 }
 
-msg::BendRange PieceMover::bend_intervals(
-    const geometry_msgs::msg::Point& point, double min_bend, double max_bend,
+msg::TiltRange PieceMover::tilt_intervals(
+    const geometry_msgs::msg::Point& point, double min_tilt_radians, double max_tilt_radians,
     moveit::core::RobotState& state, const std::array<double, 4>* joint_offsets) const
 {
-    msg::BendRange result;
+    msg::TiltRange result;
     result.distance = std::hypot(point.x - geometry_.shoulder.x(), point.y - geometry_.shoulder.y());
     result.height = point.z;
-    const int steps = static_cast<int>(std::ceil((max_bend - min_bend) / (std::acos(-1.0) / 1800)));
+    const int steps = static_cast<int>(std::ceil((max_tilt_radians - min_tilt_radians) / (std::acos(-1.0) / 1800)));
     bool in_interval = false;
     for (int index = 0; index <= steps; ++index)
     {
-        const double bend = min_bend + (max_bend - min_bend) * index / steps;
+        const double gripper_tilt_radians = min_tilt_radians + (max_tilt_radians - min_tilt_radians) * index / steps;
         try
         {
-            auto target = nominal_arm_target(point, bend, state);
+            auto target = nominal_arm_target(point, gripper_tilt_radians, state);
             if (joint_offsets)
             {
                 for (std::size_t joint = 0; joint < joint_offsets->size(); ++joint)
@@ -218,10 +218,10 @@ msg::BendRange PieceMover::bend_intervals(
             }
             if (!in_interval)
             {
-                result.min_bends.push_back(bend);
-                result.max_bends.push_back(bend);
+                result.min_tilts_radians.push_back(gripper_tilt_radians);
+                result.max_tilts_radians.push_back(gripper_tilt_radians);
             }
-            result.max_bends.back() = bend;
+            result.max_tilts_radians.back() = gripper_tilt_radians;
             in_interval = true;
         }
         catch (const std::invalid_argument&)
@@ -232,23 +232,23 @@ msg::BendRange PieceMover::bend_intervals(
     return result;
 }
 
-srv::GetBendRanges::Response PieceMover::bend_ranges(const srv::GetBendRanges::Request& request) const
+srv::GetTiltRanges::Response PieceMover::tilt_ranges(const srv::GetTiltRanges::Request& request) const
 {
     if (!std::all_of(request.heights.begin(), request.heights.end(),
                      [](double value) { return std::isfinite(value); }))
-        throw std::invalid_argument("Bend table heights must be finite world Z coordinates in metres.");
+        throw std::invalid_argument("Tilt table heights must be finite world Z coordinates in metres.");
     auto model = arm_interface_.getRobotModel();
-    double min_bend = -std::acos(-1.0) / 2;
-    double max_bend = min_bend;
+    double min_tilt_radians = -std::acos(-1.0) / 2;
+    double max_tilt_radians = min_tilt_radians;
     for (const auto* name : {"joint2", "joint3", "joint4"})
     {
         const auto& bounds = model->getVariableBounds(name);
-        min_bend += bounds.min_position_;
-        max_bend += bounds.max_position_;
+        min_tilt_radians += bounds.min_position_;
+        max_tilt_radians += bounds.max_position_;
     }
     moveit::core::RobotState state(model);
     state.setToDefaultValues();
-    srv::GetBendRanges::Response response;
+    srv::GetTiltRanges::Response response;
     response.shoulder.x = geometry_.shoulder.x();
     response.shoulder.y = geometry_.shoulder.y();
     response.shoulder.z = geometry_.shoulder.z();
@@ -259,7 +259,7 @@ srv::GetBendRanges::Response PieceMover::bend_ranges(const srv::GetBendRanges::R
             auto point = response.shoulder;
             point.x += millimetres / 1000.0;
             point.z = height;
-            response.ranges.push_back(bend_intervals(point, min_bend, max_bend, state));
+            response.ranges.push_back(tilt_intervals(point, min_tilt_radians, max_tilt_radians, state));
         }
     response.success = true;
     return response;
@@ -503,7 +503,7 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
         throw std::invalid_argument("Cannot jog while holding a piece.");
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
-    const auto joints = arm_target(target, request.joint_offsets, request.bend);
+    const auto joints = arm_target(target, request.joint_offsets, request.gripper_tilt_radians);
     scene_.allow_contact(arm_interface_.getRobotModel()->getLinkModelNames(), /*all_pieces=*/true);
     try
     {
@@ -551,12 +551,12 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
 
     auto approach = pickup;
     approach.z += 0.03;
-    const double release_bend = -std::acos(-1.0) / 4;  // Tilt 45 degrees outward from vertically down.
+    const double release_tilt_radians = -std::acos(-1.0) / 4;  // Tilt 45 degrees outward from vertically down.
     // Validate the requested poses before the first gripper or arm motion.
-    const auto target = [&](const geometry_msgs::msg::Point& point, double bend, const std::string& stage) {
+    const auto target = [&](const geometry_msgs::msg::Point& point, double gripper_tilt_radians, const std::string& stage) {
         try
         {
-            return arm_target(point, request.joint_offsets, bend);
+            return arm_target(point, request.joint_offsets, gripper_tilt_radians);
         }
         catch (const std::invalid_argument& error)
         {
@@ -564,30 +564,30 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         }
     };
     const auto pickup_joints = target(pickup, 0.0, "Dice pickup");
-    double min_bend = -std::acos(-1.0) / 2;
-    double max_bend = min_bend;
+    double min_tilt_radians = -std::acos(-1.0) / 2;
+    double max_tilt_radians = min_tilt_radians;
     for (const auto* name : {"joint2", "joint3", "joint4"})
     {
         const auto& bounds = arm_interface_.getRobotModel()->getVariableBounds(name);
-        min_bend += bounds.min_position_;
-        max_bend += bounds.max_position_;
+        min_tilt_radians += bounds.min_position_;
+        max_tilt_radians += bounds.max_position_;
     }
     auto reference = *current;
-    const auto intervals = bend_intervals(approach, min_bend, max_bend, reference, &request.joint_offsets);
-    std::optional<double> approach_bend;
-    for (std::size_t index = 0; index < intervals.min_bends.size(); ++index)
+    const auto intervals = tilt_intervals(approach, min_tilt_radians, max_tilt_radians, reference, &request.joint_offsets);
+    std::optional<double> approach_tilt_radians;
+    for (std::size_t index = 0; index < intervals.min_tilts_radians.size(); ++index)
     {
-        const double low = intervals.min_bends[index];
-        const double high = intervals.max_bends[index];
-        const double margin = std::min(std::acos(-1.0) / 1800, (high - low) / 2);  // 0.1 degrees.
-        const double candidate = std::clamp(0.0, low + margin, high - margin);
-        if (!approach_bend || std::abs(candidate) < std::abs(*approach_bend))
-            approach_bend = candidate;
+        const double low_tilt_radians = intervals.min_tilts_radians[index];
+        const double high_tilt_radians = intervals.max_tilts_radians[index];
+        const double margin_radians = std::min(std::acos(-1.0) / 1800, (high_tilt_radians - low_tilt_radians) / 2);  // 0.1 degrees.
+        const double candidate_tilt_radians = std::clamp(0.0, low_tilt_radians + margin_radians, high_tilt_radians - margin_radians);
+        if (!approach_tilt_radians || std::abs(candidate_tilt_radians) < std::abs(*approach_tilt_radians))
+            approach_tilt_radians = candidate_tilt_radians;
     }
-    if (!approach_bend)
-        throw std::runtime_error("Dice approach: no reachable bend at 3 cm above pickup.");
-    const auto approach_joints = target(approach, *approach_bend, "Dice approach");
-    RCLCPP_INFO(node_->get_logger(), "Dice approach bend: %.1f degrees.", *approach_bend * 180 / std::acos(-1.0));
+    if (!approach_tilt_radians)
+        throw std::runtime_error("Dice approach: no reachable tilt at 3 cm above pickup.");
+    const auto approach_joints = target(approach, *approach_tilt_radians, "Dice approach");
+    RCLCPP_INFO(node_->get_logger(), "Dice approach tilt: %.1f degrees.", *approach_tilt_radians * 180 / std::acos(-1.0));
     const auto with_bowl_contact = [&](const auto& operation) {
         scene_.with_bowl_collisions_disabled(arm_interface_.getRobotModel()->getLinkModelNames(), operation);
     };
@@ -596,7 +596,7 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     if (!request.move_to_pickup_only)
     {
         const auto release = scene_.dice_release_position(pickup.z + 0.1125);
-        const auto release_joints = target(release, release_bend, "Dice release above box_mid");
+        const auto release_joints = target(release, release_tilt_radians, "Dice release above box_mid");
         if (std::abs(release_joints.at("joint1") - pickup_joints.at("joint1")) > std::acos(-1.0))
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
 
@@ -652,7 +652,7 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     }
     scene_.with_long_bowl_extension([&] {
         wait_for_arm_to_settle(transfer_plan, "Dice transfer above box_mid");
-        execute_arm(transfer_plan, "Checked dice transfer above box_mid with 45-degree outward bend");
+        execute_arm(transfer_plan, "Checked dice transfer above box_mid with 45-degree outward tilt");
         move_gripper("dice_open");
     });
     default_pose();
@@ -661,7 +661,7 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     response.success = true;
     response.message = "Dice released at the midpoint of box_mid points " +
         std::to_string(DICE_RELEASE_CORNERS[0]) + " and " + std::to_string(DICE_RELEASE_CORNERS[1]) +
-        ", 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.";
+        ", 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.";
     return response;
 }
 

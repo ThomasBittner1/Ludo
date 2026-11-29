@@ -108,13 +108,13 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), requests);
-        auto bend_service = node->create_service<ludo_player::srv::GetBendRanges>(
-            "get_bend_ranges", [&](const std::shared_ptr<ludo_player::srv::GetBendRanges::Request> request,
-                                   std::shared_ptr<ludo_player::srv::GetBendRanges::Response> response) {
+        auto tilt_service = node->create_service<ludo_player::srv::GetTiltRanges>(
+            "get_tilt_ranges", [&](const std::shared_ptr<ludo_player::srv::GetTiltRanges::Request> request,
+                                   std::shared_ptr<ludo_player::srv::GetTiltRanges::Response> response) {
                 const auto start = std::chrono::steady_clock::now();
                 try
                 {
-                    *response = mover.bend_ranges(*request);
+                    *response = mover.tilt_ranges(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -122,10 +122,10 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
                 const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-                RCLCPP_INFO(node->get_logger(), "Bend range calculation took %.3f seconds.", seconds);
+                RCLCPP_INFO(node->get_logger(), "Tilt range calculation took %.3f seconds.", seconds);
             }, rclcpp::ServicesQoS(), requests);
         RCLCPP_INFO(node->get_logger(),
-                    "Ready: /plan_piece, /execute_piece, /move_piece, /roll_dice, /jog_grasp, /default_pose and /get_bend_ranges.");
+                    "Ready: /plan_piece, /execute_piece, /move_piece, /roll_dice, /jog_grasp, /default_pose and /get_tilt_ranges.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
         executor.add_node(node);
         executor.spin();

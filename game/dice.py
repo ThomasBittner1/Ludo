@@ -169,7 +169,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.offset_window.setWindowTitle("Joint offsets")
         self.offset_window.resize(460, 250)
         self.offset_controls = joint_offsets.JointOffsetControls(
-            self.sender, bend_for_position=lambda _position: 0.0,
+            self.sender, tilt_degrees_for_position=lambda _position: 0.0,
             is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
         self.offset_controls.message.connect(self.show_robot_message)
         self.offset_controls.save_button.clicked.connect(self.save_offsets)

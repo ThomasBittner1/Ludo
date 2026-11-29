@@ -50,7 +50,7 @@ FIELD_POSITIONS = numpy.asarray(BOARD_DATA["robot_coordinates"]["field_positions
 FIELD_POSITIONS[:, 1] += BOARD_Y_OFFSET
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
 LIFT_HEIGHT = 0.030  # Vertical lift in metres.
-BEND_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
+TILT_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
                      BOARD_HEIGHT + PICKUP_HEIGHT + LIFT_HEIGHT)
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
@@ -300,7 +300,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
     return preview, title, projection
 
 
-def draw_bend_circle(image, projection, shoulder, radius):
+def draw_tilt_circle(image, projection, shoulder, radius):
     angles = numpy.linspace(0, 2 * numpy.pi, 181)
     points = [projection.preview_at([shoulder.x + radius * numpy.cos(angle),
                                      shoulder.y + radius * numpy.sin(angle), BOARD_HEIGHT])
@@ -374,7 +374,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.debug_dialog = debug_dialog.DebugDialog(self)
         self.sender.attempt_logger = self.debug_dialog
         self.debug_dialog.run_again_requested.connect(self.run_attempt_again)
-        self.sender.prepare_bend_ranges(BEND_TABLE_HEIGHTS)
+        self.sender.prepare_tilt_ranges(TILT_TABLE_HEIGHTS)
         self.detectors = load_detectors()
         self.mapper = board_mapping.BoardMapping(BOARD_YAML)
         self.set_saved_offsets(load_joint_offsets())
@@ -418,7 +418,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.offset_window.setWindowTitle("Joint offsets")
         self.offset_window.resize(460, 250)
         self.offset_controls = joint_offsets.JointOffsetControls(
-            sender, bend_for_position=self.automatic_bend,
+            sender, tilt_degrees_for_position=self.automatic_tilt_degrees,
             is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
         self.offset_controls.message.connect(self.statusBar().showMessage)
         self.offset_controls.save_button.clicked.connect(self.save_offsets)
@@ -508,7 +508,7 @@ class GameWindow(preview_dialog.PreviewWindow):
     def invalidate_pieces(self):
         self.preview_dirty = True
 
-    def piece_snapshot(self, selected, pickup_bend):
+    def piece_snapshot(self, selected, pickup_tilt_degrees):
         """Use the displayed frame's detections, with the selected object first."""
         if not any(piece is selected for piece in self.image.pieces):
             raise ValueError("The selected piece is no longer in the displayed frame.")
@@ -522,10 +522,11 @@ class GameWindow(preview_dialog.PreviewWindow):
                 raise ValueError("Detected pieces need finite world positions.")
             target = position.copy()
             target[2] += PICKUP_HEIGHT
-            bend = (pickup_bend if piece is selected else
-                    self.sender.automatic_bend_degrees(target, BEND_TABLE_HEIGHTS[0]))
+            piece_tilt_degrees = (
+                pickup_tilt_degrees if piece is selected else
+                self.sender.automatic_tilt_degrees(target, TILT_TABLE_HEIGHTS[0]))
             offsets = numpy.round(joint_offsets.interpolate(target, self.offset_mapping), 3)
-            snapshot.append((piece, offsets, bend))
+            snapshot.append((piece, offsets, piece_tilt_degrees))
         if not snapshot or snapshot[0][0] is not selected:
             raise ValueError("The selected piece needs a valid world position.")
         return snapshot
@@ -580,9 +581,9 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.preview_dirty = True
         self.update_menu_state()
 
-    def automatic_bend(self, position):
+    def automatic_tilt_degrees(self, position):
         try:
-            return self.sender.automatic_bend_degrees(position, BEND_TABLE_HEIGHTS[0])
+            return self.sender.automatic_tilt_degrees(position, TILT_TABLE_HEIGHTS[0])
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return None
@@ -596,24 +597,25 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.preview_dirty = True
 
     def move_robot_to(self, position, *, piece=None):
-        bend = self.automatic_bend(position)
-        if bend is None:
+        gripper_tilt_degrees = self.automatic_tilt_degrees(position)
+        if gripper_tilt_degrees is None:
             return
         target = numpy.asarray(position, dtype=float).copy()
         target[2] += PICKUP_HEIGHT
         lifted = target.copy()
         lifted[2] += LIFT_HEIGHT
         try:
-            lifted_bend = self.sender.automatic_bend_degrees(lifted, BEND_TABLE_HEIGHTS[1])
-            pieces = self.piece_snapshot(piece, bend) if piece is not None else ()
+            lifted_tilt_degrees = self.sender.automatic_tilt_degrees(lifted, TILT_TABLE_HEIGHTS[1])
+            pieces = self.piece_snapshot(piece, gripper_tilt_degrees) if piece is not None else ()
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return
         # Match the three decimals displayed by the degree controls.
         offsets = numpy.round(joint_offsets.interpolate(target, self.offset_mapping), 3)
         previous = self.sender.pending
-        message = self.sender.plan(target, lifted, pickup_bend=bend, lifted_bend=lifted_bend,
-                                   joint_offsets=offsets, move_to_pickup_only=True,
+        message = self.sender.plan(target, lifted, pickup_tilt_degrees=gripper_tilt_degrees,
+                                   lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets=offsets,
+                                   move_to_pickup_only=True,
                                    pieces=pieces, grasp_height=PICKUP_HEIGHT,
                                    on_planned=self.sender.execute)
         self.statusBar().showMessage(message)
@@ -643,22 +645,23 @@ class GameWindow(preview_dialog.PreviewWindow):
             destination[2] += PICKUP_HEIGHT
             lifted_destination = destination.copy()
             lifted_destination[2] += LIFT_HEIGHT
-            pickup_bend = self.sender.common_bend_degrees(
-                [(pickup, BEND_TABLE_HEIGHTS[0]), (destination, BEND_TABLE_HEIGHTS[0])])
-            lifted_bend = self.sender.common_bend_degrees(
-                [(lifted, BEND_TABLE_HEIGHTS[1]), (lifted_destination, BEND_TABLE_HEIGHTS[1])])
+            pickup_tilt_degrees = self.sender.common_tilt_degrees(
+                [(pickup, TILT_TABLE_HEIGHTS[0]), (destination, TILT_TABLE_HEIGHTS[0])])
+            lifted_tilt_degrees = self.sender.common_tilt_degrees(
+                [(lifted, TILT_TABLE_HEIGHTS[1]), (lifted_destination, TILT_TABLE_HEIGHTS[1])])
             destination_offsets = numpy.round(joint_offsets.interpolate(destination, self.offset_mapping), 3)
-            pieces = self.piece_snapshot(piece, pickup_bend)
+            pieces = self.piece_snapshot(piece, pickup_tilt_degrees)
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move piece: {error}.")
             return
         offsets = numpy.round(joint_offsets.interpolate(pickup, self.offset_mapping), 3)
-        message = self.sender.plan(pickup, lifted, pickup_bend=pickup_bend,
-                                   lifted_bend=lifted_bend, joint_offsets=offsets,
+        message = self.sender.plan(pickup, lifted, pickup_tilt_degrees=pickup_tilt_degrees,
+                                   lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets=offsets,
                                    pieces=pieces, grasp_height=PICKUP_HEIGHT,
                                    on_planned=self.sender.execute,
                                    destination_position=destination, lifted_destination_position=lifted_destination,
-                                   destination_bend=pickup_bend, lifted_destination_bend=lifted_bend,
+                                   destination_tilt_degrees=pickup_tilt_degrees,
+                                   lifted_destination_tilt_degrees=lifted_tilt_degrees,
                                    destination_joint_offsets=destination_offsets)
         self.statusBar().showMessage(message)
         self.offset_controls.update_offsets()
@@ -742,9 +745,9 @@ class GameWindow(preview_dialog.PreviewWindow):
             distance = self.sender.robot_distance(range_position)
             distance_text = "unavailable" if distance is None else f"{distance * 1000:.1f} mm"
             menu.addAction(f"Distance to robot: {distance_text}").setEnabled(False)
-            for label, height in zip(("board", "lifted"), BEND_TABLE_HEIGHTS):
-                bend_range = self.sender.bend_range_text(range_position, height)
-                menu.addAction(f"Bend range ({label}, Z={height * 1000:g} mm): {bend_range}").setEnabled(False)
+            for label, height in zip(("board", "lifted"), TILT_TABLE_HEIGHTS):
+                tilt_range_text = self.sender.tilt_range_text(range_position, height)
+                menu.addAction(f"Tilt range ({label}, Z={height * 1000:g} mm): {tilt_range_text}").setEnabled(False)
             menu.addSeparator()
             if piece is not None:
                 add_move_action("Move robot to piece",
@@ -762,9 +765,9 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def tick(self):
         try:
-            previous_ranges = self.sender.bend_ranges
+            previous_ranges = self.sender.tilt_ranges
             message = self.sender.check_updates()
-            if self.sender.bend_ranges is not previous_ranges:
+            if self.sender.tilt_ranges is not previous_ranges:
                 self.preview_dirty = True
             if message:
                 self.statusBar().showMessage(message)
@@ -820,9 +823,9 @@ class GameWindow(preview_dialog.PreviewWindow):
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
                 offset_mapping=self.offset_mapping, field_points=fields, camera_label=self.calibration.description,
                 piece_settings=self.piece_settings(), show_joint_offsets=self.show_joint_offsets)
-            radius = self.sender.zero_bend_distances.get(BEND_TABLE_HEIGHTS[0])
+            radius = self.sender.zero_tilt_distances.get(TILT_TABLE_HEIGHTS[0])
             if radius is not None:
-                draw_bend_circle(preview, projection, self.sender.bend_ranges.shoulder, radius)
+                draw_tilt_circle(preview, projection, self.sender.tilt_ranges.shoulder, radius)
             if self.show_fps:
                 draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
             self.image.set_targets(views, projection, markers, fields)

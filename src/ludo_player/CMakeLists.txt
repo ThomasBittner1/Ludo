@@ -15,7 +15,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
-  "msg/BendRange.msg"
+  "msg/TiltRange.msg"
   "msg/DetectedPiece.msg"
   "srv/MovePiece.srv"
   "srv/PlanPiece.srv"
@@ -23,7 +23,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/RollDice.srv"
   "srv/JogGrasp.srv"
   "srv/DefaultPose.srv"
-  "srv/GetBendRanges.srv"
+  "srv/GetTiltRanges.srv"
   DEPENDENCIES geometry_msgs
 )
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)

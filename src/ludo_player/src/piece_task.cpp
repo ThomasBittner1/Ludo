@@ -36,14 +36,14 @@ srv::MovePiece::Request move_request(const srv::PlanPiece::Request& request)
     srv::MovePiece::Request result;
     result.pickup_position = request.pickup_position;
     result.lifted_position = request.lifted_position;
-    result.pickup_bend = request.pickup_bend;
-    result.lifted_bend = request.lifted_bend;
+    result.pickup_tilt_radians = request.pickup_tilt_radians;
+    result.lifted_tilt_radians = request.lifted_tilt_radians;
     result.joint_offsets = request.joint_offsets;
     result.move_to_pickup_only = request.move_to_pickup_only;
     result.destination_position = request.destination_position;
     result.lifted_destination_position = request.lifted_destination_position;
-    result.destination_bend = request.destination_bend;
-    result.lifted_destination_bend = request.lifted_destination_bend;
+    result.destination_tilt_radians = request.destination_tilt_radians;
+    result.lifted_destination_tilt_radians = request.lifted_destination_tilt_radians;
     result.destination_joint_offsets = request.destination_joint_offsets;
     result.pieces = request.pieces;
     return result;
@@ -120,8 +120,8 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
     if (!current)
         throw std::runtime_error("Current robot state is unavailable.");
 
-    const auto pickup_joint_radians = arm_target(pickup, request.joint_offsets, request.pickup_bend);
-    const auto lifted_joint_radians = arm_target(lifted, request.joint_offsets, request.lifted_bend);
+    const auto pickup_joint_radians = arm_target(pickup, request.joint_offsets, request.pickup_tilt_radians);
+    const auto lifted_joint_radians = arm_target(lifted, request.joint_offsets, request.lifted_tilt_radians);
     auto transfer_lift_joint_radians = pickup_joint_radians;
     for (auto& [name, position] : transfer_lift_joint_radians)
         position += TRANSFER_LIFT_FRACTION * (lifted_joint_radians.at(name) - position);
@@ -129,9 +129,9 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
     std::map<std::string, double> destination_lift_joint_radians;
     if (!request.move_to_pickup_only)
     {
-        release_joint_radians = arm_target(release, request.destination_joint_offsets, request.destination_bend);
+        release_joint_radians = arm_target(release, request.destination_joint_offsets, request.destination_tilt_radians);
         destination_lift_joint_radians = arm_target(
-            lifted_destination, request.destination_joint_offsets, request.lifted_destination_bend);
+            lifted_destination, request.destination_joint_offsets, request.lifted_destination_tilt_radians);
     }
 
     auto prepared = std::make_shared<PreparedPiece>();
@@ -148,7 +148,7 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         if (std::hypot(pickup.x - first.base.point.x, pickup.y - first.base.point.y) > 1e-9)
             throw std::invalid_argument("The first snapshot piece must match the pickup position.");
         first.grasp_height = pickup.z - first.base.point.z;
-        first.bend = request.pickup_bend;
+        first.gripper_tilt_radians = request.pickup_tilt_radians;
         first.joint_offsets = request.joint_offsets;
         std::vector<geometry_msgs::msg::Pose> poses;
         for (const auto& piece : pieces)

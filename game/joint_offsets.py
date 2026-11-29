@@ -134,10 +134,10 @@ def draw(image, offset_map, project, board_height):
 class JointOffsetControls(QtWidgets.QWidget):
     message = QtCore.pyqtSignal(str)
 
-    def __init__(self, sender, *, bend_for_position, is_menu_open=None, compact=False, parent=None):
+    def __init__(self, sender, *, tilt_degrees_for_position, is_menu_open=None, compact=False, parent=None):
         super().__init__(parent)
         self.sender = sender
-        self.bend_for_position = bend_for_position
+        self.tilt_degrees_for_position = tilt_degrees_for_position
         self.is_menu_open = is_menu_open or (lambda: getattr(self.window(), "menu_open", False))
         self.last_move_position = None
         layout = QtWidgets.QGridLayout(self) if compact else QtWidgets.QHBoxLayout(self)
@@ -222,8 +222,9 @@ class JointOffsetControls(QtWidgets.QWidget):
         if self.sender.joint_offsets is not None and numpy.allclose(
                 offsets, self.sender.joint_offsets, rtol=0, atol=1e-9):
             return
-        bend = self.bend_for_position(self.last_move_position)
-        if bend is None:
+        gripper_tilt_degrees = self.tilt_degrees_for_position(self.last_move_position)
+        if gripper_tilt_degrees is None:
             return
-        self.message.emit(self.sender.adjust(self.last_move_position, bend=bend, joint_offsets=offsets))
+        self.message.emit(self.sender.adjust(
+            self.last_move_position, gripper_tilt_degrees=gripper_tilt_degrees, joint_offsets=offsets))
         self.update_offsets()
