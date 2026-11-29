@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cstddef>
-#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -47,8 +46,6 @@ public:
     std::size_t revision() const { return revision_; }
     bool held_piece() const { return attached_.has_value(); }
     void allow_contact(const std::vector<std::string>& link_names, bool all_pieces = false);
-    void with_bowl_collisions_disabled(const std::vector<std::string>& robot_links,
-                                      const std::function<void()>& operation);
     void restore_collisions();
     bool trajectory_is_collision_free(const robot_trajectory::RobotTrajectory& trajectory,
                                      const planning_scene::PlanningSceneConstPtr& scene) const;
@@ -65,6 +62,7 @@ private:
     std::string box_geometry_;
     std::optional<geometry_msgs::msg::Point> dice_release_position_;
     std::vector<geometry_msgs::msg::Point> box_tip_outline_;
+    std::vector<geometry_msgs::msg::Point> box_extension_triangles_;
     std::vector<moveit_msgs::msg::CollisionObject> pieces_;
     std::optional<moveit_msgs::msg::AttachedCollisionObject> attached_;
     std::optional<moveit_msgs::msg::AllowedCollisionMatrix> saved_collision_matrix_;

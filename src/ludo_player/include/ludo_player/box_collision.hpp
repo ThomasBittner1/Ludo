@@ -11,7 +11,7 @@ namespace ludo_player
 inline constexpr double BOX_OUTWARD_THICKNESS = 0.010;  // Metres beyond the saved outline.
 inline constexpr double BOX_INWARD_THICKNESS = 0.004;   // Metres into the saved opening.
 inline constexpr double BOX_FLOOR_DEPTH = 0.050;        // Metres below the saved base plane.
-inline constexpr double BOX_TOP_CLEARANCE = 0.010;     // Vertical extension above the saved rim.
+inline constexpr double BOX_TOP_CLEARANCE = 0.030;     // Vertical extension above the saved rim.
 
 // Sample the same four cubic Bezier arcs used by the Dice circle preview.
 // Rectangle corners are in world-frame metres, ordered top-left, top-right,

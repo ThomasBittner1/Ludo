@@ -29,6 +29,41 @@ constexpr double CEILING_SIZE = 1.0;
 constexpr double CEILING_THICKNESS = 0.2;
 constexpr double CEILING_MIN_Y = 0.01425;
 constexpr double PIECE_COLLISION_EXTRA_HEIGHT = 0.005;
+// Separate the colored overlay from the collision surface to prevent flickering.
+constexpr double BOX_EXTENSION_VISUAL_OFFSET = 0.0001;
+
+std::vector<geometry_msgs::msg::Point> box_extension_triangles(
+    const moveit_msgs::msg::CollisionObject& box, double rim_height)
+{
+    std::vector<geometry_msgs::msg::Point> result;
+    for (const auto& mesh : box.meshes)
+        for (const auto& triangle : mesh.triangles)
+        {
+            const auto& indices = triangle.vertex_indices;
+            if (!std::all_of(indices.begin(), indices.end(), [&](auto index) {
+                    return mesh.vertices[index].z >= rim_height - 1e-9;
+                }))
+                continue;
+            const auto vertex = [&](auto index) {
+                const auto& point = mesh.vertices[index];
+                return Eigen::Vector3d(point.x, point.y, point.z);
+            };
+            const Eigen::Vector3d normal = (vertex(indices[1]) - vertex(indices[0])).cross(
+                vertex(indices[2]) - vertex(indices[0]));
+            if (normal.norm() < 1e-12)
+                continue;
+            const Eigen::Vector3d offset = normal.normalized() * BOX_EXTENSION_VISUAL_OFFSET;
+            for (const auto index : indices)
+            {
+                auto point = mesh.vertices[index];
+                point.x += offset.x();
+                point.y += offset.y();
+                point.z += offset.z();
+                result.push_back(point);
+            }
+        }
+    return result;
+}
 
 bool is_piece(const std::string& name)
 {
@@ -215,11 +250,17 @@ void Scene::initialize()
     // link1 is fixed to world: ignore it for existing pairs and future objects.
     collisions.setEntry("link1", true);
     collisions.setDefaultEntry("link1", true);
+    // The whole bowl, including its extension, checks only the final arm sections.
+    collisions.setDefaultEntry("ludo_box", false);
+    collisions.setEntry("ludo_box", std::vector<std::string>{"link1", "link2", "link3"}, true);
+    collisions.setEntry("ludo_box", std::vector<std::string>{
+        "link4", "link5", "gripper_left_link", "gripper_right_link",
+        "gripper_left_pad", "gripper_right_pad"}, false);
     moveit_msgs::msg::PlanningScene update;
     update.is_diff = true;
     collisions.getMessage(update.allowed_collision_matrix);
     if (!interface_.applyPlanningScene(update))
-        throw std::runtime_error("Could not exclude the fixed base from collision checking.");
+        throw std::runtime_error("Could not configure robot collision permissions.");
     ++revision_;
     try
     {
@@ -268,6 +309,7 @@ void Scene::update_box()
         dice_release_position_ = release;
         box_tip_outline_ = sample_box_circle(tip);
         box_tip_outline_.push_back(box_tip_outline_.front());
+        box_extension_triangles_ = box_extension_triangles(box, tip.front().z);
         publish_environment();
         RCLCPP_INFO(node_->get_logger(), "Loaded lofted box walls from %s: %.1f mm outward, %.1f mm inward.",
                     box_yaml_.c_str(), BOX_OUTWARD_THICKNESS * 1000, BOX_INWARD_THICKNESS * 1000);
@@ -472,24 +514,6 @@ void Scene::allow_collisions(const std::vector<std::string>& object_ids,
     ++revision_;
 }
 
-void Scene::with_bowl_collisions_disabled(const std::vector<std::string>& robot_links,
-                                         const std::function<void()>& operation)
-{
-    if (saved_collision_matrix_)
-        throw std::runtime_error("Contact permissions have not been restored.");
-    try
-    {
-        allow_collisions({"ludo_box"}, robot_links);
-        operation();
-    }
-    catch (...)
-    {
-        restore_collisions();
-        throw;
-    }
-    restore_collisions();
-}
-
 void Scene::restore_collisions()
 {
     if (!saved_collision_matrix_)
@@ -598,6 +622,20 @@ void Scene::publish_environment()
     rim.color.r = rim.color.g = rim.color.a = 1.0;
     rim.points = box_tip_outline_;
     markers.markers.push_back(rim);
+    visualization_msgs::msg::Marker extension;
+    extension.header = rim.header;
+    extension.ns = "box_extension";
+    extension.id = 0;
+    extension.type = extension.TRIANGLE_LIST;
+    extension.action = box_extension_triangles_.empty() ? extension.DELETE : extension.ADD;
+    extension.pose.orientation.w = 1.0;
+    extension.scale.x = extension.scale.y = extension.scale.z = 1.0;
+    extension.color.r = 1.0;
+    extension.color.g = 0.45;
+    extension.color.b = 0.05;
+    extension.color.a = 1.0;
+    extension.points = box_extension_triangles_;
+    markers.markers.push_back(extension);
     // Show the same finite ceiling used by collision checking.
     visualization_msgs::msg::Marker ceiling;
     ceiling.header.frame_id = "world";
