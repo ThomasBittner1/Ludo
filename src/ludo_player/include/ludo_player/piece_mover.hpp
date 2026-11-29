@@ -19,6 +19,11 @@
 #include <ludo_player/srv/get_tilt_ranges.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
 
+namespace moveit::task_constructor
+{
+class SolutionBase;
+}
+
 namespace ludo_player
 {
 class PieceMover
@@ -35,6 +40,7 @@ public:
 private:
     struct PreparedPiece;
     std::string prepare_piece(const srv::MovePiecePlan::Request& request);
+    void execute_steps(const moveit::task_constructor::SolutionBase& solution, const PreparedPiece& prepared);
     static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry
     {

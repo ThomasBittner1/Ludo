@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <functional>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -31,33 +30,6 @@ struct PieceMover::PreparedPiece
 
 namespace
 {
-// Container solutions wrap the actual, ordered motion/scene steps.
-void visit_steps(const mtc::SolutionBase& solution,
-                 const std::function<void(const mtc::SubTrajectory&)>& visit)
-{
-    if (const auto* sequence = dynamic_cast<const mtc::SolutionSequence*>(&solution))
-        for (const auto* child : sequence->solutions())
-            visit_steps(*child, visit);
-    else if (const auto* wrapped = dynamic_cast<const mtc::WrappedSolution*>(&solution))
-        visit_steps(*wrapped->wrapped(), visit);
-    else if (const auto* step = dynamic_cast<const mtc::SubTrajectory*>(&solution))
-        visit(*step);
-    else
-        throw std::runtime_error("Unsupported task solution type.");
-}
-
-bool same_environment(const planning_scene::PlanningScene& first,
-                       const planning_scene::PlanningScene& second)
-{
-    moveit_msgs::msg::PlanningScene a, b;
-    first.getPlanningSceneMsg(a);
-    second.getPlanningSceneMsg(b);
-    return a.world == b.world && a.allowed_collision_matrix == b.allowed_collision_matrix &&
-           a.fixed_frame_transforms == b.fixed_frame_transforms &&
-           a.link_padding == b.link_padding && a.link_scale == b.link_scale &&
-           a.robot_state.attached_collision_objects == b.robot_state.attached_collision_objects;
-}
-
 void require_start_state(const moveit::core::RobotState& actual,
                          const moveit::core::RobotState& expected, double angular_tolerance)
 {
@@ -244,6 +216,47 @@ srv::MovePiecePlan::Response PieceMover::move_piece_plan(const srv::MovePiecePla
     return response;
 }
 
+void PieceMover::execute_steps(const mtc::SolutionBase& solution, const PreparedPiece& prepared)
+{
+    if (const auto* sequence = dynamic_cast<const mtc::SolutionSequence*>(&solution))
+        for (const auto* child : sequence->solutions())
+            execute_steps(*child, prepared);
+    else if (const auto* wrapped = dynamic_cast<const mtc::WrappedSolution*>(&solution))
+        execute_steps(*wrapped->wrapped(), prepared);
+    else if (const auto* step = dynamic_cast<const mtc::SubTrajectory*>(&solution))
+    {
+        if (dynamic_cast<const mtc::stages::FixedState*>(step->creator()))
+            return;
+        RCLCPP_INFO(node_->get_logger(), "Execute: %s", step->creator()->name().c_str());
+        const auto trajectory = step->trajectory();
+        if (trajectory && !trajectory->empty())
+        {
+            const auto gripper = prepared.gripper_velocity_scalings.find(step->creator());
+            if (gripper != prepared.gripper_velocity_scalings.end() && gripper->second < 0.3)
+                move_gripper_gradually(
+                    trajectory->getFirstWayPoint().getVariablePosition("gripper_left_joint"),
+                    trajectory->getLastWayPoint().getVariablePosition("gripper_left_joint"), gripper->second);
+            else
+            {
+                moveit::planning_interface::MoveGroupInterface::Plan plan;
+                moveit::core::robotStateToRobotStateMsg(trajectory->getFirstWayPoint(), plan.start_state);
+                trajectory->getRobotTrajectoryMsg(plan.trajectory);
+                auto& interface = gripper != prepared.gripper_velocity_scalings.end() ? gripper_interface_ : arm_interface_;
+                if (interface.execute(plan) != moveit::core::MoveItErrorCode::SUCCESS)
+                    throw std::runtime_error(step->creator()->name() + ": execution failed.");
+            }
+        }
+        else
+        {
+            moveit_msgs::msg::PlanningScene update;
+            step->end()->scene()->getPlanningSceneDiffMsg(update);
+            scene_.apply_task_scene(update);
+        }
+    }
+    else
+        throw std::runtime_error("Unsupported task solution type.");
+}
+
 srv::MovePieceExecute::Response PieceMover::move_piece_execute(const srv::MovePieceExecute::Request& request)
 {
     const auto found = prepared_pieces_.find(request.plan_id);
@@ -253,9 +266,6 @@ srv::MovePieceExecute::Response PieceMover::move_piece_execute(const srv::MovePi
     prepared_pieces_.erase(found); // A prepared task can only be executed once.
     if (scene_.revision() != prepared->scene_revision)
         throw std::runtime_error("Scene changed since planning; prepare the piece move again.");
-    const auto live = scene_.snapshot(arm_interface_.getRobotModel());
-    if (!same_environment(*live, *prepared->initial_scene->getParent()))
-        throw std::runtime_error("Environment changed since planning; prepare the piece move again.");
     const auto current = arm_interface_.getCurrentState(2.0);
     if (!current)
         throw std::runtime_error("Current robot state is unavailable.");
@@ -267,35 +277,7 @@ srv::MovePieceExecute::Response PieceMover::move_piece_execute(const srv::MovePi
     scene_.apply_task_scene(initial);
     try
     {
-        visit_steps(*prepared->task.solutions().front(), [&](const mtc::SubTrajectory& step) {
-            if (dynamic_cast<const mtc::stages::FixedState*>(step.creator()))
-                return;
-            RCLCPP_INFO(node_->get_logger(), "Execute: %s", step.creator()->name().c_str());
-            const auto trajectory = step.trajectory();
-            if (trajectory && !trajectory->empty())
-            {
-                const auto gripper = prepared->gripper_velocity_scalings.find(step.creator());
-                if (gripper != prepared->gripper_velocity_scalings.end() && gripper->second < 0.3)
-                    move_gripper_gradually(
-                        trajectory->getFirstWayPoint().getVariablePosition("gripper_left_joint"),
-                        trajectory->getLastWayPoint().getVariablePosition("gripper_left_joint"), gripper->second);
-                else
-                {
-                    moveit::planning_interface::MoveGroupInterface::Plan plan;
-                    moveit::core::robotStateToRobotStateMsg(trajectory->getFirstWayPoint(), plan.start_state);
-                    trajectory->getRobotTrajectoryMsg(plan.trajectory);
-                    auto& interface = gripper != prepared->gripper_velocity_scalings.end() ? gripper_interface_ : arm_interface_;
-                    if (interface.execute(plan) != moveit::core::MoveItErrorCode::SUCCESS)
-                        throw std::runtime_error(step.creator()->name() + ": execution failed.");
-                }
-            }
-            else
-            {
-                moveit_msgs::msg::PlanningScene update;
-                step.end()->scene()->getPlanningSceneDiffMsg(update);
-                scene_.apply_task_scene(update);
-            }
-        });
+        execute_steps(*prepared->task.solutions().front(), *prepared);
     }
     catch (...)
     {
