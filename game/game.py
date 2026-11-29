@@ -630,7 +630,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         if accepted:
             self.move_piece(piece, field_id=field_id)
 
-    def move_piece(self, piece, field_id=None):
+    def move_piece(self, piece, *, field_id):
         if piece.board_position is None:
             self.statusBar().showMessage("Piece position unavailable. Keep the ArUco markers visible.")
             return
@@ -638,23 +638,16 @@ class GameWindow(preview_dialog.PreviewWindow):
         pickup[2] += PICKUP_HEIGHT
         lifted = pickup.copy()
         lifted[2] += LIFT_HEIGHT
-        destination_args = {}
         try:
-            destination, lifted_destination = pickup, lifted
-            if field_id is not None:
-                destination = FIELD_POSITIONS[field_id].copy()
-                destination[2] += PICKUP_HEIGHT
-                lifted_destination = destination.copy()
-                lifted_destination[2] += LIFT_HEIGHT
+            destination = FIELD_POSITIONS[field_id].copy()
+            destination[2] += PICKUP_HEIGHT
+            lifted_destination = destination.copy()
+            lifted_destination[2] += LIFT_HEIGHT
             pickup_bend = self.sender.common_bend_degrees(
                 [(pickup, BEND_TABLE_HEIGHTS[0]), (destination, BEND_TABLE_HEIGHTS[0])])
             lifted_bend = self.sender.common_bend_degrees(
                 [(lifted, BEND_TABLE_HEIGHTS[1]), (lifted_destination, BEND_TABLE_HEIGHTS[1])])
-            if field_id is not None:
-                destination_args = dict(
-                    destination_position=destination, lifted_destination_position=lifted_destination,
-                    destination_bend=pickup_bend, lifted_destination_bend=lifted_bend,
-                    destination_joint_offsets=numpy.round(joint_offsets.interpolate(destination, self.offset_mapping), 3))
+            destination_offsets = numpy.round(joint_offsets.interpolate(destination, self.offset_mapping), 3)
             pieces = self.piece_snapshot(piece, pickup_bend)
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move piece: {error}.")
@@ -663,7 +656,10 @@ class GameWindow(preview_dialog.PreviewWindow):
         message = self.sender.plan(pickup, lifted, pickup_bend=pickup_bend,
                                    lifted_bend=lifted_bend, joint_offsets=offsets,
                                    pieces=pieces, grasp_height=PICKUP_HEIGHT,
-                                   on_planned=self.sender.execute, **destination_args)
+                                   on_planned=self.sender.execute,
+                                   destination_position=destination, lifted_destination_position=lifted_destination,
+                                   destination_bend=pickup_bend, lifted_destination_bend=lifted_bend,
+                                   destination_joint_offsets=destination_offsets)
         self.statusBar().showMessage(message)
         self.offset_controls.update_offsets()
 
@@ -753,8 +749,6 @@ class GameWindow(preview_dialog.PreviewWindow):
             if piece is not None:
                 add_move_action("Move robot to piece",
                                 lambda: self.move_robot_to(piece.board_position, piece=piece),
-                                piece.board_position is not None)
-                add_move_action("Move piece to same place", lambda: self.move_piece(piece),
                                 piece.board_position is not None)
                 add_move_action("Move piece to field…", lambda: self.move_piece_to_field(piece),
                                 piece.board_position is not None)

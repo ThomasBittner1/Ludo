@@ -9,8 +9,7 @@ float64 lifted_bend
 float64[4] joint_offsets
 # Stop after approaching and lowering, leaving the gripper open.
 bool move_to_pickup_only
-# Optional destination. If false, release at the original pickup position.
-bool has_destination
+# Required for a complete piece move; ignored when move_to_pickup_only is true.
 geometry_msgs/Point destination_position
 geometry_msgs/Point lifted_destination_position
 float64 destination_bend

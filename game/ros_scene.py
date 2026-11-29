@@ -1,5 +1,6 @@
 """Send world positions in metres and convert bend and arm offsets to ROS radians."""
 
+import copy
 import time
 import pathlib
 import types
@@ -129,7 +130,7 @@ class PieceSender:
         if self.node is None:
             return self.error
         try:
-            parameters = dict(record["parameters"])
+            parameters = copy.deepcopy(dict(record["parameters"]))
             if "just_move_to" in parameters:
                 parameters.setdefault("move_to_pickup_only", parameters.pop("just_move_to"))
         except (KeyError, TypeError, ValueError) as error:
@@ -154,6 +155,9 @@ class PieceSender:
             # Ordinary saved attempts used to include this field too.
             if not jog and parameters.pop("no_pieces", False):
                 return "Cannot repeat an attempt from the removed no-pieces mode. Record a new movement."
+            if (not jog and not parameters.pop("has_destination", "destination_position" in parameters)
+                    and not parameters.get("move_to_pickup_only", False)):
+                return "Cannot repeat a pickup-and-return attempt. Choose a destination field for a new movement."
             rosidl_runtime_py.set_message.set_message_fields(request, parameters)
         except Exception as error:
             return f"Cannot repeat attempt: {error}"
@@ -333,7 +337,7 @@ class PieceSender:
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
         request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, pickup)
         request.lifted_position.x, request.lifted_position.y, request.lifted_position.z = map(float, lifted)
-        if destination_position is not None:
+        if not move_to_pickup_only:
             destination = numpy.asarray(destination_position, dtype=float)
             lifted_destination = numpy.asarray(lifted_destination_position, dtype=float)
             destination_offsets = (numpy.zeros(4) if destination_joint_offsets is None
@@ -345,7 +349,6 @@ class PieceSender:
                 return "Supply finite destination bend angles in degrees."
             if destination_offsets.shape != (4,) or not numpy.isfinite(destination_offsets).all():
                 return "Supply four finite destination joint offsets in degrees."
-            request.has_destination = True
             request.destination_position.x, request.destination_position.y, request.destination_position.z = map(float, destination)
             request.lifted_destination_position.x, request.lifted_destination_position.y, request.lifted_destination_position.z = map(float, lifted_destination)
             request.destination_bend = float(numpy.deg2rad(destination_bend))

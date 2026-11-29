@@ -27,7 +27,6 @@ struct PieceMover::PreparedPiece
     std::size_t scene_revision = 0;
     std::map<const mtc::Stage*, double> gripper_velocity_scalings;
     bool move_to_pickup_only = false;
-    bool has_destination = false;
 };
 
 namespace
@@ -41,7 +40,6 @@ srv::MovePiece::Request move_request(const srv::PlanPiece::Request& request)
     result.lifted_bend = request.lifted_bend;
     result.joint_offsets = request.joint_offsets;
     result.move_to_pickup_only = request.move_to_pickup_only;
-    result.has_destination = request.has_destination;
     result.destination_position = request.destination_position;
     result.lifted_destination_position = request.lifted_destination_position;
     result.destination_bend = request.destination_bend;
@@ -102,16 +100,22 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
     const auto& pickup = request.pickup_position;
     const auto& lifted = request.lifted_position;
-    const auto& release = request.has_destination ? request.destination_position : pickup;
-    const auto& lifted_destination = request.has_destination ? request.lifted_destination_position : lifted;
-    for (const auto& point : {pickup, lifted, release, lifted_destination})
+    const auto& release = request.destination_position;
+    const auto& lifted_destination = request.lifted_destination_position;
+    for (const auto& point : {pickup, lifted})
         if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
-            throw std::invalid_argument("Pickup and destination positions must contain finite world coordinates.");
+            throw std::invalid_argument("Pickup and lifted positions must contain finite world coordinates.");
     if (std::hypot(pickup.x - lifted.x, pickup.y - lifted.y) > 1e-9 || lifted.z <= pickup.z)
         throw std::invalid_argument("The lifted position must be vertically above the pickup position.");
-    if (std::hypot(release.x - lifted_destination.x, release.y - lifted_destination.y) > 1e-9 ||
-        lifted_destination.z <= release.z)
-        throw std::invalid_argument("The lifted destination must be vertically above the release position.");
+    if (!request.move_to_pickup_only)
+    {
+        for (const auto& point : {release, lifted_destination})
+            if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+                throw std::invalid_argument("Destination and lifted destination must contain finite world coordinates.");
+        if (std::hypot(release.x - lifted_destination.x, release.y - lifted_destination.y) > 1e-9 ||
+            lifted_destination.z <= release.z)
+            throw std::invalid_argument("The lifted destination must be vertically above the destination.");
+    }
     const auto current = arm_interface_.getCurrentState(2.0);
     if (!current)
         throw std::runtime_error("Current robot state is unavailable.");
@@ -121,17 +125,20 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
     auto transfer_lift_joint_radians = pickup_joint_radians;
     for (auto& [name, position] : transfer_lift_joint_radians)
         position += TRANSFER_LIFT_FRACTION * (lifted_joint_radians.at(name) - position);
-    const auto release_joint_radians = request.has_destination ?
-        arm_target(release, request.destination_joint_offsets, request.destination_bend) : pickup_joint_radians;
-    const auto destination_lift_joint_radians = request.has_destination ?
-        arm_target(lifted_destination, request.destination_joint_offsets, request.lifted_destination_bend) : lifted_joint_radians;
+    std::map<std::string, double> release_joint_radians;
+    std::map<std::string, double> destination_lift_joint_radians;
+    if (!request.move_to_pickup_only)
+    {
+        release_joint_radians = arm_target(release, request.destination_joint_offsets, request.destination_bend);
+        destination_lift_joint_radians = arm_target(
+            lifted_destination, request.destination_joint_offsets, request.lifted_destination_bend);
+    }
 
     auto prepared = std::make_shared<PreparedPiece>();
     const auto model = arm_interface_.getRobotModel();
     prepared->task.setRobotModel(model);
     prepared->scene_revision = scene_.revision();
     prepared->move_to_pickup_only = request.move_to_pickup_only;
-    prepared->has_destination = request.has_destination;
     if (request.pieces.empty())
         prepared->initial_scene = scene_.snapshot(model)->diff();
     else
@@ -147,7 +154,7 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         for (const auto& piece : pieces)
             poses.push_back(corrected_piece_pose(piece));
         std::optional<Eigen::Isometry3d> transfer;
-        if (request.has_destination)
+        if (!request.move_to_pickup_only)
         {
             moveit::core::RobotState state(model);
             state.setToDefaultValues();
@@ -197,7 +204,6 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         prepared->task.add(std::move(gripper_move_propagator));
     };
     auto& main_container = *prepared->task.stages();
-    const auto collision_matrix = prepared->initial_scene->getAllowedCollisionMatrix();
     if (!request.pieces.empty())
     {
         auto contact_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Allow gripper contact");
@@ -214,20 +220,15 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         attach_propagator->attachObject("ludo_piece_0", "piece_grasp_frame");
         prepared->task.add(std::move(attach_propagator));
         auto transfer_fallbacks = std::make_unique<mtc::Fallbacks>("Transfer piece");
-        if (request.has_destination)
-        {
-            auto short_path_container = std::make_unique<mtc::SerialContainer>("Short transfer");
-            add_arm_propagator(*short_path_container, "Lift 30%", transfer_lift_joint_radians, 0.025);
-            add_arm_propagator(*short_path_container, "Move to destination", release_joint_radians,
-                               0.1, 0.1);
-            transfer_fallbacks->insert(std::move(short_path_container));
-        }
+        auto short_path_container = std::make_unique<mtc::SerialContainer>("Short transfer");
+        add_arm_propagator(*short_path_container, "Lift 30%", transfer_lift_joint_radians, 0.025);
+        add_arm_propagator(*short_path_container, "Move to destination", release_joint_radians,
+                           0.1, 0.1);
+        transfer_fallbacks->insert(std::move(short_path_container));
         auto high_path_container = std::make_unique<mtc::SerialContainer>("High transfer");
         add_arm_propagator(*high_path_container, "Lift from pickup", lifted_joint_radians, 0.10);
-        if (request.has_destination)
-            add_arm_propagator(*high_path_container, "Move above destination", destination_lift_joint_radians, 0.10);
-        add_arm_propagator(*high_path_container, request.has_destination ? "Lower to destination" : "Return to pickup",
-                           release_joint_radians, 0.025);
+        add_arm_propagator(*high_path_container, "Move above destination", destination_lift_joint_radians, 0.10);
+        add_arm_propagator(*high_path_container, "Lower to destination", release_joint_radians, 0.025);
         transfer_fallbacks->insert(std::move(high_path_container));
         prepared->task.add(std::move(transfer_fallbacks));
         add_gripper_propagator("Release piece slowly", "piece_open_half", 0.05);
@@ -238,11 +239,6 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         add_arm_propagator(main_container, "Lift after release", destination_lift_joint_radians, 0.10);
         add_arm_propagator(main_container, "Default pose", default_joints_, 1.0);
     }
-    auto restore_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Restore piece collisions");
-    restore_propagator->setCallback([collision_matrix](const auto& scene, const auto&) {
-        scene->getAllowedCollisionMatrixNonConst() = collision_matrix;
-    });
-    prepared->task.add(std::move(restore_propagator));
     RCLCPP_INFO(node_->get_logger(), "Planning complete piece task before execution.");
     if (prepared->task.plan(1) != moveit::core::MoveItErrorCode::SUCCESS || prepared->task.solutions().empty())
     {
@@ -338,7 +334,7 @@ srv::ExecutePiece::Response PieceMover::execute_piece(const srv::ExecutePiece::R
     srv::ExecutePiece::Response response;
     response.success = true;
     response.message = prepared->move_to_pickup_only ? "Robot moved to pickup position." :
-        prepared->has_destination ? "Piece moved to destination." : "Pickup-and-return motion sequence completed.";
+        "Piece moved to destination.";
     return response;
 }
 
