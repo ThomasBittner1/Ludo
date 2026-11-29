@@ -7,7 +7,7 @@ float64 lifted_bend
 # Additive offsets at both positions, joint1 through joint4, in radians.
 float64[4] joint_offsets
 # Stop after approaching and lowering, leaving the gripper open.
-bool just_move_to
+bool move_to_pickup_only
 # Optional destination. If false, release at the original pickup position.
 bool has_destination
 geometry_msgs/Point destination_position

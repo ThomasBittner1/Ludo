@@ -128,13 +128,18 @@ class PieceSender:
     def run_again(self, record):
         if self.node is None:
             return self.error
+        try:
+            parameters = dict(record["parameters"])
+            if "just_move_to" in parameters:
+                parameters.setdefault("move_to_pickup_only", parameters.pop("just_move_to"))
+        except (KeyError, TypeError, ValueError) as error:
+            return f"Cannot repeat attempt: {error}"
         if record["command"].endswith(": /roll_dice"):
             try:
-                parameters = record["parameters"]
                 position = parameters["pickup_position"]
                 offsets = numpy.rad2deg(parameters["joint_offsets"])
                 return self.roll_dice([position[axis] for axis in ("x", "y", "z")],
-                                      joint_offsets=offsets, just_move_to=parameters["just_move_to"])
+                                      joint_offsets=offsets, move_to_pickup_only=parameters["move_to_pickup_only"])
             except (KeyError, TypeError, ValueError) as error:
                 return f"Cannot repeat attempt: {error}"
         jog = record["command"].endswith(": /jog_grasp")
@@ -146,20 +151,19 @@ class PieceSender:
 
         try:
             request = (ludo_player.srv.JogGrasp if jog else ludo_player.srv.PlanPiece).Request()
-            parameters = dict(record["parameters"])
             # Ordinary saved attempts used to include this field too.
             if not jog and parameters.pop("no_pieces", False):
                 return "Cannot repeat an attempt from the removed no-pieces mode. Record a new movement."
             rosidl_runtime_py.set_message.set_message_fields(request, parameters)
         except Exception as error:
             return f"Cannot repeat attempt: {error}"
-        just_move_to = not jog and request.just_move_to
-        if jog or just_move_to:
+        move_to_pickup_only = not jog and request.move_to_pickup_only
+        if jog or move_to_pickup_only:
             target = request.target if jog else request.pickup_position
             self.pending_target = numpy.array([target.x, target.y, target.z])
             self.pending_joint_offsets = numpy.rad2deg(request.joint_offsets)
             self.last_move_position = self.joint_offsets = None
-        kind = "Move robot" if jog or just_move_to else "Move piece"
+        kind = "Move robot" if jog or move_to_pickup_only else "Move piece"
         error = (self.submit_move(request, kind) if jog else
                  self.submit_plan(request, kind, self.execute))
         return error or "Running saved movement attempt…"
@@ -277,7 +281,7 @@ class PieceSender:
         return self.plan(*args, on_planned=self.execute, **kwargs)
 
     def plan(self, pickup_position, lifted_position, *, pickup_bend, lifted_bend, joint_offsets=None,
-             just_move_to=False, destination_position=None, lifted_destination_position=None,
+             move_to_pickup_only=False, destination_position=None, lifted_destination_position=None,
              destination_bend=0.0, lifted_destination_bend=0.0, destination_joint_offsets=None,
              pieces=(), grasp_height=None, on_planned=None):
         """Prepare a move without moving; optionally call on_planned(plan_id) on success."""
@@ -298,9 +302,9 @@ class PieceSender:
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.PlanPiece.Request()
-        if not hasattr(request, "pieces"):
+        if not hasattr(request, "pieces") or not hasattr(request, "move_to_pickup_only"):
             return "PlanPiece interface outdated. Rebuild ludo_player and source install/setup.bash."
-        if not just_move_to and not pieces:
+        if not move_to_pickup_only and not pieces:
             return "Pickup requires a camera snapshot with the selected piece first."
         if pieces:
             if grasp_height is None or not numpy.isfinite(grasp_height) or grasp_height <= 0:
@@ -323,7 +327,7 @@ class PieceSender:
                 entry.bend = float(numpy.deg2rad(piece_bend))
                 entry.grasp_height = float(grasp_height)
                 request.pieces.append(entry)
-        request.just_move_to = just_move_to
+        request.move_to_pickup_only = move_to_pickup_only
         request.pickup_bend = float(numpy.deg2rad(pickup_bend))
         request.lifted_bend = float(numpy.deg2rad(lifted_bend))
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
@@ -349,12 +353,12 @@ class PieceSender:
             request.destination_joint_offsets = numpy.deg2rad(destination_offsets).tolist()
         print(f"sending service /plan_piece: pickup={pickup.tolist()}, lifted={lifted.tolist()} (world m), "
               f"pickup_bend_deg={pickup_bend}, lifted_bend_deg={lifted_bend}, "
-              f"joint_offsets_deg={offsets.tolist()}, just_move_to={just_move_to}, "
+              f"joint_offsets_deg={offsets.tolist()}, move_to_pickup_only={move_to_pickup_only}, "
               f"destination={destination_position}, pieces={len(request.pieces)}", flush=True)
-        if just_move_to:
+        if move_to_pickup_only:
             self.pending_target = pickup.copy()
             self.pending_joint_offsets = offsets.copy()
-        error = self.submit_plan(request, "Move robot" if just_move_to else "Move piece", on_planned)
+        error = self.submit_plan(request, "Move robot" if move_to_pickup_only else "Move piece", on_planned)
         return error or "Planning complete robot movement…"
 
     def execute(self, plan_id):
@@ -386,7 +390,7 @@ class PieceSender:
             self.prepared_moves.pop(plan_id, None)
         return error or "Executing prepared robot movement…"
 
-    def roll_dice(self, pickup_position, *, joint_offsets=None, just_move_to=False):
+    def roll_dice(self, pickup_position, *, joint_offsets=None, move_to_pickup_only=False):
         if self.node is None:
             return self.error
         import ludo_player.srv
@@ -394,7 +398,7 @@ class PieceSender:
         if not hasattr(ludo_player.srv, "RollDice"):
             return "RollDice service interface unavailable. Rebuild ludo_player and source install/setup.bash."
         request = ludo_player.srv.RollDice.Request()
-        if not hasattr(request, "just_move_to") or not hasattr(request, "joint_offsets"):
+        if not hasattr(request, "move_to_pickup_only") or not hasattr(request, "joint_offsets"):
             return "RollDice service interface outdated. Rebuild ludo_player and source install/setup.bash."
         if self.roll_client is None:
             self.roll_client = self.node.create_client(ludo_player.srv.RollDice, "/roll_dice")
@@ -407,16 +411,16 @@ class PieceSender:
         offsets = numpy.zeros(4) if joint_offsets is None else numpy.asarray(joint_offsets, dtype=float)
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
-        request.just_move_to = just_move_to
+        request.move_to_pickup_only = move_to_pickup_only
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
         request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, position)
-        if just_move_to:
+        if move_to_pickup_only:
             self.pending_target = position.copy()
             self.pending_joint_offsets = offsets.copy()
         print(f"sending service /roll_dice: pickup={position.tolist()} (world m), "
-              f"joint_offsets_deg={offsets.tolist()}, just_move_to={just_move_to}", flush=True)
-        error = self.submit_move(request, "Move robot" if just_move_to else "Roll dice", client=self.roll_client)
-        return error or ("Moving to dice…" if just_move_to else "Rolling dice…")
+              f"joint_offsets_deg={offsets.tolist()}, move_to_pickup_only={move_to_pickup_only}", flush=True)
+        error = self.submit_move(request, "Move robot" if move_to_pickup_only else "Roll dice", client=self.roll_client)
+        return error or ("Moving to dice…" if move_to_pickup_only else "Rolling dice…")
 
     def adjust(self, target, *, bend, joint_offsets=None):
         if self.node is None:

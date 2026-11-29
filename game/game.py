@@ -613,7 +613,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         offsets = numpy.round(joint_offsets.interpolate(target, self.offset_mapping), 3)
         previous = self.sender.pending
         message = self.sender.plan(target, lifted, pickup_bend=bend, lifted_bend=lifted_bend,
-                                   joint_offsets=offsets, just_move_to=True,
+                                   joint_offsets=offsets, move_to_pickup_only=True,
                                    pieces=pieces, grasp_height=PICKUP_HEIGHT,
                                    on_planned=self.sender.execute)
         self.statusBar().showMessage(message)

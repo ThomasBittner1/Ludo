@@ -547,7 +547,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             return
         self.roll_dice(center)
 
-    def roll_dice(self, image_position, *, just_move_to=False):
+    def roll_dice(self, image_position, *, move_to_pickup_only=False):
         """Roll or move to dice at an original-camera image position."""
         if self.startup_state != "ready":
             self.statusBar().showMessage(self.robot_message or "Waiting for the robot's initial position.")
@@ -557,7 +557,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.robot_message = "Dice position unavailable: " + self.position_status
         else:
             offsets = numpy.round(joint_offsets.interpolate(position, self.offset_mapping), 3)
-            self.robot_message = self.sender.roll_dice(position, joint_offsets=offsets, just_move_to=just_move_to)
+            self.robot_message = self.sender.roll_dice(position, joint_offsets=offsets, move_to_pickup_only=move_to_pickup_only)
             self.offset_controls.update_offsets()
         self.statusBar().showMessage(self.robot_message)
 
@@ -586,7 +586,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             if selected == action:
                 self.roll_dice(image_position)
             elif selected == move:
-                self.roll_dice(image_position, just_move_to=True)
+                self.roll_dice(image_position, move_to_pickup_only=True)
             elif delete is not None and selected == delete:
                 self.delete_marker(marker)
         finally:

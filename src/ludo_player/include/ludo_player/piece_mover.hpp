@@ -37,9 +37,6 @@ public:
 private:
     struct PreparedPiece;
     std::string prepare_piece(const srv::MovePiece::Request& request);
-    static constexpr double SLOW_ARM_SCALING = 0.025;
-    static constexpr double TRANSFER_VELOCITY_SCALING = 0.1;
-    static constexpr double FAST_ARM_SCALING = 0.10;
     static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry
     {

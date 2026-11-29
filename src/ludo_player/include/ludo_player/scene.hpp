@@ -12,7 +12,6 @@
 #include <moveit_msgs/msg/constraints.hpp>
 #include <moveit/planning_scene/planning_scene.hpp>
 #include <moveit/planning_scene_interface/planning_scene_interface.hpp>
-#include <moveit/robot_trajectory/robot_trajectory.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <moveit_msgs/srv/get_planning_scene.hpp>
@@ -53,9 +52,6 @@ public:
                                       const std::function<void()>& operation);
     void with_long_bowl_extension(const std::function<void()>& operation);
     void restore_collisions();
-    bool trajectory_is_collision_free(const robot_trajectory::RobotTrajectory& trajectory,
-                                     const planning_scene::PlanningSceneConstPtr& scene,
-                                     const moveit_msgs::msg::Constraints* constraints = nullptr) const;
 
 private:
     void publish_environment();

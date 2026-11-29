@@ -12,7 +12,7 @@ geometry_msgs/Point pickup_position
 # Additive offsets at approach, pickup and release, joint1 through joint4, in radians.
 float64[4] joint_offsets
 # Stop after approaching and lowering, leaving the gripper open.
-bool just_move_to
+bool move_to_pickup_only
 ---
 bool success
 string message

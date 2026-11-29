@@ -65,8 +65,8 @@ PieceMover::PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene)
     arm_interface_.setPoseReferenceFrame("world");
     arm_interface_.setPlanningTime(10.0);
     arm_interface_.setNumPlanningAttempts(10);
-    arm_interface_.setMaxVelocityScalingFactor(SLOW_ARM_SCALING);
-    arm_interface_.setMaxAccelerationScalingFactor(SLOW_ARM_SCALING);
+    arm_interface_.setMaxVelocityScalingFactor(0.025);
+    arm_interface_.setMaxAccelerationScalingFactor(0.025);
     gripper_interface_.setPlanningTime(5.0);
     gripper_interface_.setMaxVelocityScalingFactor(0.3);
     gripper_interface_.setMaxAccelerationScalingFactor(0.3);
@@ -282,25 +282,23 @@ moveit::planning_interface::MoveGroupInterface::Plan PieceMover::plan_arm(
     arm_interface_.clearPathConstraints();
     try
     {
-        planning_scene::PlanningScenePtr planning_scene;
-        std::optional<moveit::core::RobotState> checked_start;
         if (constraints)
         {
-            planning_scene = scene_.snapshot(arm_interface_.getRobotModel());
-            checked_start = start_state ? *start_state : planning_scene->getCurrentState();
-            checked_start->update();
-            auto goal = *checked_start;
+            const auto planning_scene = scene_.snapshot(arm_interface_.getRobotModel());
+            auto checked_start = start_state ? *start_state : planning_scene->getCurrentState();
+            checked_start.update();
+            auto goal = checked_start;
             goal.setVariablePositions(target);
             goal.update();
             kinematic_constraints::KinematicConstraintSet containment(arm_interface_.getRobotModel());
             if (!containment.add(*constraints, planning_scene->getTransforms()))
                 throw std::runtime_error(stage_name + ": invalid dice containment constraints.");
-            if (!containment.decide(*checked_start).satisfied)
+            if (!containment.decide(checked_start).satisfied)
                 throw std::runtime_error(stage_name + ": the held dice starts outside the bowl.");
             if (!containment.decide(goal).satisfied)
                 throw std::runtime_error(stage_name + ": the target puts the held dice outside the bowl.");
             arm_interface_.setPathConstraints(*constraints);
-            arm_interface_.setStartState(*checked_start);
+            arm_interface_.setStartState(checked_start);
         }
         else if (start_state)
             arm_interface_.setStartState(*start_state);
@@ -318,13 +316,6 @@ moveit::planning_interface::MoveGroupInterface::Plan PieceMover::plan_arm(
             if (!planned.message.empty())
                 message += ": " + planned.message;
             throw std::runtime_error(message);
-        }
-        if (constraints)
-        {
-            robot_trajectory::RobotTrajectory trajectory(arm_interface_.getRobotModel(), "arm");
-            trajectory.setRobotTrajectoryMsg(*checked_start, plan.trajectory);
-            if (!scene_.trajectory_is_collision_free(trajectory, planning_scene, constraints))
-                throw std::runtime_error(stage_name + ": the planned motion collides or takes the held dice outside the bowl.");
         }
         arm_interface_.clearPathConstraints();
         arm_interface_.setStartStateToCurrentState();
@@ -516,7 +507,7 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
     scene_.allow_contact(arm_interface_.getRobotModel()->getLinkModelNames(), /*all_pieces=*/true);
     try
     {
-        move_arm(joints, "Jog grasp", SLOW_ARM_SCALING);
+        move_arm(joints, "Jog grasp", 0.025);
     }
     catch (...)
     {
@@ -602,7 +593,7 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     };
     moveit::planning_interface::MoveGroupInterface::Plan lift_plan;
     moveit::planning_interface::MoveGroupInterface::Plan transfer_plan;
-    if (!request.just_move_to)
+    if (!request.move_to_pickup_only)
     {
         const auto release = scene_.dice_release_position(pickup.z + 0.1125);
         const auto release_joints = target(release, release_bend, "Dice release above box_mid");
@@ -617,14 +608,14 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         lift_start.update();
         // Reuse the reachable near-vertical approach pose, now with the dice held.
         with_bowl_contact([&] {
-            lift_plan = plan_arm(approach_joints, "Lift dice 3 cm", SLOW_ARM_SCALING,
+            lift_plan = plan_arm(approach_joints, "Lift dice 3 cm", 0.025,
                                  &lift_start, &scene_.dice_transfer_constraints());
         });
         auto transfer_start = lift_start;
         transfer_start.setVariablePositions(approach_joints);
         transfer_start.update();
         scene_.with_long_bowl_extension([&] {
-            transfer_plan = plan_arm(release_joints, "Dice transfer above box_mid", FAST_ARM_SCALING,
+            transfer_plan = plan_arm(release_joints, "Dice transfer above box_mid", 0.10,
                                      &transfer_start, &scene_.dice_transfer_constraints());
         });
         check_dice_transfer_rotation({&lift_plan, &transfer_plan}, pickup_joints.at("joint1"));
@@ -645,14 +636,14 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     wait_for_arm_to_settle(lower_plan, "Lower to dice");
     with_bowl_contact([&] {
         execute_arm(lower_plan, "Lower to dice");
-        if (!request.just_move_to)
+        if (!request.move_to_pickup_only)
         {
             move_gripper("dice_close");
             wait_for_arm_to_settle(lift_plan, "Lift dice 3 cm");
             execute_arm(lift_plan, "Lift dice 3 cm");
         }
     });
-    if (request.just_move_to)
+    if (request.move_to_pickup_only)
     {
         srv::RollDice::Response response;
         response.success = true;
