@@ -11,9 +11,8 @@
 
 #include <ludo_player/scene.hpp>
 #include <ludo_player/msg/detected_piece.hpp>
-#include <ludo_player/srv/move_piece.hpp>
-#include <ludo_player/srv/plan_piece.hpp>
-#include <ludo_player/srv/execute_piece.hpp>
+#include <ludo_player/srv/move_piece_plan.hpp>
+#include <ludo_player/srv/move_piece_execute.hpp>
 #include <ludo_player/srv/roll_dice.hpp>
 #include <ludo_player/srv/jog_grasp.hpp>
 #include <ludo_player/srv/default_pose.hpp>
@@ -26,9 +25,8 @@ class PieceMover
 {
 public:
     PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene);
-    srv::PlanPiece::Response plan_piece(const srv::PlanPiece::Request& request);
-    srv::ExecutePiece::Response execute_piece(const srv::ExecutePiece::Request& request);
-    srv::MovePiece::Response move_piece(const srv::MovePiece::Request& request);
+    srv::MovePiecePlan::Response move_piece_plan(const srv::MovePiecePlan::Request& request);
+    srv::MovePieceExecute::Response move_piece_execute(const srv::MovePieceExecute::Request& request);
     srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
     srv::JogGrasp::Response jog(const srv::JogGrasp::Request& request);
     srv::DefaultPose::Response default_pose();
@@ -36,7 +34,7 @@ public:
 
 private:
     struct PreparedPiece;
-    std::string prepare_piece(const srv::MovePiece::Request& request);
+    std::string prepare_piece(const srv::MovePiecePlan::Request& request);
     static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry
     {

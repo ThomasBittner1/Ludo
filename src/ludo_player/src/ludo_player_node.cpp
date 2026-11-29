@@ -21,13 +21,13 @@ int main(int argc, char** argv)
         // Keep scene mutations serialized while MoveIt clients receive replies
         // through the node's default callback group on another executor thread.
         auto requests = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-        auto plan_service = node->create_service<ludo_player::srv::PlanPiece>(
-            "plan_piece", [&](const std::shared_ptr<ludo_player::srv::PlanPiece::Request> request,
-                              std::shared_ptr<ludo_player::srv::PlanPiece::Response> response) {
+        auto plan_service = node->create_service<ludo_player::srv::MovePiecePlan>(
+            "move_piece_plan", [&](const std::shared_ptr<ludo_player::srv::MovePiecePlan::Request> request,
+                              std::shared_ptr<ludo_player::srv::MovePiecePlan::Response> response) {
                 try
                 {
                     scene.update_box();
-                    *response = mover.plan_piece(*request);
+                    *response = mover.move_piece_plan(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -35,27 +35,13 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), requests);
-        auto execute_service = node->create_service<ludo_player::srv::ExecutePiece>(
-            "execute_piece", [&](const std::shared_ptr<ludo_player::srv::ExecutePiece::Request> request,
-                                 std::shared_ptr<ludo_player::srv::ExecutePiece::Response> response) {
+        auto execute_service = node->create_service<ludo_player::srv::MovePieceExecute>(
+            "move_piece_execute", [&](const std::shared_ptr<ludo_player::srv::MovePieceExecute::Request> request,
+                                 std::shared_ptr<ludo_player::srv::MovePieceExecute::Response> response) {
                 try
                 {
                     scene.update_box();
-                    *response = mover.execute_piece(*request);
-                }
-                catch (const std::exception& error)
-                {
-                    response->success = false;
-                    response->message = error.what();
-                }
-            }, rclcpp::ServicesQoS(), requests);
-        auto move_service = node->create_service<ludo_player::srv::MovePiece>(
-            "move_piece", [&](const std::shared_ptr<ludo_player::srv::MovePiece::Request> request,
-                              std::shared_ptr<ludo_player::srv::MovePiece::Response> response) {
-                try
-                {
-                    scene.update_box();
-                    *response = mover.move_piece(*request);
+                    *response = mover.move_piece_execute(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -125,7 +111,7 @@ int main(int argc, char** argv)
                 RCLCPP_INFO(node->get_logger(), "Tilt range calculation took %.3f seconds.", seconds);
             }, rclcpp::ServicesQoS(), requests);
         RCLCPP_INFO(node->get_logger(),
-                    "Ready: /plan_piece, /execute_piece, /move_piece, /roll_dice, /jog_grasp, /default_pose and /get_tilt_ranges.");
+                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /jog_grasp, /default_pose and /get_tilt_ranges.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
         executor.add_node(node);
         executor.spin();

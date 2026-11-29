@@ -52,7 +52,7 @@ class PieceSender:
         except ImportError:
             self.error = "ROS scene unavailable. Source ludo_ws/install/setup.bash before starting the game."
             return
-        if not all(hasattr(ludo_player.srv, name) for name in ("PlanPiece", "ExecutePiece", "GetTiltRanges")):
+        if not all(hasattr(ludo_player.srv, name) for name in ("MovePiecePlan", "MovePieceExecute", "GetTiltRanges")):
             self.error = "Planning interfaces unavailable. Rebuild ludo_player and source install/setup.bash."
             return
         self.context = rclpy.context.Context()
@@ -67,9 +67,8 @@ class PieceSender:
         self.gripper_client = rclpy.action.ActionClient(
             self.node, control_msgs.action.GripperCommand, "/gripper_controller/gripper_cmd")
         self.default_client = self.node.create_client(ludo_player.srv.DefaultPose, "/default_pose")
-        self.move_client = self.node.create_client(ludo_player.srv.MovePiece, "/move_piece")
-        self.plan_client = self.node.create_client(ludo_player.srv.PlanPiece, "/plan_piece")
-        self.execute_client = self.node.create_client(ludo_player.srv.ExecutePiece, "/execute_piece")
+        self.plan_client = self.node.create_client(ludo_player.srv.MovePiecePlan, "/move_piece_plan")
+        self.execute_client = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
         self.tilt_client = self.node.create_client(ludo_player.srv.GetTiltRanges, "/get_tilt_ranges")
 
     def update_joint_state(self, message):
@@ -86,13 +85,11 @@ class PieceSender:
                 self.pending_attempt, success, message, time.monotonic() - self.pending_started)
             self.pending_attempt = None
 
-    def submit_move(self, request, kind="Move piece", *, client=None, continue_attempt=False,
+    def submit_move(self, request, kind="Move piece", *, client, continue_attempt=False,
                     attempt_request=None):
         import ludo_player.srv
 
         jog = isinstance(request, ludo_player.srv.JogGrasp.Request)
-        if client is None:
-            client = self.jog_client if jog else self.move_client
         self.pending_kind = kind
         self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
         if not jog:
@@ -160,7 +157,7 @@ class PieceSender:
         import rosidl_runtime_py.set_message
 
         try:
-            request = (ludo_player.srv.JogGrasp if jog else ludo_player.srv.PlanPiece).Request()
+            request = (ludo_player.srv.JogGrasp if jog else ludo_player.srv.MovePiecePlan).Request()
             # Ordinary saved attempts used to include this field too.
             if not jog and parameters.pop("no_pieces", False):
                 return "Cannot repeat an attempt from the removed no-pieces mode. Record a new movement."
@@ -177,7 +174,7 @@ class PieceSender:
             self.pending_joint_offsets = numpy.rad2deg(request.joint_offsets)
             self.last_move_position = self.joint_offsets = None
         kind = "Move robot" if jog or move_to_pickup_only else "Move piece"
-        error = (self.submit_move(request, kind) if jog else
+        error = (self.submit_move(request, kind, client=self.jog_client) if jog else
                  self.submit_plan(request, kind, self.execute))
         return error or "Running saved movement attempt…"
 
@@ -292,10 +289,6 @@ class PieceSender:
             return "Scene unavailable. Start the ludo_player simulation.launch.py or real_robot.launch.py launch."
         return None
 
-    def move(self, *args, **kwargs):
-        """Prepare a complete move and execute it when planning succeeds."""
-        return self.plan(*args, on_planned=self.execute, **kwargs)
-
     def plan(self, pickup_position, lifted_position, *, pickup_tilt_degrees, lifted_tilt_degrees, joint_offsets=None,
              move_to_pickup_only=False, destination_position=None, lifted_destination_position=None,
              destination_tilt_degrees=0.0, lifted_destination_tilt_degrees=0.0, destination_joint_offsets=None,
@@ -317,10 +310,10 @@ class PieceSender:
         offsets = numpy.zeros(4) if joint_offsets is None else numpy.asarray(joint_offsets, dtype=float)
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
-        request = ludo_player.srv.PlanPiece.Request()
+        request = ludo_player.srv.MovePiecePlan.Request()
         if (not hasattr(request, "pieces") or not hasattr(request, "move_to_pickup_only")
                 or not hasattr(request, "pickup_tilt_radians")):
-            return "PlanPiece interface outdated. Rebuild ludo_player and source install/setup.bash."
+            return "MovePiecePlan interface outdated. Rebuild ludo_player and source install/setup.bash."
         if not move_to_pickup_only and not pieces:
             return "Pickup requires a camera snapshot with the selected piece first."
         if pieces:
@@ -367,7 +360,7 @@ class PieceSender:
             request.destination_tilt_radians = float(numpy.deg2rad(destination_tilt_degrees))
             request.lifted_destination_tilt_radians = float(numpy.deg2rad(lifted_destination_tilt_degrees))
             request.destination_joint_offsets = numpy.deg2rad(destination_offsets).tolist()
-        print(f"sending service /plan_piece: pickup={pickup.tolist()}, lifted={lifted.tolist()} (world m), "
+        print(f"sending service /move_piece_plan: pickup={pickup.tolist()}, lifted={lifted.tolist()} (world m), "
               f"pickup_tilt_degrees={pickup_tilt_degrees}, lifted_tilt_degrees={lifted_tilt_degrees}, "
               f"joint_offsets_deg={offsets.tolist()}, move_to_pickup_only={move_to_pickup_only}, "
               f"destination={destination_position}, pieces={len(request.pieces)}", flush=True)
@@ -390,14 +383,14 @@ class PieceSender:
             return "Supply a prepared movement's plan ID."
         import ludo_player.srv
 
-        request = ludo_player.srv.ExecutePiece.Request()
+        request = ludo_player.srv.MovePieceExecute.Request()
         request.plan_id = plan_id
         prepared = self.prepared_moves.get(plan_id)
         kind = "Move piece" if prepared is None else prepared["kind"]
         if prepared is not None and kind == "Move robot":
             self.pending_target = prepared["target"].copy()
             self.pending_joint_offsets = prepared["offsets"].copy()
-        print(f"sending service /execute_piece: plan_id={plan_id}", flush=True)
+        print(f"sending service /move_piece_execute: plan_id={plan_id}", flush=True)
         error = self.submit_move(
             request, kind, client=self.execute_client,
             continue_attempt=self.continuing_plan_id == plan_id,
@@ -462,7 +455,7 @@ class PieceSender:
         self.joint_offsets = None
         print(f"sending service /jog_grasp: target={position.tolist()} (world m), "
               f"gripper_tilt_degrees={gripper_tilt_degrees}, joint_offsets_deg={offsets.tolist()}", flush=True)
-        error = self.submit_move(request, "Offset")
+        error = self.submit_move(request, "Offset", client=self.jog_client)
         return error or "Adjusting joint offsets…"
 
     def default_pose(self):

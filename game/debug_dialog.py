@@ -71,7 +71,11 @@ class DebugDialog(QtWidgets.QDialog):
                     not isinstance(record, dict) or not required.issubset(record) for record in records):
                 raise ValueError("Expected a list of attempt records.")
             self.records = [record for record in records if record["command"] in
-                            ("Move piece: /move_piece", "Move robot: /move_piece",
+                            ("Move piece: /move_piece_plan", "Move robot: /move_piece_plan",
+                             "Move piece: /move_piece_execute", "Move robot: /move_piece_execute",
+                             "Move piece: /plan_move_piece", "Move robot: /plan_move_piece",
+                             "Move piece: /plan_execute_move_piece", "Move robot: /plan_execute_move_piece",
+                             "Move piece: /move_piece", "Move robot: /move_piece",
                              "Move piece: /plan_piece", "Move robot: /plan_piece",
                              "Move piece: /execute_piece", "Move robot: /execute_piece",
                              "Move robot: /jog_grasp", "Offset: /jog_grasp",
@@ -102,7 +106,7 @@ class DebugDialog(QtWidgets.QDialog):
         except (OSError, ValueError) as error:
             self.error_label.setText(f"Cannot save history: {error}")
 
-    def start_attempt(self, parameters, start_state, *, command="Move piece: /move_piece"):
+    def start_attempt(self, parameters, start_state, *, command="Move piece: /move_piece_plan"):
         record = {
             "id": str(uuid.uuid4()),
             "started_at": datetime.datetime.now().astimezone().isoformat(timespec="milliseconds"),

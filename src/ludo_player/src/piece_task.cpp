@@ -31,24 +31,6 @@ struct PieceMover::PreparedPiece
 
 namespace
 {
-srv::MovePiece::Request move_request(const srv::PlanPiece::Request& request)
-{
-    srv::MovePiece::Request result;
-    result.pickup_position = request.pickup_position;
-    result.lifted_position = request.lifted_position;
-    result.pickup_tilt_radians = request.pickup_tilt_radians;
-    result.lifted_tilt_radians = request.lifted_tilt_radians;
-    result.joint_offsets = request.joint_offsets;
-    result.move_to_pickup_only = request.move_to_pickup_only;
-    result.destination_position = request.destination_position;
-    result.lifted_destination_position = request.lifted_destination_position;
-    result.destination_tilt_radians = request.destination_tilt_radians;
-    result.lifted_destination_tilt_radians = request.lifted_destination_tilt_radians;
-    result.destination_joint_offsets = request.destination_joint_offsets;
-    result.pieces = request.pieces;
-    return result;
-}
-
 // Container solutions wrap the actual, ordered motion/scene steps.
 void visit_steps(const mtc::SolutionBase& solution,
                  const std::function<void(const mtc::SubTrajectory&)>& visit)
@@ -90,7 +72,7 @@ void require_start_state(const moveit::core::RobotState& actual,
 }
 }  // namespace
 
-std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
+std::string PieceMover::prepare_piece(const srv::MovePiecePlan::Request& request)
 {
     if (scene_.held_piece())
         throw std::invalid_argument("Place the held piece before starting another movement.");
@@ -167,7 +149,7 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         }
         prepared->initial_scene = scene_.piece_scene(model, pieces, poses, transfer);
     }
-    // Snapshot and all MTC scene changes remain private until execute_piece().
+    // Snapshot and all MTC scene changes remain private until move_piece_execute().
     auto& start_state = prepared->initial_scene->getCurrentStateNonConst();
     start_state.setVariablePositions(current->getVariablePositions());
     start_state.update();
@@ -253,16 +235,16 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
     return id;
 }
 
-srv::PlanPiece::Response PieceMover::plan_piece(const srv::PlanPiece::Request& request)
+srv::MovePiecePlan::Response PieceMover::move_piece_plan(const srv::MovePiecePlan::Request& request)
 {
-    srv::PlanPiece::Response response;
-    response.plan_id = prepare_piece(move_request(request));
+    srv::MovePiecePlan::Response response;
+    response.plan_id = prepare_piece(request);
     response.success = true;
     response.message = "Complete piece task planned; robot has not moved.";
     return response;
 }
 
-srv::ExecutePiece::Response PieceMover::execute_piece(const srv::ExecutePiece::Request& request)
+srv::MovePieceExecute::Response PieceMover::move_piece_execute(const srv::MovePieceExecute::Request& request)
 {
     const auto found = prepared_pieces_.find(request.plan_id);
     if (found == prepared_pieces_.end())
@@ -331,21 +313,11 @@ srv::ExecutePiece::Response PieceMover::execute_piece(const srv::ExecutePiece::R
         }
         throw;
     }
-    srv::ExecutePiece::Response response;
+    srv::MovePieceExecute::Response response;
     response.success = true;
     response.message = prepared->move_to_pickup_only ? "Robot moved to pickup position." :
         "Piece moved to destination.";
     return response;
 }
 
-srv::MovePiece::Response PieceMover::move_piece(const srv::MovePiece::Request& request)
-{
-    srv::ExecutePiece::Request execution;
-    execution.plan_id = prepare_piece(request);
-    const auto executed = execute_piece(execution);
-    srv::MovePiece::Response response;
-    response.success = executed.success;
-    response.message = executed.message;
-    return response;
-}
 }  // namespace ludo_player
