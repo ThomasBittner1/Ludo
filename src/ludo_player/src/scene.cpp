@@ -16,6 +16,7 @@
 #include <Eigen/Geometry>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <moveit/collision_detection/collision_matrix.hpp>
+#include <moveit/kinematic_constraints/kinematic_constraint.hpp>
 #include <moveit/planning_scene/planning_scene.hpp>
 #include <yaml-cpp/yaml.h>
 
@@ -256,6 +257,9 @@ void Scene::initialize()
     collisions.setEntry("ludo_box", std::vector<std::string>{
         "link4", "link5", "gripper_left_link", "gripper_right_link",
         "gripper_left_pad", "gripper_right_pad"}, false);
+    // The separate tall arc is enabled only for the pads during transfer.
+    collisions.setEntry(BOX_EXTENSION_ID, true);
+    collisions.setDefaultEntry(BOX_EXTENSION_ID, true);
     moveit_msgs::msg::PlanningScene update;
     update.is_diff = true;
     collisions.getMessage(update.allowed_collision_matrix);
@@ -296,8 +300,28 @@ void Scene::update_box()
         if (geometry == box_geometry_)
             return;
         const auto box = make_box_collision(base, mid, tip);
-        if (!interface_.applyCollisionObject(box))
+        const auto extension = make_box_extension_collision(tip, DICE_RELEASE_CORNERS);
+        auto short_extension = box_extension_triangles(box, tip.front().z);
+        moveit_msgs::msg::ObjectColor extension_color;
+        extension_color.id = BOX_EXTENSION_ID;
+        extension_color.color.r = 1.0;
+        extension_color.color.g = 0.45;
+        extension_color.color.b = 0.05;
+        extension_color.color.a = 0.5;
+        moveit_msgs::msg::Constraints containment;
+        containment.name = "dice_above_bowl";
+        containment.position_constraints.resize(1);
+        auto& position = containment.position_constraints.front();
+        position.header.frame_id = "world";
+        position.link_name = "piece_grasp_frame";
+        position.weight = 1.0;
+        position.constraint_region.meshes.push_back(make_box_containment_mesh(tip, base.front().z, CEILING_HEIGHT));
+        position.constraint_region.mesh_poses.resize(1);
+        position.constraint_region.mesh_poses.front().orientation.w = 1.0;
+        if (!interface_.applyCollisionObjects({box, extension}, {extension_color}))
             throw std::runtime_error("MoveIt rejected the box walls.");
+        box_extension_triangles_ = std::move(short_extension);
+        dice_transfer_constraints_ = std::move(containment);
         ++revision_;
         box_geometry_ = geometry;
         const auto& first = mid[DICE_RELEASE_CORNERS[0]];
@@ -308,8 +332,9 @@ void Scene::update_box()
         release.y = (first.y + second.y) / 2;
         dice_release_position_ = release;
         box_tip_outline_ = sample_box_circle(tip);
+        for (auto& point : box_tip_outline_)
+            point.z += BOX_TOP_CLEARANCE;
         box_tip_outline_.push_back(box_tip_outline_.front());
-        box_extension_triangles_ = box_extension_triangles(box, tip.front().z);
         publish_environment();
         RCLCPP_INFO(node_->get_logger(), "Loaded lofted box walls from %s: %.1f mm outward, %.1f mm inward.",
                     box_yaml_.c_str(), BOX_OUTWARD_THICKNESS * 1000, BOX_INWARD_THICKNESS * 1000);
@@ -327,6 +352,13 @@ geometry_msgs::msg::Point Scene::dice_release_position(double release_height) co
     auto result = *dice_release_position_;
     result.z = release_height;
     return result;
+}
+
+const moveit_msgs::msg::Constraints& Scene::dice_transfer_constraints() const
+{
+    if (dice_transfer_constraints_.position_constraints.empty())
+        throw std::runtime_error("Load the bowl geometry before planning a dice transfer.");
+    return dice_transfer_constraints_;
 }
 
 void Scene::clear_pieces()
@@ -482,11 +514,11 @@ void Scene::allow_contact(const std::vector<std::string>& link_names, bool all_p
         if (!all_pieces)
             break;
     }
-    allow_collisions(objects, link_names);
+    set_collision_permissions(objects, link_names, true);
 }
 
-void Scene::allow_collisions(const std::vector<std::string>& object_ids,
-                            const std::vector<std::string>& link_names)
+void Scene::set_collision_permissions(const std::vector<std::string>& object_ids,
+                                      const std::vector<std::string>& link_names, bool allowed)
 {
     if (saved_collision_matrix_)
         throw std::runtime_error("Contact permissions have not been restored.");
@@ -503,7 +535,7 @@ void Scene::allow_collisions(const std::vector<std::string>& object_ids,
     const auto original_matrix = future.get()->scene.allowed_collision_matrix;
     collision_detection::AllowedCollisionMatrix editable_matrix(original_matrix);
     for (const auto& object : object_ids)
-        editable_matrix.setEntry(object, link_names, true);
+        editable_matrix.setEntry(object, link_names, allowed);
     moveit_msgs::msg::PlanningScene scene_update;
     scene_update.is_diff = true;
     editable_matrix.getMessage(scene_update.allowed_collision_matrix);
@@ -512,6 +544,41 @@ void Scene::allow_collisions(const std::vector<std::string>& object_ids,
     if (!interface_.applyPlanningScene(scene_update))
         throw std::runtime_error("Could not update collision permissions.");
     ++revision_;
+}
+
+void Scene::with_bowl_collisions_disabled(const std::vector<std::string>& robot_links,
+                                         const std::function<void()>& operation)
+{
+    if (saved_collision_matrix_)
+        throw std::runtime_error("Contact permissions have not been restored.");
+    try
+    {
+        set_collision_permissions({"ludo_box", BOX_EXTENSION_ID}, robot_links, true);
+        operation();
+    }
+    catch (...)
+    {
+        restore_collisions();
+        throw;
+    }
+    restore_collisions();
+}
+
+void Scene::with_long_bowl_extension(const std::function<void()>& operation)
+{
+    if (saved_collision_matrix_)
+        throw std::runtime_error("Contact permissions have not been restored.");
+    try
+    {
+        set_collision_permissions({BOX_EXTENSION_ID}, {"gripper_left_pad", "gripper_right_pad"}, false);
+        operation();
+    }
+    catch (...)
+    {
+        restore_collisions();
+        throw;
+    }
+    restore_collisions();
 }
 
 void Scene::restore_collisions()
@@ -528,7 +595,8 @@ void Scene::restore_collisions()
 }
 
 bool Scene::trajectory_is_collision_free(const robot_trajectory::RobotTrajectory& trajectory,
-                                        const planning_scene::PlanningSceneConstPtr& scene) const
+                                        const planning_scene::PlanningSceneConstPtr& scene,
+                                        const moveit_msgs::msg::Constraints* constraints) const
 {
     if (trajectory.empty() || !scene)
         throw std::invalid_argument("Trajectory collision checking needs a scene and nonempty trajectory.");
@@ -539,6 +607,9 @@ bool Scene::trajectory_is_collision_free(const robot_trajectory::RobotTrajectory
     if (names.empty() || points.empty())
         throw std::invalid_argument("Trajectory collision checking needs joint waypoints.");
     moveit::core::RobotState sample(trajectory.getFirstWayPoint());
+    kinematic_constraints::KinematicConstraintSet containment(scene->getRobotModel());
+    if (constraints && !containment.add(*constraints, scene->getTransforms()))
+        throw std::invalid_argument("Could not configure trajectory path constraints.");
     std::vector<const moveit::core::AttachedBody*> attachments;
     scene->getCurrentState().getAttachedBodies(attachments);
     for (const auto* attachment : attachments)
@@ -549,6 +620,11 @@ bool Scene::trajectory_is_collision_free(const robot_trajectory::RobotTrajectory
             throw std::invalid_argument("Trajectory waypoint dimensions do not match its joints.");
         sample.setVariablePositions(names, positions);
         sample.update();
+        if (constraints && !containment.decide(sample).satisfied)
+        {
+            RCLCPP_WARN(node_->get_logger(), "Held dice would leave the bowl at %.3f seconds.", time);
+            return false;
+        }
         if (!scene->isStateColliding(sample, trajectory.getGroupName()))
             return true;
         RCLCPP_WARN(node_->get_logger(), "Planned trajectory collides at %.3f seconds.", time);
@@ -609,7 +685,7 @@ bool Scene::trajectory_is_collision_free(const robot_trajectory::RobotTrajectory
 void Scene::publish_environment()
 {
     visualization_msgs::msg::MarkerArray markers;
-    // The measured rim stays at its saved position, between the expanded wall faces.
+    // Mark the saved rim's XY curve at the top of the first extension.
     visualization_msgs::msg::Marker rim;
     rim.header.frame_id = "world";
     rim.header.stamp = node_->now();
@@ -623,18 +699,20 @@ void Scene::publish_environment()
     rim.points = box_tip_outline_;
     markers.markers.push_back(rim);
     visualization_msgs::msg::Marker extension;
+    // Highlight the short extension; the tall arc has its own object color.
+    const auto& extension_points = box_extension_triangles_;
     extension.header = rim.header;
     extension.ns = "box_extension";
     extension.id = 0;
     extension.type = extension.TRIANGLE_LIST;
-    extension.action = box_extension_triangles_.empty() ? extension.DELETE : extension.ADD;
+    extension.action = extension_points.empty() ? extension.DELETE : extension.ADD;
     extension.pose.orientation.w = 1.0;
     extension.scale.x = extension.scale.y = extension.scale.z = 1.0;
     extension.color.r = 1.0;
     extension.color.g = 0.45;
     extension.color.b = 0.05;
-    extension.color.a = 1.0;
-    extension.points = box_extension_triangles_;
+    extension.color.a = 0.5;
+    extension.points = extension_points;
     markers.markers.push_back(extension);
     // Show the same finite ceiling used by collision checking.
     visualization_msgs::msg::Marker ceiling;

@@ -9,6 +9,7 @@
 #include <Eigen/Geometry>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
 #include <control_msgs/action/gripper_command.hpp>
+#include <moveit/kinematic_constraints/kinematic_constraint.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 
 namespace ludo_player
@@ -272,23 +273,69 @@ void PieceMover::move_arm(const std::map<std::string, double>& target, const std
 
 moveit::planning_interface::MoveGroupInterface::Plan PieceMover::plan_arm(
     const std::map<std::string, double>& target, const std::string& stage_name,
-    double motion_scaling, const moveit::core::RobotState* start_state)
+    double motion_scaling, const moveit::core::RobotState* start_state,
+    const moveit_msgs::msg::Constraints* constraints)
 {
     RCLCPP_INFO(node_->get_logger(), "Planning %s (arm scaling %.3f).", stage_name.c_str(), motion_scaling);
     arm_interface_.setMaxVelocityScalingFactor(motion_scaling);
     arm_interface_.setMaxAccelerationScalingFactor(motion_scaling);
-    if (start_state)
-        arm_interface_.setStartState(*start_state);
-    else
+    arm_interface_.clearPathConstraints();
+    try
+    {
+        planning_scene::PlanningScenePtr planning_scene;
+        std::optional<moveit::core::RobotState> checked_start;
+        if (constraints)
+        {
+            planning_scene = scene_.snapshot(arm_interface_.getRobotModel());
+            checked_start = start_state ? *start_state : planning_scene->getCurrentState();
+            checked_start->update();
+            auto goal = *checked_start;
+            goal.setVariablePositions(target);
+            goal.update();
+            kinematic_constraints::KinematicConstraintSet containment(arm_interface_.getRobotModel());
+            if (!containment.add(*constraints, planning_scene->getTransforms()))
+                throw std::runtime_error(stage_name + ": invalid dice containment constraints.");
+            if (!containment.decide(*checked_start).satisfied)
+                throw std::runtime_error(stage_name + ": the held dice starts outside the bowl.");
+            if (!containment.decide(goal).satisfied)
+                throw std::runtime_error(stage_name + ": the target puts the held dice outside the bowl.");
+            arm_interface_.setPathConstraints(*constraints);
+            arm_interface_.setStartState(*checked_start);
+        }
+        else if (start_state)
+            arm_interface_.setStartState(*start_state);
+        else
+            arm_interface_.setStartStateToCurrentState();
+        if (!arm_interface_.setJointValueTarget(target))
+            throw std::runtime_error(stage_name + ": invalid joint target.");
+        moveit::planning_interface::MoveGroupInterface::Plan plan;
+        const auto planned = arm_interface_.plan(plan);
+        if (planned != moveit::core::MoveItErrorCode::SUCCESS)
+        {
+            auto message = stage_name + ": planning failed (MoveIt code " + std::to_string(planned.val) + ")";
+            if (!planned.source.empty())
+                message += " [" + planned.source + "]";
+            if (!planned.message.empty())
+                message += ": " + planned.message;
+            throw std::runtime_error(message);
+        }
+        if (constraints)
+        {
+            robot_trajectory::RobotTrajectory trajectory(arm_interface_.getRobotModel(), "arm");
+            trajectory.setRobotTrajectoryMsg(*checked_start, plan.trajectory);
+            if (!scene_.trajectory_is_collision_free(trajectory, planning_scene, constraints))
+                throw std::runtime_error(stage_name + ": the planned motion collides or takes the held dice outside the bowl.");
+        }
+        arm_interface_.clearPathConstraints();
         arm_interface_.setStartStateToCurrentState();
-    if (!arm_interface_.setJointValueTarget(target))
-        throw std::runtime_error(stage_name + ": invalid joint target.");
-    moveit::planning_interface::MoveGroupInterface::Plan plan;
-    const auto planned = arm_interface_.plan(plan);
-    arm_interface_.setStartStateToCurrentState();
-    if (planned != moveit::core::MoveItErrorCode::SUCCESS)
-        throw std::runtime_error(stage_name + ": no collision-free plan.");
-    return plan;
+        return plan;
+    }
+    catch (...)
+    {
+        arm_interface_.clearPathConstraints();
+        arm_interface_.setStartStateToCurrentState();
+        throw;
+    }
 }
 
 void PieceMover::execute_arm(const moveit::planning_interface::MoveGroupInterface::Plan& plan,
@@ -513,7 +560,7 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
 
     auto approach = pickup;
     approach.z += 0.03;
-    const double release_bend = -std::acos(-1.0) / 2;  // Tilt 90 degrees outward from vertically down.
+    const double release_bend = -std::acos(-1.0) / 4;  // Tilt 45 degrees outward from vertically down.
     // Validate the requested poses before the first gripper or arm motion.
     const auto target = [&](const geometry_msgs::msg::Point& point, double bend, const std::string& stage) {
         try
@@ -550,6 +597,9 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         throw std::runtime_error("Dice approach: no reachable bend at 3 cm above pickup.");
     const auto approach_joints = target(approach, *approach_bend, "Dice approach");
     RCLCPP_INFO(node_->get_logger(), "Dice approach bend: %.1f degrees.", *approach_bend * 180 / std::acos(-1.0));
+    const auto with_bowl_contact = [&](const auto& operation) {
+        scene_.with_bowl_collisions_disabled(arm_interface_.getRobotModel()->getLinkModelNames(), operation);
+    };
     moveit::planning_interface::MoveGroupInterface::Plan lift_plan;
     moveit::planning_interface::MoveGroupInterface::Plan transfer_plan;
     if (!request.just_move_to)
@@ -566,11 +616,17 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         lift_start.setVariablePositions(gripper_interface_.getNamedTargetValues("dice_close"));
         lift_start.update();
         // Reuse the reachable near-vertical approach pose, now with the dice held.
-        lift_plan = plan_arm(approach_joints, "Lift dice 3 cm", SLOW_ARM_SCALING, &lift_start);
+        with_bowl_contact([&] {
+            lift_plan = plan_arm(approach_joints, "Lift dice 3 cm", SLOW_ARM_SCALING,
+                                 &lift_start, &scene_.dice_transfer_constraints());
+        });
         auto transfer_start = lift_start;
         transfer_start.setVariablePositions(approach_joints);
         transfer_start.update();
-        transfer_plan = plan_arm(release_joints, "Dice transfer above box_mid", FAST_ARM_SCALING, &transfer_start);
+        scene_.with_long_bowl_extension([&] {
+            transfer_plan = plan_arm(release_joints, "Dice transfer above box_mid", FAST_ARM_SCALING,
+                                     &transfer_start, &scene_.dice_transfer_constraints());
+        });
         check_dice_transfer_rotation({&lift_plan, &transfer_plan}, pickup_joints.at("joint1"));
     }
     auto approach_start = *current;
@@ -580,17 +636,22 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     auto lower_start = approach_start;
     lower_start.setVariablePositions(approach_joints);
     lower_start.update();
-    const auto lower_plan = plan_arm(pickup_joints, "Lower to dice", 0.01, &lower_start);
+    moveit::planning_interface::MoveGroupInterface::Plan lower_plan;
+    with_bowl_contact([&] {
+        lower_plan = plan_arm(pickup_joints, "Lower to dice", 0.01, &lower_start);
+    });
     move_gripper("dice_open");
     execute_arm(approach_plan, "Approach dice");
     wait_for_arm_to_settle(lower_plan, "Lower to dice");
-    execute_arm(lower_plan, "Lower to dice");
-    if (!request.just_move_to)
-    {
-        move_gripper("dice_close");
-        wait_for_arm_to_settle(lift_plan, "Lift dice 3 cm");
-        execute_arm(lift_plan, "Lift dice 3 cm");
-    }
+    with_bowl_contact([&] {
+        execute_arm(lower_plan, "Lower to dice");
+        if (!request.just_move_to)
+        {
+            move_gripper("dice_close");
+            wait_for_arm_to_settle(lift_plan, "Lift dice 3 cm");
+            execute_arm(lift_plan, "Lift dice 3 cm");
+        }
+    });
     if (request.just_move_to)
     {
         srv::RollDice::Response response;
@@ -598,16 +659,18 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         response.message = "Robot moved to dice position.";
         return response;
     }
-    wait_for_arm_to_settle(transfer_plan, "Dice transfer above box_mid");
-    execute_arm(transfer_plan, "Checked dice transfer above box_mid with 90-degree outward bend");
-    move_gripper("dice_open");
+    scene_.with_long_bowl_extension([&] {
+        wait_for_arm_to_settle(transfer_plan, "Dice transfer above box_mid");
+        execute_arm(transfer_plan, "Checked dice transfer above box_mid with 45-degree outward bend");
+        move_gripper("dice_open");
+    });
     default_pose();
 
     srv::RollDice::Response response;
     response.success = true;
     response.message = "Dice released at the midpoint of box_mid points " +
         std::to_string(DICE_RELEASE_CORNERS[0]) + " and " + std::to_string(DICE_RELEASE_CORNERS[1]) +
-        ", 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.";
+        ", 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.";
     return response;
 }
 

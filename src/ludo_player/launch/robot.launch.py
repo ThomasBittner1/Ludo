@@ -69,6 +69,8 @@ def launch_robot(context):
     }
     # without the following line, checks sometimes where too wide so that collision checking went unstable
     configuration["ompl"].setdefault("arm", {})["longest_valid_segment_fraction"] = 0.0001
+    # Joint-space validity checks support the mesh region around the held dice.
+    configuration["ompl"]["arm"]["enforce_joint_model_state_space"] = True
     state_publisher = launch_ros.actions.Node(
         package="robot_state_publisher", executable="robot_state_publisher", output="screen",
         name="ludo_robot_state_publisher",

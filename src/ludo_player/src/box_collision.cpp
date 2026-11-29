@@ -21,6 +21,10 @@ constexpr double TURN_EPSILON = 1e-10;
 constexpr std::size_t SAMPLES_PER_ARC = 32;
 static_assert(BOX_OUTWARD_THICKNESS >= 0 && BOX_INWARD_THICKNESS >= 0 &&
               BOX_OUTWARD_THICKNESS + BOX_INWARD_THICKNESS > 0, "Box wall thickness must be positive.");
+static_assert(BOX_TRANSFER_OUTWARD_THICKNESS + BOX_TRANSFER_INWARD_THICKNESS > 0,
+              "Tall box wall thickness must be positive.");
+static_assert(BOX_TRANSFER_TOP_CLEARANCE > BOX_TOP_CLEARANCE,
+              "Tall box extension must rise above the default extension.");
 static_assert(BOX_FLOOR_DEPTH > 0, "Box floor depth must be positive.");
 
 template<class Points>
@@ -163,6 +167,49 @@ Ring offset_ring(const Ring& ring, double distance)
     }
     return result;
 }
+
+shape_msgs::msg::Mesh tall_edge_wall(const Ring& inside, const Ring& outside,
+                                    std::size_t edge, double extra_height)
+{
+    constexpr std::size_t count = SAMPLES_PER_ARC + 1;
+    const auto start = (edge * SAMPLES_PER_ARC + inside.size() - SAMPLES_PER_ARC / 2) % inside.size();
+    shape_msgs::msg::Mesh wall;
+    wall.vertices.reserve(4 * count);
+    for (const auto* ring : {&inside, &outside})
+        for (std::size_t level = 0; level < 2; ++level)
+            for (std::size_t sample = 0; sample < count; ++sample)
+            {
+                auto point = (*ring)[(start + sample) % ring->size()];
+                point.z += level * extra_height;
+                wall.vertices.push_back(point);
+            }
+    const auto vertex = [](std::size_t side, std::size_t level, std::size_t sample) {
+        return static_cast<std::uint32_t>((side * 2 + level) * count + sample);
+    };
+    const auto triangle = [&wall](std::uint32_t first, std::uint32_t second, std::uint32_t third) {
+        shape_msgs::msg::MeshTriangle face;
+        face.vertex_indices = {first, second, third};
+        wall.triangles.push_back(face);
+    };
+    wall.triangles.reserve(8 * SAMPLES_PER_ARC + 4);
+    for (std::size_t sample = 0; sample + 1 < count; ++sample)
+    {
+        const auto next = sample + 1;
+        triangle(vertex(0, 0, sample), vertex(0, 0, next), vertex(0, 1, next));
+        triangle(vertex(0, 0, sample), vertex(0, 1, next), vertex(0, 1, sample));
+        triangle(vertex(1, 0, sample), vertex(1, 1, next), vertex(1, 0, next));
+        triangle(vertex(1, 0, sample), vertex(1, 1, sample), vertex(1, 1, next));
+        triangle(vertex(0, 0, sample), vertex(1, 0, next), vertex(0, 0, next));
+        triangle(vertex(0, 0, sample), vertex(1, 0, sample), vertex(1, 0, next));
+        triangle(vertex(0, 1, sample), vertex(0, 1, next), vertex(1, 1, next));
+        triangle(vertex(0, 1, sample), vertex(1, 1, next), vertex(1, 1, sample));
+    }
+    triangle(vertex(0, 0, 0), vertex(0, 1, 0), vertex(1, 1, 0));
+    triangle(vertex(0, 0, 0), vertex(1, 1, 0), vertex(1, 0, 0));
+    triangle(vertex(0, 0, count - 1), vertex(1, 0, count - 1), vertex(1, 1, count - 1));
+    triangle(vertex(0, 0, count - 1), vertex(1, 1, count - 1), vertex(0, 1, count - 1));
+    return wall;
+}
 }  // namespace
 
 std::vector<geometry_msgs::msg::Point> sample_box_circle(const Corners& corners)
@@ -202,10 +249,49 @@ std::vector<geometry_msgs::msg::Point> sample_box_circle(const Corners& corners)
     return ring;
 }
 
+shape_msgs::msg::Mesh make_box_containment_mesh(const Corners& tip,
+                                               double min_height, double max_height)
+{
+    if (!std::isfinite(min_height) || !std::isfinite(max_height) || min_height >= max_height)
+        throw std::invalid_argument("Box containment needs finite heights with minimum below maximum.");
+    const auto ring = sample_box_circle(tip);
+    const auto count = ring.size();
+    shape_msgs::msg::Mesh mesh;
+    mesh.vertices.reserve(2 * count);
+    for (const double height : {min_height, max_height})
+        for (auto point : ring)
+        {
+            point.z = height;
+            mesh.vertices.push_back(point);
+        }
+    const auto triangle = [&mesh](std::size_t first, std::size_t second, std::size_t third) {
+        shape_msgs::msg::MeshTriangle face;
+        face.vertex_indices = {static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(second),
+                               static_cast<std::uint32_t>(third)};
+        mesh.triangles.push_back(face);
+    };
+    mesh.triangles.reserve(4 * count - 4);
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        const auto next = (index + 1) % count;
+        triangle(index, count + index, count + next);
+        triangle(index, count + next, next);
+    }
+    for (std::size_t index = 1; index + 1 < count; ++index)
+    {
+        triangle(0, index, index + 1);
+        triangle(count, count + index + 1, count + index);
+    }
+    return mesh;
+}
+
 moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
                                                      const Corners& mid_points,
-                                                     const Corners& tip_points)
+                                                     const Corners& tip_points,
+                                                     double top_clearance)
 {
+    if (!std::isfinite(top_clearance) || top_clearance <= 0.0)
+        throw std::invalid_argument("Box top clearance must be a finite positive distance in metres.");
     validate_corners(base_points, "box_base");
     validate_corners(mid_points, "box_mid");
     validate_corners(tip_points, "box_tip");
@@ -214,7 +300,7 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
         throw std::invalid_argument("Box heights must satisfy box_base < box_mid < box_tip.");
     auto raised_tip = tip_points;
     for (auto& point : raised_tip)
-        point.z += BOX_TOP_CLEARANCE;
+        point.z += top_clearance;
     constexpr std::size_t levels = 4;
     const std::array<Ring, levels> circles{
         sample_box_circle(base_points), sample_box_circle(mid_points),
@@ -297,6 +383,31 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
     pose.position.y = (min_y + max_y) / 2;
     pose.position.z = base_points.front().z - BOX_FLOOR_DEPTH / 2;
     object.primitive_poses.push_back(pose);
+    return object;
+}
+
+moveit_msgs::msg::CollisionObject make_box_extension_collision(const Corners& tip,
+                                                               std::array<std::size_t, 2> edge)
+{
+    const auto first = edge[0];
+    const auto second = edge[1];
+    if (first >= 4 || second >= 4 || ((first + 1) % 4 != second && (second + 1) % 4 != first))
+        throw std::invalid_argument("The tall box edge needs two adjacent corner indices from 0 through 3.");
+    const auto start = (first + 1) % 4 == second ? first : second;
+    auto ring = sample_box_circle(tip);
+    for (auto& point : ring)
+        point.z += BOX_TOP_CLEARANCE;
+    moveit_msgs::msg::CollisionObject object;
+    object.id = BOX_EXTENSION_ID;
+    object.header.frame_id = "world";
+    object.operation = object.ADD;
+    object.pose.orientation.w = 1.0;
+    object.meshes.push_back(tall_edge_wall(
+        offset_ring(ring, -BOX_TRANSFER_INWARD_THICKNESS),
+        offset_ring(ring, BOX_TRANSFER_OUTWARD_THICKNESS),
+        start, BOX_TRANSFER_TOP_CLEARANCE - BOX_TOP_CLEARANCE));
+    object.mesh_poses.resize(1);
+    object.mesh_poses.front().orientation.w = 1.0;
     return object;
 }
 }  // namespace ludo_player

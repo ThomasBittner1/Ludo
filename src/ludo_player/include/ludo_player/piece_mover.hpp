@@ -65,7 +65,8 @@ private:
                   double motion_scaling);
     moveit::planning_interface::MoveGroupInterface::Plan plan_arm(
         const std::map<std::string, double>& target, const std::string& stage_name,
-        double motion_scaling, const moveit::core::RobotState* start_state = nullptr);
+        double motion_scaling, const moveit::core::RobotState* start_state = nullptr,
+        const moveit_msgs::msg::Constraints* constraints = nullptr);
     void execute_arm(const moveit::planning_interface::MoveGroupInterface::Plan& plan,
                      const std::string& stage_name);
     void wait_for_arm_to_settle(const moveit::planning_interface::MoveGroupInterface::Plan& next_plan,
