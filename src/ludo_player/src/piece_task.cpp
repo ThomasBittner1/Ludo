@@ -275,26 +275,7 @@ srv::MovePieceExecute::Response PieceMover::move_piece_execute(const srv::MovePi
     moveit_msgs::msg::PlanningScene initial;
     prepared->initial_scene->getPlanningSceneDiffMsg(initial);
     scene_.apply_task_scene(initial);
-    try
-    {
-        execute_steps(*prepared->task.solutions().front(), *prepared);
-    }
-    catch (...)
-    {
-        try
-        {
-            moveit_msgs::msg::PlanningScene cleanup;
-            cleanup.is_diff = true;
-            cleanup.robot_state.is_diff = true;
-            prepared->initial_scene->getAllowedCollisionMatrix().getMessage(cleanup.allowed_collision_matrix);
-            scene_.apply_task_scene(cleanup);
-        }
-        catch (const std::exception& error)
-        {
-            RCLCPP_ERROR(node_->get_logger(), "Could not restore task collision permissions: %s", error.what());
-        }
-        throw;
-    }
+    execute_steps(*prepared->task.solutions().front(), *prepared);
     srv::MovePieceExecute::Response response;
     response.success = true;
     response.message = prepared->move_to_pickup_only ? "Robot moved to pickup position." :
