@@ -59,7 +59,7 @@ private:
         const geometry_msgs::msg::Point& point, double min_tilt_radians, double max_tilt_radians,
         moveit::core::RobotState& state, const std::array<double, 4>* joint_offsets = nullptr) const;
     // Tilt from vertically down, in radians; negative values tilt forward.
-    std::map<std::string, double> arm_target(
+    std::map<std::string, double> get_arm_target_radians(
         const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
         double gripper_tilt_radians) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,

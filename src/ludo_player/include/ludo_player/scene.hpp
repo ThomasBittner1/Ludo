@@ -45,7 +45,6 @@ public:
         const std::optional<Eigen::Isometry3d>& piece_transfer) const;
     void apply_task_scene(const moveit_msgs::msg::PlanningScene& update);
     std::size_t revision() const { return revision_; }
-    bool held_piece() const { return attached_.has_value(); }
     void allow_contact(const std::vector<std::string>& link_names, bool all_pieces = false);
     void restore_collisions();
 

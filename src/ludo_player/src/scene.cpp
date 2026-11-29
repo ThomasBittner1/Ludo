@@ -428,8 +428,6 @@ planning_scene::PlanningScenePtr Scene::piece_scene(
     const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
     const std::optional<Eigen::Isometry3d>& piece_transfer) const
 {
-    if (held_piece())
-        throw std::invalid_argument("Place the held piece before updating the detected pieces.");
     if (saved_collision_matrix_)
         throw std::runtime_error("Restore collision permissions before updating the detected pieces.");
     auto result = snapshot(model)->diff();

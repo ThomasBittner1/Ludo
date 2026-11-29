@@ -7,6 +7,7 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <angles/angles.h>
 #include <moveit/robot_state/conversions.hpp>
 #include <moveit/task_constructor/container.h>
 #include <moveit/task_constructor/solvers/joint_interpolation.h>
@@ -119,8 +120,6 @@ void require_start_state(const moveit::core::RobotState& actual,
 
 std::string PieceMover::prepare_piece(const srv::MovePiecePlan::Request& request)
 {
-    if (scene_.held_piece())
-        throw std::invalid_argument("Place the held piece before starting another movement.");
     if (!request.move_to_pickup_only && request.pieces.empty())
         throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
     if (!request.move_to_pickup_only && default_joints_.empty())
@@ -147,8 +146,8 @@ std::string PieceMover::prepare_piece(const srv::MovePiecePlan::Request& request
     if (!current)
         throw std::runtime_error("Current robot state is unavailable.");
 
-    const auto pickup_joint_radians = arm_target(pickup, request.joint_offsets, request.pickup_tilt_radians);
-    const auto lifted_joint_radians = arm_target(lifted, request.joint_offsets, request.lifted_tilt_radians);
+    const auto pickup_joint_radians = get_arm_target_radians(pickup, request.joint_offsets, request.pickup_tilt_radians);
+    const auto lifted_joint_radians = get_arm_target_radians(lifted, request.joint_offsets, request.lifted_tilt_radians);
     auto transfer_lift_joint_radians = pickup_joint_radians;
     for (auto& [name, position] : transfer_lift_joint_radians)
         position += TRANSFER_LIFT_FRACTION * (lifted_joint_radians.at(name) - position);
@@ -156,8 +155,8 @@ std::string PieceMover::prepare_piece(const srv::MovePiecePlan::Request& request
     std::map<std::string, double> destination_lift_joint_radians;
     if (!request.move_to_pickup_only)
     {
-        release_joint_radians = arm_target(release, request.destination_joint_offsets, request.destination_tilt_radians);
-        destination_lift_joint_radians = arm_target(
+        release_joint_radians = get_arm_target_radians(release, request.destination_joint_offsets, request.destination_tilt_radians);
+        destination_lift_joint_radians = get_arm_target_radians(
             lifted_destination, request.destination_joint_offsets, request.lifted_destination_tilt_radians);
     }
 
@@ -333,8 +332,6 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     const auto& pickup = request.pickup_position;
     if (!std::isfinite(pickup.x) || !std::isfinite(pickup.y) || !std::isfinite(pickup.z))
         throw std::invalid_argument("Dice pickup must contain finite world coordinates in metres.");
-    if (scene_.held_piece())
-        throw std::invalid_argument("Cannot roll dice while holding a piece.");
     if (default_joints_.empty())
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
     const auto current = arm_interface_.getCurrentState(2.0);
@@ -343,20 +340,10 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
 
     auto approach = pickup;
     approach.z += 0.03;
-    const double release_tilt_radians = -std::acos(-1.0) / 4;  // Tilt 45 degrees outward from vertically down.
+    const double release_tilt_radians = angles::from_degrees(-45.0);  // Outward from vertically down.
     // Validate the requested poses before the first gripper or arm motion.
-    const auto target = [&](const geometry_msgs::msg::Point& point, double gripper_tilt_radians, const std::string& stage) {
-        try
-        {
-            return arm_target(point, request.joint_offsets, gripper_tilt_radians);
-        }
-        catch (const std::invalid_argument& error)
-        {
-            throw std::invalid_argument(stage + ": " + error.what());
-        }
-    };
-    const auto pickup_joint_radians = target(pickup, 0.0, "Dice pickup");
-    double min_tilt_radians = -std::acos(-1.0) / 2;
+    const auto pickup_joint_radians = get_arm_target_radians(pickup, request.joint_offsets, 0.0);
+    double min_tilt_radians = angles::from_degrees(-90.0);
     double max_tilt_radians = min_tilt_radians;
     for (const auto* name : {"joint2", "joint3", "joint4"})
     {
@@ -378,7 +365,7 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     }
     if (!approach_tilt_radians)
         throw std::runtime_error("Dice approach: no reachable tilt at 3 cm above pickup.");
-    const auto approach_joint_radians = target(approach, *approach_tilt_radians, "Dice approach");
+    const auto approach_joint_radians = get_arm_target_radians(approach, request.joint_offsets, *approach_tilt_radians);
     RCLCPP_INFO(node_->get_logger(), "Dice approach tilt: %.1f degrees.", *approach_tilt_radians * 180 / std::acos(-1.0));
     MotionTask motion(node_, "dice_roll");
     motion.task.setRobotModel(arm_interface_.getRobotModel());
@@ -412,7 +399,7 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     if (!request.move_to_pickup_only)
     {
         const auto release = scene_.dice_release_position(pickup.z + 0.1125);
-        const auto release_joint_radians = target(release, release_tilt_radians, "Dice release above box_mid");
+        const auto release_joint_radians = get_arm_target_radians(release, request.joint_offsets, release_tilt_radians);
         if (std::abs(release_joint_radians.at("joint1") - pickup_joint_radians.at("joint1")) > std::acos(-1.0))
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
         motion.add_gripper_propagator("Close gripper", "dice_close", 0.3);

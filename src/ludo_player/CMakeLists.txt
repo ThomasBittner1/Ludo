@@ -3,6 +3,7 @@ project(ludo_player)
 
 find_package(ament_cmake REQUIRED)
 find_package(ament_index_cpp REQUIRED)
+find_package(angles REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
 find_package(moveit_core REQUIRED)
@@ -35,7 +36,7 @@ target_compile_definitions(ludo_player_node PRIVATE
 target_compile_features(ludo_player_node PUBLIC cxx_std_17)
 target_compile_options(ludo_player_node PRIVATE -Wall -Wextra -Wpedantic)
 ament_target_dependencies(ludo_player_node moveit_ros_planning_interface moveit_core moveit_task_constructor_core
-  rclcpp rclcpp_action control_msgs visualization_msgs geometry_msgs ament_index_cpp)
+  rclcpp rclcpp_action control_msgs visualization_msgs geometry_msgs ament_index_cpp angles)
 target_link_libraries(ludo_player_node "${cpp_typesupport_target}" yaml-cpp::yaml-cpp)
 install(TARGETS ludo_player_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})

@@ -88,7 +88,7 @@ std::map<std::string, double> PieceMover::nominal_arm_target(
     throw std::invalid_argument("The robot cannot reach that position with the requested gripper tilt.");
 }
 
-std::map<std::string, double> PieceMover::arm_target(
+std::map<std::string, double> PieceMover::get_arm_target_radians(
     const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
     double gripper_tilt_radians) const
 {
@@ -120,7 +120,7 @@ geometry_msgs::msg::Pose PieceMover::corrected_piece_pose(const msg::DetectedPie
         throw std::invalid_argument("Piece grasp height must be a positive finite distance above its base.");
     auto pickup = base;
     pickup.z += piece.grasp_height;
-    const auto corrected_joints = arm_target(pickup, piece.joint_offsets, piece.gripper_tilt_radians);
+    const auto corrected_joints = get_arm_target_radians(pickup, piece.joint_offsets, piece.gripper_tilt_radians);
 
     moveit::core::RobotState state(arm_interface_.getRobotModel());
     state.setToDefaultValues();
@@ -312,11 +312,9 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
     const auto& target = request.target;
     if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z))
         throw std::invalid_argument("Grasp target must contain finite world coordinates.");
-    if (scene_.held_piece())
-        throw std::invalid_argument("Cannot jog while holding a piece.");
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
-    const auto joints = arm_target(target, request.joint_offsets, request.gripper_tilt_radians);
+    const auto joints = get_arm_target_radians(target, request.joint_offsets, request.gripper_tilt_radians);
     scene_.allow_contact(arm_interface_.getRobotModel()->getLinkModelNames(), /*all_pieces=*/true);
     try
     {
@@ -336,8 +334,6 @@ srv::JogGrasp::Response PieceMover::jog(const srv::JogGrasp::Request& request)
 
 srv::DefaultPose::Response PieceMover::default_pose()
 {
-    if (scene_.held_piece())
-        throw std::invalid_argument("Cannot return to the default pose while holding a piece.");
     if (default_joints_.empty())
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
     if (!arm_interface_.getCurrentState(2.0))
