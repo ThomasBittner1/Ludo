@@ -117,15 +117,15 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
     if (!current)
         throw std::runtime_error("Current robot state is unavailable.");
 
-    const auto pickup_joints = arm_target(pickup, request.joint_offsets, request.pickup_bend);
-    const auto lifted_joints = arm_target(lifted, request.joint_offsets, request.lifted_bend);
-    auto transfer_lift_joints = pickup_joints;
-    for (auto& [name, position] : transfer_lift_joints)
-        position += TRANSFER_LIFT_FRACTION * (lifted_joints.at(name) - position);
-    const auto release_joints = request.has_destination ?
-        arm_target(release, request.destination_joint_offsets, request.destination_bend) : pickup_joints;
-    const auto destination_lift_joints = request.has_destination ?
-        arm_target(lifted_destination, request.destination_joint_offsets, request.lifted_destination_bend) : lifted_joints;
+    const auto pickup_joint_radians = arm_target(pickup, request.joint_offsets, request.pickup_bend);
+    const auto lifted_joint_radians = arm_target(lifted, request.joint_offsets, request.lifted_bend);
+    auto transfer_lift_joint_radians = pickup_joint_radians;
+    for (auto& [name, position] : transfer_lift_joint_radians)
+        position += TRANSFER_LIFT_FRACTION * (lifted_joint_radians.at(name) - position);
+    const auto release_joint_radians = request.has_destination ?
+        arm_target(release, request.destination_joint_offsets, request.destination_bend) : pickup_joint_radians;
+    const auto destination_lift_joint_radians = request.has_destination ?
+        arm_target(lifted_destination, request.destination_joint_offsets, request.lifted_destination_bend) : lifted_joint_radians;
 
     auto prepared = std::make_shared<PreparedPiece>();
     const auto model = arm_interface_.getRobotModel();
@@ -152,10 +152,10 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         {
             moveit::core::RobotState state(model);
             state.setToDefaultValues();
-            state.setVariablePositions(pickup_joints);
+            state.setVariablePositions(pickup_joint_radians);
             state.update();
             const Eigen::Isometry3d pickup_grasp = state.getGlobalLinkTransform("piece_grasp_frame");
-            state.setVariablePositions(release_joints);
+            state.setVariablePositions(release_joint_radians);
             state.update();
             transfer = state.getGlobalLinkTransform("piece_grasp_frame") * pickup_grasp.inverse();
         }
@@ -170,7 +170,7 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
     prepared->task.add(std::move(starting_scene_generator));
 
     const auto add_arm_propagator = [&](mtc::ContainerBase& container, const std::string& name,
-                                        const std::map<std::string, double>& target, double velocity_scaling,
+                                        const std::map<std::string, double>& joint_radians, double velocity_scaling,
                                         std::optional<double> acceleration_scaling = std::nullopt) {
         auto planner = std::make_shared<mtc::solvers::PipelinePlanner>(node_);
         planner->setMaxVelocityScalingFactor(velocity_scaling);
@@ -178,7 +178,7 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         planner->setProperty("num_planning_attempts", 10u);
         auto arm_move_propagator = std::make_unique<mtc::stages::MoveTo>(name, planner);
         arm_move_propagator->setGroup("arm");
-        arm_move_propagator->setGoal(target);
+        arm_move_propagator->setGoal(joint_radians);
         arm_move_propagator->setTimeout(10.0);
         arm_move_propagator->restrictDirection(mtc::stages::MoveTo::FORWARD);
         auto collision_check_wrapper = std::make_unique<mtc::stages::PredicateFilter>(name, std::move(arm_move_propagator));
@@ -210,7 +210,7 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         prepared->gripper_scalings[gripper_move_propagator.get()] = scaling;
         prepared->task.add(std::move(gripper_move_propagator));
     };
-    auto& stages = *prepared->task.stages();
+    auto& task_container = *prepared->task.stages();
     const auto collision_matrix = prepared->initial_scene->getAllowedCollisionMatrix();
     if (!request.pieces.empty())
     {
@@ -219,8 +219,8 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         prepared->task.add(std::move(contact_propagator));
     }
     add_gripper_propagator("Open gripper", "piece_open", 0.3);
-    add_arm_propagator(stages, "Approach pickup", lifted_joints, 0.3);
-    add_arm_propagator(stages, "Lower to pickup", pickup_joints, 0.01);
+    add_arm_propagator(task_container, "Approach pickup", lifted_joint_radians, 0.3);
+    add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01);
     if (!request.just_move_to)
     {
         add_gripper_propagator("Close gripper", "close", 0.3);
@@ -239,17 +239,17 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         if (request.has_destination)
         {
             auto short_path = std::make_unique<mtc::SerialContainer>("Short transfer");
-            add_arm_propagator(*short_path, "Lift 30%", transfer_lift_joints, SLOW_ARM_SCALING);
-            add_arm_propagator(*short_path, "Move to destination", release_joints,
+            add_arm_propagator(*short_path, "Lift 30%", transfer_lift_joint_radians, SLOW_ARM_SCALING);
+            add_arm_propagator(*short_path, "Move to destination", release_joint_radians,
                                TRANSFER_VELOCITY_SCALING, TRANSFER_VELOCITY_SCALING);
             transfer->insert(std::move(short_path));
         }
         auto high_path = std::make_unique<mtc::SerialContainer>("High transfer");
-        add_arm_propagator(*high_path, "Lift from pickup", lifted_joints, FAST_ARM_SCALING);
+        add_arm_propagator(*high_path, "Lift from pickup", lifted_joint_radians, FAST_ARM_SCALING);
         if (request.has_destination)
-            add_arm_propagator(*high_path, "Move above destination", destination_lift_joints, FAST_ARM_SCALING);
+            add_arm_propagator(*high_path, "Move above destination", destination_lift_joint_radians, FAST_ARM_SCALING);
         add_arm_propagator(*high_path, request.has_destination ? "Lower to destination" : "Return to pickup",
-                           release_joints, SLOW_ARM_SCALING);
+                           release_joint_radians, SLOW_ARM_SCALING);
         transfer->insert(std::move(high_path));
         prepared->task.add(std::move(transfer));
         add_gripper_propagator("Release piece slowly", "piece_open_half", 0.05);
@@ -257,8 +257,8 @@ std::string PieceMover::prepare_piece(const srv::MovePiece::Request& request)
         detach_propagator->detachObject("ludo_piece_0", "piece_grasp_frame");
         prepared->task.add(std::move(detach_propagator));
         add_gripper_propagator("Open gripper after placement", "piece_open", 0.3);
-        add_arm_propagator(stages, "Lift after release", destination_lift_joints, FAST_ARM_SCALING);
-        add_arm_propagator(stages, "Default pose", default_joints_, 1.0);
+        add_arm_propagator(task_container, "Lift after release", destination_lift_joint_radians, FAST_ARM_SCALING);
+        add_arm_propagator(task_container, "Default pose", default_joints_, 1.0);
     }
     auto restore_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Restore piece collisions");
     restore_propagator->setCallback([collision_matrix](const auto& scene, const auto&) {
