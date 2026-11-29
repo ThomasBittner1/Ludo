@@ -545,41 +545,6 @@ void Scene::set_collision_permissions(const std::vector<std::string>& object_ids
     ++revision_;
 }
 
-void Scene::with_bowl_collisions_disabled(const std::vector<std::string>& robot_links,
-                                         const std::function<void()>& operation)
-{
-    if (saved_collision_matrix_)
-        throw std::runtime_error("Contact permissions have not been restored.");
-    try
-    {
-        set_collision_permissions({"ludo_box", BOX_EXTENSION_ID}, robot_links, true);
-        operation();
-    }
-    catch (...)
-    {
-        restore_collisions();
-        throw;
-    }
-    restore_collisions();
-}
-
-void Scene::with_long_bowl_extension(const std::function<void()>& operation)
-{
-    if (saved_collision_matrix_)
-        throw std::runtime_error("Contact permissions have not been restored.");
-    try
-    {
-        set_collision_permissions({BOX_EXTENSION_ID}, {"gripper_left_pad", "gripper_right_pad"}, false);
-        operation();
-    }
-    catch (...)
-    {
-        restore_collisions();
-        throw;
-    }
-    restore_collisions();
-}
-
 void Scene::restore_collisions()
 {
     if (!saved_collision_matrix_)

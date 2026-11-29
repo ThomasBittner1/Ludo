@@ -38,9 +38,9 @@ public:
     srv::GetTiltRanges::Response tilt_ranges(const srv::GetTiltRanges::Request& request) const;
 
 private:
-    struct PreparedPiece;
+    struct MotionTask;
     std::string prepare_piece(const srv::MovePiecePlan::Request& request);
-    void execute_steps(const moveit::task_constructor::SolutionBase& solution, const PreparedPiece& prepared);
+    void execute_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& prepared);
     static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry
     {
@@ -66,18 +66,14 @@ private:
                   double motion_scaling);
     moveit::planning_interface::MoveGroupInterface::Plan plan_arm(
         const std::map<std::string, double>& target, const std::string& stage_name,
-        double motion_scaling, const moveit::core::RobotState* start_state = nullptr,
-        const moveit_msgs::msg::Constraints* constraints = nullptr);
+        double motion_scaling);
     void execute_arm(const moveit::planning_interface::MoveGroupInterface::Plan& plan,
                      const std::string& stage_name);
-    void wait_for_arm_to_settle(const moveit::planning_interface::MoveGroupInterface::Plan& next_plan,
-                               const std::string& stage_name);
-    void move_gripper(const std::string& posture_name, double motion_scaling = 0.3);
     void move_gripper_gradually(double start, double target, double motion_scaling);
 
     std::map<std::string, double> default_joints_;
     rclcpp::Node::SharedPtr node_;
-    std::map<std::string, std::shared_ptr<PreparedPiece>> prepared_pieces_;
+    std::map<std::string, std::shared_ptr<MotionTask>> prepared_pieces_;
     std::size_t next_plan_id_ = 0;
     Scene& scene_;
     // MoveIt interfaces for planning and executing arm and gripper motions.
