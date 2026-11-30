@@ -52,7 +52,7 @@ class PieceSender:
         except ImportError:
             self.error = "ROS scene unavailable. Source ludo_ws/install/setup.bash before starting the game."
             return
-        if not all(hasattr(ludo_player.srv, name) for name in ("MovePiecePlan", "MovePieceExecute", "GetTiltRanges")):
+        if not all(hasattr(ludo_player.srv, name) for name in ("MovePiecePlan", "MovePieceExecute", "GetTiltRangeTables")):
             self.error = "Planning interfaces unavailable. Rebuild ludo_player and source install/setup.bash."
             return
         self.context = rclpy.context.Context()
@@ -69,7 +69,7 @@ class PieceSender:
         self.default_client = self.node.create_client(ludo_player.srv.DefaultPose, "/default_pose")
         self.plan_client = self.node.create_client(ludo_player.srv.MovePiecePlan, "/move_piece_plan")
         self.execute_client = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
-        self.tilt_client = self.node.create_client(ludo_player.srv.GetTiltRanges, "/get_tilt_ranges")
+        self.tilt_client = self.node.create_client(ludo_player.srv.GetTiltRangeTables, "/get_tilt_range_tables")
 
     def update_joint_state(self, message):
         self.joint_state = {
@@ -192,9 +192,9 @@ class PieceSender:
                 return None
             import ludo_player.srv
 
-            request = ludo_player.srv.GetTiltRanges.Request()
-            request.heights = self.tilt_heights
-            print(f"sending service /get_tilt_ranges: heights={list(self.tilt_heights)} (world m)", flush=True)
+            request = ludo_player.srv.GetTiltRangeTables.Request()
+            request.pickup_height, request.lifted_height = self.tilt_heights
+            print(f"sending service /get_tilt_range_tables: pickup_height={request.pickup_height}, lifted_height={request.lifted_height} (world m)", flush=True)
             self.tilt_pending = self.tilt_client.call_async(request)
             self.tilt_deadline = time.monotonic() + 120.0
             self.tilt_error = "calculating…"

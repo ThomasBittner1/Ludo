@@ -343,30 +343,15 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
     const double release_tilt_radians = angles::from_degrees(-45.0);  // Outward from vertically down.
     // Validate the requested poses before the first gripper or arm motion.
     const auto pickup_joint_radians = get_arm_target_radians(pickup, request.joint_offsets, 0.0);
-    double min_tilt_radians = angles::from_degrees(-90.0);
-    double max_tilt_radians = min_tilt_radians;
-    for (const auto* name : {"joint2", "joint3", "joint4"})
-    {
-        const auto& bounds = arm_interface_.getRobotModel()->getVariableBounds(name);
-        min_tilt_radians += bounds.min_position_;
-        max_tilt_radians += bounds.max_position_;
-    }
     auto reference = *current;
-    const auto intervals = tilt_intervals(approach, min_tilt_radians, max_tilt_radians, reference, &request.joint_offsets);
-    std::optional<double> approach_tilt_radians;
-    for (std::size_t index = 0; index < intervals.min_tilts_radians.size(); ++index)
-    {
-        const double low_tilt_radians = intervals.min_tilts_radians[index];
-        const double high_tilt_radians = intervals.max_tilts_radians[index];
-        const double margin_radians = std::min(std::acos(-1.0) / 1800, (high_tilt_radians - low_tilt_radians) / 2);  // 0.1 degrees.
-        const double candidate_tilt_radians = std::clamp(0.0, low_tilt_radians + margin_radians, high_tilt_radians - margin_radians);
-        if (!approach_tilt_radians || std::abs(candidate_tilt_radians) < std::abs(*approach_tilt_radians))
-            approach_tilt_radians = candidate_tilt_radians;
-    }
-    if (!approach_tilt_radians)
-        throw std::runtime_error("Dice approach: no reachable tilt at 3 cm above pickup.");
-    const auto approach_joint_radians = get_arm_target_radians(approach, request.joint_offsets, *approach_tilt_radians);
-    RCLCPP_INFO(node_->get_logger(), "Dice approach tilt: %.1f degrees.", *approach_tilt_radians * 180 / std::acos(-1.0));
+    const auto tilt_intervals = get_tilt_intervals(
+        approach, angles::from_degrees(-45.0), 0.0, reference, &request.joint_offsets);
+    if (tilt_intervals.max_tilts_radians.empty())
+        throw std::runtime_error("Dice approach: no reachable tilt between -45 and 0 degrees at 3 cm above pickup.");
+    // Intervals are ordered from -45 to 0 degrees, so the last endpoint is closest to vertical.
+    const double approach_tilt_radians = tilt_intervals.max_tilts_radians.back();
+    const auto approach_joint_radians = get_arm_target_radians(approach, request.joint_offsets, approach_tilt_radians);
+    RCLCPP_INFO(node_->get_logger(), "Dice approach tilt: %.1f degrees.", angles::to_degrees(approach_tilt_radians));
     MotionTask motion(node_, "dice_roll");
     motion.task.setRobotModel(arm_interface_.getRobotModel());
     motion.initial_scene = scene_.snapshot(arm_interface_.getRobotModel())->diff();

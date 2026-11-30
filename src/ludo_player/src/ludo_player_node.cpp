@@ -94,13 +94,13 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), requests);
-        auto tilt_service = node->create_service<ludo_player::srv::GetTiltRanges>(
-            "get_tilt_ranges", [&](const std::shared_ptr<ludo_player::srv::GetTiltRanges::Request> request,
-                                   std::shared_ptr<ludo_player::srv::GetTiltRanges::Response> response) {
+        auto tilt_service = node->create_service<ludo_player::srv::GetTiltRangeTables>(
+            "get_tilt_range_tables", [&](const std::shared_ptr<ludo_player::srv::GetTiltRangeTables::Request> request,
+                                   std::shared_ptr<ludo_player::srv::GetTiltRangeTables::Response> response) {
                 const auto start = std::chrono::steady_clock::now();
                 try
                 {
-                    *response = mover.tilt_ranges(*request);
+                    *response = mover.get_tilt_range_tables(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -111,7 +111,7 @@ int main(int argc, char** argv)
                 RCLCPP_INFO(node->get_logger(), "Tilt range calculation took %.3f seconds.", seconds);
             }, rclcpp::ServicesQoS(), requests);
         RCLCPP_INFO(node->get_logger(),
-                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /jog_grasp, /default_pose and /get_tilt_ranges.");
+                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /jog_grasp, /default_pose and /get_tilt_range_tables.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
         executor.add_node(node);
         executor.spin();

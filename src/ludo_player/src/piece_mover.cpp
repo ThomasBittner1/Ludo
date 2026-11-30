@@ -162,7 +162,7 @@ geometry_msgs::msg::Pose PieceMover::current_grasp_pose()
     return pose;
 }
 
-msg::TiltRange PieceMover::tilt_intervals(
+msg::TiltRange PieceMover::get_tilt_intervals(
     const geometry_msgs::msg::Point& point, double min_tilt_radians, double max_tilt_radians,
     moveit::core::RobotState& state, const std::array<double, 4>* joint_offsets) const
 {
@@ -201,10 +201,9 @@ msg::TiltRange PieceMover::tilt_intervals(
     return result;
 }
 
-srv::GetTiltRanges::Response PieceMover::tilt_ranges(const srv::GetTiltRanges::Request& request) const
+srv::GetTiltRangeTables::Response PieceMover::get_tilt_range_tables(const srv::GetTiltRangeTables::Request& request) const
 {
-    if (!std::all_of(request.heights.begin(), request.heights.end(),
-                     [](double value) { return std::isfinite(value); }))
+    if (!std::isfinite(request.pickup_height) || !std::isfinite(request.lifted_height))
         throw std::invalid_argument("Tilt table heights must be finite world Z coordinates in metres.");
     auto model = arm_interface_.getRobotModel();
     double min_tilt_radians = -std::acos(-1.0) / 2;
@@ -217,18 +216,18 @@ srv::GetTiltRanges::Response PieceMover::tilt_ranges(const srv::GetTiltRanges::R
     }
     moveit::core::RobotState state(model);
     state.setToDefaultValues();
-    srv::GetTiltRanges::Response response;
+    srv::GetTiltRangeTables::Response response;
     response.shoulder.x = geometry_.shoulder.x();
     response.shoulder.y = geometry_.shoulder.y();
     response.shoulder.z = geometry_.shoulder.z();
     response.ranges.reserve(2 * 381);
-    for (const double height : request.heights)
+    for (const double height : {request.pickup_height, request.lifted_height})
         for (int millimetres = 20; millimetres <= 400; ++millimetres)
         {
             auto point = response.shoulder;
             point.x += millimetres / 1000.0;
             point.z = height;
-            response.ranges.push_back(tilt_intervals(point, min_tilt_radians, max_tilt_radians, state));
+            response.ranges.push_back(get_tilt_intervals(point, min_tilt_radians, max_tilt_radians, state));
         }
     response.success = true;
     return response;

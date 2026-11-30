@@ -23,7 +23,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/RollDice.srv"
   "srv/JogGrasp.srv"
   "srv/DefaultPose.srv"
-  "srv/GetTiltRanges.srv"
+  "srv/GetTiltRangeTables.srv"
   DEPENDENCIES geometry_msgs
 )
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)

@@ -16,7 +16,7 @@
 #include <ludo_player/srv/roll_dice.hpp>
 #include <ludo_player/srv/jog_grasp.hpp>
 #include <ludo_player/srv/default_pose.hpp>
-#include <ludo_player/srv/get_tilt_ranges.hpp>
+#include <ludo_player/srv/get_tilt_range_tables.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
 
 namespace moveit::task_constructor
@@ -35,7 +35,7 @@ public:
     srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
     srv::JogGrasp::Response jog(const srv::JogGrasp::Request& request);
     srv::DefaultPose::Response default_pose();
-    srv::GetTiltRanges::Response tilt_ranges(const srv::GetTiltRanges::Request& request) const;
+    srv::GetTiltRangeTables::Response get_tilt_range_tables(const srv::GetTiltRangeTables::Request& request) const;
 
 private:
     struct MotionTask;
@@ -55,7 +55,7 @@ private:
     geometry_msgs::msg::Pose current_grasp_pose();
     std::map<std::string, double> nominal_arm_target(
         const geometry_msgs::msg::Point& point, double gripper_tilt_radians, moveit::core::RobotState& state) const;
-    msg::TiltRange tilt_intervals(
+    msg::TiltRange get_tilt_intervals(
         const geometry_msgs::msg::Point& point, double min_tilt_radians, double max_tilt_radians,
         moveit::core::RobotState& state, const std::array<double, 4>* joint_offsets = nullptr) const;
     // Tilt from vertically down, in radians; negative values tilt forward.
