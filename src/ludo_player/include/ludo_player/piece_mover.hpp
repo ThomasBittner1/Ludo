@@ -40,7 +40,7 @@ public:
 private:
     struct MotionTask;
     std::string prepare_piece(const srv::MovePiecePlan::Request& request);
-    void execute_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& prepared);
+    void execute_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& motion);
     static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry
     {
