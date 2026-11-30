@@ -6,8 +6,6 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-import canny_preview
-
 
 class _PreviewImage(QtWidgets.QLabel):
     def __init__(self):
@@ -69,6 +67,39 @@ class _PreviewWindow(QtWidgets.QWidget):
         self.image.show_image(image)
 
 
+def crop_rectangle(frame, points, reference_size, mask_points=None):
+    """Return a masked color crop, its mask, and the frame-to-crop transform."""
+    if len(points) != 4:
+        return None
+    scale = (numpy.asarray(frame.shape[1::-1], dtype=numpy.float32)
+             / numpy.asarray(reference_size, dtype=numpy.float32))
+    corners = (numpy.asarray(points, dtype=numpy.float32) + 0.5) * scale - 0.5
+    if not numpy.isfinite(corners).all() or not cv2.isContourConvex(corners) or cv2.contourArea(corners) < 4:
+        return None
+    width = round(max(numpy.linalg.norm(corners[1] - corners[0]), numpy.linalg.norm(corners[2] - corners[3]))) + 1
+    height = round(max(numpy.linalg.norm(corners[3] - corners[0]), numpy.linalg.norm(corners[2] - corners[1]))) + 1
+    if min(width, height) < 2:
+        return None
+    target = numpy.array([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]], dtype=numpy.float32)
+    transform = cv2.getPerspectiveTransform(corners, target)
+    mask = numpy.full((height, width), 255, dtype=numpy.uint8)
+    if mask_points is not None:
+        boundary = numpy.asarray(mask_points, dtype=numpy.float32)
+        if (boundary.ndim != 2 or boundary.shape[1] != 2 or len(boundary) < 3
+                or not numpy.isfinite(boundary).all()):
+            return None
+        boundary = (boundary + 0.5) * scale - 0.5
+        boundary = cv2.perspectiveTransform(boundary.reshape(-1, 1, 2), transform)
+        if not numpy.isfinite(boundary).all() or cv2.contourArea(boundary) < 1:
+            return None
+        mask.fill(0)
+        cv2.fillPoly(mask, [boundary.round().astype(numpy.int32)], 255)
+        if not mask.any():
+            return None
+    crop = cv2.warpPerspective(frame, transform, (width, height))
+    return cv2.bitwise_and(crop, crop, mask=mask), mask, transform
+
+
 def detect_circles(crop, blur, distance, edge, votes, min_radius, max_radius, mask=None):
     if mask is not None:
         crop = cv2.bitwise_and(crop, crop, mask=mask)
@@ -79,7 +110,7 @@ def detect_circles(crop, blur, distance, edge, votes, min_radius, max_radius, ma
     if mask is not None:
         gray = cv2.bitwise_and(gray, gray, mask=mask)
     minimum, maximum = sorted((max(1, min_radius), max(1, max_radius)))
-    # Hough uses its own Canny step, so pass grayscale rather than the Canny preview.
+    # Hough performs edge detection internally on the grayscale image.
     circles = cv2.HoughCircles(
         gray, cv2.HOUGH_GRADIENT, dp=1, minDist=max(1, distance),
         param1=max(1, edge), param2=max(1, votes),
@@ -183,7 +214,7 @@ class HoughPreview:
         self.inverse_transform = None
         self.circle_contours = []
         region_crop = (None if frame is None else
-                       canny_preview.crop_rectangle(frame, points, reference_size, mask_points))
+                       crop_rectangle(frame, points, reference_size, mask_points))
         if region_crop is None:
             self.gray = None
             if self.show_preview:

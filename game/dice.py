@@ -18,7 +18,6 @@ from PyQt5 import QtWidgets
 import yaml_helpers
 import board_mapping
 import camera_calibration
-import canny_preview
 import debug_dialog
 import hough_preview
 import joint_offsets
@@ -34,7 +33,7 @@ BOARD_YAML = BOWL_YAML.with_name("board.yaml")
 DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 DO_RECORD = False
-PLAY_FROM_RECORDING = "dice_recording.mp4" #False # "early_morning.mp4"
+PLAY_FROM_RECORDING = False #"dice_recording.mp4" #False # "early_morning.mp4"
 CAMERA_URL = preview_dialog.DEFAULT_URL
 DISPLAY_DEFAULTS = {
     "show_arucos": True,
@@ -151,22 +150,17 @@ class DiceWindow(preview_dialog.PreviewWindow):
         calibration_layout = QtWidgets.QVBoxLayout(self.calibration_window)
         tabs = QtWidgets.QTabWidget()
         calibration_layout.addWidget(tabs)
-        self.calibration_previews = {
-            "canny": canny_preview.CannyPreview(self, show_preview=False),
-            "hough": hough_preview.HoughPreview(self, show_preview=False),
-        }
-        for preview in self.calibration_previews.values():
-            for name, window in preview.windows.items():
-                window.setParent(tabs)
-                tabs.addTab(window, name.removeprefix("Dice - "))
-            preview.show_preview = True
+        self.hough_preview = hough_preview.HoughPreview(self, show_preview=False)
+        for name, window in self.hough_preview.windows.items():
+            window.setParent(tabs)
+            tabs.addTab(window, name.removeprefix("Dice - "))
+        self.hough_preview.show_preview = True
         calibration_buttons = QtWidgets.QHBoxLayout()
         for label, callback in (("Save (S)", self.save_calibration), ("Reload (R)", self.restore_calibration)):
             button = QtWidgets.QPushButton(label)
             button.clicked.connect(callback)
             calibration_buttons.addWidget(button)
         calibration_layout.addLayout(calibration_buttons)
-        self.processing_previews = list(self.calibration_previews.values())
         self.offset_window = QtWidgets.QDialog(self)
         self.offset_window.setWindowTitle("Joint offsets")
         self.offset_window.resize(460, 250)
@@ -190,12 +184,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
 
     def save_calibration(self):
         try:
-            settings = (json.loads(DICE_CALIBRATION_JSON.read_text(encoding="utf-8"))
-                        if DICE_CALIBRATION_JSON.exists() else {})
-            if not isinstance(settings, dict):
-                raise ValueError("Expected Canny and Hough settings in a JSON object.")
-            settings.update({name: dict(preview.settings)
-                             for name, preview in self.calibration_previews.items()})
+            settings = {"hough": dict(self.hough_preview.settings)}
             temporary = DICE_CALIBRATION_JSON.with_suffix(".json.tmp")
             temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
             temporary.replace(DICE_CALIBRATION_JSON)
@@ -208,24 +197,21 @@ class DiceWindow(preview_dialog.PreviewWindow):
         try:
             settings = json.loads(DICE_CALIBRATION_JSON.read_text(encoding="utf-8"))
             if not isinstance(settings, dict):
-                raise ValueError("Expected Canny and Hough settings in a JSON object.")
+                raise ValueError("Expected Hough settings in a JSON object.")
+            saved = settings.get("hough", {})
+            if not isinstance(saved, dict):
+                raise ValueError("Invalid Hough calibration settings.")
             updates = []
-            for name, preview in self.calibration_previews.items():
-                if name not in settings:
-                    continue
-                saved = settings.get(name)
-                if not isinstance(saved, dict):
-                    raise ValueError(f"Invalid {name} calibration settings.")
-                for key, slider in preview.sliders.items():
-                    value = saved.get(key, preview.settings[key])
-                    if type(value) is not int or not slider.minimum() <= value <= slider.maximum():
-                        raise ValueError(f"Invalid {name}.{key} slider value: {value!r}")
-                    updates.append((slider.setValue, value))
-                for key, checkbox in getattr(preview, "checkboxes", {}).items():
-                    value = saved.get(key, preview.settings[key])
-                    if type(value) is not bool:
-                        raise ValueError(f"Invalid {name}.{key} checkbox value: {value!r}")
-                    updates.append((checkbox.setChecked, value))
+            for key, slider in self.hough_preview.sliders.items():
+                value = saved.get(key, self.hough_preview.settings[key])
+                if type(value) is not int or not slider.minimum() <= value <= slider.maximum():
+                    raise ValueError(f"Invalid hough.{key} slider value: {value!r}")
+                updates.append((slider.setValue, value))
+            for key, checkbox in self.hough_preview.checkboxes.items():
+                value = saved.get(key, self.hough_preview.settings[key])
+                if type(value) is not bool:
+                    raise ValueError(f"Invalid hough.{key} checkbox value: {value!r}")
+                updates.append((checkbox.setChecked, value))
             for setter, value in updates:
                 setter(value)
         except (OSError, ValueError) as error:
@@ -348,7 +334,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             action.setEnabled(button.isEnabled())
         self.finish_drawing_action.setEnabled(self.image.drawing_mode)
         self.undo_action.setEnabled(self.image.drawing_mode)
-        center = self.calibration_previews["hough"].center
+        center = self.hough_preview.center
         self.roll_action.setEnabled(
             not self.preview_only and self.startup_state == "ready" and self.sender.pending is None
             and not self.image.drawing_mode and center is not None and self.dice_position(center) is not None)
@@ -419,7 +405,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                     x, y = pixel.round().astype(int)
                     cv2.rectangle(preview, (x - 4, y - 4), (x + 4, y + 4), (0, 0, 0), cv2.FILLED)
         labels = []
-        hough = self.calibration_previews["hough"]
+        hough = self.hough_preview
         if self.show_dice_pips:
             hough.draw_circles(preview)
             if len(hough.circles):
@@ -543,7 +529,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         return point
 
     def roll_detected_dice(self):
-        center = self.calibration_previews["hough"].center
+        center = self.hough_preview.center
         if center is None:
             self.show_robot_message("No dice dots detected.")
             return
@@ -602,13 +588,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.tick()
         self.update_menu_state()
 
-    def update_processing_previews(self):
+    def update_hough_preview(self):
         points = self.image.image_points("bowl_tip")
         circle = self.image.image_circle_points("bowl_tip")
-        changed = False
-        for preview in self.processing_previews:
-            changed = preview.update(self.frame, points, self.image.reference_size, mask_points=circle) or changed
-        return changed
+        return self.hough_preview.update(self.frame, points, self.image.reference_size, mask_points=circle)
 
     def tick(self):
         try:
@@ -620,7 +603,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.offset_controls.update_offsets()
             if self.robot_message:
                 self.statusBar().showMessage(self.robot_message)
-            if not self.preview_dirty and self.update_processing_previews():
+            if not self.preview_dirty and self.update_hough_preview():
                 self.show_offset_preview()
             if self.menu_open or self.image.dragged_index is not None:
                 return
@@ -658,7 +641,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 if self.robot_message.startswith("Dice position unavailable:"):
                     self.robot_message = ""
             self.camera_preview = preview
-            self.update_processing_previews()
+            self.update_hough_preview()
             self.show_offset_preview()
             status = f"{'PAUSED' if self.paused else 'Live'} | {self.position_status}"
             if self.robot_message:
@@ -683,8 +666,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.calibration_window.close()
         self.offset_window.close()
         self.saved_settings["display_state"] = {name: getattr(self, name) for name in DISPLAY_DEFAULTS}
-        for preview in self.processing_previews:
-            preview.close()
+        self.hough_preview.close()
         self.sender.close()
         super().closeEvent(event)
 
