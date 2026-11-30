@@ -482,6 +482,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         action.setShortcuts([QtGui.QKeySequence(key) for key in ("Esc", "Ctrl+Q", "Q")])
         action.setAutoRepeat(False)
         action.triggered.connect(self.close)
+        self.quit_action = action
         return menu
 
     def create_view_menu(self, options):

@@ -46,8 +46,10 @@ def main():
             dice_source, calibration_mode=False, settings_path=DICE_PREVIEW_JSON, title="Dice")
         cleanup.callback(dice_window.close)
         dice_window.closed.connect(dice_source.close)
-        board_window.show()
-        dice_window.show()
+        for window in (board_window, dice_window):
+            window.quit_action.triggered.disconnect(window.close)
+            window.quit_action.triggered.connect(app.closeAllWindows)
+            window.show()
         return app.exec_()
 
 
