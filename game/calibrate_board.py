@@ -218,10 +218,13 @@ def make_preview(frame, matches, camera_matrix, distortion,
     if show_pieces:
         if piece_settings is None:
             piece_settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
-        # Detection always uses the board region; the mask only changes the displayed crop.
+        # Exclude marker polygons before contour and shape checks; the view mask only crops the display.
         if mapping is not None:
             region = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
             cv2.fillConvexPoly(region, numpy.asarray(mapping[1]).round().astype(numpy.int32), 255)
+            for _name, _marker_id, corners in matches:
+                points = numpy.asarray(corners).reshape(-1, 2).round().astype(numpy.int32)
+                cv2.fillConvexPoly(region, points, 0)
             detection, pieces, contour_count, axis_count = setup.piece_detection.detection_preview(
                 frame, piece_settings["colors"], region=region,
                 display_elements=piece_settings.get("display_elements"),
