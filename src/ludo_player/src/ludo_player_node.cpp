@@ -5,7 +5,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <ludo_player/scene.hpp>
-#include <ludo_player/piece_mover.hpp>
+#include <ludo_player/robot_motion.hpp>
 
 int main(int argc, char** argv)
 {
@@ -17,7 +17,7 @@ int main(int argc, char** argv)
     {
         ludo_player::Scene scene(node);
         scene.initialize();
-        ludo_player::PieceMover mover(node, scene);
+        ludo_player::RobotMotion motion(node, scene);
         // Keep scene mutations serialized while MoveIt clients receive replies
         // through the node's default callback group on another executor thread.
         auto requests = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
@@ -27,7 +27,7 @@ int main(int argc, char** argv)
                 try
                 {
                     scene.update_box();
-                    *response = mover.move_piece_plan(*request);
+                    *response = motion.move_piece_plan(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -41,7 +41,7 @@ int main(int argc, char** argv)
                 try
                 {
                     scene.update_box();
-                    *response = mover.move_piece_execute(*request);
+                    *response = motion.move_piece_execute(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -55,7 +55,7 @@ int main(int argc, char** argv)
                 try
                 {
                     scene.update_box();
-                    *response = mover.roll_dice(*request);
+                    *response = motion.roll_dice(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -69,7 +69,7 @@ int main(int argc, char** argv)
                 try
                 {
                     scene.update_box();
-                    *response = mover.jog(*request);
+                    *response = motion.jog(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -85,7 +85,7 @@ int main(int argc, char** argv)
                     // The explicit Default action clears pieces and their floor; automatic returns keep them.
                     scene.clear_pieces();
                     scene.update_box();
-                    *response = mover.default_pose();
+                    *response = motion.default_pose();
                     response->message = "Cleared all ROS pieces and the transfer floor. " + response->message;
                 }
                 catch (const std::exception& error)
@@ -100,7 +100,7 @@ int main(int argc, char** argv)
                 const auto start = std::chrono::steady_clock::now();
                 try
                 {
-                    *response = mover.get_tilt_range_tables(*request);
+                    *response = motion.get_tilt_range_tables(*request);
                 }
                 catch (const std::exception& error)
                 {

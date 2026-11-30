@@ -26,10 +26,10 @@ class SolutionBase;
 
 namespace ludo_player
 {
-class PieceMover
+class RobotMotion
 {
 public:
-    PieceMover(const rclcpp::Node::SharedPtr& node, Scene& scene);
+    RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene);
     srv::MovePiecePlan::Response move_piece_plan(const srv::MovePiecePlan::Request& request);
     srv::MovePieceExecute::Response move_piece_execute(const srv::MovePieceExecute::Request& request);
     srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
@@ -52,7 +52,6 @@ private:
     };
     void initialize_arm_geometry();
     geometry_msgs::msg::Pose corrected_piece_pose(const msg::DetectedPiece& piece) const;
-    geometry_msgs::msg::Pose current_grasp_pose();
     std::map<std::string, double> nominal_arm_target(
         const geometry_msgs::msg::Point& point, double gripper_tilt_radians, moveit::core::RobotState& state) const;
     msg::TiltRange get_tilt_intervals(
@@ -64,11 +63,6 @@ private:
         double gripper_tilt_radians) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                   double motion_scaling);
-    moveit::planning_interface::MoveGroupInterface::Plan plan_arm(
-        const std::map<std::string, double>& target, const std::string& stage_name,
-        double motion_scaling);
-    void execute_arm(const moveit::planning_interface::MoveGroupInterface::Plan& plan,
-                     const std::string& stage_name);
     void move_gripper_gradually(double start, double target, double motion_scaling);
 
     std::map<std::string, double> default_joints_;

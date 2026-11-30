@@ -1,4 +1,4 @@
-#include <ludo_player/piece_mover.hpp>
+#include <ludo_player/robot_motion.hpp>
 #include <ludo_player/box_collision.hpp>
 
 #include <algorithm>
@@ -21,7 +21,7 @@ namespace ludo_player
 {
 namespace mtc = moveit::task_constructor;
 
-struct PieceMover::MotionTask
+struct RobotMotion::MotionTask
 {
     MotionTask(const rclcpp::Node::SharedPtr& node, const std::string& name)
         : task(name, false), node(node)
@@ -118,7 +118,7 @@ void require_start_state(const moveit::core::RobotState& actual,
 }
 }  // namespace
 
-std::string PieceMover::prepare_piece(const srv::MovePiecePlan::Request& request)
+std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& request)
 {
     if (!request.move_to_pickup_only && request.pieces.empty())
         throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
@@ -251,7 +251,7 @@ std::string PieceMover::prepare_piece(const srv::MovePiecePlan::Request& request
     return id;
 }
 
-srv::MovePiecePlan::Response PieceMover::move_piece_plan(const srv::MovePiecePlan::Request& request)
+srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePlan::Request& request)
 {
     srv::MovePiecePlan::Response response;
     response.plan_id = prepare_piece(request);
@@ -260,7 +260,7 @@ srv::MovePiecePlan::Response PieceMover::move_piece_plan(const srv::MovePiecePla
     return response;
 }
 
-void PieceMover::execute_steps(const mtc::SolutionBase& solution, const MotionTask& motion)
+void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionTask& motion)
 {
     if (const auto* sequence = dynamic_cast<const mtc::SolutionSequence*>(&solution))
         for (const auto* child : sequence->solutions())
@@ -301,7 +301,7 @@ void PieceMover::execute_steps(const mtc::SolutionBase& solution, const MotionTa
         throw std::runtime_error("Unsupported task solution type.");
 }
 
-srv::MovePieceExecute::Response PieceMover::move_piece_execute(const srv::MovePieceExecute::Request& request)
+srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MovePieceExecute::Request& request)
 {
     const auto found = prepared_pieces_.find(request.plan_id);
     if (found == prepared_pieces_.end())
@@ -327,7 +327,7 @@ srv::MovePieceExecute::Response PieceMover::move_piece_execute(const srv::MovePi
     return response;
 }
 
-srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& request)
+srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& request)
 {
     const auto& pickup_position = request.pickup_position;
     if (!std::isfinite(pickup_position.x) || !std::isfinite(pickup_position.y) || !std::isfinite(pickup_position.z))
@@ -455,6 +455,76 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
         "Dice released at the midpoint of box_mid points " +
         std::to_string(DICE_RELEASE_CORNERS[0]) + " and " + std::to_string(DICE_RELEASE_CORNERS[1]) +
         ", 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.";
+    return response;
+}
+
+srv::JogGrasp::Response RobotMotion::jog(const srv::JogGrasp::Request& request)
+{
+    const auto& target = request.target;
+    if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z))
+        throw std::invalid_argument("Grasp target must contain finite world coordinates.");
+    if (!arm_interface_.getCurrentState(2.0))
+        throw std::runtime_error("Current robot state is unavailable.");
+    const auto joints = get_arm_target_radians(target, request.joint_offsets, request.gripper_tilt_radians);
+    scene_.allow_contact(arm_interface_.getRobotModel()->getLinkModelNames(), /*all_pieces=*/true);
+    try
+    {
+        move_arm(joints, "Jog grasp", 0.025);
+    }
+    catch (...)
+    {
+        scene_.restore_collisions();
+        throw;
+    }
+    scene_.restore_collisions();
+    srv::JogGrasp::Response response;
+    response.success = true;
+    response.message = "Grasp position adjusted.";
+    return response;
+}
+
+srv::DefaultPose::Response RobotMotion::default_pose()
+{
+    if (default_joints_.empty())
+        throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
+    if (!arm_interface_.getCurrentState(2.0))
+        throw std::runtime_error("Current robot state is unavailable.");
+    move_arm(default_joints_, "Default pose", 1.0);
+    srv::DefaultPose::Response response;
+    response.success = true;
+    response.message = "Robot returned to its initial position.";
+    return response;
+}
+
+srv::GetTiltRangeTables::Response RobotMotion::get_tilt_range_tables(const srv::GetTiltRangeTables::Request& request) const
+{
+    if (!std::isfinite(request.pickup_height) || !std::isfinite(request.lifted_height))
+        throw std::invalid_argument("Tilt table heights must be finite world Z coordinates in metres.");
+    auto model = arm_interface_.getRobotModel();
+    double min_tilt_radians = -std::acos(-1.0) / 2;
+    double max_tilt_radians = min_tilt_radians;
+    for (const auto* name : {"joint2", "joint3", "joint4"})
+    {
+        const auto& bounds = model->getVariableBounds(name);
+        min_tilt_radians += bounds.min_position_;
+        max_tilt_radians += bounds.max_position_;
+    }
+    moveit::core::RobotState state(model);
+    state.setToDefaultValues();
+    srv::GetTiltRangeTables::Response response;
+    response.shoulder.x = geometry_.shoulder.x();
+    response.shoulder.y = geometry_.shoulder.y();
+    response.shoulder.z = geometry_.shoulder.z();
+    response.ranges.reserve(2 * 381);
+    for (const double height : {request.pickup_height, request.lifted_height})
+        for (int millimetres = 20; millimetres <= 400; ++millimetres)
+        {
+            auto point = response.shoulder;
+            point.x += millimetres / 1000.0;
+            point.z = height;
+            response.ranges.push_back(get_tilt_intervals(point, min_tilt_radians, max_tilt_radians, state));
+        }
+    response.success = true;
     return response;
 }
 
