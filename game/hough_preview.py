@@ -1,10 +1,27 @@
 """Interactive Hough-circle candidates for dice pips in the selected bowl region."""
 
+import dataclasses
+import time
+
 import cv2
 import numpy
 from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
+
+
+# A camera stall must not count toward continuous visibility.
+MAX_FRAME_GAP_SECONDS = 0.5
+
+
+@dataclasses.dataclass
+class _DotTrack:
+    circle: numpy.ndarray
+    image_center: numpy.ndarray
+    first_seen_seconds: float
+    last_seen_seconds: float
+    confirmed: bool = False
+    visible: bool = True
 
 
 class _PreviewImage(QtWidgets.QLabel):
@@ -162,7 +179,8 @@ class HoughPreview:
         self.settings = {"blur": 1, "distance": 8, "edge": 100, "votes": 8,
                          "min_radius": 2, "max_radius": 15,
                          "min_h": 0, "max_h": 179, "min_s": 0, "max_s": 255,
-                         "min_v": 0, "max_v": 255, "circle_average": False}
+                         "min_v": 0, "max_v": 255, "circle_average": False,
+                         "appear_time_ms": 400, "disappear_time_ms": 150, "match_distance_px": 4}
         self.sliders = {}
         self.show_preview = show_preview
         self.dirty = True
@@ -173,6 +191,8 @@ class HoughPreview:
         self.center = None
         self.inverse_transform = None
         self.circle_contours = []
+        self.dot_tracks = []
+        self.last_frame_seconds = None
         self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview)
                         for name in (self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
         for window, label, key, maximum in (
@@ -182,6 +202,9 @@ class HoughPreview:
                 (self.CIRCLE_WINDOW, "Circle votes (lower=more)", "votes", 100),
                 (self.CIRCLE_WINDOW, "Min radius (px)", "min_radius", 100),
                 (self.CIRCLE_WINDOW, "Max radius (px)", "max_radius", 100),
+                (self.CIRCLE_WINDOW, "Appear time (ms)", "appear_time_ms", 5000),
+                (self.CIRCLE_WINDOW, "Disappear time (ms)", "disappear_time_ms", 2000),
+                (self.CIRCLE_WINDOW, "Match distance (image px)", "match_distance_px", 50),
                 (self.CIRCLE_WINDOW, "Min H (0-179)", "min_h", 179),
                 (self.CIRCLE_WINDOW, "Max H (0-179)", "max_h", 179),
                 (self.CIRCLE_WINDOW, "Min S (0-255)", "min_s", 255),
@@ -197,16 +220,74 @@ class HoughPreview:
         checkbox.toggled.connect(lambda checked: self.set_setting("circle_average", checked))
         circle_window.controls.addRow("HSV sampling", checkbox)
         self.checkboxes = {"circle_average": checkbox}
-        circle_window.resize(600, 750)
+        self.sliders["appear_time_ms"].setToolTip(
+            "A new dot must be detected in every new frame for this long. Zero accepts it immediately.")
+        self.sliders["disappear_time_ms"].setToolTip(
+            "Keep a confirmed dot's outline this long after it disappears. Missing dots do not set the roll position.")
+        self.sliders["match_distance_px"].setToolTip(
+            "Maximum distance between the same dot's centers in consecutive camera images.")
+        circle_window.resize(600, 850)
 
     def set_setting(self, key, value):
         self.settings[key] = value
+        self.reset_tracking()
+
+    def reset_tracking(self):
+        self.dot_tracks.clear()
+        self.last_frame_seconds = None
+        self.circles = numpy.empty((0, 3), dtype=float)
+        self.center = None
+        self.circle_contours = []
         self.dirty = True
 
+    def update_dot_tracks(self, circles, image_centers, now_seconds):
+        # Match one detection to one track, nearest first, in the original camera image.
+        pairs = sorted((float(numpy.linalg.norm(track.image_center - center)), track_index, circle_index)
+                       for track_index, track in enumerate(self.dot_tracks)
+                       for circle_index, center in enumerate(image_centers))
+        matched_tracks, matched_circles = set(), set()
+        for track in self.dot_tracks:
+            track.visible = False
+        for distance, track_index, circle_index in pairs:
+            if distance > self.settings["match_distance_px"]:
+                break
+            if track_index in matched_tracks or circle_index in matched_circles:
+                continue
+            track = self.dot_tracks[track_index]
+            track.circle = circles[circle_index].copy()
+            track.image_center = image_centers[circle_index].copy()
+            track.last_seen_seconds = now_seconds
+            track.visible = True
+            track.confirmed |= now_seconds - track.first_seen_seconds >= self.settings["appear_time_ms"] / 1000
+            matched_tracks.add(track_index)
+            matched_circles.add(circle_index)
+        for index, circle in enumerate(circles):
+            if index not in matched_circles:
+                self.dot_tracks.append(_DotTrack(
+                    circle.copy(), image_centers[index].copy(), now_seconds, now_seconds,
+                    confirmed=self.settings["appear_time_ms"] == 0))
+        # An unconfirmed dot loses all progress on its first missed frame.
+        self.dot_tracks = [track for track in self.dot_tracks
+                           if track.visible or (track.confirmed and
+                               now_seconds - track.last_seen_seconds < self.settings["disappear_time_ms"] / 1000)]
+
     def update(self, frame, points, reference_size, mask_points=None):
+        now_seconds = time.monotonic()
+        new_frame = frame is not self.frame
+        if self.last_frame_seconds is not None and now_seconds - self.last_frame_seconds > MAX_FRAME_GAP_SECONDS:
+            self.reset_tracking()
+        if new_frame and frame is not None:
+            if self.frame is not None and frame.shape != self.frame.shape:
+                self.reset_tracking()
+            self.last_frame_seconds = now_seconds
+        # Expire missing confirmed dots even when the camera image has not changed.
+        tracks_before = len(self.dot_tracks)
+        self.dot_tracks = [track for track in self.dot_tracks
+                           if track.visible or
+                           now_seconds - track.last_seen_seconds < self.settings["disappear_time_ms"] / 1000]
         region = (tuple(tuple(point) for point in points), tuple(reference_size),
                   None if mask_points is None else tuple(tuple(point) for point in mask_points))
-        if frame is self.frame and region == self.region and not self.dirty:
+        if not new_frame and region == self.region and not self.dirty and len(self.dot_tracks) == tracks_before:
             return False
         self.frame, self.region, self.dirty = frame, region, False
         self.circles = numpy.empty((0, 3), dtype=float)
@@ -216,6 +297,8 @@ class HoughPreview:
         region_crop = (None if frame is None else
                        crop_rectangle(frame, points, reference_size, mask_points))
         if region_crop is None:
+            self.reset_tracking()
+            self.dirty = False
             self.gray = None
             if self.show_preview:
                 gray = numpy.zeros((200, 500), dtype=numpy.uint8)
@@ -232,30 +315,41 @@ class HoughPreview:
             circles = filter_circles_hsv(
                 crop, circles, **{key: self.settings[key] for key in
                                   ("min_h", "max_h", "min_s", "max_s", "min_v", "max_v", "circle_average")})
-            self.gray, self.circles = gray, circles
+            self.gray = gray
             self.inverse_transform = numpy.linalg.inv(transform)
-            if len(circles):
-                # Average in the rectified plane before mapping back to camera pixels.
+            if new_frame:
+                image_centers = cv2.perspectiveTransform(
+                    circles[:, :2].reshape(-1, 1, 2), self.inverse_transform).reshape(-1, 2) if len(circles) else []
+                self.update_dot_tracks(circles, image_centers, now_seconds)
+            confirmed = [track for track in self.dot_tracks if track.confirmed]
+            self.circles = numpy.asarray([track.circle for track in confirmed], dtype=float).reshape(-1, 3)
+            visible_circles = numpy.asarray(
+                [track.circle for track in confirmed if track.visible], dtype=float).reshape(-1, 3)
+            if len(visible_circles):
+                # Only currently observed, confirmed dots contribute to the roll position.
                 center = cv2.perspectiveTransform(
-                    circles[:, :2].mean(axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
+                    visible_circles[:, :2].mean(axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
                 if numpy.isfinite(center).all():
                     self.center = tuple(float(value) for value in center)
             angles = numpy.linspace(0, 2 * numpy.pi, 64, endpoint=False)
             unit_circle = numpy.column_stack((numpy.cos(angles), numpy.sin(angles)))
-            for x, y, radius in circles:
+            for x, y, radius in self.circles:
                 contour = cv2.perspectiveTransform(
                     (unit_circle * radius + [x, y]).reshape(-1, 1, 2), self.inverse_transform)
                 if numpy.isfinite(contour).all() and numpy.abs(contour).max() < 1e8:
                     self.circle_contours.append(contour)
             if self.show_preview:
                 overlay = crop.copy()
-                for index, (x, y, radius) in enumerate(numpy.rint(circles).astype(int), 1):
+                # Yellow shows raw candidates for tuning; green shows accepted dots.
+                for x, y, radius in numpy.rint(circles).astype(int):
+                    cv2.circle(overlay, (x, y), radius, (0, 255, 255), 1, cv2.LINE_AA)
+                for index, (x, y, radius) in enumerate(numpy.rint(self.circles).astype(int), 1):
                     cv2.circle(overlay, (x, y), radius, (0, 255, 0), 1, cv2.LINE_AA)
                     cv2.circle(overlay, (x, y), 1, (0, 0, 255), -1, cv2.LINE_AA)
                     cv2.putText(overlay, str(index), (x + radius + 2, y),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1, cv2.LINE_AA)
                 overlay = cv2.bitwise_and(overlay, overlay, mask=mask)
-                label = f"Circle candidates: {len(circles)}"
+                label = f"Candidates: {len(circles)} | Confirmed dots: {len(self.circles)}"
                 (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
                 cv2.rectangle(overlay, (4, 22 - height - 4), (12 + width, 26 + baseline), (0, 0, 0), -1)
                 cv2.putText(overlay, label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,

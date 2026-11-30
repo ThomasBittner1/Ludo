@@ -12,6 +12,9 @@
     "max_s": 255,
     "min_v": 0,
     "max_v": 113,
-    "circle_average": true
+    "circle_average": true,
+    "appear_time_ms": 602,
+    "disappear_time_ms": 150,
+    "match_distance_px": 4
   }
 }

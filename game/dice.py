@@ -346,11 +346,13 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.preview_dirty = True
 
     def on_pause_changed(self, _paused):
+        self.hough_preview.reset_tracking()
         self.last_frame_time = time.perf_counter()
         self.preview_dirty = True
         self.update_menu_state()
 
     def on_drawing_mode_changed(self, enabled):
+        self.hough_preview.reset_tracking()
         for name, action in self.drawing_actions.items():
             action.setChecked(enabled and name == self.image.active_circle)
         self.update_menu_state()
@@ -362,6 +364,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.show_robot_message("Wait for the robot's initial position before repeating an attempt.")
             return
         self.show_robot_message(self.sender.run_again(record))
+        self.hough_preview.reset_tracking()
         self.debug_dialog.status_label.setText(self.robot_message)
         self.offset_controls.update_offsets()
 
@@ -546,6 +549,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         else:
             offsets = numpy.round(joint_offsets.interpolate(position, self.offset_mapping), 3)
             self.robot_message = self.sender.roll_dice(position, joint_offsets=offsets, move_to_pickup_only=move_to_pickup_only)
+            self.hough_preview.reset_tracking()
             self.offset_controls.update_offsets()
         self.statusBar().showMessage(self.robot_message)
 
@@ -584,6 +588,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         return super().can_step_frame() and self.image.dragged_index is None
 
     def on_frame_stepped(self):
+        self.hough_preview.reset_tracking()
         self.preview_dirty = True
         self.tick()
         self.update_menu_state()
