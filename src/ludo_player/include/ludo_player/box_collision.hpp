@@ -13,7 +13,7 @@ inline constexpr double BOX_OUTWARD_THICKNESS = 0.010;  // Metres beyond the sav
 inline constexpr double BOX_INWARD_THICKNESS = 0.004;   // Metres into the saved opening.
 inline constexpr double BOX_FLOOR_DEPTH = 0.050;        // Metres below the saved base plane.
 inline constexpr double BOX_TOP_CLEARANCE = 0.030;     // Vertical extension above the saved rim.
-inline constexpr char BOX_EXTENSION_ID[] = "ludo_box_extension";
+inline constexpr char TALL_BOX_EXTENSION_ID[] = "ludo_box_extension";
 inline constexpr double BOX_TRANSFER_TOP_CLEARANCE = 0.150;  // Extension while carrying dice over the rim.
 inline constexpr double BOX_TRANSFER_OUTWARD_THICKNESS = 0.020;  // Outer face offset beyond the saved outline.
 inline constexpr double BOX_TRANSFER_INWARD_THICKNESS = -0.010;  // Negative shifts the inner face outward.
@@ -30,11 +30,10 @@ std::vector<geometry_msgs::msg::Point> sample_box_circle(
 moveit_msgs::msg::CollisionObject make_box_collision(
     const std::array<geometry_msgs::msg::Point, 4>& base,
     const std::array<geometry_msgs::msg::Point, 4>& mid,
-    const std::array<geometry_msgs::msg::Point, 4>& tip,
-    double top_clearance = BOX_TOP_CLEARANCE);
+    const std::array<geometry_msgs::msg::Point, 4>& tip);
 
 // Separate closed tall wall over the quarter-curve centered on the selected edge.
-moveit_msgs::msg::CollisionObject make_box_extension_collision(
+moveit_msgs::msg::CollisionObject make_tall_box_extension_collision(
     const std::array<geometry_msgs::msg::Point, 4>& tip,
     std::array<std::size_t, 2> edge);
 }  // namespace ludo_player

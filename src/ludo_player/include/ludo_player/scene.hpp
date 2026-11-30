@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 #include <Eigen/Geometry>
@@ -43,13 +44,11 @@ public:
         const std::optional<Eigen::Isometry3d>& piece_transfer) const;
     void apply_task_scene(const moveit_msgs::msg::PlanningScene& update);
     std::size_t revision() const { return revision_; }
-    void allow_contact(const std::vector<std::string>& link_names, bool all_pieces = false);
+    void allow_piece_contact(const std::vector<std::string>& link_names);
     void restore_collisions();
 
 private:
-    void publish_environment();
-    void set_collision_permissions(const std::vector<std::string>& object_ids,
-                                   const std::vector<std::string>& link_names, bool allowed);
+    void publish_environment_markers();
 
     rclcpp::Node::SharedPtr node_;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_publisher_;
@@ -59,9 +58,9 @@ private:
     std::string box_geometry_;
     std::optional<geometry_msgs::msg::Point> dice_release_position_;
     std::vector<geometry_msgs::msg::Point> box_tip_outline_;
-    std::vector<geometry_msgs::msg::Point> box_extension_triangles_;
-    std::vector<moveit_msgs::msg::CollisionObject> pieces_;
-    std::optional<moveit_msgs::msg::AttachedCollisionObject> attached_;
+    std::vector<geometry_msgs::msg::Point> short_extension_marker_points_;
+    std::set<std::string> piece_ids_;
+    std::optional<std::string> attached_piece_id_;
     std::optional<moveit_msgs::msg::AllowedCollisionMatrix> saved_collision_matrix_;
     std::size_t revision_ = 0;
 };

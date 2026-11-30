@@ -25,7 +25,7 @@ Visualization Manager:
     Name: Scene markers
     Enabled: true
     Topic:
-      Value: /piece_labels
+      Value: /environment_markers
       Depth: 1
       Durability Policy: Transient Local
       Reliability Policy: Reliable

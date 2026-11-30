@@ -8,7 +8,6 @@
 #include <chrono>
 #include <filesystem>
 #include <future>
-#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -29,9 +28,9 @@ constexpr double CEILING_THICKNESS = 0.2;
 constexpr double CEILING_MIN_Y = 0.01425;
 constexpr double PIECE_COLLISION_EXTRA_HEIGHT = 0.005;
 // Separate the colored overlay from the collision surface to prevent flickering.
-constexpr double BOX_EXTENSION_VISUAL_OFFSET = 0.0001;
+constexpr double SHORT_EXTENSION_VISUAL_OFFSET = 0.0001;
 
-std::vector<geometry_msgs::msg::Point> box_extension_triangles(
+std::vector<geometry_msgs::msg::Point> short_extension_marker_points(
     const moveit_msgs::msg::CollisionObject& box, double rim_height)
 {
     std::vector<geometry_msgs::msg::Point> result;
@@ -51,7 +50,7 @@ std::vector<geometry_msgs::msg::Point> box_extension_triangles(
                 vertex(indices[2]) - vertex(indices[0]));
             if (normal.norm() < 1e-12)
                 continue;
-            const Eigen::Vector3d offset = normal.normalized() * BOX_EXTENSION_VISUAL_OFFSET;
+            const Eigen::Vector3d offset = normal.normalized() * SHORT_EXTENSION_VISUAL_OFFSET;
             for (const auto index : indices)
             {
                 auto point = mesh.vertices[index];
@@ -205,7 +204,7 @@ Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
             box_yaml_ = ament_index_cpp::get_package_share_directory("ludo_player") + "/config/box.yaml";
     }
     marker_publisher_ = node_->create_publisher<visualization_msgs::msg::MarkerArray>(
-        "piece_labels", rclcpp::QoS(1).transient_local());
+        "environment_markers", rclcpp::QoS(1).transient_local());
     scene_client_ = node_->create_client<moveit_msgs::srv::GetPlanningScene>("get_planning_scene");
 }
 
@@ -253,8 +252,8 @@ void Scene::initialize()
         "link4", "link5", "gripper_left_link", "gripper_right_link",
         "gripper_left_pad", "gripper_right_pad"}, false);
     // The separate tall arc is enabled only for the pads during transfer.
-    collisions.setEntry(BOX_EXTENSION_ID, true);
-    collisions.setDefaultEntry(BOX_EXTENSION_ID, true);
+    collisions.setEntry(TALL_BOX_EXTENSION_ID, true);
+    collisions.setDefaultEntry(TALL_BOX_EXTENSION_ID, true);
     moveit_msgs::msg::PlanningScene update;
     update.is_diff = true;
     collisions.getMessage(update.allowed_collision_matrix);
@@ -269,7 +268,7 @@ void Scene::initialize()
     {
         RCLCPP_WARN(node_->get_logger(), "Box collisions are not ready: %s Motion requests will retry.", error.what());
     }
-    publish_environment();
+    publish_environment_markers();
 }
 
 void Scene::update_box()
@@ -295,17 +294,17 @@ void Scene::update_box()
         if (geometry == box_geometry_)
             return;
         const auto box = make_box_collision(base, mid, tip);
-        const auto extension = make_box_extension_collision(tip, DICE_RELEASE_CORNERS);
-        auto short_extension = box_extension_triangles(box, tip.front().z);
-        moveit_msgs::msg::ObjectColor extension_color;
-        extension_color.id = BOX_EXTENSION_ID;
-        extension_color.color.r = 1.0;
-        extension_color.color.g = 0.45;
-        extension_color.color.b = 0.05;
-        extension_color.color.a = 0.5;
-        if (!interface_.applyCollisionObjects({box, extension}, {extension_color}))
+        const auto tall_extension = make_tall_box_extension_collision(tip, DICE_RELEASE_CORNERS);
+        auto short_extension_points = short_extension_marker_points(box, tip.front().z);
+        moveit_msgs::msg::ObjectColor tall_extension_color;
+        tall_extension_color.id = TALL_BOX_EXTENSION_ID;
+        tall_extension_color.color.r = 1.0;
+        tall_extension_color.color.g = 0.45;
+        tall_extension_color.color.b = 0.05;
+        tall_extension_color.color.a = 0.5;
+        if (!interface_.applyCollisionObjects({box, tall_extension}, {tall_extension_color}))
             throw std::runtime_error("MoveIt rejected the box walls.");
-        box_extension_triangles_ = std::move(short_extension);
+        short_extension_marker_points_ = std::move(short_extension_points);
         ++revision_;
         box_geometry_ = geometry;
         const auto& first = mid[DICE_RELEASE_CORNERS[0]];
@@ -319,7 +318,7 @@ void Scene::update_box()
         for (auto& point : box_tip_outline_)
             point.z += BOX_TOP_CLEARANCE;
         box_tip_outline_.push_back(box_tip_outline_.front());
-        publish_environment();
+        publish_environment_markers();
         RCLCPP_INFO(node_->get_logger(), "Loaded lofted box walls from %s: %.1f mm outward, %.1f mm inward.",
                     box_yaml_.c_str(), BOX_OUTWARD_THICKNESS * 1000, BOX_INWARD_THICKNESS * 1000);
     }
@@ -370,8 +369,8 @@ void Scene::clear_pieces()
         update.allowed_collision_matrix = *saved_collision_matrix_;
     if (!interface_.applyPlanningScene(update))
         throw std::runtime_error("MoveIt rejected clearing the ROS pieces and transfer floor.");
-    pieces_.clear();
-    attached_.reset();
+    piece_ids_.clear();
+    attached_piece_id_.reset();
     saved_collision_matrix_.reset();
     ++revision_;
 }
@@ -439,12 +438,11 @@ void Scene::apply_task_scene(const moveit_msgs::msg::PlanningScene& update)
         throw std::runtime_error("MoveIt rejected a task planning-scene update.");
     ++revision_;
 
-    std::map<std::string, moveit_msgs::msg::CollisionObject> pieces;
-    if (update.is_diff)
-        for (const auto& object : pieces_)
-            pieces[object.id] = object;
-    else
-        attached_.reset();
+    if (!update.is_diff)
+    {
+        piece_ids_.clear();
+        attached_piece_id_.reset();
+    }
     for (const auto& attachment : changes.robot_state.attached_collision_objects)
     {
         const auto& name = attachment.object.id;
@@ -452,15 +450,13 @@ void Scene::apply_task_scene(const moveit_msgs::msg::PlanningScene& update)
             continue;
         if (attachment.object.operation == attachment.object.REMOVE)
         {
-            if (attached_ && attached_->object.id == name)
-                attached_.reset();
+            if (attached_piece_id_ == name)
+                attached_piece_id_.reset();
         }
         else
         {
-            attached_ = attachment;
-            // Keep the last world pose; the attachment pose is expressed in the grasp frame.
-            if (pieces.count(name) == 0)
-                pieces[name] = attachment.object;
+            attached_piece_id_ = name;
+            piece_ids_.insert(name);
         }
     }
     for (const auto& object : changes.world.collision_objects)
@@ -469,35 +465,20 @@ void Scene::apply_task_scene(const moveit_msgs::msg::PlanningScene& update)
             continue;
         if (object.operation == object.REMOVE)
         {
-            if (!attached_ || attached_->object.id != object.id)
-                pieces.erase(object.id);
+            // Attaching removes the world object, but it remains a known piece.
+            if (attached_piece_id_ != object.id)
+                piece_ids_.erase(object.id);
         }
         else
-            pieces[object.id] = object;
+            piece_ids_.insert(object.id);
     }
-    pieces_.clear();
-    for (const auto& [name, object] : pieces)
-        pieces_.push_back(object);
 }
 
-void Scene::allow_contact(const std::vector<std::string>& link_names, bool all_pieces)
-{
-    std::vector<std::string> objects;
-    for (const auto& object : pieces_)
-    {
-        objects.push_back(object.id);
-        if (!all_pieces)
-            break;
-    }
-    set_collision_permissions(objects, link_names, true);
-}
-
-void Scene::set_collision_permissions(const std::vector<std::string>& object_ids,
-                                      const std::vector<std::string>& link_names, bool allowed)
+void Scene::allow_piece_contact(const std::vector<std::string>& link_names)
 {
     if (saved_collision_matrix_)
         throw std::runtime_error("Contact permissions have not been restored.");
-    if (object_ids.empty())
+    if (piece_ids_.empty())
         return;
     auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     request->components.components = moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX;
@@ -509,8 +490,8 @@ void Scene::set_collision_permissions(const std::vector<std::string>& object_ids
     }
     const auto original_matrix = future.get()->scene.allowed_collision_matrix;
     collision_detection::AllowedCollisionMatrix editable_matrix(original_matrix);
-    for (const auto& object : object_ids)
-        editable_matrix.setEntry(object, link_names, allowed);
+    for (const auto& id : piece_ids_)
+        editable_matrix.setEntry(id, link_names, true);
     moveit_msgs::msg::PlanningScene scene_update;
     scene_update.is_diff = true;
     editable_matrix.getMessage(scene_update.allowed_collision_matrix);
@@ -534,7 +515,7 @@ void Scene::restore_collisions()
     ++revision_;
 }
 
-void Scene::publish_environment()
+void Scene::publish_environment_markers()
 {
     visualization_msgs::msg::MarkerArray markers;
     // Mark the saved rim's XY curve at the top of the first extension.
@@ -552,7 +533,7 @@ void Scene::publish_environment()
     markers.markers.push_back(rim);
     visualization_msgs::msg::Marker extension;
     // Highlight the short extension; the tall arc has its own object color.
-    const auto& extension_points = box_extension_triangles_;
+    const auto& extension_points = short_extension_marker_points_;
     extension.header = rim.header;
     extension.ns = "box_extension";
     extension.id = 0;

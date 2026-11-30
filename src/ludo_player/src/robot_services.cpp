@@ -377,7 +377,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     // ** COLLISIONS ** ignore bowl and both extensions against all robot links during lower, close, and lift.
     auto allow_contact_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Allow bowl contact");
     allow_contact_propagator->allowCollisions(
-        std::vector<std::string>{"ludo_box", BOX_EXTENSION_ID},
+        std::vector<std::string>{"ludo_box", TALL_BOX_EXTENSION_ID},
         arm_interface_.getRobotModel()->getLinkModelNames(), true);
     motion.task.add(std::move(allow_contact_propagator));
 
@@ -400,7 +400,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
 
         // ** COLLISIONS ** Turn on the the tall extension check for the two pads
         extension_propagator->allowCollisions(
-            BOX_EXTENSION_ID, std::vector<std::string>{"gripper_left_pad", "gripper_right_pad"}, false);
+            TALL_BOX_EXTENSION_ID, std::vector<std::string>{"gripper_left_pad", "gripper_right_pad"}, false);
         motion.task.add(std::move(extension_propagator));
 
         transfer_propagator = motion.add_arm_propagator(
@@ -466,7 +466,7 @@ srv::MoveArmToPosition::Response RobotMotion::move_arm_to_position(const srv::Mo
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
     const auto joints = get_arm_target_radians(target, request.joint_offsets, request.gripper_tilt_radians);
-    scene_.allow_contact(arm_interface_.getRobotModel()->getLinkModelNames(), /*all_pieces=*/true);
+    scene_.allow_piece_contact(arm_interface_.getRobotModel()->getLinkModelNames());
     try
     {
         move_arm(joints, "Move arm to position", 0.025);

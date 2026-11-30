@@ -21,6 +21,7 @@ constexpr double TURN_EPSILON = 1e-10;
 constexpr std::size_t SAMPLES_PER_ARC = 32;
 static_assert(BOX_OUTWARD_THICKNESS >= 0 && BOX_INWARD_THICKNESS >= 0 &&
               BOX_OUTWARD_THICKNESS + BOX_INWARD_THICKNESS > 0, "Box wall thickness must be positive.");
+static_assert(BOX_TOP_CLEARANCE > 0, "Box top clearance must be positive.");
 static_assert(BOX_TRANSFER_OUTWARD_THICKNESS + BOX_TRANSFER_INWARD_THICKNESS > 0,
               "Tall box wall thickness must be positive.");
 static_assert(BOX_TRANSFER_TOP_CLEARANCE > BOX_TOP_CLEARANCE,
@@ -251,11 +252,8 @@ std::vector<geometry_msgs::msg::Point> sample_box_circle(const Corners& corners)
 
 moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
                                                      const Corners& mid_points,
-                                                     const Corners& tip_points,
-                                                     double top_clearance)
+                                                     const Corners& tip_points)
 {
-    if (!std::isfinite(top_clearance) || top_clearance <= 0.0)
-        throw std::invalid_argument("Box top clearance must be a finite positive distance in metres.");
     validate_corners(base_points, "box_base");
     validate_corners(mid_points, "box_mid");
     validate_corners(tip_points, "box_tip");
@@ -264,7 +262,7 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
         throw std::invalid_argument("Box heights must satisfy box_base < box_mid < box_tip.");
     auto raised_tip = tip_points;
     for (auto& point : raised_tip)
-        point.z += top_clearance;
+        point.z += BOX_TOP_CLEARANCE;
     constexpr std::size_t levels = 4;
     const std::array<Ring, levels> circles{
         sample_box_circle(base_points), sample_box_circle(mid_points),
@@ -350,8 +348,8 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
     return object;
 }
 
-moveit_msgs::msg::CollisionObject make_box_extension_collision(const Corners& tip,
-                                                               std::array<std::size_t, 2> edge)
+moveit_msgs::msg::CollisionObject make_tall_box_extension_collision(const Corners& tip,
+                                                                  std::array<std::size_t, 2> edge)
 {
     const auto first = edge[0];
     const auto second = edge[1];
@@ -362,7 +360,7 @@ moveit_msgs::msg::CollisionObject make_box_extension_collision(const Corners& ti
     for (auto& point : ring)
         point.z += BOX_TOP_CLEARANCE;
     moveit_msgs::msg::CollisionObject object;
-    object.id = BOX_EXTENSION_ID;
+    object.id = TALL_BOX_EXTENSION_ID;
     object.header.frame_id = "world";
     object.operation = object.ADD;
     object.pose.orientation.w = 1.0;
