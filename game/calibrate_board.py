@@ -556,7 +556,6 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def update_menu_state(self):
         self.pause_action.setChecked(self.paused)
-        self.update_playback_controls()
 
     def on_frame_stepped(self):
         # Recalculate camera geometry for the selected frame after seeking.

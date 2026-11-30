@@ -216,11 +216,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
 
     def create_menus(self):
         for shortcut in self.shortcuts:
-            shortcut.setEnabled(False)
-        self.frame_shortcuts.clear()
-        for widget in (*self.frame_buttons, self.frame_position):
-            if widget is not None:
-                widget.hide()
+            if shortcut not in self.frame_shortcuts:
+                shortcut.setEnabled(False)
         for key, callback in (("S", self.save_calibration), ("R", self.restore_calibration)):
             for parent in (self, self.calibration_window):
                 shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), parent)
@@ -251,14 +248,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.pause_action.setShortcut(QtGui.QKeySequence("Space"))
         self.pause_action.setAutoRepeat(False)
         self.pause_action.triggered.connect(self.toggle_pause)
-        self.step_actions = []
-        if self.source.play_from_recording:
-            for label, key, direction in (("Previous frame", "Left", -1), ("Next frame", "Right", 1)):
-                action = actions_menu.addAction(label)
-                action.setShortcut(QtGui.QKeySequence(key))
-                action.setAutoRepeat(False)
-                action.triggered.connect(lambda _checked=False, direction=direction: self.step_frame(direction))
-                self.step_actions.append(action)
         drawing_menu = self.menuBar().addMenu("&Draw circle")
         self.drawing_actions = {}
         for name in self.image.heights:
@@ -323,9 +312,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
 
     def update_menu_state(self):
         self.pause_action.setChecked(self.paused)
-        self.update_playback_controls()
-        for action, button in zip(self.step_actions, self.frame_buttons):
-            action.setEnabled(button.isEnabled())
         self.finish_drawing_action.setEnabled(self.image.drawing_mode)
         self.undo_action.setEnabled(self.image.drawing_mode)
         center = self.hough_preview.center

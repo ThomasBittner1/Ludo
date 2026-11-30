@@ -1,8 +1,12 @@
-Then create game.py, which takes 2 camera feeds from preview_dialog - one for the board and one for the dice.
-at the top of the file you can specify the iphone addresses. make it default the same for now, the one that is used in the others
+Create game.py, which takes 2 camera feeds using preview_dialog - one for the board and one for the dice.
+at the top of the file you can specify the iphone addresses. make it default the same for now. You'll find the current address
+in calibrate_board.py
 
 For both it should include all the drawovers that are under view. But it should not include Actions, Draw Circle and Windows
 It should keep the CTRL+/- and remembering of the ui location and scale
 
-This may need some architectural changes, so we keep the calibrate_dice.py and calibrate_
+This may need some architectural changes, because we need to keep the calibrate_dice.py and calibrate_board.py
+functionalities, but not have too much duplicated code.
+
+So in short: game.py has windows from calibrate_board.py and calibrate_dice.py, but much simplified
 
