@@ -14,7 +14,6 @@ from PyQt5 import QtWidgets
 import yaml_helpers
 import board_mapping
 import camera_calibration
-import debug_dialog
 import joint_offsets
 import preview_dialog
 import ros_scene
@@ -371,9 +370,6 @@ class GameWindow(preview_dialog.PreviewWindow):
         super().__init__("Game", GAME_PREVIEW_JSON, image=GameImagePreview(), source=source)
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender
-        self.debug_dialog = debug_dialog.DebugDialog(self)
-        self.sender.attempt_logger = self.debug_dialog
-        self.debug_dialog.run_again_requested.connect(self.run_attempt_again)
         self.sender.prepare_tilt_ranges(TILT_TABLE_HEIGHTS)
         self.detectors = load_detectors()
         self.mapper = board_mapping.BoardMapping(BOARD_YAML)
@@ -492,8 +488,7 @@ class GameWindow(preview_dialog.PreviewWindow):
 
         windows_menu = self.menuBar().addMenu("&Windows")
         self.window_actions = {}
-        for label, dialog in (("Attempts", self.debug_dialog),
-                               ("Piece calibration", self.piece_calibration_window),
+        for label, dialog in (("Piece calibration", self.piece_calibration_window),
                                ("Joint offsets", self.offset_window)):
             action = windows_menu.addAction(label)
             action.triggered.connect(lambda _checked=False, dialog=dialog, action=action:
@@ -552,12 +547,6 @@ class GameWindow(preview_dialog.PreviewWindow):
         else:
             self.piece_controls.apply_settings(settings)
             self.piece_controls.status.setText("Reloaded color and algorithm settings for all four colors.")
-
-    def run_attempt_again(self, record):
-        message = self.sender.run_again(record)
-        self.statusBar().showMessage(message)
-        self.debug_dialog.status_label.setText(message)
-        self.offset_controls.update_offsets()
 
     def show_window(self, dialog, action):
         action.setEnabled(False)
@@ -840,7 +829,6 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
-        self.debug_dialog.close()
         self.piece_calibration_window.close()
         self.offset_window.close()
         piece_settings = self.piece_settings()

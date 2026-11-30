@@ -1,6 +1,6 @@
 """Show bowl ArUco markers and the estimated robot-base outline.
 
-Run: python game/dice.py
+Run: python game/calibrate_dice.py
 """
 
 import json
@@ -18,7 +18,6 @@ from PyQt5 import QtWidgets
 import yaml_helpers
 import board_mapping
 import camera_calibration
-import debug_dialog
 import hough_preview
 import joint_offsets
 import preview_dialog
@@ -98,10 +97,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
         super().__init__("Dice", DICE_PREVIEW_JSON, image=image, source=source)
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender if sender is not None else ros_scene.PieceSender()
-        self.debug_dialog = debug_dialog.DebugDialog(
-            self, path=DICE_PREVIEW_JSON.with_name("dice_attempts.json"))
-        self.sender.attempt_logger = self.debug_dialog
-        self.debug_dialog.run_again_requested.connect(self.run_attempt_again)
         display_state = self.saved_settings.get("display_state", {})
         if not isinstance(display_state, dict):
             display_state = {}
@@ -304,8 +299,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
 
         windows_menu = self.menuBar().addMenu("&Windows")
         self.window_actions = {}
-        for label, window in (("Attempts", self.debug_dialog),
-                               ("Dice calibration", self.calibration_window),
+        for label, window in (("Dice calibration", self.calibration_window),
                                ("Joint offsets", self.offset_window)):
             action = windows_menu.addAction(label)
             action.triggered.connect(lambda _checked=False, window=window: self.show_window(window))
@@ -358,15 +352,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.update_menu_state()
         if enabled:
             self.statusBar().showMessage(f"Editing {self.image.active_circle}: select or drag corners.")
-
-    def run_attempt_again(self, record):
-        if self.startup_state != "ready":
-            self.show_robot_message("Wait for the robot's initial position before repeating an attempt.")
-            return
-        self.show_robot_message(self.sender.run_again(record))
-        self.hough_preview.reset_tracking()
-        self.debug_dialog.status_label.setText(self.robot_message)
-        self.offset_controls.update_offsets()
 
     def show_robot_message(self, message):
         self.robot_message = message
@@ -667,7 +652,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.image.finish_drag()
-        self.debug_dialog.close()
         self.calibration_window.close()
         self.offset_window.close()
         self.saved_settings["display_state"] = {name: getattr(self, name) for name in DISPLAY_DEFAULTS}

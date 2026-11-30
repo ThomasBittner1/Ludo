@@ -1,5 +1,8 @@
+Then create game.py, which takes 2 camera feeds from preview_dialog - one for the board and one for the dice.
+at the top of the file you can specify the iphone addresses. make it default the same for now, the one that is used in the others
 
+For both it should include all the drawovers that are under view. But it should not include Actions, Draw Circle and Windows
+It should keep the CTRL+/- and remembering of the ui location and scale
 
+This may bring some b
 
-
-can we get rid of trajectory_is_collision_free??
