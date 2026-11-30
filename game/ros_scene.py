@@ -34,12 +34,10 @@ class PieceSender:
         self.tilt_error = "waiting for the robot"
         self.error = ""
         try:
-            import rclpy
             import rclpy.context
             import rclpy.executors
             import rclpy.node
             import rclpy.action
-            import rclpy.task
             import control_msgs.action
             import ludo_player.srv
         except ImportError:
@@ -63,6 +61,7 @@ class PieceSender:
 
     def finish_request(self, success, message):
         """Publish a terminal request result for controllers without interpreting status text."""
+        self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
         self.result_sequence += 1
         self.last_result = types.SimpleNamespace(
             sequence=self.result_sequence, success=success, kind=self.pending_kind, message=message)
@@ -70,10 +69,11 @@ class PieceSender:
     def submit_move(self, request, kind="Move piece", *, client):
         import ludo_player.srv
 
-        arm_move = isinstance(request, ludo_player.srv.MoveArmToPosition.Request)
+        direct_move = isinstance(request, (ludo_player.srv.MoveArmToPosition.Request,
+                                          ludo_player.srv.MoveArmHome.Request))
         self.pending_kind = kind
         self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
-        if not arm_move:
+        if not direct_move:
             self.last_move_position = self.joint_offsets = None
         try:
             self.pending = client.call_async(request)
@@ -82,7 +82,7 @@ class PieceSender:
             self.finish_request(False, message)
             return message
         self.pending_client = client
-        self.deadline = time.monotonic() + (120.0 if arm_move else 180.0)
+        self.deadline = time.monotonic() + (120.0 if direct_move else 180.0)
         return None
 
     def submit_plan(self, request, kind, on_planned=None):
@@ -378,11 +378,8 @@ class PieceSender:
 
         request = ludo_player.srv.MoveArmHome.Request()
         print("sending service /move_arm_home", flush=True)
-        self.pending = self.home_client.call_async(request)
-        self.pending_client = self.home_client
-        self.pending_kind = "Home"
-        self.deadline = time.monotonic() + 120.0
-        return "Moving robot to its initial position…"
+        error = self.submit_move(request, "Home", client=self.home_client)
+        return error or "Moving robot to its initial position…"
 
     def gripper(self, posture):
         if self.node is None:
@@ -458,7 +455,6 @@ class PieceSender:
             self.pending_client.remove_pending_request(self.pending)
         self.pending.cancel()
         self.pending = None
-        self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
         self.finish_request(None, message)
 
     def plan_finished(self, response):
@@ -492,14 +488,12 @@ class PieceSender:
             future, self.pending = self.pending, None
             try:
                 if future.cancelled():
-                    self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
                     message = "Request cancelled locally; robot outcome unknown."
                     self.finish_request(None, message)
                     return message
                 response = future.result()
                 if response.success and self.pending_phase == "plan":
                     return self.plan_finished(response)
-                self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
                 if response.success and self.pending_kind == "Move robot":
                     self.last_move_position = self.pending_target.copy()
                     self.joint_offsets = self.pending_joint_offsets.copy()
@@ -511,7 +505,6 @@ class PieceSender:
                 self.finish_request(bool(response.success), message)
                 return message
             except Exception as error:
-                self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
                 message = f"{self.pending_kind} failed: {error}"
                 self.finish_request(False, message)
                 return message
