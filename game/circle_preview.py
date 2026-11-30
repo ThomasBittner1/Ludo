@@ -46,10 +46,11 @@ class CirclePreview(preview_dialog.ImagePreview):
     context_menu = QtCore.pyqtSignal(object, object)
     message = QtCore.pyqtSignal(str)
 
-    def __init__(self, path, config, circle=False):
+    def __init__(self, path, config, circle=False, *, editable=True):
         super().__init__()
         self.path = pathlib.Path(path)
         self.circle = circle
+        self.editable = editable
         self.show_outlines = True
         circles = config.get("circles", {})
         if not isinstance(circles, dict):
@@ -139,6 +140,8 @@ class CirclePreview(preview_dialog.ImagePreview):
         return None
 
     def start_drawing(self, name):
+        if not self.editable:
+            return
         if name not in CIRCLE_COLORS:
             raise ValueError(f"Unknown circle: {name}")
         self.finish_drag()
@@ -155,6 +158,8 @@ class CirclePreview(preview_dialog.ImagePreview):
         self.drawing_mode_changed.emit(False)
 
     def save_circles(self):
+        if not self.editable:
+            return
         try:
             config = yaml_helpers.load(self.path)
             for name, points in self.circles.items():
@@ -291,7 +296,7 @@ class CirclePreview(preview_dialog.ImagePreview):
             super().mouseReleaseEvent(event)
 
     def contextMenuEvent(self, event):
-        if self.pixmap() is None or self.pixmap().isNull():
+        if not self.editable or self.pixmap() is None or self.pixmap().isNull():
             return
         position = QtCore.QPointF((event.pos().x() + 0.5) / self.display_scale[0] - 0.5,
                                  (event.pos().y() + 0.5) / self.display_scale[1] - 0.5)

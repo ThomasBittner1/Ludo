@@ -366,11 +366,17 @@ class GameImagePreview(preview_dialog.ImagePreview):
 
 
 class GameWindow(preview_dialog.PreviewWindow):
-    def __init__(self, source, sender):
-        super().__init__("Game", GAME_PREVIEW_JSON, image=GameImagePreview(), source=source)
+    def __init__(self, source, sender=None, *, calibration_mode=True,
+                 settings_path=GAME_PREVIEW_JSON, title="Game"):
+        if calibration_mode and sender is None:
+            raise ValueError("Board calibration requires a robot sender.")
+        super().__init__(title, settings_path, image=GameImagePreview(), source=source)
+        self.calibration_mode = calibration_mode
+        self.window_title = title
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender
-        self.sender.prepare_tilt_ranges(TILT_TABLE_HEIGHTS)
+        if self.calibration_mode:
+            self.sender.prepare_tilt_ranges(TILT_TABLE_HEIGHTS)
         self.detectors = load_detectors()
         self.mapper = board_mapping.BoardMapping(BOARD_YAML)
         self.set_saved_offsets(load_joint_offsets())
@@ -397,31 +403,34 @@ class GameWindow(preview_dialog.PreviewWindow):
                 piece_message = "Loaded saved piece settings."
             except (OSError, ValueError) as error:
                 piece_message = f"Could not load piece settings; using defaults: {error}"
-        self.piece_calibration_window = QtWidgets.QDialog(self)
-        self.piece_calibration_window.setWindowTitle("Piece calibration")
-        self.piece_calibration_window.resize(520, 900)
-        self.piece_controls = setup.piece_detection.ControlsDialog(
-            piece_settings, setup.piece_detection.SETTINGS_FILE, parent=self.piece_calibration_window,
-            display_settings=display_state)
-        self.piece_controls.status.setText(piece_message)
-        calibration_layout = QtWidgets.QVBoxLayout(self.piece_calibration_window)
-        calibration_layout.addWidget(self.piece_controls)
-        self.piece_controls.settings_changed.connect(self.invalidate_pieces)
-        self.piece_controls.save_requested.connect(self.save_piece_settings)
-        self.piece_controls.reload_requested.connect(self.reload_piece_settings)
-        self.image.context_menu.connect(self.show_context_menu)
-        self.offset_window = QtWidgets.QDialog(self)
-        self.offset_window.setWindowTitle("Joint offsets")
-        self.offset_window.resize(460, 250)
-        self.offset_controls = joint_offsets.JointOffsetControls(
-            sender, tilt_degrees_for_position=self.automatic_tilt_degrees,
-            is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
-        self.offset_controls.message.connect(self.statusBar().showMessage)
-        self.offset_controls.save_button.clicked.connect(self.save_offsets)
-        offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
-        offset_layout.addWidget(self.offset_controls)
+        self._piece_settings = {**piece_settings,
+                                **setup.piece_detection.normalize_display_settings(display_state)}
+        if self.calibration_mode:
+            self.piece_calibration_window = QtWidgets.QDialog(self)
+            self.piece_calibration_window.setWindowTitle("Piece calibration")
+            self.piece_calibration_window.resize(520, 900)
+            self.piece_controls = setup.piece_detection.ControlsDialog(
+                piece_settings, setup.piece_detection.SETTINGS_FILE, parent=self.piece_calibration_window,
+                display_settings=display_state)
+            self.piece_controls.status.setText(piece_message)
+            calibration_layout = QtWidgets.QVBoxLayout(self.piece_calibration_window)
+            calibration_layout.addWidget(self.piece_controls)
+            self.piece_controls.settings_changed.connect(self.invalidate_pieces)
+            self.piece_controls.save_requested.connect(self.save_piece_settings)
+            self.piece_controls.reload_requested.connect(self.reload_piece_settings)
+            self.image.context_menu.connect(self.show_context_menu)
+            self.offset_window = QtWidgets.QDialog(self)
+            self.offset_window.setWindowTitle("Joint offsets")
+            self.offset_window.resize(460, 250)
+            self.offset_controls = joint_offsets.JointOffsetControls(
+                sender, tilt_degrees_for_position=self.automatic_tilt_degrees,
+                is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
+            self.offset_controls.message.connect(self.statusBar().showMessage)
+            self.offset_controls.save_button.clicked.connect(self.save_offsets)
+            offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
+            offset_layout.addWidget(self.offset_controls)
         self.create_menus()
-        self.statusBar().showMessage(sender.error or "Ready.")
+        self.statusBar().showMessage((sender.error or "Ready.") if self.calibration_mode else piece_message)
         self.pause_changed.connect(self.on_pause_changed)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(30)
@@ -430,71 +439,49 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.update_menu_state()
 
     def create_menus(self):
-        # Actions own these shortcuts now, replacing the shared preview's shortcuts.
-        for shortcut in self.shortcuts:
-            if shortcut.key().toString() in ("Space", "Q", "Esc", "Ctrl++", "Ctrl+=", "Ctrl+-"):
-                shortcut.setEnabled(False)
+        self.create_file_menu()
+        if self.calibration_mode:
+            # The Actions menu owns pause while the shared preview owns frame stepping.
+            for shortcut in self.shortcuts:
+                if shortcut.key().toString() == "Space":
+                    shortcut.setEnabled(False)
+            for key, callback in (("S", self.save_piece_settings), ("R", self.reload_piece_settings)):
+                for parent in (self, self.piece_calibration_window):
+                    shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), parent)
+                    shortcut.setAutoRepeat(False)
+                    shortcut.activated.connect(callback)
+                    self.shortcuts.append(shortcut)
+            actions_menu = self.menuBar().addMenu("&Actions")
+            home_action = actions_menu.addAction("Home")
+            home_action.triggered.connect(
+                lambda _checked=False: self.statusBar().showMessage(self.sender.move_arm_home()))
+            for label, posture in (("Open", "piece_open"), ("Close", "close")):
+                action = actions_menu.addAction(label)
+                action.triggered.connect(lambda _checked=False, posture=posture:
+                                         self.statusBar().showMessage(self.sender.gripper(posture)))
+            actions_menu.addSeparator()
+            self.pause_action = actions_menu.addAction("Pause")
+            self.pause_action.setCheckable(True)
+            self.pause_action.setShortcut(QtGui.QKeySequence("Space"))
+            self.pause_action.setAutoRepeat(False)
+            self.pause_action.triggered.connect(self.toggle_pause)
 
-        for key, callback in (("S", self.save_piece_settings), ("R", self.reload_piece_settings)):
-            for parent in (self, self.piece_calibration_window):
-                shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), parent)
-                shortcut.setAutoRepeat(False)
-                shortcut.activated.connect(callback)
-                self.shortcuts.append(shortcut)
-
-        file_menu = self.menuBar().addMenu("&File")
-        quit_action = file_menu.addAction("Quit")
-        quit_action.setShortcuts([QtGui.QKeySequence(key) for key in ("Esc", "Ctrl+Q", "Q")])
-        quit_action.setAutoRepeat(False)
-        quit_action.triggered.connect(self.close)
-
-        actions_menu = self.menuBar().addMenu("&Actions")
-        home_action = actions_menu.addAction("Home")
-        home_action.triggered.connect(
-            lambda _checked=False: self.statusBar().showMessage(self.sender.move_arm_home()))
-        for label, posture in (("Open", "piece_open"), ("Close", "close")):
-            action = actions_menu.addAction(label)
-            action.triggered.connect(lambda _checked=False, posture=posture:
-                                     self.statusBar().showMessage(self.sender.gripper(posture)))
-        actions_menu.addSeparator()
-        self.pause_action = actions_menu.addAction("Pause")
-        self.pause_action.setCheckable(True)
-        self.pause_action.setShortcut(QtGui.QKeySequence("Space"))
-        self.pause_action.setAutoRepeat(False)
-        self.pause_action.triggered.connect(self.toggle_pause)
-
-        view_menu = self.menuBar().addMenu("&View")
-        self.display_actions = {}
-        for label, attribute, key in (("Mask", "mask_enabled", "M"),
-                                       ("Fields", "show_fields", "F"),
-                                       ("ArUco markers", "show_arucos", "A"),
-                                       ("Pieces", "show_pieces", "P"),
-                                       ("Joint offset markers", "show_joint_offsets", "B"),
-                                       ("FPS", "show_fps", None)):
-            action = view_menu.addAction(label)
-            action.setCheckable(True)
-            action.setChecked(getattr(self, attribute))
-            action.setAutoRepeat(False)
-            if key is not None:
-                action.setShortcut(QtGui.QKeySequence(key))
-            action.toggled.connect(lambda checked, attribute=attribute: self.set_display_option(attribute, checked))
-            self.display_actions[attribute] = action
-        view_menu.addSeparator()
-        for label, keys, factor in (("Zoom in", ("Ctrl++", "Ctrl+="), 1.1),
-                                    ("Zoom out", ("Ctrl+-",), 1 / 1.1)):
-            action = view_menu.addAction(label)
-            action.setShortcuts([QtGui.QKeySequence(key) for key in keys])
-            action.triggered.connect(lambda _checked=False, factor=factor: self.zoom_image(factor))
-
-        windows_menu = self.menuBar().addMenu("&Windows")
-        self.window_actions = {}
-        for label, dialog in (("Piece calibration", self.piece_calibration_window),
-                               ("Joint offsets", self.offset_window)):
-            action = windows_menu.addAction(label)
-            action.triggered.connect(lambda _checked=False, dialog=dialog, action=action:
-                                     self.show_window(dialog, action))
-            dialog.finished.connect(lambda _result, action=action: action.setEnabled(True))
-            self.window_actions[label] = action
+        self.create_view_menu((("Mask", "mask_enabled", "M"),
+                               ("Fields", "show_fields", "F"),
+                               ("ArUco markers", "show_arucos", "A"),
+                               ("Pieces", "show_pieces", "P"),
+                               ("Joint offset markers", "show_joint_offsets", "B"),
+                               ("FPS", "show_fps", None)))
+        if self.calibration_mode:
+            windows_menu = self.menuBar().addMenu("&Windows")
+            self.window_actions = {}
+            for label, dialog in (("Piece calibration", self.piece_calibration_window),
+                                   ("Joint offsets", self.offset_window)):
+                action = windows_menu.addAction(label)
+                action.triggered.connect(lambda _checked=False, dialog=dialog, action=action:
+                                         self.show_window(dialog, action))
+                dialog.finished.connect(lambda _result, action=action: action.setEnabled(True))
+                self.window_actions[label] = action
 
     def set_display_option(self, attribute, enabled):
         setattr(self, attribute, enabled)
@@ -527,6 +514,8 @@ class GameWindow(preview_dialog.PreviewWindow):
         return snapshot
 
     def piece_settings(self):
+        if not self.calibration_mode:
+            return self._piece_settings
         settings = self.piece_controls.settings()
         settings.update(self.piece_controls.display_settings())
         return settings
@@ -555,7 +544,8 @@ class GameWindow(preview_dialog.PreviewWindow):
         dialog.activateWindow()
 
     def update_menu_state(self):
-        self.pause_action.setChecked(self.paused)
+        if self.calibration_mode:
+            self.pause_action.setChecked(self.paused)
 
     def on_frame_stepped(self):
         # Recalculate camera geometry for the selected frame after seeking.
@@ -753,13 +743,14 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def tick(self):
         try:
-            previous_ranges = self.sender.tilt_ranges
-            message = self.sender.check_updates()
-            if self.sender.tilt_ranges is not previous_ranges:
-                self.preview_dirty = True
-            if message:
-                self.statusBar().showMessage(message)
-            self.offset_controls.update_offsets()
+            if self.calibration_mode:
+                previous_ranges = self.sender.tilt_ranges
+                message = self.sender.check_updates()
+                if self.sender.tilt_ranges is not previous_ranges:
+                    self.preview_dirty = True
+                if message:
+                    self.statusBar().showMessage(message)
+                self.offset_controls.update_offsets()
             if self.menu_open:
                 return
             if not self.paused:
@@ -811,14 +802,15 @@ class GameWindow(preview_dialog.PreviewWindow):
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
                 offset_mapping=self.offset_mapping, field_points=fields, camera_label=self.calibration.description,
                 piece_settings=self.piece_settings(), show_joint_offsets=self.show_joint_offsets)
-            radius = self.sender.zero_tilt_distances.get(TILT_TABLE_HEIGHTS[0])
-            if radius is not None:
-                draw_tilt_circle(preview, projection, self.sender.tilt_ranges.shoulder, radius)
+            if self.calibration_mode:
+                radius = self.sender.zero_tilt_distances.get(TILT_TABLE_HEIGHTS[0])
+                if radius is not None:
+                    draw_tilt_circle(preview, projection, self.sender.tilt_ranges.shoulder, radius)
             if self.show_fps:
                 draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
             self.image.set_targets(views, projection, markers, fields)
             self.show_frame(preview)
-            self.setWindowTitle(f"{title} | {self.tracking_status}")
+            self.setWindowTitle(f"{self.window_title}{title.removeprefix('Game')} | {self.tracking_status}")
             self.preview_dirty = False
             self.update_menu_state()
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
@@ -828,8 +820,9 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
-        self.piece_calibration_window.close()
-        self.offset_window.close()
+        if self.calibration_mode:
+            self.piece_calibration_window.close()
+            self.offset_window.close()
         piece_settings = self.piece_settings()
         self.saved_settings["display_state"] = {
             **{name: getattr(self, name) for name in DISPLAY_DEFAULTS},

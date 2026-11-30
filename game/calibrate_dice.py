@@ -91,12 +91,14 @@ def draw_markers(preview, corners, ids):
 
 
 class DiceWindow(preview_dialog.PreviewWindow):
-    def __init__(self, source, sender=None):
+    def __init__(self, source, sender=None, *, calibration_mode=True,
+                 settings_path=DICE_PREVIEW_JSON, title="Dice"):
         bowl = yaml_helpers.load(BOWL_YAML)
-        image = circle_preview.CirclePreview(BOWL_YAML, bowl, circle=True)
-        super().__init__("Dice", DICE_PREVIEW_JSON, image=image, source=source)
+        image = circle_preview.CirclePreview(BOWL_YAML, bowl, circle=True, editable=calibration_mode)
+        super().__init__(title, settings_path, image=image, source=source)
+        self.calibration_mode = calibration_mode
         self.calibration = camera_calibration.CameraModel()
-        self.sender = sender if sender is not None else ros_scene.PieceSender()
+        self.sender = (sender if sender is not None else ros_scene.PieceSender()) if calibration_mode else None
         display_state = self.saved_settings.get("display_state", {})
         if not isinstance(display_state, dict):
             display_state = {}
@@ -113,14 +115,16 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.position_status = "Waiting for 4x4 bowl markers 46, 47, 48, 49"
         self.menu_open = False
         self.preview_only = "bowl_base" not in bowl["circles"]
-        self.robot_message = "Bowl-tip preview only: robot movement disabled without bowl_base." if self.preview_only else ""
-        self.startup_state = "preview" if self.preview_only else "waiting"
+        self.robot_message = ("Bowl-tip preview only: robot movement disabled without bowl_base."
+                              if calibration_mode and self.preview_only else "")
+        self.startup_state = "preview" if not calibration_mode or self.preview_only else "waiting"
         self.startup_future = None
         self.marker_positions = {marker["id"]: numpy.asarray(marker["corners"], dtype=numpy.float64)
                                  for marker in bowl["aruco_markers"]}
         self.marker_height = float(numpy.concatenate(list(self.marker_positions.values()))[:, 2].mean())
         self.grasp_height = self.marker_height + DICE_GRASP_HEIGHT
-        self.image.context_menu.connect(self.show_context_menu)
+        if calibration_mode:
+            self.image.context_menu.connect(self.show_context_menu)
         self.image.message.connect(self.show_robot_message)
         self.base_corners = numpy.asarray(
             yaml_helpers.load(BOARD_YAML)["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
@@ -139,34 +143,37 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.camera_preview = None
         self.set_saved_offsets(bowl.get("joint_offsets", []))
         preview_dialog._configure_preview_fonts()
-        self.calibration_window = QtWidgets.QDialog(self)
-        self.calibration_window.setWindowTitle("Dice calibration")
-        self.calibration_window.resize(650, 850)
-        calibration_layout = QtWidgets.QVBoxLayout(self.calibration_window)
-        tabs = QtWidgets.QTabWidget()
-        calibration_layout.addWidget(tabs)
-        self.hough_preview = hough_preview.HoughPreview(self, show_preview=False)
-        for name, window in self.hough_preview.windows.items():
-            window.setParent(tabs)
-            tabs.addTab(window, name.removeprefix("Dice - "))
-        self.hough_preview.show_preview = True
-        calibration_buttons = QtWidgets.QHBoxLayout()
-        for label, callback in (("Save (S)", self.save_calibration), ("Reload (R)", self.restore_calibration)):
-            button = QtWidgets.QPushButton(label)
-            button.clicked.connect(callback)
-            calibration_buttons.addWidget(button)
-        calibration_layout.addLayout(calibration_buttons)
-        self.offset_window = QtWidgets.QDialog(self)
-        self.offset_window.setWindowTitle("Joint offsets")
-        self.offset_window.resize(460, 250)
-        self.offset_controls = joint_offsets.JointOffsetControls(
-            self.sender, tilt_degrees_for_position=lambda _position: 0.0,
-            is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
-        self.offset_controls.message.connect(self.show_robot_message)
-        self.offset_controls.save_button.clicked.connect(self.save_offsets)
-        offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
-        offset_layout.addWidget(self.offset_controls)
-        self.image.drawing_mode_changed.connect(self.on_drawing_mode_changed)
+        self.hough_preview = hough_preview.HoughPreview(
+            self, show_preview=False, create_controls=calibration_mode)
+        self.calibration_window = self.offset_window = self.offset_controls = None
+        if calibration_mode:
+            self.calibration_window = QtWidgets.QDialog(self)
+            self.calibration_window.setWindowTitle("Dice calibration")
+            self.calibration_window.resize(650, 850)
+            calibration_layout = QtWidgets.QVBoxLayout(self.calibration_window)
+            tabs = QtWidgets.QTabWidget()
+            calibration_layout.addWidget(tabs)
+            for name, window in self.hough_preview.windows.items():
+                window.setParent(tabs)
+                tabs.addTab(window, name.removeprefix("Dice - "))
+            self.hough_preview.show_preview = True
+            calibration_buttons = QtWidgets.QHBoxLayout()
+            for label, callback in (("Save (S)", self.save_calibration), ("Reload (R)", self.restore_calibration)):
+                button = QtWidgets.QPushButton(label)
+                button.clicked.connect(callback)
+                calibration_buttons.addWidget(button)
+            calibration_layout.addLayout(calibration_buttons)
+            self.offset_window = QtWidgets.QDialog(self)
+            self.offset_window.setWindowTitle("Joint offsets")
+            self.offset_window.resize(460, 250)
+            self.offset_controls = joint_offsets.JointOffsetControls(
+                self.sender, tilt_degrees_for_position=lambda _position: 0.0,
+                is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
+            self.offset_controls.message.connect(self.show_robot_message)
+            self.offset_controls.save_button.clicked.connect(self.save_offsets)
+            offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
+            offset_layout.addWidget(self.offset_controls)
+            self.image.drawing_mode_changed.connect(self.on_drawing_mode_changed)
         self.create_menus()
         self.pause_changed.connect(self.on_pause_changed)
         self.statusBar().showMessage("Waiting for iPhone camera…")
@@ -196,41 +203,45 @@ class DiceWindow(preview_dialog.PreviewWindow):
             saved = settings.get("hough", {})
             if not isinstance(saved, dict):
                 raise ValueError("Invalid Hough calibration settings.")
-            updates = []
-            for key, slider in self.hough_preview.sliders.items():
-                value = saved.get(key, self.hough_preview.settings[key])
-                if type(value) is not int or not slider.minimum() <= value <= slider.maximum():
-                    raise ValueError(f"Invalid hough.{key} slider value: {value!r}")
-                updates.append((slider.setValue, value))
-            for key, checkbox in self.hough_preview.checkboxes.items():
-                value = saved.get(key, self.hough_preview.settings[key])
-                if type(value) is not bool:
-                    raise ValueError(f"Invalid hough.{key} checkbox value: {value!r}")
-                updates.append((checkbox.setChecked, value))
-            for setter, value in updates:
-                setter(value)
+            self.hough_preview.apply_settings(saved)
         except (OSError, ValueError) as error:
             self.show_robot_message(f"Cannot restore dice calibration: {error}")
             return
-        self.show_robot_message(f"Restored sliders from {DICE_CALIBRATION_JSON.name}.")
+        self.show_robot_message(f"Loaded dice calibration from {DICE_CALIBRATION_JSON.name}.")
 
     def create_menus(self):
-        for shortcut in self.shortcuts:
-            if shortcut not in self.frame_shortcuts:
-                shortcut.setEnabled(False)
-        for key, callback in (("S", self.save_calibration), ("R", self.restore_calibration)):
-            for parent in (self, self.calibration_window):
-                shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), parent)
-                shortcut.setAutoRepeat(False)
-                shortcut.activated.connect(callback)
-                self.shortcuts.append(shortcut)
+        self.create_file_menu()
+        if self.calibration_mode:
+            for shortcut in self.shortcuts:
+                if shortcut.key() == QtGui.QKeySequence("Space"):
+                    shortcut.setEnabled(False)
+            for key, callback in (("S", self.save_calibration), ("R", self.restore_calibration)):
+                for parent in (self, self.calibration_window):
+                    shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), parent)
+                    shortcut.setAutoRepeat(False)
+                    shortcut.activated.connect(callback)
+                    self.shortcuts.append(shortcut)
+            self.create_calibration_menus()
+        self.create_view_menu((
+            ("ArUco markers", "show_arucos", "A"),
+            ("Robot base and axes", "show_robot_base", None),
+            ("Bowl outlines", "show_bowl_outlines", None),
+            ("Joint offset markers", "show_joint_offsets", "B"),
+            ("Dice pips", "show_dice_pips", None),
+            ("FPS", "show_fps", None),
+        ))
+        self.window_actions = {}
+        if self.calibration_mode:
+            windows_menu = self.menuBar().addMenu("&Windows")
+            for label, window in (("Dice calibration", self.calibration_window),
+                                   ("Joint offsets", self.offset_window)):
+                action = windows_menu.addAction(label)
+                action.triggered.connect(lambda _checked=False, window=window: self.show_window(window))
+                window.installEventFilter(self)
+                self.window_actions[window] = action
+        self.update_menu_state()
 
-        file_menu = self.menuBar().addMenu("&File")
-        action = file_menu.addAction("Quit")
-        action.setShortcuts([QtGui.QKeySequence(key) for key in ("Esc", "Ctrl+Q", "Q")])
-        action.setAutoRepeat(False)
-        action.triggered.connect(self.close)
-
+    def create_calibration_menus(self):
         actions_menu = self.menuBar().addMenu("&Actions")
         self.home_action = actions_menu.addAction("Home")
         self.home_action.setEnabled(not self.preview_only)
@@ -263,39 +274,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.undo_action.setAutoRepeat(False)
         self.undo_action.triggered.connect(self.image.undo_corner)
 
-        view_menu = self.menuBar().addMenu("&View")
-        self.display_actions = {}
-        for label, attribute, key in (("ArUco markers", "show_arucos", "A"),
-                                       ("Robot base and axes", "show_robot_base", None),
-                                       ("Bowl outlines", "show_bowl_outlines", None),
-                                       ("Joint offset markers", "show_joint_offsets", "B"),
-                                       ("Dice pips", "show_dice_pips", None),
-                                       ("FPS", "show_fps", None)):
-            action = view_menu.addAction(label)
-            action.setCheckable(True)
-            action.setChecked(getattr(self, attribute))
-            action.setAutoRepeat(False)
-            if key is not None:
-                action.setShortcut(QtGui.QKeySequence(key))
-            action.toggled.connect(lambda checked, attribute=attribute: self.set_display_option(attribute, checked))
-            self.display_actions[attribute] = action
-        view_menu.addSeparator()
-        for label, keys, factor in (("Zoom in", ("Ctrl++", "Ctrl+="), 1.1),
-                                    ("Zoom out", ("Ctrl+-",), 1 / 1.1)):
-            action = view_menu.addAction(label)
-            action.setShortcuts([QtGui.QKeySequence(key) for key in keys])
-            action.triggered.connect(lambda _checked=False, factor=factor: self.zoom_image(factor))
-
-        windows_menu = self.menuBar().addMenu("&Windows")
-        self.window_actions = {}
-        for label, window in (("Dice calibration", self.calibration_window),
-                               ("Joint offsets", self.offset_window)):
-            action = windows_menu.addAction(label)
-            action.triggered.connect(lambda _checked=False, window=window: self.show_window(window))
-            window.installEventFilter(self)
-            self.window_actions[window] = action
-        self.update_menu_state()
-
     def show_window(self, window):
         window.show()
         window.raise_()
@@ -311,6 +289,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
         return super().eventFilter(watched, event)
 
     def update_menu_state(self):
+        if not self.calibration_mode:
+            return
         self.pause_action.setChecked(self.paused)
         self.finish_drawing_action.setEnabled(self.image.drawing_mode)
         self.undo_action.setEnabled(self.image.drawing_mode)
@@ -571,12 +551,13 @@ class DiceWindow(preview_dialog.PreviewWindow):
 
     def tick(self):
         try:
-            message = self.sender.check_updates()
-            if message:
-                self.robot_message = message
-                self.statusBar().showMessage(message)
-            self.update_initial_pose()
-            self.offset_controls.update_offsets()
+            if self.calibration_mode:
+                message = self.sender.check_updates()
+                if message:
+                    self.robot_message = message
+                    self.statusBar().showMessage(message)
+                self.update_initial_pose()
+                self.offset_controls.update_offsets()
             if self.robot_message:
                 self.statusBar().showMessage(self.robot_message)
             if not self.preview_dirty and self.update_hough_preview():
@@ -638,11 +619,13 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.image.finish_drag()
-        self.calibration_window.close()
-        self.offset_window.close()
+        if self.calibration_mode:
+            self.calibration_window.close()
+            self.offset_window.close()
         self.saved_settings["display_state"] = {name: getattr(self, name) for name in DISPLAY_DEFAULTS}
         self.hough_preview.close()
-        self.sender.close()
+        if self.sender is not None:
+            self.sender.close()
         super().closeEvent(event)
 
 

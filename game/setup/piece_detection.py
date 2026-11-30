@@ -154,6 +154,33 @@ def default_settings():
     return settings
 
 
+def normalize_display_settings(settings):
+    """Normalize saved display preferences for controls and previews alike."""
+    settings = settings if isinstance(settings, dict) else {}
+    display = settings.get("display_elements", {})
+    display = dict(display) if isinstance(display, dict) else {}
+    display.setdefault("lines", any(display.get(key, True) for key in ("axes", "bounds", "base_edges")))
+    display.setdefault("labels", display.get("dimensions", True))
+    enabled_colors = settings.get("enabled_colors", {})
+    enabled_colors = enabled_colors if isinstance(enabled_colors, dict) else {}
+    blend_percents = settings.get("blend_percents", {})
+    blend_percents = blend_percents if isinstance(blend_percents, dict) else {}
+    active_color = settings.get("active_color", COLORS[0])
+    normalized = {
+        "active_color": active_color if active_color in COLORS else COLORS[0],
+        "display_elements": {key: display.get(key, True) if isinstance(display.get(key, True), bool) else True
+                             for key, _label in DISPLAY_ELEMENTS},
+        "enabled_colors": {color: enabled_colors.get(color, True)
+                           if isinstance(enabled_colors.get(color, True), bool) else True for color in COLORS},
+        "blend_percents": {},
+    }
+    for color in COLORS:
+        # Migrate the previous shared slider to each color on first load.
+        value = blend_percents.get(color, settings.get("blend_percent", 100))
+        normalized["blend_percents"][color] = value if type(value) is int and 0 <= value <= 100 else 100
+    return normalized
+
+
 def validate_settings(settings):
     """Reject invalid files before changing any live controls."""
     if not isinstance(settings, dict) or settings.get("version") != 1:
@@ -684,36 +711,18 @@ class ControlsDialog(QtWidgets.QWidget):
         }
 
     def apply_display_settings(self, settings):
-        display = settings.get("display_elements", {})
-        if not isinstance(display, dict):
-            display = {}
-        display = dict(display)
-        display.setdefault("lines", any(display.get(key, True) for key in ("axes", "bounds", "base_edges")))
-        display.setdefault("labels", display.get("dimensions", True))
+        settings = normalize_display_settings(settings)
         for key, checkbox in self.display_checkboxes.items():
-            value = display.get(key, True)
             checkbox.blockSignals(True)
-            checkbox.setChecked(value if isinstance(value, bool) else True)
+            checkbox.setChecked(settings["display_elements"][key])
             checkbox.blockSignals(False)
-        active_color = settings.get("active_color", COLORS[0])
-        if active_color not in COLORS:
-            active_color = COLORS[0]
-        self.tabs.setCurrentIndex(COLORS.index(active_color))
-        enabled_colors = settings.get("enabled_colors", {})
-        if not isinstance(enabled_colors, dict):
-            enabled_colors = {}
+        self.tabs.setCurrentIndex(COLORS.index(settings["active_color"]))
         for color, checkbox in self.enabled_checkboxes.items():
-            value = enabled_colors.get(color, True)
             checkbox.blockSignals(True)
-            checkbox.setChecked(value if isinstance(value, bool) else True)
+            checkbox.setChecked(settings["enabled_colors"][color])
             checkbox.blockSignals(False)
-        blend_percents = settings.get("blend_percents", {})
-        if not isinstance(blend_percents, dict):
-            blend_percents = {}
         for color, slider in self.mask_blends.items():
-            # Migrate the previous shared slider to each color on first load.
-            value = blend_percents.get(color, settings.get("blend_percent", 100))
-            percent = value if type(value) is int and 0 <= value <= 100 else 100
+            percent = settings["blend_percents"][color]
             slider.blockSignals(True)
             slider.setValue(percent)
             slider.blockSignals(False)

@@ -1,4 +1,4 @@
-"""Interactive Hough-circle candidates for dice pips in the selected bowl region."""
+"""Detect dice pips in the selected bowl region, with optional calibration controls."""
 
 import dataclasses
 import time
@@ -174,15 +174,34 @@ def filter_circles_hsv(crop, circles, min_h, max_h, min_s, max_s, min_v, max_v,
 class HoughPreview:
     GRAY_WINDOW = "Dice - Hough grayscale"
     CIRCLE_WINDOW = "Dice - Hough circles"
+    SLIDER_CONTROLS = (
+        (GRAY_WINDOW, "Blur radius (0=off)", "blur", 10),
+        (CIRCLE_WINDOW, "Min center distance (px)", "distance", 100),
+        (CIRCLE_WINDOW, "Canny high threshold", "edge", 500),
+        (CIRCLE_WINDOW, "Circle votes (lower=more)", "votes", 100),
+        (CIRCLE_WINDOW, "Min radius (px)", "min_radius", 100),
+        (CIRCLE_WINDOW, "Max radius (px)", "max_radius", 100),
+        (CIRCLE_WINDOW, "Appear time (ms)", "appear_time_ms", 5000),
+        (CIRCLE_WINDOW, "Disappear time (ms)", "disappear_time_ms", 2000),
+        (CIRCLE_WINDOW, "Match distance (image px)", "match_distance_px", 50),
+        (CIRCLE_WINDOW, "Min H (0-179)", "min_h", 179),
+        (CIRCLE_WINDOW, "Max H (0-179)", "max_h", 179),
+        (CIRCLE_WINDOW, "Min S (0-255)", "min_s", 255),
+        (CIRCLE_WINDOW, "Max S (0-255)", "max_s", 255),
+        (CIRCLE_WINDOW, "Min V (0-255)", "min_v", 255),
+        (CIRCLE_WINDOW, "Max V (0-255)", "max_v", 255),
+    )
 
-    def __init__(self, parent=None, *, show_preview=True):
+    def __init__(self, parent=None, *, show_preview=True, create_controls=True):
         self.settings = {"blur": 1, "distance": 8, "edge": 100, "votes": 8,
                          "min_radius": 2, "max_radius": 15,
                          "min_h": 0, "max_h": 179, "min_s": 0, "max_s": 255,
                          "min_v": 0, "max_v": 255, "circle_average": False,
                          "appear_time_ms": 400, "disappear_time_ms": 150, "match_distance_px": 4}
         self.sliders = {}
-        self.show_preview = show_preview
+        self.checkboxes = {}
+        self.windows = {}
+        self.show_preview = show_preview and create_controls
         self.dirty = True
         self.frame = None
         self.region = None
@@ -193,24 +212,11 @@ class HoughPreview:
         self.circle_contours = []
         self.dot_tracks = []
         self.last_frame_seconds = None
+        if not create_controls:
+            return
         self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview)
                         for name in (self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
-        for window, label, key, maximum in (
-                (self.GRAY_WINDOW, "Blur radius (0=off)", "blur", 10),
-                (self.CIRCLE_WINDOW, "Min center distance (px)", "distance", 100),
-                (self.CIRCLE_WINDOW, "Canny high threshold", "edge", 500),
-                (self.CIRCLE_WINDOW, "Circle votes (lower=more)", "votes", 100),
-                (self.CIRCLE_WINDOW, "Min radius (px)", "min_radius", 100),
-                (self.CIRCLE_WINDOW, "Max radius (px)", "max_radius", 100),
-                (self.CIRCLE_WINDOW, "Appear time (ms)", "appear_time_ms", 5000),
-                (self.CIRCLE_WINDOW, "Disappear time (ms)", "disappear_time_ms", 2000),
-                (self.CIRCLE_WINDOW, "Match distance (image px)", "match_distance_px", 50),
-                (self.CIRCLE_WINDOW, "Min H (0-179)", "min_h", 179),
-                (self.CIRCLE_WINDOW, "Max H (0-179)", "max_h", 179),
-                (self.CIRCLE_WINDOW, "Min S (0-255)", "min_s", 255),
-                (self.CIRCLE_WINDOW, "Max S (0-255)", "max_s", 255),
-                (self.CIRCLE_WINDOW, "Min V (0-255)", "min_v", 255),
-                (self.CIRCLE_WINDOW, "Max V (0-255)", "max_v", 255)):
+        for window, label, key, maximum in self.SLIDER_CONTROLS:
             self.sliders[key] = self.windows[window].add_slider(
                 label, self.settings[key], maximum,
                 lambda value, key=key: self.set_setting(key, value))
@@ -227,6 +233,25 @@ class HoughPreview:
         self.sliders["match_distance_px"].setToolTip(
             "Maximum distance between the same dot's centers in consecutive camera images.")
         circle_window.resize(600, 850)
+
+    def apply_settings(self, saved):
+        """Validate saved detector settings before applying them with or without controls."""
+        values = {}
+        for _window, _label, key, maximum in self.SLIDER_CONTROLS:
+            value = saved.get(key, self.settings[key])
+            if type(value) is not int or not 0 <= value <= maximum:
+                raise ValueError(f"Invalid hough.{key} slider value: {value!r}")
+            values[key] = value
+        value = saved.get("circle_average", self.settings["circle_average"])
+        if type(value) is not bool:
+            raise ValueError(f"Invalid hough.circle_average checkbox value: {value!r}")
+        values["circle_average"] = value
+        self.settings.update(values)
+        for key, slider in self.sliders.items():
+            slider.setValue(values[key])
+        for key, checkbox in self.checkboxes.items():
+            checkbox.setChecked(values[key])
+        self.reset_tracking()
 
     def set_setting(self, key, value):
         self.settings[key] = value

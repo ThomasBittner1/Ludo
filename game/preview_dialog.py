@@ -416,6 +416,7 @@ class ImagePreview(QtWidgets.QLabel):
 
 class PreviewWindow(QtWidgets.QMainWindow):
     pause_changed = QtCore.pyqtSignal(bool)
+    closed = QtCore.pyqtSignal()
 
     def __init__(self, title, settings_path, *, image=None, source=None):
         super().__init__()
@@ -440,6 +441,12 @@ class PreviewWindow(QtWidgets.QMainWindow):
         layout.addWidget(self.scroll, 1)
         self.setCentralWidget(content)
         self.resize(*window_size)
+        geometry = self.saved_settings.get("window_geometry")
+        if isinstance(geometry, str):
+            try:
+                self.restoreGeometry(QtCore.QByteArray.fromBase64(geometry.encode("ascii")))
+            except UnicodeError:
+                print(f"Cannot restore window geometry from {self.settings_path}", file=sys.stderr)
         self.setWindowTitle(title)
         self.shortcuts = []
         shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Space"), self)
@@ -465,6 +472,41 @@ class PreviewWindow(QtWidgets.QMainWindow):
                 self.shortcuts.append(shortcut)
         self.pause_changed.connect(self.update_frame_shortcuts)
         self.update_frame_shortcuts()
+
+    def create_file_menu(self):
+        for shortcut in self.shortcuts:
+            if shortcut.key().toString() in ("Q", "Esc"):
+                shortcut.setEnabled(False)
+        menu = self.menuBar().addMenu("&File")
+        action = menu.addAction("Quit")
+        action.setShortcuts([QtGui.QKeySequence(key) for key in ("Esc", "Ctrl+Q", "Q")])
+        action.setAutoRepeat(False)
+        action.triggered.connect(self.close)
+        return menu
+
+    def create_view_menu(self, options):
+        for shortcut in self.shortcuts:
+            if shortcut.key().toString() in ("Ctrl++", "Ctrl+=", "Ctrl+-"):
+                shortcut.setEnabled(False)
+        menu = self.menuBar().addMenu("&View")
+        self.display_actions = {}
+        for label, attribute, key in options:
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(getattr(self, attribute))
+            action.setAutoRepeat(False)
+            if key is not None:
+                action.setShortcut(QtGui.QKeySequence(key))
+            action.toggled.connect(
+                lambda checked, attribute=attribute: self.set_display_option(attribute, checked))
+            self.display_actions[attribute] = action
+        menu.addSeparator()
+        for label, keys, factor in (("Zoom in", ("Ctrl++", "Ctrl+="), 1.1),
+                                    ("Zoom out", ("Ctrl+-",), 1 / 1.1)):
+            action = menu.addAction(label)
+            action.setShortcuts([QtGui.QKeySequence(key) for key in keys])
+            action.triggered.connect(lambda _checked=False, factor=factor: self.zoom_image(factor))
+        return menu
 
     def update_frame_shortcuts(self):
         for shortcut in self.frame_shortcuts:
@@ -537,6 +579,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         settings = {**self.saved_settings,
                     "image_scale": self.image_scale,
                     "window_size": [self.width(), self.height()],
+                    "window_geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
                     "scroll_position": self.saved_scroll if self.saved_scroll is not None else [
                         self.scroll.horizontalScrollBar().value(), self.scroll.verticalScrollBar().value()]}
         try:
@@ -546,6 +589,8 @@ class PreviewWindow(QtWidgets.QMainWindow):
         except OSError as error:
             print(f"Cannot save {self.settings_path}: {error}", file=sys.stderr)
         super().closeEvent(event)
+        if event.isAccepted():
+            self.closed.emit()
 
 
 def main():

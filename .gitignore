@@ -10,5 +10,9 @@ __pycache__
 /game/setup/dice_recording.mp4
 /game/_game_preview.json.tmp
 /game/_dice_preview.json.tmp
+/game/_board_game_preview.json
+/game/_board_game_preview.json.tmp
+/game/_dice_game_preview.json
+/game/_dice_game_preview.json.tmp
 *.mp4
 /game/cpp/_piece_symmetry*.so
