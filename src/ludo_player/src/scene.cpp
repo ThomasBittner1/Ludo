@@ -1,5 +1,5 @@
 #include <ludo_player/scene.hpp>
-#include <ludo_player/box_collision.hpp>
+#include <ludo_player/bowl_collision.hpp>
 #include <ludo_player/transfer_floor.hpp>
 
 #include <algorithm>
@@ -31,10 +31,10 @@ constexpr double PIECE_COLLISION_EXTRA_HEIGHT = 0.005;
 constexpr double SHORT_EXTENSION_VISUAL_OFFSET = 0.0001;
 
 std::vector<geometry_msgs::msg::Point> short_extension_marker_points(
-    const moveit_msgs::msg::CollisionObject& box, double rim_height)
+    const moveit_msgs::msg::CollisionObject& bowl, double rim_height)
 {
     std::vector<geometry_msgs::msg::Point> result;
-    for (const auto& mesh : box.meshes)
+    for (const auto& mesh : bowl.meshes)
         for (const auto& triangle : mesh.triangles)
         {
             const auto& indices = triangle.vertex_indices;
@@ -167,14 +167,14 @@ moveit_msgs::msg::PlanningScene detected_piece_update(
     return update;
 }
 
-std::array<geometry_msgs::msg::Point, 4> box_corners(const YAML::Node& rectangle, const std::string& name)
+std::array<geometry_msgs::msg::Point, 4> circle_corners(const YAML::Node& circle, const std::string& name)
 {
-    const auto points = rectangle["corners"];
-    const double height = rectangle["z"].as<double>();
+    const auto points = circle["corners"];
+    const double height = circle["z"].as<double>();
     if (!std::isfinite(height))
         throw std::invalid_argument(name + " needs a finite Z height in metres.");
     if (!points.IsSequence() || points.size() != 4)
-        throw std::invalid_argument("Draw all four " + name + " corners in box.yaml before moving the robot.");
+        throw std::invalid_argument("Draw all four " + name + " corners in bowl.yaml before moving the robot.");
     std::array<geometry_msgs::msg::Point, 4> result;
     for (std::size_t index = 0; index < result.size(); ++index)
     {
@@ -194,14 +194,14 @@ std::array<geometry_msgs::msg::Point, 4> box_corners(const YAML::Node& rectangle
 
 Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
 {
-    if (!node_->has_parameter("box_yaml"))
-        node_->declare_parameter("box_yaml", std::string{});
-    box_yaml_ = node_->get_parameter("box_yaml").as_string();
-    if (box_yaml_.empty())
+    if (!node_->has_parameter("bowl_yaml"))
+        node_->declare_parameter("bowl_yaml", std::string{});
+    bowl_yaml_ = node_->get_parameter("bowl_yaml").as_string();
+    if (bowl_yaml_.empty())
     {
-        box_yaml_ = LUDO_BOX_YAML;
-        if (!std::filesystem::exists(box_yaml_))
-            box_yaml_ = ament_index_cpp::get_package_share_directory("ludo_player") + "/config/box.yaml";
+        bowl_yaml_ = LUDO_BOWL_YAML;
+        if (!std::filesystem::exists(bowl_yaml_))
+            bowl_yaml_ = ament_index_cpp::get_package_share_directory("ludo_player") + "/config/bowl.yaml";
     }
     marker_publisher_ = node_->create_publisher<visualization_msgs::msg::MarkerArray>(
         "environment_markers", rclcpp::QoS(1).transient_local());
@@ -221,7 +221,8 @@ void Scene::initialize()
     ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
     ceiling.primitives[0].dimensions = {CEILING_SIZE, CEILING_SIZE, CEILING_THICKNESS};
     std::vector<moveit_msgs::msg::CollisionObject> objects{ceiling};
-    for (const auto& [name, object] : interface_.getObjects({TRANSFER_FLOOR_ID}))
+    // Clear the previous transfer floor and old bowl IDs if only this node was restarted.
+    for (const auto& [name, object] : interface_.getObjects({TRANSFER_FLOOR_ID, "ludo_box", "ludo_box_extension"}))
     {
         auto removal = object;
         removal.operation = removal.REMOVE;
@@ -246,14 +247,14 @@ void Scene::initialize()
     collisions.setEntry("link1", true);
     collisions.setDefaultEntry("link1", true);
     // The whole bowl, including its extension, checks only the final arm sections.
-    collisions.setDefaultEntry("ludo_box", false);
-    collisions.setEntry("ludo_box", std::vector<std::string>{"link1", "link2", "link3"}, true);
-    collisions.setEntry("ludo_box", std::vector<std::string>{
+    collisions.setDefaultEntry("ludo_bowl", false);
+    collisions.setEntry("ludo_bowl", std::vector<std::string>{"link1", "link2", "link3"}, true);
+    collisions.setEntry("ludo_bowl", std::vector<std::string>{
         "link4", "link5", "gripper_left_link", "gripper_right_link",
         "gripper_left_pad", "gripper_right_pad"}, false);
     // The separate tall arc is enabled only for the pads during transfer.
-    collisions.setEntry(TALL_BOX_EXTENSION_ID, true);
-    collisions.setDefaultEntry(TALL_BOX_EXTENSION_ID, true);
+    collisions.setEntry(TALL_BOWL_EXTENSION_ID, true);
+    collisions.setDefaultEntry(TALL_BOWL_EXTENSION_ID, true);
     moveit_msgs::msg::PlanningScene update;
     update.is_diff = true;
     collisions.getMessage(update.allowed_collision_matrix);
@@ -262,27 +263,27 @@ void Scene::initialize()
     ++revision_;
     try
     {
-        update_box();
+        update_bowl();
     }
     catch (const std::exception& error)
     {
-        RCLCPP_WARN(node_->get_logger(), "Box collisions are not ready: %s Motion requests will retry.", error.what());
+        RCLCPP_WARN(node_->get_logger(), "Bowl collisions are not ready: %s Motion requests will retry.", error.what());
     }
     publish_environment_markers();
 }
 
-void Scene::update_box()
+void Scene::update_bowl()
 {
     // Retry any interrupted contact scope before another request can plan or move.
     restore_collisions();
     try
     {
-        const auto rectangles = YAML::LoadFile(box_yaml_)["rectangles"];
-        const auto base = box_corners(rectangles["box_base"], "box_base");
-        const auto tip = box_corners(rectangles["box_tip"], "box_tip");
+        const auto circles = YAML::LoadFile(bowl_yaml_)["circles"];
+        const auto base = circle_corners(circles["bowl_base"], "bowl_base");
+        const auto tip = circle_corners(circles["bowl_tip"], "bowl_tip");
         auto mid = base;
-        if (rectangles["box_mid"])
-            mid = box_corners(rectangles["box_mid"], "box_mid");
+        if (circles["bowl_mid"])
+            mid = circle_corners(circles["bowl_mid"], "bowl_mid");
         else
             for (std::size_t index = 0; index < mid.size(); ++index)
             {
@@ -290,23 +291,23 @@ void Scene::update_box()
                 mid[index].y = (base[index].y + tip[index].y) / 2;
                 mid[index].z = (base[index].z + tip[index].z) / 2;
             }
-        const auto geometry = YAML::Dump(rectangles);
-        if (geometry == box_geometry_)
+        const auto geometry = YAML::Dump(circles);
+        if (geometry == bowl_geometry_)
             return;
-        const auto box = make_box_collision(base, mid, tip);
-        const auto tall_extension = make_tall_box_extension_collision(tip, DICE_RELEASE_CORNERS);
-        auto short_extension_points = short_extension_marker_points(box, tip.front().z);
+        const auto bowl = make_bowl_collision(base, mid, tip);
+        const auto tall_extension = make_tall_bowl_extension_collision(tip, DICE_RELEASE_CORNERS);
+        auto short_extension_points = short_extension_marker_points(bowl, tip.front().z);
         moveit_msgs::msg::ObjectColor tall_extension_color;
-        tall_extension_color.id = TALL_BOX_EXTENSION_ID;
+        tall_extension_color.id = TALL_BOWL_EXTENSION_ID;
         tall_extension_color.color.r = 1.0;
         tall_extension_color.color.g = 0.45;
         tall_extension_color.color.b = 0.05;
         tall_extension_color.color.a = 0.5;
-        if (!interface_.applyCollisionObjects({box, tall_extension}, {tall_extension_color}))
-            throw std::runtime_error("MoveIt rejected the box walls.");
+        if (!interface_.applyCollisionObjects({bowl, tall_extension}, {tall_extension_color}))
+            throw std::runtime_error("MoveIt rejected the bowl walls.");
         short_extension_marker_points_ = std::move(short_extension_points);
         ++revision_;
-        box_geometry_ = geometry;
+        bowl_geometry_ = geometry;
         const auto& first = mid[DICE_RELEASE_CORNERS[0]];
         const auto& second = mid[DICE_RELEASE_CORNERS[1]];
         auto release = first;
@@ -314,24 +315,24 @@ void Scene::update_box()
         release.x = (first.x + second.x) / 2;
         release.y = (first.y + second.y) / 2;
         dice_release_position_ = release;
-        box_tip_outline_ = sample_box_circle(tip);
-        for (auto& point : box_tip_outline_)
-            point.z += BOX_TOP_CLEARANCE;
-        box_tip_outline_.push_back(box_tip_outline_.front());
+        bowl_tip_outline_ = sample_bowl_circle(tip);
+        for (auto& point : bowl_tip_outline_)
+            point.z += BOWL_TOP_CLEARANCE;
+        bowl_tip_outline_.push_back(bowl_tip_outline_.front());
         publish_environment_markers();
-        RCLCPP_INFO(node_->get_logger(), "Loaded lofted box walls from %s: %.1f mm outward, %.1f mm inward.",
-                    box_yaml_.c_str(), BOX_OUTWARD_THICKNESS * 1000, BOX_INWARD_THICKNESS * 1000);
+        RCLCPP_INFO(node_->get_logger(), "Loaded lofted bowl walls from %s: %.1f mm outward, %.1f mm inward.",
+                    bowl_yaml_.c_str(), BOWL_OUTWARD_THICKNESS * 1000, BOWL_INWARD_THICKNESS * 1000);
     }
     catch (const YAML::Exception& error)
     {
-        throw std::runtime_error("Cannot load box collisions from " + box_yaml_ + ": " + error.what());
+        throw std::runtime_error("Cannot load bowl collisions from " + bowl_yaml_ + ": " + error.what());
     }
 }
 
 geometry_msgs::msg::Point Scene::dice_release_position(double release_height) const
 {
     if (!dice_release_position_)
-        throw std::runtime_error("Load the box_mid geometry before rolling dice.");
+        throw std::runtime_error("Load the bowl_mid geometry before rolling dice.");
     auto result = *dice_release_position_;
     result.z = release_height;
     return result;
@@ -522,20 +523,20 @@ void Scene::publish_environment_markers()
     visualization_msgs::msg::Marker rim;
     rim.header.frame_id = "world";
     rim.header.stamp = node_->now();
-    rim.ns = "box_tip";
+    rim.ns = "bowl_tip";
     rim.id = 0;
     rim.type = rim.LINE_STRIP;
-    rim.action = box_tip_outline_.empty() ? rim.DELETE : rim.ADD;
+    rim.action = bowl_tip_outline_.empty() ? rim.DELETE : rim.ADD;
     rim.pose.orientation.w = 1.0;
     rim.scale.x = 0.002;
     rim.color.r = rim.color.g = rim.color.a = 1.0;
-    rim.points = box_tip_outline_;
+    rim.points = bowl_tip_outline_;
     markers.markers.push_back(rim);
     visualization_msgs::msg::Marker extension;
     // Highlight the short extension; the tall arc has its own object color.
     const auto& extension_points = short_extension_marker_points_;
     extension.header = rim.header;
-    extension.ns = "box_extension";
+    extension.ns = "bowl_extension";
     extension.id = 0;
     extension.type = extension.TRIANGLE_LIST;
     extension.action = extension_points.empty() ? extension.DELETE : extension.ADD;

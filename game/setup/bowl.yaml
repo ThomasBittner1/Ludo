@@ -46,22 +46,22 @@ joint_offsets:
       joint2: 0.0
       joint3: 0.0
       joint4: -1.0
-rectangles:
-  box_base:
+circles:
+  bowl_base:
     z: 0.003
     corners:
       - [0.07865, -0.07163]
       - [0.07623, -0.21373]
       - [-0.06977, -0.23383]
       - [-0.08226, -0.06571]
-  box_mid:
+  bowl_mid:
     z: 0.015
     corners:
       - [0.09487, -0.04932]
       - [0.08924, -0.23316]
       - [-0.08773, -0.24458]
       - [-0.09499, -0.05492]
-  box_tip:
+  bowl_tip:
     z: 0.04
     corners:
       - [0.10041, -0.04122]

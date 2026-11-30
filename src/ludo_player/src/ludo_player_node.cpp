@@ -26,7 +26,7 @@ int main(int argc, char** argv)
                               std::shared_ptr<ludo_player::srv::MovePiecePlan::Response> response) {
                 try
                 {
-                    scene.update_box();
+                    scene.update_bowl();
                     *response = motion.move_piece_plan(*request);
                 }
                 catch (const std::exception& error)
@@ -40,7 +40,7 @@ int main(int argc, char** argv)
                                  std::shared_ptr<ludo_player::srv::MovePieceExecute::Response> response) {
                 try
                 {
-                    scene.update_box();
+                    scene.update_bowl();
                     *response = motion.move_piece_execute(*request);
                 }
                 catch (const std::exception& error)
@@ -54,7 +54,7 @@ int main(int argc, char** argv)
                              std::shared_ptr<ludo_player::srv::RollDice::Response> response) {
                 try
                 {
-                    scene.update_box();
+                    scene.update_bowl();
                     *response = motion.roll_dice(*request);
                 }
                 catch (const std::exception& error)
@@ -68,7 +68,7 @@ int main(int argc, char** argv)
                              std::shared_ptr<ludo_player::srv::MoveArmToPosition::Response> response) {
                 try
                 {
-                    scene.update_box();
+                    scene.update_bowl();
                     *response = motion.move_arm_to_position(*request);
                 }
                 catch (const std::exception& error)
@@ -84,7 +84,7 @@ int main(int argc, char** argv)
                 {
                     // The explicit Home action clears pieces and their floor; automatic returns keep them.
                     scene.clear_pieces();
-                    scene.update_box();
+                    scene.update_bowl();
                     *response = motion.move_arm_home();
                     response->message = "Cleared all ROS pieces and the transfer floor. " + response->message;
                 }

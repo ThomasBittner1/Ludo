@@ -1,4 +1,4 @@
-"""Show box ArUco markers and the estimated robot-base outline.
+"""Show bowl ArUco markers and the estimated robot-base outline.
 
 Run: python game/dice.py
 """
@@ -23,14 +23,14 @@ import debug_dialog
 import hough_preview
 import joint_offsets
 import preview_dialog
-import rectangle_preview
+import circle_preview
 import ros_scene
 
 
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_preview.json"
 DICE_CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "dice_calibration.json"
-BOX_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "box.yaml"
-BOARD_YAML = BOX_YAML.with_name("board.yaml")
+BOWL_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "bowl.yaml"
+BOARD_YAML = BOWL_YAML.with_name("board.yaml")
 DICE_GRASP_HEIGHT = 0.020  # Grasp-frame height above the marker plane, in metres.
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 DO_RECORD = False
@@ -39,7 +39,7 @@ CAMERA_URL = preview_dialog.DEFAULT_URL
 DISPLAY_DEFAULTS = {
     "show_arucos": True,
     "show_robot_base": True,
-    "show_box_outlines": True,
+    "show_bowl_outlines": True,
     "show_joint_offsets": True,
     "show_dice_pips": True,
     "show_fps": True,
@@ -48,7 +48,7 @@ RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recor
 
 
 def estimate_pose(matches, camera_matrix, distortion):
-    """Estimate robot-to-camera pose from at least two saved box markers."""
+    """Estimate robot-to-camera pose from at least two saved bowl markers."""
     if len(matches) < 2:
         return None
     object_points = numpy.concatenate([world for world, _pixels in matches])
@@ -94,8 +94,8 @@ def draw_markers(preview, corners, ids):
 
 class DiceWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender=None):
-        box = yaml_helpers.load(BOX_YAML)
-        image = rectangle_preview.RectanglePreview(BOX_YAML, box, circle=True)
+        bowl = yaml_helpers.load(BOWL_YAML)
+        image = circle_preview.CirclePreview(BOWL_YAML, bowl, circle=True)
         super().__init__("Dice", DICE_PREVIEW_JSON, image=image, source=source)
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender if sender is not None else ros_scene.PieceSender()
@@ -106,31 +106,33 @@ class DiceWindow(preview_dialog.PreviewWindow):
         display_state = self.saved_settings.get("display_state", {})
         if not isinstance(display_state, dict):
             display_state = {}
+        if "show_bowl_outlines" not in display_state and "show_box_outlines" in display_state:
+            display_state = dict(display_state, show_bowl_outlines=display_state["show_box_outlines"])
         for name, default in DISPLAY_DEFAULTS.items():
             value = display_state.get(name, default)
             setattr(self, name, value if isinstance(value, bool) else default)
-        self.image.show_outlines = self.show_box_outlines
+        self.image.show_outlines = self.show_bowl_outlines
         self.last_frame_time = time.perf_counter()
         self.fps = 0.0
         self.pose = None
         self.camera_model = None
-        self.position_status = "Waiting for 4x4 box markers 46, 47, 48, 49"
+        self.position_status = "Waiting for 4x4 bowl markers 46, 47, 48, 49"
         self.menu_open = False
-        self.preview_only = "box_base" not in box["rectangles"]
-        self.robot_message = "Box-tip preview only: robot movement disabled without box_base." if self.preview_only else ""
+        self.preview_only = "bowl_base" not in bowl["circles"]
+        self.robot_message = "Bowl-tip preview only: robot movement disabled without bowl_base." if self.preview_only else ""
         self.startup_state = "preview" if self.preview_only else "waiting"
         self.startup_future = None
         self.marker_positions = {marker["id"]: numpy.asarray(marker["corners"], dtype=numpy.float64)
-                                 for marker in box["aruco_markers"]}
+                                 for marker in bowl["aruco_markers"]}
         self.marker_height = float(numpy.concatenate(list(self.marker_positions.values()))[:, 2].mean())
         self.grasp_height = self.marker_height + DICE_GRASP_HEIGHT
         self.image.context_menu.connect(self.show_context_menu)
         self.image.message.connect(self.show_robot_message)
         self.base_corners = numpy.asarray(
             yaml_helpers.load(BOARD_YAML)["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
-        dictionaries = {marker["dictionary"] for marker in box["aruco_markers"]}
+        dictionaries = {marker["dictionary"] for marker in bowl["aruco_markers"]}
         if len(dictionaries) != 1:
-            raise ValueError("Box markers must use one ArUco dictionary.")
+            raise ValueError("Bowl markers must use one ArUco dictionary.")
         dictionary_name = dictionaries.pop()
         if not dictionary_name.startswith("DICT_") or not hasattr(cv2.aruco, dictionary_name):
             raise ValueError(f"Unknown ArUco dictionary: {dictionary_name!r}")
@@ -141,7 +143,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, dictionary_name)), parameters)
         self.preview_dirty = False
         self.camera_preview = None
-        self.set_saved_offsets(box.get("joint_offsets", []))
+        self.set_saved_offsets(bowl.get("joint_offsets", []))
         preview_dialog._configure_preview_fonts()
         self.calibration_window = QtWidgets.QDialog(self)
         self.calibration_window.setWindowTitle("Dice calibration")
@@ -276,7 +278,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 action.setAutoRepeat(False)
                 action.triggered.connect(lambda _checked=False, direction=direction: self.step_frame(direction))
                 self.step_actions.append(action)
-        drawing_menu = self.menuBar().addMenu("&Draw rectangle")
+        drawing_menu = self.menuBar().addMenu("&Draw circle")
         self.drawing_actions = {}
         for name in self.image.heights:
             action = drawing_menu.addAction(name)
@@ -295,7 +297,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.display_actions = {}
         for label, attribute, key in (("ArUco markers", "show_arucos", "A"),
                                        ("Robot base and axes", "show_robot_base", None),
-                                       ("Box outlines", "show_box_outlines", None),
+                                       ("Bowl outlines", "show_bowl_outlines", None),
                                        ("Joint offset markers", "show_joint_offsets", "B"),
                                        ("Dice pips", "show_dice_pips", None),
                                        ("FPS", "show_fps", None)):
@@ -353,7 +355,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
 
     def set_display_option(self, attribute, enabled):
         setattr(self, attribute, enabled)
-        self.image.show_outlines = self.show_box_outlines
+        self.image.show_outlines = self.show_bowl_outlines
         self.image.update()
         self.preview_dirty = True
 
@@ -364,10 +366,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
 
     def on_drawing_mode_changed(self, enabled):
         for name, action in self.drawing_actions.items():
-            action.setChecked(enabled and name == self.image.active_rectangle)
+            action.setChecked(enabled and name == self.image.active_circle)
         self.update_menu_state()
         if enabled:
-            self.statusBar().showMessage(f"Editing {self.image.active_rectangle}: select or drag corners.")
+            self.statusBar().showMessage(f"Editing {self.image.active_circle}: select or drag corners.")
 
     def run_attempt_again(self, record):
         if self.startup_state != "ready":
@@ -386,9 +388,9 @@ class DiceWindow(preview_dialog.PreviewWindow):
             raise ValueError("Expected a list of position and joint_offsets_deg records.")
         mapping = joint_offsets.OffsetMap(records)
         if persist:
-            config = yaml_helpers.load(BOX_YAML)
+            config = yaml_helpers.load(BOWL_YAML)
             config["joint_offsets"] = records
-            yaml_helpers.save(BOX_YAML, config)
+            yaml_helpers.save(BOWL_YAML, config)
         self.saved_offsets = records
         self.offset_mapping = mapping
         self.show_offset_preview()
@@ -451,7 +453,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             return
         position = self.offset_controls.last_move_position
         try:
-            records = yaml_helpers.load(BOX_YAML).get("joint_offsets", [])
+            records = yaml_helpers.load(BOWL_YAML).get("joint_offsets", [])
             joint_offsets.OffsetMap(records)
             existing = None
             if records:
@@ -472,13 +474,13 @@ class DiceWindow(preview_dialog.PreviewWindow):
             else:
                 records.append(record)
             self.set_saved_offsets(records, persist=True)
-            self.show_robot_message(f"Saved offsets to {BOX_YAML.name}.")
+            self.show_robot_message(f"Saved offsets to {BOWL_YAML.name}.")
         except (OSError, ValueError, TypeError, KeyError) as error:
             self.show_robot_message(f"Could not save offsets: {error}")
 
     def delete_marker(self, record):
         try:
-            records = yaml_helpers.load(BOX_YAML).get("joint_offsets", [])
+            records = yaml_helpers.load(BOWL_YAML).get("joint_offsets", [])
             records.remove(record)
             self.set_saved_offsets(records, persist=True)
             self.show_robot_message("Deleted marker and its saved joint offsets.")
@@ -601,8 +603,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.update_menu_state()
 
     def update_processing_previews(self):
-        points = self.image.image_points("box_tip")
-        circle = self.image.image_circle_points("box_tip")
+        points = self.image.image_points("bowl_tip")
+        circle = self.image.image_circle_points("bowl_tip")
         changed = False
         for preview in self.processing_previews:
             changed = preview.update(self.frame, points, self.image.reference_size, mask_points=circle) or changed
@@ -645,7 +647,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.pose = estimate_pose(matches, *self.camera_model)
             self.image.set_pose(self.pose, *self.camera_model, self.frame.shape[1::-1])
             if len(matches) < 2:
-                self.position_status = f"Pose unavailable: {len(matches)}/4 box markers (need 2)"
+                self.position_status = f"Pose unavailable: {len(matches)}/4 bowl markers (need 2)"
             elif self.pose is None:
                 self.position_status = "Pose unavailable: invalid camera geometry"
             else:

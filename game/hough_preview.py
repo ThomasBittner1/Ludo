@@ -1,4 +1,4 @@
-"""Interactive Hough-circle candidates for dice pips in the selected rectangle."""
+"""Interactive Hough-circle candidates for dice pips in the selected bowl region."""
 
 import cv2
 import numpy
@@ -188,7 +188,7 @@ class HoughPreview:
             self.gray = None
             if self.show_preview:
                 gray = numpy.zeros((200, 500), dtype=numpy.uint8)
-                message = "Waiting for camera frame" if frame is None else "Draw rectangle > box_tip"
+                message = "Waiting for camera frame" if frame is None else "Draw circle > bowl_tip"
                 cv2.putText(gray, message, (15, 100),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
                 self.windows[self.GRAY_WINDOW].show_image(gray)

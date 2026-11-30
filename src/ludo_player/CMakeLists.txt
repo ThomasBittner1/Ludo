@@ -28,11 +28,11 @@ rosidl_generate_interfaces(${PROJECT_NAME}
 )
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} rosidl_typesupport_cpp)
 
-add_executable(ludo_player_node src/ludo_player_node.cpp src/scene.cpp src/box_collision.cpp
+add_executable(ludo_player_node src/ludo_player_node.cpp src/scene.cpp src/bowl_collision.cpp
   src/transfer_floor.cpp src/robot_motion.cpp src/arm_kinematics.cpp src/robot_services.cpp)
 target_include_directories(ludo_player_node PRIVATE include)
 target_compile_definitions(ludo_player_node PRIVATE
-  LUDO_BOX_YAML="${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/box.yaml")
+  LUDO_BOWL_YAML="${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/bowl.yaml")
 target_compile_features(ludo_player_node PUBLIC cxx_std_17)
 target_compile_options(ludo_player_node PRIVATE -Wall -Wextra -Wpedantic)
 ament_target_dependencies(ludo_player_node moveit_ros_planning_interface moveit_core moveit_task_constructor_core
@@ -40,7 +40,7 @@ ament_target_dependencies(ludo_player_node moveit_ros_planning_interface moveit_
 target_link_libraries(ludo_player_node "${cpp_typesupport_target}" yaml-cpp::yaml-cpp)
 install(TARGETS ludo_player_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/box.yaml"
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/bowl.yaml"
   DESTINATION share/${PROJECT_NAME}/config)
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()

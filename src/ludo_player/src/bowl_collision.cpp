@@ -1,4 +1,4 @@
-#include <ludo_player/box_collision.hpp>
+#include <ludo_player/bowl_collision.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -19,14 +19,14 @@ using Ring = std::vector<geometry_msgs::msg::Point>;
 constexpr double EPSILON = 1e-9;
 constexpr double TURN_EPSILON = 1e-10;
 constexpr std::size_t SAMPLES_PER_ARC = 32;
-static_assert(BOX_OUTWARD_THICKNESS >= 0 && BOX_INWARD_THICKNESS >= 0 &&
-              BOX_OUTWARD_THICKNESS + BOX_INWARD_THICKNESS > 0, "Box wall thickness must be positive.");
-static_assert(BOX_TOP_CLEARANCE > 0, "Box top clearance must be positive.");
-static_assert(BOX_TRANSFER_OUTWARD_THICKNESS + BOX_TRANSFER_INWARD_THICKNESS > 0,
-              "Tall box wall thickness must be positive.");
-static_assert(BOX_TRANSFER_TOP_CLEARANCE > BOX_TOP_CLEARANCE,
-              "Tall box extension must rise above the default extension.");
-static_assert(BOX_FLOOR_DEPTH > 0, "Box floor depth must be positive.");
+static_assert(BOWL_OUTWARD_THICKNESS >= 0 && BOWL_INWARD_THICKNESS >= 0 &&
+              BOWL_OUTWARD_THICKNESS + BOWL_INWARD_THICKNESS > 0, "Bowl wall thickness must be positive.");
+static_assert(BOWL_TOP_CLEARANCE > 0, "Bowl top clearance must be positive.");
+static_assert(BOWL_TRANSFER_OUTWARD_THICKNESS + BOWL_TRANSFER_INWARD_THICKNESS > 0,
+              "Tall bowl wall thickness must be positive.");
+static_assert(BOWL_TRANSFER_TOP_CLEARANCE > BOWL_TOP_CLEARANCE,
+              "Tall bowl extension must rise above the default extension.");
+static_assert(BOWL_FLOOR_DEPTH > 0, "Bowl floor depth must be positive.");
 
 template<class Points>
 bool convex_clockwise(const Points& points)
@@ -150,12 +150,12 @@ Ring offset_ring(const Ring& ring, double distance)
         const double next_y = (next.x - point.x) / next_length;
         const double denominator = 1.0 + previous_x * next_x + previous_y * next_y;
         if (denominator <= EPSILON)
-            throw std::invalid_argument("Box circle is too sharp to offset.");
+            throw std::invalid_argument("Bowl circle is too sharp to offset.");
         result[index].x += distance * (previous_x + next_x) / denominator;
         result[index].y += distance * (previous_y + next_y) / denominator;
     }
     if (!convex_clockwise(result))
-        throw std::invalid_argument("Box wall thickness collapses a circle.");
+        throw std::invalid_argument("Bowl wall thickness collapses a circle.");
     for (std::size_t index = 0; index < ring.size(); ++index)
     {
         const auto next = (index + 1) % ring.size();
@@ -164,7 +164,7 @@ Ring offset_ring(const Ring& ring, double distance)
         const double alignment = ((result[next].x - result[index].x) * ux +
                                   (result[next].y - result[index].y) * uy) / std::hypot(ux, uy);
         if (alignment <= EPSILON)
-            throw std::invalid_argument("Box wall thickness is too large for the opening.");
+            throw std::invalid_argument("Bowl wall thickness is too large for the opening.");
     }
     return result;
 }
@@ -213,9 +213,9 @@ shape_msgs::msg::Mesh tall_edge_wall(const Ring& inside, const Ring& outside,
 }
 }  // namespace
 
-std::vector<geometry_msgs::msg::Point> sample_box_circle(const Corners& corners)
+std::vector<geometry_msgs::msg::Point> sample_bowl_circle(const Corners& corners)
 {
-    validate_corners(corners, "Box circle rectangle");
+    validate_corners(corners, "Bowl circle corners");
     const double control_scale = 4 * (std::sqrt(2.0) - 1) / 3;
     Ring ring;
     ring.reserve(corners.size() * SAMPLES_PER_ARC);
@@ -246,38 +246,38 @@ std::vector<geometry_msgs::msg::Point> sample_box_circle(const Corners& corners)
         }
     }
     if (!convex_clockwise(ring))
-        throw std::invalid_argument("Box circle must be convex and clockwise.");
+        throw std::invalid_argument("Bowl circle must be convex and clockwise.");
     return ring;
 }
 
-moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
+moveit_msgs::msg::CollisionObject make_bowl_collision(const Corners& base_points,
                                                      const Corners& mid_points,
                                                      const Corners& tip_points)
 {
-    validate_corners(base_points, "box_base");
-    validate_corners(mid_points, "box_mid");
-    validate_corners(tip_points, "box_tip");
+    validate_corners(base_points, "bowl_base");
+    validate_corners(mid_points, "bowl_mid");
+    validate_corners(tip_points, "bowl_tip");
     if (mid_points.front().z <= base_points.front().z + EPSILON ||
         tip_points.front().z <= mid_points.front().z + EPSILON)
-        throw std::invalid_argument("Box heights must satisfy box_base < box_mid < box_tip.");
+        throw std::invalid_argument("Bowl heights must satisfy bowl_base < bowl_mid < bowl_tip.");
     auto raised_tip = tip_points;
     for (auto& point : raised_tip)
-        point.z += BOX_TOP_CLEARANCE;
+        point.z += BOWL_TOP_CLEARANCE;
     constexpr std::size_t levels = 4;
     const std::array<Ring, levels> circles{
-        sample_box_circle(base_points), sample_box_circle(mid_points),
-        sample_box_circle(tip_points), sample_box_circle(raised_tip)};
+        sample_bowl_circle(base_points), sample_bowl_circle(mid_points),
+        sample_bowl_circle(tip_points), sample_bowl_circle(raised_tip)};
     std::array<Ring, levels> inside;
     std::array<Ring, levels> outside;
     for (std::size_t level = 0; level < circles.size(); ++level)
     {
-        inside[level] = offset_ring(circles[level], -BOX_INWARD_THICKNESS);
-        outside[level] = offset_ring(circles[level], BOX_OUTWARD_THICKNESS);
+        inside[level] = offset_ring(circles[level], -BOWL_INWARD_THICKNESS);
+        outside[level] = offset_ring(circles[level], BOWL_OUTWARD_THICKNESS);
         if (level > 0 && (!convex_between(circles[level - 1], circles[level]) ||
                           !convex_between(inside[level - 1], inside[level]) ||
                           !convex_between(outside[level - 1], outside[level]) ||
                           !nested_between(inside[level - 1], inside[level], outside[level - 1], outside[level])))
-            throw std::invalid_argument("Box circle walls cross or collapse between saved heights.");
+            throw std::invalid_argument("Bowl circle walls cross or collapse between saved heights.");
     }
 
     shape_msgs::msg::Mesh wall;
@@ -315,7 +315,7 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
     }
 
     moveit_msgs::msg::CollisionObject object;
-    object.id = "ludo_box";
+    object.id = "ludo_bowl";
     object.header.frame_id = "world";
     object.operation = object.ADD;
     object.pose.orientation.w = 1.0;
@@ -338,36 +338,36 @@ moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
         }
     shape_msgs::msg::SolidPrimitive floor;
     floor.type = floor.BOX;
-    floor.dimensions = {max_x - min_x + 2 * BOX_OUTWARD_THICKNESS,
-                        max_y - min_y + 2 * BOX_OUTWARD_THICKNESS, BOX_FLOOR_DEPTH};
+    floor.dimensions = {max_x - min_x + 2 * BOWL_OUTWARD_THICKNESS,
+                        max_y - min_y + 2 * BOWL_OUTWARD_THICKNESS, BOWL_FLOOR_DEPTH};
     object.primitives.push_back(floor);
     pose.position.x = (min_x + max_x) / 2;
     pose.position.y = (min_y + max_y) / 2;
-    pose.position.z = base_points.front().z - BOX_FLOOR_DEPTH / 2;
+    pose.position.z = base_points.front().z - BOWL_FLOOR_DEPTH / 2;
     object.primitive_poses.push_back(pose);
     return object;
 }
 
-moveit_msgs::msg::CollisionObject make_tall_box_extension_collision(const Corners& tip,
+moveit_msgs::msg::CollisionObject make_tall_bowl_extension_collision(const Corners& tip,
                                                                   std::array<std::size_t, 2> edge)
 {
     const auto first = edge[0];
     const auto second = edge[1];
     if (first >= 4 || second >= 4 || ((first + 1) % 4 != second && (second + 1) % 4 != first))
-        throw std::invalid_argument("The tall box edge needs two adjacent corner indices from 0 through 3.");
+        throw std::invalid_argument("The tall bowl edge needs two adjacent corner indices from 0 through 3.");
     const auto start = (first + 1) % 4 == second ? first : second;
-    auto ring = sample_box_circle(tip);
+    auto ring = sample_bowl_circle(tip);
     for (auto& point : ring)
-        point.z += BOX_TOP_CLEARANCE;
+        point.z += BOWL_TOP_CLEARANCE;
     moveit_msgs::msg::CollisionObject object;
-    object.id = TALL_BOX_EXTENSION_ID;
+    object.id = TALL_BOWL_EXTENSION_ID;
     object.header.frame_id = "world";
     object.operation = object.ADD;
     object.pose.orientation.w = 1.0;
     object.meshes.push_back(tall_edge_wall(
-        offset_ring(ring, -BOX_TRANSFER_INWARD_THICKNESS),
-        offset_ring(ring, BOX_TRANSFER_OUTWARD_THICKNESS),
-        start, BOX_TRANSFER_TOP_CLEARANCE - BOX_TOP_CLEARANCE));
+        offset_ring(ring, -BOWL_TRANSFER_INWARD_THICKNESS),
+        offset_ring(ring, BOWL_TRANSFER_OUTWARD_THICKNESS),
+        start, BOWL_TRANSFER_TOP_CLEARANCE - BOWL_TOP_CLEARANCE));
     object.mesh_poses.resize(1);
     object.mesh_poses.front().orientation.w = 1.0;
     return object;

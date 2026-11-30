@@ -1,4 +1,4 @@
-"""Edit named robot-space rectangles projected onto the Dice image."""
+"""Edit named robot-space circles projected onto the Dice image."""
 
 import logging
 import pathlib
@@ -12,7 +12,7 @@ import board_mapping
 import preview_dialog
 
 
-RECTANGLE_COLORS = {"box_base": "cyan", "box_mid": "magenta", "box_tip": "yellow"}
+CIRCLE_COLORS = {"bowl_base": "cyan", "bowl_mid": "magenta", "bowl_tip": "yellow"}
 
 
 def ordered_corners(points):
@@ -22,7 +22,7 @@ def ordered_corners(points):
 
 
 def inscribed_curve(corners):
-    """Sample four cubic Bezier arcs tangent to the rectangle's side midpoints."""
+    """Sample four cubic Bezier arcs tangent to the four-corner boundary's side midpoints."""
     corners = numpy.asarray(corners, dtype=float)
     midpoints = (corners + numpy.roll(corners, -1, axis=0)) / 2
     control_scale = 4 * (numpy.sqrt(2) - 1) / 3
@@ -41,7 +41,7 @@ def inscribed_curve(corners):
     return points
 
 
-class RectanglePreview(preview_dialog.ImagePreview):
+class CirclePreview(preview_dialog.ImagePreview):
     drawing_mode_changed = QtCore.pyqtSignal(bool)
     context_menu = QtCore.pyqtSignal(object, object)
     message = QtCore.pyqtSignal(str)
@@ -51,50 +51,50 @@ class RectanglePreview(preview_dialog.ImagePreview):
         self.path = pathlib.Path(path)
         self.circle = circle
         self.show_outlines = True
-        rectangles = config.get("rectangles", {})
-        if not isinstance(rectangles, dict):
-            raise ValueError("Expected named rectangles in the box configuration.")
-        self.rectangles = {}
+        circles = config.get("circles", {})
+        if not isinstance(circles, dict):
+            raise ValueError("Expected named circles in the bowl configuration.")
+        self.circles = {}
         self.heights = {}
         self.pose = None
         self.camera_matrix = self.distortion = None
         self.reference_size = [1, 1]
-        for name in RECTANGLE_COLORS:
-            if name == "box_mid" and name not in rectangles:
+        for name in CIRCLE_COLORS:
+            if name == "bowl_mid" and name not in circles:
                 continue
-            rectangle = rectangles.get(name)
-            if not isinstance(rectangle, dict) or "z" not in rectangle or "corners" not in rectangle:
+            circle = circles.get(name)
+            if not isinstance(circle, dict) or "z" not in circle or "corners" not in circle:
                 raise ValueError(f"{name} needs a Z height and XY corners.")
-            height = float(rectangle["z"])
-            points = numpy.asarray(rectangle["corners"], dtype=float)
+            height = float(circle["z"])
+            points = numpy.asarray(circle["corners"], dtype=float)
             if not numpy.isfinite(height) or (points.size and (
                     points.shape != (4, 2) or not numpy.isfinite(points).all())):
                 raise ValueError(f"{name} needs a finite Z height and four finite XY corners.")
             self.heights[name] = height
-            self.rectangles[name] = ordered_corners(points.tolist()) if points.size else []
-        if "box_mid" not in self.rectangles:
-            self.heights["box_mid"] = (self.heights["box_base"] + self.heights["box_tip"]) / 2
-            base, tip = self.rectangles["box_base"], self.rectangles["box_tip"]
-            self.rectangles["box_mid"] = ((numpy.asarray(base) + numpy.asarray(tip)) / 2).tolist() if (
+            self.circles[name] = ordered_corners(points.tolist()) if points.size else []
+        if "bowl_mid" not in self.circles:
+            self.heights["bowl_mid"] = (self.heights["bowl_base"] + self.heights["bowl_tip"]) / 2
+            base, tip = self.circles["bowl_base"], self.circles["bowl_tip"]
+            self.circles["bowl_mid"] = ((numpy.asarray(base) + numpy.asarray(tip)) / 2).tolist() if (
                 len(base) == len(tip) == 4) else []
-        self.active_rectangle = None
+        self.active_circle = None
         self.dragged_index = None
         self.setMouseTracking(True)
 
     @property
     def drawing_mode(self):
-        return self.active_rectangle is not None
+        return self.active_circle is not None
 
     @property
     def points(self):
-        return self.rectangles[self.active_rectangle] if self.drawing_mode else []
+        return self.circles[self.active_circle] if self.drawing_mode else []
 
-    def image_points(self, name="box_tip"):
-        return self.project(self.rectangles[name], name)
+    def image_points(self, name="bowl_tip"):
+        return self.project(self.circles[name], name)
 
-    def image_circle_points(self, name="box_tip"):
-        rectangle = self.rectangles[name]
-        return self.project(inscribed_curve(rectangle), name) if len(rectangle) == 4 else []
+    def image_circle_points(self, name="bowl_tip"):
+        circle = self.circles[name]
+        return self.project(inscribed_curve(circle), name) if len(circle) == 4 else []
 
     def project(self, points, name):
         if not points:
@@ -114,7 +114,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
                 for pixel in self.project(points, name)]
 
     def view_point(self, point, name=None):
-        points = self.view_points([point], name if name is not None else self.active_rectangle)
+        points = self.view_points([point], name if name is not None else self.active_circle)
         return points[0] if points else None
 
     def image_point(self, position):
@@ -125,7 +125,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
                  max(0.0, min((position.y() + 0.5) / self.display_scale[1] - 0.5,
                              self.reference_size[1] - 1.0))]
         point = board_mapping.position_on_plane(pixel, self.pose, self.camera_matrix,
-                                                self.distortion, self.heights[self.active_rectangle])
+                                                self.distortion, self.heights[self.active_circle])
         return None if point is None else point[:2].tolist()
 
     def point_at(self, position):
@@ -139,46 +139,46 @@ class RectanglePreview(preview_dialog.ImagePreview):
         return None
 
     def start_drawing(self, name):
-        if name not in RECTANGLE_COLORS:
-            raise ValueError(f"Unknown rectangle: {name}")
+        if name not in CIRCLE_COLORS:
+            raise ValueError(f"Unknown circle: {name}")
         self.finish_drag()
-        self.active_rectangle = name
+        self.active_circle = name
         self.setCursor(QtCore.Qt.CrossCursor)
         self.update()
         self.drawing_mode_changed.emit(True)
 
     def stop_drawing(self):
         self.finish_drag()
-        self.active_rectangle = None
+        self.active_circle = None
         self.setCursor(QtCore.Qt.ArrowCursor)
         self.update()
         self.drawing_mode_changed.emit(False)
 
-    def save_rectangles(self):
+    def save_circles(self):
         try:
             config = yaml_helpers.load(self.path)
-            for name, points in self.rectangles.items():
+            for name, points in self.circles.items():
                 if len(points) == 4:
-                    self.rectangles[name] = ordered_corners(points)
-            config["rectangles"] = {
+                    self.circles[name] = ordered_corners(points)
+            config["circles"] = {
                 name: {"z": round(self.heights[name], 5),
                        "corners": numpy.round(points, 5).tolist() if len(points) == 4 else []}
-                for name, points in self.rectangles.items()}
+                for name, points in self.circles.items()}
             yaml_helpers.save(self.path, config)
         except (OSError, ValueError) as error:
-            logging.error("Cannot save rectangle to %s: %s", self.path, error)
-            self.message.emit(f"Cannot save rectangle: {error}")
+            logging.error("Cannot save circle to %s: %s", self.path, error)
+            self.message.emit(f"Cannot save circle: {error}")
 
     def finish_drag(self):
         if self.dragged_index is not None:
             self.dragged_index = None
-            self.save_rectangles()
+            self.save_circles()
 
     def undo_corner(self):
         if self.drawing_mode and self.pose is not None and self.points:
             self.finish_drag()
             self.points.pop()
-            self.save_rectangles()
+            self.save_circles()
             self.update()
 
     def paintEvent(self, event):
@@ -187,25 +187,25 @@ class RectanglePreview(preview_dialog.ImagePreview):
             return
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        for name, rectangle in self.rectangles.items():
-            if not self.show_outlines and name != self.active_rectangle:
+        for name, circle in self.circles.items():
+            if not self.show_outlines and name != self.active_circle:
                 continue
-            points = self.view_points(rectangle, name)
+            points = self.view_points(circle, name)
             if not points:
                 continue
             polygon = QtGui.QPolygonF(points)
-            color = QtGui.QColor(RECTANGLE_COLORS[name])
-            if len(rectangle) == 4:
+            color = QtGui.QColor(CIRCLE_COLORS[name])
+            if len(circle) == 4:
                 if self.circle:
                     painter.setPen(QtGui.QPen(color, 1, QtCore.Qt.DashLine))
                     painter.drawPolygon(polygon)
-                    curve = self.view_points(inscribed_curve(rectangle), name)
+                    curve = self.view_points(inscribed_curve(circle), name)
                     polygon = QtGui.QPolygonF(curve)
                 painter.setPen(QtGui.QPen(QtGui.QColor("black"), 4))
                 painter.drawPolygon(polygon)
                 painter.setPen(QtGui.QPen(color, 2))
                 painter.drawPolygon(polygon)
-            elif name == self.active_rectangle:
+            elif name == self.active_circle:
                 painter.setPen(QtGui.QPen(color, 2, QtCore.Qt.DashLine))
                 painter.drawPolyline(polygon)
             else:
@@ -226,7 +226,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
             if position is None:
                 continue
             painter.setPen(QtGui.QPen(QtGui.QColor("black"), 1))
-            color = QtGui.QColor(RECTANGLE_COLORS[self.active_rectangle])
+            color = QtGui.QColor(CIRCLE_COLORS[self.active_circle])
             painter.setBrush(color)
             painter.drawEllipse(position, 5, 5)
             painter.setBrush(QtCore.Qt.NoBrush)
@@ -244,7 +244,7 @@ class RectanglePreview(preview_dialog.ImagePreview):
             super().mousePressEvent(event)
             return
         if self.pose is None:
-            self.message.emit("Rectangle editing needs visible box ArUco markers.")
+            self.message.emit("Circle editing needs visible bowl ArUco markers.")
             event.accept()
             return
         self.dragged_index = self.point_at(QtCore.QPointF(event.pos()))
@@ -253,13 +253,13 @@ class RectanglePreview(preview_dialog.ImagePreview):
         elif len(self.points) < 4:
             point = self.image_point(event.pos())
             if point is None:
-                height = self.heights[self.active_rectangle] * 1000
-                self.message.emit(f"Cannot map this image point onto {self.active_rectangle} at Z = {height:g} mm.")
+                height = self.heights[self.active_circle] * 1000
+                self.message.emit(f"Cannot map this image point onto {self.active_circle} at Z = {height:g} mm.")
                 event.accept()
                 return
             self.points.append(point)
             if len(self.points) == 4:
-                self.save_rectangles()
+                self.save_circles()
         self.update()
         event.accept()
 

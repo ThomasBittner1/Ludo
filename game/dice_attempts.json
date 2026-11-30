@@ -1,0 +1,4268 @@
+[
+  {
+    "id": "4bb27da2-dd0e-4b8b-aff0-719849d0b7e8",
+    "started_at": "2026-11-28T09:15:05.226+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1239145727116522,
+        "y": -0.011538340488743701,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795853705,
+        "nanosec": 163458605
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003507697310289999,
+        "joint1": -1.572330307582989,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.013102204000460915
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 9.473204137999346,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T09:15:14.698+01:00"
+  },
+  {
+    "id": "10e0a9c0-b06a-4949-ac69-34e4b87e0b76",
+    "started_at": "2026-11-28T09:16:48.251+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1231990273230526,
+        "y": -0.011196777496765769,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795853808,
+        "nanosec": 149753824
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.0010223436378999987,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.05285993599864014
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 9.622079591001238,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T09:16:57.873+01:00"
+  },
+  {
+    "id": "0516d66a-920a-4aaf-aef0-e9a3cb77001c",
+    "started_at": "2026-11-28T09:18:42.300+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.12255424062781471,
+        "y": -0.01244453277232515,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795853922,
+        "nanosec": 198180483
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.006010677604469997,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.0016894544895307,
+        "joint3": -0.3528155812139042,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.05679862199940544
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 9.94273200600037,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T09:18:52.242+01:00"
+  },
+  {
+    "id": "341f2ae2-ecf5-4964-8fc3-7aab812dd153",
+    "started_at": "2026-11-28T09:19:59.232+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.12238335553082559,
+        "y": -0.013209189793321304,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795853999,
+        "nanosec": 146065286
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.006010677604469997,
+        "joint1": -1.5661943844314465,
+        "joint2": -1.007825377641073,
+        "joint3": -0.35434956200179,
+        "joint4": 1.9021361769779883
+      },
+      "age_seconds": 0.040250650999951176
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 9.704187225999704,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T09:20:08.936+01:00"
+  },
+  {
+    "id": "93ab393f-3a82-4df6-9374-7fb65f10e546",
+    "started_at": "2026-11-28T09:22:13.334+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1230676656495781,
+        "y": -0.012239151982736455,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795854133,
+        "nanosec": 278329400
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.006010677604469997,
+        "joint1": -1.5707963267951035,
+        "joint2": -0.9986214929137596,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.013262353999380139
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 9.356402953000725,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T09:22:22.690+01:00"
+  },
+  {
+    "id": "323d7c28-c392-4bf7-ac13-5370171c66fa",
+    "started_at": "2026-11-28T09:24:28.404+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1240237660967535,
+        "y": -0.011197445440966826,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795854268,
+        "nanosec": 308947997
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003507697310289999,
+        "joint1": -1.572330307582989,
+        "joint2": -1.0016894544895307,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.05071497999961139
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 9.662544063001405,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T09:24:38.065+01:00"
+  },
+  {
+    "id": "87d7f09f-dc05-4d81-a94c-4f8a94c82eca",
+    "started_at": "2026-11-28T09:25:49.633+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1234725814139486,
+        "y": -0.01360670423928316,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795854349,
+        "nanosec": 537234963
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0014982632780699973,
+        "joint1": -1.5677283652193321,
+        "joint2": -1.0062913968531877,
+        "joint3": -0.35434956200179,
+        "joint4": 1.9036701577658741
+      },
+      "age_seconds": 0.04630359499969927
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 9.656187582999337,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T09:25:59.289+01:00"
+  },
+  {
+    "id": "cccbd7a3-85b1-4389-94d5-dc2d6d37fb91",
+    "started_at": "2026-11-28T09:31:40.687+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.13244121863671543,
+        "y": -0.025655297791009307,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795854700,
+        "nanosec": 588237609
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": -1.5707508508163992,
+        "joint2": -1.0000921965871472,
+        "joint3": -0.3499130467025563,
+        "joint4": 1.8999650624796283
+      },
+      "age_seconds": 0.05589257199972053
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.03604102099961892,
+    "message": "The robot cannot reach that position with the requested gripper bend.",
+    "finished_at": "2026-11-28T09:31:40.720+01:00"
+  },
+  {
+    "id": "673b9138-b731-4788-8c4f-0507493cefb9",
+    "started_at": "2026-11-28T09:32:02.335+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1312112275409797,
+        "y": -0.02553071135485311,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795854722,
+        "nanosec": 288178498
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": -1.5707508508163992,
+        "joint2": -1.0000921965871472,
+        "joint3": -0.3499130467025563,
+        "joint4": 1.8999650624796283
+      },
+      "age_seconds": 0.005949409998720512
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 9.58178953100105,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T09:32:11.917+01:00"
+  },
+  {
+    "id": "0d1b70ff-2bff-4c28-a62a-61324c518422",
+    "started_at": "2026-11-28T09:32:18.738+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.13244121863671543,
+        "y": -0.025655297791009307,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795854738,
+        "nanosec": 658415243
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003977853164169938,
+        "gripper_right_joint": 0.003977853164169938,
+        "joint1": -2.965253899162653,
+        "joint2": -0.01772296343400504,
+        "joint3": -0.047725660271853106,
+        "joint4": 1.6360927531098668
+      },
+      "age_seconds": 0.03244574699965597
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.05674211999939871,
+    "message": "The robot cannot reach that position with the requested gripper bend.",
+    "finished_at": "2026-11-28T09:32:18.794+01:00"
+  },
+  {
+    "id": "afbd98a2-b6ce-4b63-ba7d-43ee27c17592",
+    "started_at": "2026-11-28T09:44:11.934+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.14372480841578406,
+        "y": 8.295617810795668e-05,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795855451,
+        "nanosec": 855091006
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": -1.5707456097809154,
+        "joint2": -1.0000747839227784,
+        "joint3": -0.35002872939133084,
+        "joint4": 1.9000012741246726
+      },
+      "age_seconds": 0.03794992000075581
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 34.030989322000096,
+    "message": "Dice released above box_mid between points 2 and 3, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T09:44:45.964+01:00"
+  },
+  {
+    "id": "a712dcdd-086c-420a-b6ac-55e47611e80a",
+    "started_at": "2026-11-28T09:44:52.653+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.14371450380611633,
+        "y": -7.037434656045286e-05,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795855492,
+        "nanosec": 605099029
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003910557707585395,
+        "gripper_right_joint": 0.003910557707585395,
+        "joint1": -1.5708918077708243,
+        "joint2": -0.9999333194258623,
+        "joint3": -0.3499182941501029,
+        "joint4": 1.9000121115698012
+      },
+      "age_seconds": 0.0012280999999347841
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 18.15889245499966,
+    "message": "Dice released above box_mid between points 2 and 3, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T09:45:10.812+01:00"
+  },
+  {
+    "id": "c40f0c25-ad1a-4f74-8756-8cf287487d8f",
+    "started_at": "2026-11-28T09:45:15.415+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.14370768491342384,
+        "y": 8.60632031881867e-05,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795855515,
+        "nanosec": 355115497
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003937334264488891,
+        "gripper_right_joint": 0.003937334264488891,
+        "joint1": -1.5708934638590575,
+        "joint2": -0.9999908626228106,
+        "joint3": -0.3499268204216844,
+        "joint4": 1.9000732455528806
+      },
+      "age_seconds": 0.016705930000171065
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 31.483290709998982,
+    "message": "Dice released above box_mid between points 2 and 3, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T09:45:46.898+01:00"
+  },
+  {
+    "id": "dd2aefd3-7552-45a9-9072-922b71e7ce92",
+    "started_at": "2026-11-28T09:45:51.538+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1437327637926042,
+        "y": 5.609235584970278e-05,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795855551,
+        "nanosec": 475117874
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039026991849299515,
+        "gripper_right_joint": 0.0039026991849299515,
+        "joint1": -1.5707458476881053,
+        "joint2": -0.9999566100984346,
+        "joint3": -0.3500584983726963,
+        "joint4": 1.899930057131825
+      },
+      "age_seconds": 0.013063234999208362
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 34.33060890699926,
+    "message": "Dice released above box_mid between points 2 and 3, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T09:46:25.868+01:00"
+  },
+  {
+    "id": "bbe372f0-324a-43ae-9c17-f581204371d4",
+    "started_at": "2026-11-28T09:59:57.395+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.14387308741461824,
+        "y": -7.42233692870263e-05,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795856397,
+        "nanosec": 305879155
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.048478511000212166
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 18.8005234379998,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:00:16.195+01:00"
+  },
+  {
+    "id": "79083429-1c02-433e-a6f4-2cdf25f23b6b",
+    "started_at": "2026-11-28T10:00:30.560+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.13670826690434712,
+        "y": 0.03785209120112765,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795856430,
+        "nanosec": 475893073
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003929852865124122,
+        "gripper_right_joint": 0.003929852865124122,
+        "joint1": -1.5707536089843162,
+        "joint2": -0.9999122198058759,
+        "joint3": -0.34998492437442763,
+        "joint4": 1.8999108584718778
+      },
+      "age_seconds": 0.039454865000152495
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 21.42701404699983,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:00:51.987+01:00"
+  },
+  {
+    "id": "72e249ed-9038-42a5-9b99-ffde4bccc4f5",
+    "started_at": "2026-11-28T10:01:20.278+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1395449800403751,
+        "y": -0.02342784431510521,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795856480,
+        "nanosec": 227314063
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0037897241107699986,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.003223435277416,
+        "joint3": -0.3528155812139042,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.0015969970008882228
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 17.487899474999722,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:01:37.766+01:00"
+  },
+  {
+    "id": "8b98674c-05d3-4271-b349-a5e851a3768d",
+    "started_at": "2026-11-28T10:01:45.513+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1339776224751609,
+        "y": 0.025954079585352403,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795856505,
+        "nanosec": 436754522
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.572330307582989,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.03592840900091687
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.933701173998998,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:02:05.447+01:00"
+  },
+  {
+    "id": "8665d460-d831-4576-81f4-09de0f8bba2f",
+    "started_at": "2026-11-28T10:02:09.676+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.17526794891833716,
+        "y": -0.022995455096807522,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795856529,
+        "nanosec": 607717941
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5784662307345316,
+        "joint2": -1.003223435277416,
+        "joint3": -0.35434956200179,
+        "joint4": 1.9021361769779883
+      },
+      "age_seconds": 0.02922793900143006
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.10898924399953103,
+    "message": "The robot cannot reach that position with the requested gripper bend.",
+    "finished_at": "2026-11-28T10:02:09.785+01:00"
+  },
+  {
+    "id": "981bb74f-7785-4380-a6eb-16fce393f397",
+    "started_at": "2026-11-28T10:02:16.927+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.17474479748429222,
+        "y": -0.023319328410283294,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795856536,
+        "nanosec": 817328235
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.06113087999983691
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.05786773100044229,
+    "message": "The robot cannot reach that position with the requested gripper bend.",
+    "finished_at": "2026-11-28T10:02:16.985+01:00"
+  },
+  {
+    "id": "493def35-cb81-462d-aa7e-bba96878853e",
+    "started_at": "2026-11-28T10:02:32.176+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1747517538662143,
+        "y": -0.023333613650647046,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795856552,
+        "nanosec": 77526677
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.050997782000195
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.09971418600071047,
+    "message": "The robot cannot reach that position with the requested gripper bend.",
+    "finished_at": "2026-11-28T10:02:32.276+01:00"
+  },
+  {
+    "id": "264d8b3d-bbf8-4c69-a1c6-7d69ce977eeb",
+    "started_at": "2026-11-28T10:15:12.791+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1749303453143135,
+        "y": -0.023330211174478685,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795857312,
+        "nanosec": 696271314
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.04815665899877786
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 20.98065482700258,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:15:33.772+01:00"
+  },
+  {
+    "id": "bafb7ea8-e850-4551-adda-37b7fa8712dd",
+    "started_at": "2026-11-28T10:15:54.413+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1749303453143135,
+        "y": -0.023330211174478685,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795857354,
+        "nanosec": 363426875
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.0016894544895307,
+        "joint3": -0.3528155812139042,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.004463533998205094
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.047618533000787,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:16:13.460+01:00"
+  },
+  {
+    "id": "06c9c8fd-8c52-444f-bfbc-872b5a616449",
+    "started_at": "2026-11-28T10:16:20.398+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1536820769403188,
+        "y": -0.006884189514588595,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795857380,
+        "nanosec": 303103449
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003930737085090001,
+        "joint1": -1.572330307582989,
+        "joint2": -1.0016894544895307,
+        "joint3": -0.3528155812139042,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.05174282400184893
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 18.762235105998116,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:16:39.161+01:00"
+  },
+  {
+    "id": "d2200318-e5af-4cd0-84f2-6de57a9505be",
+    "started_at": "2026-11-28T10:16:49.830+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.17582550869605532,
+        "y": 0.0253232185286147,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795857409,
+        "nanosec": 783621778
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.004892813998594647
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 6.478976572001557,
+    "message": "Lower to dice: execution failed (-4).",
+    "finished_at": "2026-11-28T10:16:56.309+01:00"
+  },
+  {
+    "id": "b45e0911-4ec9-4dc8-881e-8f0195ebe20a",
+    "started_at": "2026-11-28T10:25:58.798+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1758842951512273,
+        "y": 0.025417093045115614,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795857958,
+        "nanosec": 733993197
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.572330307582989,
+        "joint2": -1.0016894544895307,
+        "joint3": -0.34974761963813306,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.016378649001126178
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 20.64859792599964,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:26:19.446+01:00"
+  },
+  {
+    "id": "a7ecdfd0-cac9-4b5c-b8ab-8507b0fd5cae",
+    "started_at": "2026-11-28T10:26:23.684+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.09502506501221832,
+        "y": 0.01361002250800981,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795857983,
+        "nanosec": 603516469
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003930737085090001,
+        "joint1": -1.5800002115224174,
+        "joint2": -1.003223435277416,
+        "joint3": -0.3558835427896758,
+        "joint4": 1.9021361769779883
+      },
+      "age_seconds": 0.03335622699887608
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.232346106000477,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:26:42.917+01:00"
+  },
+  {
+    "id": "cd6eb7eb-c394-450f-9031-5ddaef089f26",
+    "started_at": "2026-11-28T10:26:47.252+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.18386925435699236,
+        "y": 0.014929115432471503,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858007,
+        "nanosec": 174617156
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5784662307345316,
+        "joint2": -1.003223435277416,
+        "joint3": -0.35434956200179,
+        "joint4": 1.9021361769779883
+      },
+      "age_seconds": 0.031917735999741126
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 20.75585720199888,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:27:08.008+01:00"
+  },
+  {
+    "id": "59cecf5d-f0ae-40f5-802f-ebe72caf1e60",
+    "started_at": "2026-11-28T10:35:39.185+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.18742156682204097,
+        "y": 0.01941139288476785,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858539,
+        "nanosec": 116555835
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003930737085090001,
+        "joint1": -1.5753982691587605,
+        "joint2": -1.0108933392168447,
+        "joint3": -0.3451456772744761,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.024144959999830462
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 21.157608951001748,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:36:00.342+01:00"
+  },
+  {
+    "id": "317a9fa4-621d-4911-b77d-e9b80f98ba98",
+    "started_at": "2026-11-28T10:36:03.791+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.14514052441238562,
+        "y": 0.049426989496199406,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858563,
+        "nanosec": 736325492
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003930737085090001,
+        "joint1": -1.5830681730981886,
+        "joint2": -1.004757416065302,
+        "joint3": -0.3558835427896758,
+        "joint4": 1.905204138553759
+      },
+      "age_seconds": 0.010537197998928605
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 26.20755491000091,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:36:29.999+01:00"
+  },
+  {
+    "id": "32aaa0c1-f215-47e8-b0cd-89c3ee4e1181",
+    "started_at": "2026-11-28T10:36:32.868+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.19360470105649946,
+        "y": -0.026603828681887168,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858592,
+        "nanosec": 815784751
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.5876701154618456,
+        "joint2": -1.0062913968531877,
+        "joint3": -0.358951504365447,
+        "joint4": 1.9067381193416448
+      },
+      "age_seconds": 0.0032174099978874438
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 4.07910938400164,
+    "message": "Lower to dice: no collision-free plan.",
+    "finished_at": "2026-11-28T10:36:36.947+01:00"
+  },
+  {
+    "id": "62c2ff19-3a22-4388-831d-fd8b5b172fc5",
+    "started_at": "2026-11-28T10:36:52.586+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.18378909683219796,
+        "y": -0.022652219383323853,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858612,
+        "nanosec": 485988222
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.057372725001187064
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.87523297899679,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:37:12.461+01:00"
+  },
+  {
+    "id": "1bbebffb-e25d-4de8-a2cf-59fbe3c89421",
+    "started_at": "2026-11-28T10:37:46.601+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.19516618249950973,
+        "y": -0.029703228664628857,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858666,
+        "nanosec": 515896253
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.044444857998314546
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 3.0894167219994415,
+    "message": "Lower to dice: no collision-free plan.",
+    "finished_at": "2026-11-28T10:37:49.690+01:00"
+  },
+  {
+    "id": "3dd08b54-62be-42fb-93ce-dc7c416271c1",
+    "started_at": "2026-11-28T10:38:01.104+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.16880974462115883,
+        "y": -0.023404359610879027,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858681,
+        "nanosec": 26167569
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.0341014069999801
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 21.42288202800046,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:38:22.527+01:00"
+  },
+  {
+    "id": "bda8be02-2c18-4cdb-a823-69e2f80a42ab",
+    "started_at": "2026-11-28T10:38:27.402+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.12832380251625788,
+        "y": 0.009690577965439153,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858707,
+        "nanosec": 335857868
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.569262346007218,
+        "joint2": -1.003223435277416,
+        "joint3": -0.35434956200179,
+        "joint4": 1.9021361769779883
+      },
+      "age_seconds": 0.021350576000259025
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 21.306145950002247,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:38:48.708+01:00"
+  },
+  {
+    "id": "2293b682-24d5-46f9-bfb5-53eedb2c2000",
+    "started_at": "2026-11-28T10:38:55.534+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.19301164833749118,
+        "y": 0.003922240500378378,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858735,
+        "nanosec": 446288064
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.572330307582989,
+        "joint2": -1.0016894544895307,
+        "joint3": -0.3528155812139042,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.04424833599841804
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 21.408225500999833,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:39:16.942+01:00"
+  },
+  {
+    "id": "8e765f00-3dae-450c-abc3-e4db90914566",
+    "started_at": "2026-11-28T10:39:58.202+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1947319549729713,
+        "y": 0.024931283182307723,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858798,
+        "nanosec": 115934608
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.03711861499687075
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 24.892658844000835,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:40:23.094+01:00"
+  },
+  {
+    "id": "496ab5e5-6254-47a4-8206-6cfd23c49fb6",
+    "started_at": "2026-11-28T10:40:29.301+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.18843069606936974,
+        "y": 0.009693390550931656,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858829,
+        "nanosec": 246450441
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003930737085090001,
+        "joint1": -1.5738642883708749,
+        "joint2": -1.0016894544895307,
+        "joint3": -0.3528155812139042,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.01387907800017274
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 22.649907279999752,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:40:51.951+01:00"
+  },
+  {
+    "id": "51c791cc-739b-426b-9041-599dd3ca6db5",
+    "started_at": "2026-11-28T10:40:59.206+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.13087834031726345,
+        "y": -0.017586629683056937,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858859,
+        "nanosec": 135854844
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.572330307582989,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.024651624000398442
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 17.93283410499862,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:41:17.139+01:00"
+  },
+  {
+    "id": "f3f280dd-4ba7-4295-a840-1c735a84a64f",
+    "started_at": "2026-11-28T10:41:25.222+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.12864294106299795,
+        "y": 0.002055666371794619,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858885,
+        "nanosec": 166345464
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.572330307582989,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.012612446000275668
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 22.065058174001024,
+    "message": "Dice released on the pickup's side of the box_mid curve, 15 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:41:47.287+01:00"
+  },
+  {
+    "id": "75aae6fe-45ca-46f3-83a3-802bf42b98ca",
+    "started_at": "2026-11-28T10:42:12.576+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.11533616442936905,
+        "y": -0.0005229390899607143,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795858932,
+        "nanosec": 513310736
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.572330307582989,
+        "joint2": -1.003223435277416,
+        "joint3": -0.34974761963813306,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.015970754000591114
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 18.08437706100085,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:42:30.661+01:00"
+  },
+  {
+    "id": "de23332f-dbf9-47fc-9250-ac39ae26838c",
+    "started_at": "2026-11-28T10:47:06.668+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.14945393531315548,
+        "y": -0.020277905447260408,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795859226,
+        "nanosec": 558637690
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5753982691587605,
+        "joint2": -1.0093593584289589,
+        "joint3": -0.3482136388502477,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.059632930999214295
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 24.311699229001533,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:47:30.980+01:00"
+  },
+  {
+    "id": "bd617404-6d3e-45bc-8ed0-621303e1c2e6",
+    "started_at": "2026-11-28T10:47:37.323+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.15027833817551955,
+        "y": -0.008522479523822657,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795859257,
+        "nanosec": 267864537
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.3528155812139042,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.010324950999347493
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 24.619783982998342,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:48:01.943+01:00"
+  },
+  {
+    "id": "c1120739-aa29-4038-a297-9f2cc2a012f7",
+    "started_at": "2026-11-28T10:48:05.002+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.19537409399116687,
+        "y": -0.032768096314337976,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795859284,
+        "nanosec": 938324994
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003930737085090001,
+        "joint1": -1.5677283652193321,
+        "joint2": -1.0062913968531877,
+        "joint3": -0.358951504365447,
+        "joint4": 1.9082721001295306
+      },
+      "age_seconds": 0.015655578001315007
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.07397430299897678,
+    "message": "Dice transfer above box_mid: no collision-free plan.",
+    "finished_at": "2026-11-28T10:48:05.076+01:00"
+  },
+  {
+    "id": "311a2a08-f0f4-4d03-8b3d-79ab5e16546a",
+    "started_at": "2026-11-28T10:48:21.986+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1778712057359584,
+        "y": -0.033645061309763136,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795859301,
+        "nanosec": 938380760
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003930737085090001,
+        "joint1": -1.572330307582989,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.005358934999094345
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 24.43458811000164,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:48:46.420+01:00"
+  },
+  {
+    "id": "7c038c80-d141-49cf-bc26-8d2d166a2d5d",
+    "started_at": "2026-11-28T10:55:39.595+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.12729724737243336,
+        "y": -0.003693334065073061,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795859739,
+        "nanosec": 538381808
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.572330307582989,
+        "joint2": -1.003223435277416,
+        "joint3": -0.34974761963813306,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.008397494999371702
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 25.87708841499989,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:56:05.472+01:00"
+  },
+  {
+    "id": "be58f985-cf11-469e-95a6-7f7659853226",
+    "started_at": "2026-11-28T10:56:12.903+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.16040960470051563,
+        "y": -0.006218984776751712,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795859772,
+        "nanosec": 798455510
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003930737085090001,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.3528155812139042,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.060072381998907076
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 28.172477413001616,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T10:56:41.075+01:00"
+  },
+  {
+    "id": "3ce4a427-1ba6-416d-90d8-7cc37ab9712b",
+    "started_at": "2026-11-28T10:57:26.153+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1403164475878898,
+        "y": 0.0048920108081069846,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795859846,
+        "nanosec": 98421507
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.572330307582989,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.009760154000105103
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 14.338047976998496,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T10:57:40.491+01:00"
+  },
+  {
+    "id": "152a1453-3893-4ca1-aa2f-6b713351c8b0",
+    "started_at": "2026-11-28T10:59:38.173+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.13478503231124228,
+        "y": -0.06209291265245398,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795859978,
+        "nanosec": 101039055
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.34974761963813306,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.021597635000944138
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 14.577671041999565,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T10:59:52.750+01:00"
+  },
+  {
+    "id": "1950f4a7-9887-4dcc-bb32-bf4fb62fd596",
+    "started_at": "2026-11-28T11:00:01.904+01:00",
+    "command": "Offset: /jog_grasp",
+    "parameters": {
+      "target": {
+        "x": -0.13478503231124228,
+        "y": -0.06209291265245398,
+        "z": 0.02
+      },
+      "bend": 0.0,
+      "joint_offsets": [
+        0.017453292519943295,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860001,
+        "nanosec": 770764237
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -2.742757648739733,
+        "joint2": 0.09203884727293143,
+        "joint3": -0.1840776945464837,
+        "joint4": 1.6613011932799422
+      },
+      "age_seconds": 0.09170640600132174
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 1.200470495998161,
+    "message": "Grasp position adjusted.",
+    "finished_at": "2026-11-28T11:00:03.104+01:00"
+  },
+  {
+    "id": "c866279e-2e35-4b06-85d6-992e78618f32",
+    "started_at": "2026-11-28T11:00:06.277+01:00",
+    "command": "Offset: /jog_grasp",
+    "parameters": {
+      "target": {
+        "x": -0.13478503231124228,
+        "y": -0.06209291265245398,
+        "z": 0.02
+      },
+      "bend": 0.0,
+      "joint_offsets": [
+        -0.03490658503988659,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860006,
+        "nanosec": 141533873
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -2.7243498792851057,
+        "joint2": 0.09203884727293143,
+        "joint3": -0.1856116753343695,
+        "joint4": 1.6613011932799422
+      },
+      "age_seconds": 0.08597608800118905
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 2.5680994920003286,
+    "message": "Grasp position adjusted.",
+    "finished_at": "2026-11-28T11:00:08.845+01:00"
+  },
+  {
+    "id": "4fdebdd9-98e6-4e0f-a2ce-392c46097cda",
+    "started_at": "2026-11-28T11:00:11.727+01:00",
+    "command": "Offset: /jog_grasp",
+    "parameters": {
+      "target": {
+        "x": -0.13478503231124228,
+        "y": -0.06209291265245398,
+        "z": 0.02
+      },
+      "bend": 0.0,
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860011,
+        "nanosec": 661279166
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -2.7765052260732173,
+        "joint2": 0.09203884727293143,
+        "joint3": -0.1856116753343695,
+        "joint4": 1.6613011932799422
+      },
+      "age_seconds": 0.02077689599900623
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 1.2018430229982187,
+    "message": "Grasp position adjusted.",
+    "finished_at": "2026-11-28T11:00:12.929+01:00"
+  },
+  {
+    "id": "bc5ab957-9b70-4174-82a5-8a36e9d6ce46",
+    "started_at": "2026-11-28T11:00:31.179+01:00",
+    "command": "Offset: /jog_grasp",
+    "parameters": {
+      "target": {
+        "x": -0.13478503231124228,
+        "y": -0.06209291265245398,
+        "z": 0.02
+      },
+      "bend": 0.0,
+      "joint_offsets": [
+        -0.017453292519943295,
+        -0.017453292519943295,
+        0.0,
+        0.0
+      ]
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860031,
+        "nanosec": 131235466
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -2.759631437406475,
+        "joint2": 0.0951068088487026,
+        "joint3": -0.1856116753343695,
+        "joint4": 1.6613011932799422
+      },
+      "age_seconds": 0.002429203002975555
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 1.1973951740001212,
+    "message": "Grasp position adjusted.",
+    "finished_at": "2026-11-28T11:00:32.377+01:00"
+  },
+  {
+    "id": "0b6f0f23-cf97-4db4-b6a3-95b7e6f5fc0f",
+    "started_at": "2026-11-28T11:00:34.395+01:00",
+    "command": "Offset: /jog_grasp",
+    "parameters": {
+      "target": {
+        "x": -0.13478503231124228,
+        "y": -0.06209291265245398,
+        "z": 0.02
+      },
+      "bend": 0.0,
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ]
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860034,
+        "nanosec": 310889764
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -2.759631437406475,
+        "joint2": 0.07976700096984635,
+        "joint3": -0.1856116753343695,
+        "joint4": 1.6613011932799422
+      },
+      "age_seconds": 0.037763975000416394
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 1.4514330409983813,
+    "message": "Grasp position adjusted.",
+    "finished_at": "2026-11-28T11:00:35.846+01:00"
+  },
+  {
+    "id": "8708313f-5f60-4ec7-83d4-2420e073c1f1",
+    "started_at": "2026-11-28T11:00:57.147+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.13587417991110642,
+        "y": 0.06294506690854902,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860057,
+        "nanosec": 80815309
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.572330307582989,
+        "joint2": -1.0016894544895307,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.9006021961901025
+      },
+      "age_seconds": 0.017897918001835933
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 1.3343320269996184,
+    "message": "Lower to dice: no collision-free plan.",
+    "finished_at": "2026-11-28T11:00:58.481+01:00"
+  },
+  {
+    "id": "200cf2f6-5ebd-48db-b305-179b97b36504",
+    "started_at": "2026-11-28T11:01:07.127+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.13729287759846556,
+        "y": 0.051478357504980025,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860067,
+        "nanosec": 31289758
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.572330307582989,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.04982899899914628
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 15.34149155400155,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T11:01:22.468+01:00"
+  },
+  {
+    "id": "7b2e538c-33d1-4d16-99db-e846d4dbb9ff",
+    "started_at": "2026-11-28T11:01:49.140+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.19861300855394776,
+        "y": 0.014780628435130847,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860109,
+        "nanosec": 50829244
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.581534192310303,
+        "joint2": -1.007825377641073,
+        "joint3": -0.3558835427896758,
+        "joint4": 1.9021361769779883
+      },
+      "age_seconds": 0.045119994996639434
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.060456772000179626,
+    "message": "Dice pickup: The robot cannot reach that position with the requested gripper bend.",
+    "finished_at": "2026-11-28T11:01:49.201+01:00"
+  },
+  {
+    "id": "6edcbef8-3705-43f8-a107-2b46e23ba5fd",
+    "started_at": "2026-11-28T11:02:08.293+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.13130282875035215,
+        "y": 0.05889288803898922,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860128,
+        "nanosec": 240874089
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.0027724060018954333
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 15.59738140799891,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T11:02:23.891+01:00"
+  },
+  {
+    "id": "c46ae0c1-6cd4-49af-931b-8446800a0e8a",
+    "started_at": "2026-11-28T11:02:49.158+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.20058437849922187,
+        "y": 0.010522038828620631,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860169,
+        "nanosec": 71390030
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.04072946100131958
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.10226946300099371,
+    "message": "Dice pickup: The robot cannot reach that position with the requested gripper bend.",
+    "finished_at": "2026-11-28T11:02:49.260+01:00"
+  },
+  {
+    "id": "1eb42b74-b56b-43fa-966c-5727175b25e2",
+    "started_at": "2026-11-28T11:02:54.024+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.19207591228827375,
+        "y": 0.0023217897842620428,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860173,
+        "nanosec": 931244443
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.04300540599797387
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 11.41104264400201,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-28T11:03:05.434+01:00"
+  },
+  {
+    "id": "d6c8ec3d-b854-44f0-bdcf-0f6587807460",
+    "started_at": "2026-11-28T11:03:17.770+01:00",
+    "command": "Offset: /jog_grasp",
+    "parameters": {
+      "target": {
+        "x": -0.19207591228827375,
+        "y": 0.0023217897842620428,
+        "z": 0.02
+      },
+      "bend": 0.0,
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        -0.017453292519943295
+      ]
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860197,
+        "nanosec": 710989759
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": 3.1124470186197586,
+        "joint2": 0.5583690067901665,
+        "joint3": -0.8605632220040516,
+        "joint4": 1.8898643306749028
+      },
+      "age_seconds": 0.01814645900230971
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 1.1899186970003939,
+    "message": "Grasp position adjusted.",
+    "finished_at": "2026-11-28T11:03:18.960+01:00"
+  },
+  {
+    "id": "05212382-b900-4392-ac63-1c1050eeaab1",
+    "started_at": "2026-11-28T11:03:25.576+01:00",
+    "command": "Offset: /jog_grasp",
+    "parameters": {
+      "target": {
+        "x": -0.19207591228827375,
+        "y": 0.0023217897842620428,
+        "z": 0.02
+      },
+      "bend": 0.0,
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0,
+        0.0,
+        -0.017453292519943295
+      ]
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795860205,
+        "nanosec": 521570983
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": 3.1124470186197586,
+        "joint2": 0.5583690067901665,
+        "joint3": -0.8605632220040516,
+        "joint4": 1.8729905420081607
+      },
+      "age_seconds": 0.005589922999206465
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 1.4080047419993207,
+    "message": "Grasp position adjusted.",
+    "finished_at": "2026-11-28T11:03:26.984+01:00"
+  },
+  {
+    "id": "4d8081fc-71d2-4cea-b3f5-d30212000d55",
+    "started_at": "2026-11-28T11:17:49.980+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.14628263255337426,
+        "y": -0.0050443535471611164,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.013578661580515884,
+        0.0,
+        -0.0038746309394274117
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861069,
+        "nanosec": 924692611
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.011583245999645442
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 25.031338511002104,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T11:18:15.012+01:00"
+  },
+  {
+    "id": "a5020365-a6f9-4bb9-a6f5-b9005dfebefa",
+    "started_at": "2026-11-28T11:18:34.801+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.14978569918142398,
+        "y": -0.008234158853012898,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.012566370614359171,
+        0.0,
+        -0.004886921905584123
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861114,
+        "nanosec": 703452588
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.0028907655476399993,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.0062913968531877,
+        "joint3": -0.3528155812139042,
+        "joint4": 1.9021361769779883
+      },
+      "age_seconds": 0.05468428300082451
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 27.318911536000087,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T11:19:02.120+01:00"
+  },
+  {
+    "id": "22019710-f8e4-4591-91f5-db2e6964079d",
+    "started_at": "2026-11-28T11:19:07.051+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1345158450696015,
+        "y": -0.06779117412150482,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861146,
+        "nanosec": 943060066
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.003223435277416,
+        "joint3": -0.35434956200179,
+        "joint4": 1.9021361769779883
+      },
+      "age_seconds": 0.06019607500275015
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 27.836293000997102,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T11:19:34.887+01:00"
+  },
+  {
+    "id": "5032f819-c353-40d0-bd76-c6a92d147110",
+    "started_at": "2026-11-28T11:20:14.569+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.17022854181020985,
+        "y": -0.010049563049489322,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.006544984694978736,
+        0.0,
+        -0.01090830782496456
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861214,
+        "nanosec": 483421239
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.572330307582989,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.04121658599979128
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 26.092091089998576,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T11:20:40.661+01:00"
+  },
+  {
+    "id": "b9619a0f-a0be-4c97-9add-87fded331f13",
+    "started_at": "2026-11-28T11:21:04.368+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.14062709350318642,
+        "y": 0.06860848039802482,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.01741838593490341,
+        0.0,
+        -3.490658503988659e-05
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861264,
+        "nanosec": 309312748
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.01242732000473,
+        "joint3": -0.3528155812139042,
+        "joint4": 1.905204138553759
+      },
+      "age_seconds": 0.017556827999214875
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 31.006717445001414,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T11:21:35.375+01:00"
+  },
+  {
+    "id": "5e123ebe-0939-41d3-956f-8515005e994a",
+    "started_at": "2026-11-28T11:22:43.370+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1960039262256138,
+        "y": 0.013246915664491167,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0009599310885968813,
+        0.0,
+        -0.016493361431346415
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861363,
+        "nanosec": 309037364
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.572330307582989,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.01936745099737891
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 25.506334991001495,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T11:23:08.876+01:00"
+  },
+  {
+    "id": "0f681294-a483-4567-af5c-9d79d98d7411",
+    "started_at": "2026-11-28T11:23:22.069+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.12672790349400267,
+        "y": -0.01381359404642717,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861402,
+        "nanosec": 8327620
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039131104633,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.011796391998359468
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 25.755405103998783,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T11:23:47.825+01:00"
+  },
+  {
+    "id": "f3c74157-3d22-4a55-9613-9bd970faa36d",
+    "started_at": "2026-11-28T11:24:12.853+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.09751172486585724,
+        "y": 0.03225392788488195,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861452,
+        "nanosec": 779036369
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.03177213900198694
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 28.020479907001572,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T11:24:40.873+01:00"
+  },
+  {
+    "id": "5886233e-220b-4aff-ae6c-694122464ff7",
+    "started_at": "2026-11-28T11:24:43.242+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.15598594803090543,
+        "y": 0.004059127853069497,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.010629055144645466,
+        0.0,
+        -0.006824237375297829
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861483,
+        "nanosec": 178782738
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003930737085090001,
+        "joint1": -1.590738077037617,
+        "joint2": -1.007825377641073,
+        "joint3": -0.36201946594121814,
+        "joint4": 1.9098060809174164
+      },
+      "age_seconds": 0.0217315520021657
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 30.341041684998345,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T11:25:13.583+01:00"
+  },
+  {
+    "id": "2fc0ab61-7918-4ace-b63d-93f0f3d86e70",
+    "started_at": "2026-11-28T11:25:27.704+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.14770048856126047,
+        "y": -0.028414789674680436,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.013351768777756621,
+        0.0,
+        -0.004101523742186674
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861527,
+        "nanosec": 618676272
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.03872584200144047
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 27.86876695599858,
+    "message": "Dice released on the pickup's side of the box_mid curve, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-28T11:25:55.572+01:00"
+  },
+  {
+    "id": "e1552404-485f-4776-ba4d-c0a83206bd6f",
+    "started_at": "2026-11-28T11:26:00.125+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.13020958472500285,
+        "y": 0.00774923823385988,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861560,
+        "nanosec": 49131059
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.569262346007218,
+        "joint2": -1.003223435277416,
+        "joint3": -0.3558835427896758,
+        "joint4": 1.9036701577658741
+      },
+      "age_seconds": 0.03545720800320851
+    },
+    "status": "Unknown",
+    "success": null,
+    "elapsed_seconds": 47.297908717999235,
+    "message": "Request cancelled locally; robot outcome unknown.",
+    "finished_at": "2026-11-28T11:26:47.423+01:00"
+  },
+  {
+    "id": "45df1553-2bba-4692-ad20-869e8b274ad1",
+    "started_at": "2026-11-28T11:26:54.716+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.1456145643046134,
+        "y": 0.0015470271741830867,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.013718287920675431,
+        0.0,
+        -0.003735004599267865
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795861614,
+        "nanosec": 631535886
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0038954838415099988,
+        "joint1": -1.5707963267951035,
+        "joint2": -1.000155473701645,
+        "joint3": -0.35128160042601886,
+        "joint4": 1.8990682154022167
+      },
+      "age_seconds": 0.0371232540019264
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 26.985077393997926,
+    "message": "Lower to dice: arm joints did not settle within 20 seconds. No fresh joint feedback received.",
+    "finished_at": "2026-11-28T11:27:21.699+01:00"
+  },
+  {
+    "id": "17558829-91e0-42ae-aba3-5ed57c50e3ed",
+    "started_at": "2026-11-29T06:21:30.147+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.012938524973308926,
+        "y": -0.1814225633811291,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.005707226654021458,
+        0.0,
+        -0.01174606586592184
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795929690,
+        "nanosec": 65728983
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.03401675800000703
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.11820586999988336,
+    "message": "Dice release above box_mid: The robot cannot reach that position with the requested gripper bend.",
+    "finished_at": "2026-11-29T06:21:30.263+01:00"
+  },
+  {
+    "id": "97315ccf-e414-427e-9257-e3118624b31b",
+    "started_at": "2026-11-29T06:30:47.280+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.0016893368655682833,
+        "y": -0.2003246413538697,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.00022689280275926284,
+        0.0,
+        -0.01722639971718403
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795930247,
+        "nanosec": 205698407
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 5.553266936913132e-05,
+        "joint2": -0.9999368443762884,
+        "joint3": -0.3500226227200589,
+        "joint4": 1.899964460091665
+      },
+      "age_seconds": 0.029203432999793222
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.12272512399999869,
+    "message": "Dice release above box_mid: The robot cannot reach that position with the requested gripper bend.",
+    "finished_at": "2026-11-29T06:30:47.400+01:00"
+  },
+  {
+    "id": "487abb88-1bf5-463d-8aeb-52c309367460",
+    "started_at": "2026-11-29T06:30:57.493+01:00",
+    "command": "Move robot: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.03636026146721296,
+        "y": -0.11434720943018928,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": true
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795930257,
+        "nanosec": 425728127
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 5.553266936913132e-05,
+        "joint2": -0.9999368443762884,
+        "joint3": -0.3500226227200589,
+        "joint4": 1.899964460091665
+      },
+      "age_seconds": 0.0222332319999623
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 9.65514657100016,
+    "message": "Robot moved to dice position.",
+    "finished_at": "2026-11-29T06:31:07.148+01:00"
+  },
+  {
+    "id": "d39add40-032a-4da5-b11a-3216490120d5",
+    "started_at": "2026-11-29T06:31:18.508+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.04158519232607173,
+        "y": -0.11547456680869503,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795930278,
+        "nanosec": 455784207
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003906480660801754,
+        "gripper_right_joint": 0.003906480660801754,
+        "joint1": -1.9882850828820655,
+        "joint2": -0.16552915833035653,
+        "joint3": 0.1323525019574382,
+        "joint4": 1.621284350232175
+      },
+      "age_seconds": 0.007988123999894015
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.08391858499999216,
+    "message": "Dice release above box_mid: The robot cannot reach that position with the requested gripper bend.",
+    "finished_at": "2026-11-29T06:31:18.592+01:00"
+  },
+  {
+    "id": "a687cc6c-0235-419c-95ed-db1a65f04328",
+    "started_at": "2026-11-29T06:52:01.602+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.03478464966168522,
+        "y": -0.1175213613722022,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795931521,
+        "nanosec": 508330422
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.04866305799987458
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 23.812909250999837,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T06:52:25.415+01:00"
+  },
+  {
+    "id": "1ed3cafb-6ca4-45aa-931d-e360bedaf4d4",
+    "started_at": "2026-11-29T06:54:06.363+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.030726815289966215,
+        "y": -0.11479613691372795,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795931646,
+        "nanosec": 258271037
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003931352602085099,
+        "gripper_right_joint": 0.003931352602085099,
+        "joint1": -4.622752694413066e-05,
+        "joint2": -0.999905292174546,
+        "joint3": -0.3499209540689364,
+        "joint4": 1.9000212790841702
+      },
+      "age_seconds": 0.05842419099963081
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 23.011056298000312,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T06:54:29.374+01:00"
+  },
+  {
+    "id": "d08c4cde-42c0-4404-9e24-c2caadbdef3b",
+    "started_at": "2026-11-29T06:58:52.158+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.006992488335509819,
+        "y": -0.1968854769844109,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.001308996938995747,
+        0.0,
+        -0.01614429558094755
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795931932,
+        "nanosec": 94359212
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 7.865868411026895e-05,
+        "joint2": -1.0000324099766091,
+        "joint3": -0.3499755414764862,
+        "joint4": 1.8999727112052494
+      },
+      "age_seconds": 0.015386962999855314
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 12.128373565999937,
+    "message": "Approach dice: no collision-free plan.",
+    "finished_at": "2026-11-29T06:59:04.285+01:00"
+  },
+  {
+    "id": "276704c7-88b3-480b-b497-a471a3cecfe9",
+    "started_at": "2026-11-29T06:59:24.024+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.04560464964992064,
+        "y": -0.11817665423667756,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795931963,
+        "nanosec": 974319069
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 7.865868411026895e-05,
+        "joint2": -1.0000324099766091,
+        "joint3": -0.3499755414764862,
+        "joint4": 1.8999727112052494
+      },
+      "age_seconds": 0.00904307400014659
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 11.585680327999853,
+    "message": "Approach dice: no collision-free plan.",
+    "finished_at": "2026-11-29T06:59:35.609+01:00"
+  },
+  {
+    "id": "2b028c8a-d866-4797-834e-06d31421a9bc",
+    "started_at": "2026-11-29T07:09:29.292+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.045959708331864184,
+        "y": -0.11501495504686265,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795932569,
+        "nanosec": 222515017
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.02894212499995774
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 26.566797385000427,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T07:09:55.858+01:00"
+  },
+  {
+    "id": "85a0bc99-0630-4350-8abf-48c86916ee18",
+    "started_at": "2026-11-29T07:10:02.125+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": 0.0003759282226930283,
+        "y": -0.19800489941340765,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0009250245035569946,
+        0.0,
+        -0.0165282680163863
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795932602,
+        "nanosec": 32515864
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003913116784067825,
+        "gripper_right_joint": 0.003913116784067825,
+        "joint1": -5.0729749631180015e-05,
+        "joint2": -0.9999900661357678,
+        "joint3": -0.34992860452271995,
+        "joint4": 1.8999097973509225
+      },
+      "age_seconds": 0.04462407900064136
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 21.349326352999924,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T07:10:23.474+01:00"
+  },
+  {
+    "id": "6b07e44a-7e7e-4b04-850d-2ad5dbb5566a",
+    "started_at": "2026-11-29T07:17:02.007+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.009059234652909975,
+        "y": -0.19724679043074383,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0015533430342749533,
+        0.0,
+        -0.015899949485668342
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795933021,
+        "nanosec": 907604479
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.059180019999985234
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.4584629950004455,
+    "message": "Dice transfer above box_mid: no collision-free plan.",
+    "finished_at": "2026-11-29T07:17:02.466+01:00"
+  },
+  {
+    "id": "1ff93527-3d24-4298-9bca-28b378a5f613",
+    "started_at": "2026-11-29T07:24:35.228+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.011277296217901855,
+        "y": -0.18028977590556292,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.006056292504420323,
+        0.0,
+        -0.011397000015522973
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795933475,
+        "nanosec": 173212960
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": -1.2552356719970697e-05,
+        "joint2": -0.9999114660822787,
+        "joint3": -0.35000266231112176,
+        "joint4": 1.8999169995646923
+      },
+      "age_seconds": 0.01208522599972639
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.869548061000387,
+    "message": "Dice transfer above box_mid: no collision-free plan.",
+    "finished_at": "2026-11-29T07:24:36.096+01:00"
+  },
+  {
+    "id": "c1d64588-8b14-4332-b902-bd4aa0d06e48",
+    "started_at": "2026-11-29T07:28:49.267+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.011712751350083733,
+        "y": -0.18228440609640134,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.005462880558742251,
+        0.0,
+        -0.011990411961201045
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795933729,
+        "nanosec": 179353189
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.04519553599948267
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.41313003300001583,
+    "message": "Dice transfer above box_mid: no collision-free plan.",
+    "finished_at": "2026-11-29T07:28:49.680+01:00"
+  },
+  {
+    "id": "5009442f-1649-4c5d-9919-aba0c81355b4",
+    "started_at": "2026-11-29T07:44:02.868+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.012513093811015147,
+        "y": -0.1810540557201005,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.005829399701661061,
+        0.0,
+        -0.011623892818282236
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795934642,
+        "nanosec": 800325528
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.023898264999843377
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 27.063900668000315,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T07:44:29.932+01:00"
+  },
+  {
+    "id": "ad494b53-84f4-4e33-b169-d9b2be61de95",
+    "started_at": "2026-11-29T07:45:30.200+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.012022759885530296,
+        "y": -0.18329110003714377,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.005166174585903215,
+        0.0,
+        -0.01228711793404008
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795934730,
+        "nanosec": 120426683
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003926937200920657,
+        "gripper_right_joint": 0.003926937200920657,
+        "joint1": -8.686866220086814e-05,
+        "joint2": -1.0000863588828128,
+        "joint3": -0.34993682417310773,
+        "joint4": 1.8999089751050806
+      },
+      "age_seconds": 0.037821896000423294
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 24.310221810999792,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T07:45:54.510+01:00"
+  },
+  {
+    "id": "238be0f8-1dd7-4146-af8a-88fdd48f0a14",
+    "started_at": "2026-11-29T07:46:18.103+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.012022759885530296,
+        "y": -0.18329110003714377,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.005166174585903215,
+        0.0,
+        -0.01228711793404008
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795934778,
+        "nanosec": 50288983
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003931331155961379,
+        "gripper_right_joint": 0.003931331155961379,
+        "joint1": 1.5101263811811809e-05,
+        "joint2": -0.9999127379700076,
+        "joint3": -0.34990102135878987,
+        "joint4": 1.8999108831397258
+      },
+      "age_seconds": 0.005945483999312273
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 25.52915127200049,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T07:46:43.632+01:00"
+  },
+  {
+    "id": "46a68af9-cd4d-49e7-8a80-b2e7fe7ee3f2",
+    "started_at": "2026-11-29T07:48:40.673+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.013785512523048438,
+        "y": -0.1833982916200998,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.005113814708343385,
+        0.0,
+        -0.012339477811599909
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795934920,
+        "nanosec": 612192829
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 8.967984081245958e-05,
+        "joint2": -0.9999495603831019,
+        "joint3": -0.34996972745638333,
+        "joint4": 1.8999208476657512
+      },
+      "age_seconds": 0.012698460000137857
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.32159274999958143,
+    "message": "Lift dice 3 cm: no collision-free plan.",
+    "finished_at": "2026-11-29T07:48:40.992+01:00"
+  },
+  {
+    "id": "bad89392-dc6c-447c-a0fc-e74b11bc0567",
+    "started_at": "2026-11-29T07:52:04.304+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.01456945089010725,
+        "y": -0.1809640642861612,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.005829399701661061,
+        0.0,
+        -0.011623892818282236
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795935124,
+        "nanosec": 247969406
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.006806028000028164
+    },
+    "status": "Failed",
+    "success": false,
+    "elapsed_seconds": 0.2665543240000261,
+    "message": "Lift dice 3 cm: no collision-free plan.",
+    "finished_at": "2026-11-29T07:52:04.570+01:00"
+  },
+  {
+    "id": "809b12c8-1356-4c93-ae55-5c210692a73c",
+    "started_at": "2026-11-29T08:05:22.465+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.010508618060391939,
+        "y": -0.18269996430091826,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.005358160803622592,
+        0.0,
+        -0.012095131716320703
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795935922,
+        "nanosec": 396033053
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.023598959000082687
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 26.2399611259998,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:05:48.704+01:00"
+  },
+  {
+    "id": "30a22ed9-8a51-4a34-87d0-5b478606c669",
+    "started_at": "2026-11-29T08:08:34.373+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.014537798224525125,
+        "y": -0.17855675426906928,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.006544984694978736,
+        0.0,
+        -0.01090830782496456
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795936114,
+        "nanosec": 316018978
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003911082329042255,
+        "gripper_right_joint": 0.003911082329042255,
+        "joint1": -1.1902440292797207e-05,
+        "joint2": -0.9999309092042967,
+        "joint3": -0.34999420939297415,
+        "joint4": 1.8999663833882656
+      },
+      "age_seconds": 0.01109866100068757
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 24.855150466999476,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 90-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:08:59.228+01:00"
+  },
+  {
+    "id": "3c7b7bb7-23ec-4b18-9bbf-d24d874e3df8",
+    "started_at": "2026-11-29T08:10:55.167+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.00964946539748883,
+        "y": -0.179511327154106,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0063006385996995295,
+        0.0,
+        -0.011152653920243767
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795936255,
+        "nanosec": 78904568
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.04380000299988751
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.037409677999676,
+    "message": "Dice released at the midpoint of box_base points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:11:14.204+01:00"
+  },
+  {
+    "id": "49171d69-f74f-4519-90ec-9c285acc44ff",
+    "started_at": "2026-11-29T08:12:36.220+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.0149665156376272,
+        "y": -0.18014881688036197,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.006073745796940267,
+        0.0,
+        -0.01137954672300303
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795936356,
+        "nanosec": 118935154
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003907984916679561,
+        "gripper_right_joint": 0.003907984916679561,
+        "joint1": -5.451162313117751e-05,
+        "joint2": -0.9999615527797024,
+        "joint3": -0.3499108294383157,
+        "joint4": 1.8999022579780314
+      },
+      "age_seconds": 0.05348624900034338
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 18.542462442000215,
+    "message": "Dice released at the midpoint of box_base points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:12:54.762+01:00"
+  },
+  {
+    "id": "b030e871-7866-459d-853e-2f0da5d8a5a1",
+    "started_at": "2026-11-29T08:21:30.036+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.013372279040020543,
+        "y": -0.18300992424066043,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.005235987755982988,
+        0.0,
+        -0.012217304763960306
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795936889,
+        "nanosec": 977040947
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.01284927999950014
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 18.76471389300059,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:21:48.800+01:00"
+  },
+  {
+    "id": "3a1030cf-e9c3-49b9-a0ef-1c7429114ea5",
+    "started_at": "2026-11-29T08:21:59.306+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.008327700471786187,
+        "y": -0.20289552355401963,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0005759586531581288,
+        0.0,
+        -0.016877333866785166
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795936919,
+        "nanosec": 226972282
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003914406470349059,
+        "gripper_right_joint": 0.003914406470349059,
+        "joint1": -9.025728446431669e-05,
+        "joint2": -0.9999196634809953,
+        "joint3": -0.3499576625373214,
+        "joint4": 1.8999478288443759
+      },
+      "age_seconds": 0.03904972900090797
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 13.686630947000594,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:22:12.993+01:00"
+  },
+  {
+    "id": "e0269be7-125b-43c0-8631-6024905dadb7",
+    "started_at": "2026-11-29T08:22:21.752+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": 0.06348287162479982,
+        "y": -0.17365730359542947,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.013648474750595658,
+        0.0,
+        -0.0038048177693476384
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795936941,
+        "nanosec": 707052853
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003945288557559252,
+        "gripper_right_joint": 0.003945288557559252,
+        "joint1": -8.942653415724636e-05,
+        "joint2": -0.9999915158056188,
+        "joint3": -0.3499102582093794,
+        "joint4": 1.8999054256173782
+      },
+      "age_seconds": 0.0038454340010503074
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.780402659000174,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:22:41.532+01:00"
+  },
+  {
+    "id": "e6f3b132-78bd-4853-8b47-66cbfa6da01e",
+    "started_at": "2026-11-29T08:22:51.119+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.04721305744112303,
+        "y": -0.11814122917456468,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795936971,
+        "nanosec": 16947507
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003912646149797365,
+        "gripper_right_joint": 0.003912646149797365,
+        "joint1": -8.304226705804467e-05,
+        "joint2": -0.9999372639628593,
+        "joint3": -0.35007855292409656,
+        "joint4": 1.8999168045308905
+      },
+      "age_seconds": 0.0560738570002286
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.633270522999737,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:23:10.752+01:00"
+  },
+  {
+    "id": "10e7bbea-8471-4344-a931-2dbf583f23af",
+    "started_at": "2026-11-29T08:24:22.262+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.006169430210440335,
+        "y": -0.19734629495673298,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0011344640137963143,
+        0.0,
+        -0.016318828506146982
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795937062,
+        "nanosec": 182795444
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": -6.615416966378689e-05,
+        "joint2": -1.0000411873376929,
+        "joint3": -0.34991497880541717,
+        "joint4": 1.899954685993865
+      },
+      "age_seconds": 0.026820049000889412
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 15.12913479800045,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:24:37.388+01:00"
+  },
+  {
+    "id": "7233ebbf-cbfe-4428-a9e7-b64bbf7d247e",
+    "started_at": "2026-11-29T08:24:42.941+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": 0.06220597851629539,
+        "y": -0.1744570925337988,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.013351768777756621,
+        0.0,
+        -0.004101523742186674
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795937082,
+        "nanosec": 862813551
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003961288618575782,
+        "gripper_right_joint": 0.003961288618575782,
+        "joint1": 4.261253480799497e-05,
+        "joint2": -0.9999349513609894,
+        "joint3": -0.35004826693581415,
+        "joint4": 1.8999011834496167
+      },
+      "age_seconds": 0.03635595299965644
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 20.53966986800151,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:25:03.481+01:00"
+  },
+  {
+    "id": "0796651c-8da7-476b-a8e9-ca2ae353c21f",
+    "started_at": "2026-11-29T08:25:11.938+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": 0.06302282136252385,
+        "y": -0.1756319242674857,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.013316862192716735,
+        0.0,
+        -0.004136430327226561
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795937111,
+        "nanosec": 842816214
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.0039181877366267145,
+        "gripper_right_joint": 0.0039181877366267145,
+        "joint1": 2.2428997745737426e-05,
+        "joint2": -0.9999465283016674,
+        "joint3": -0.3500534518385306,
+        "joint4": 1.8999411479242145
+      },
+      "age_seconds": 0.05390478299887036
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.453550905000156,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:25:31.392+01:00"
+  },
+  {
+    "id": "282b1258-616c-46ca-b8d0-7884ba400d9d",
+    "started_at": "2026-11-29T08:25:38.538+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": 0.06261295844033848,
+        "y": -0.1739793463272099,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.013473941825396225,
+        0.0,
+        -0.003979350694547071
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795937138,
+        "nanosec": 442899725
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.003917760742316022,
+        "gripper_right_joint": 0.003917760742316022,
+        "joint1": 4.811392147087643e-05,
+        "joint2": -0.9999017226677853,
+        "joint3": -0.3500530774273444,
+        "joint4": 1.8999569670298602
+      },
+      "age_seconds": 0.05375858600018546
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.51414238899997,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:25:58.052+01:00"
+  },
+  {
+    "id": "f2f75497-bedb-4289-9fb2-522c25651c1c",
+    "started_at": "2026-11-29T08:28:16.022+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.048824035742721414,
+        "y": -0.11812388360211759,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "just_move_to": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795937295,
+        "nanosec": 965913565
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 0.0,
+        "joint2": -1.0,
+        "joint3": 0.7,
+        "joint4": 0.3
+      },
+      "age_seconds": 0.007947179999973741
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.13584554999943,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward bend; robot returned to its initial position.",
+    "finished_at": "2026-11-29T08:28:35.158+01:00"
+  },
+  {
+    "id": "02653890-8627-4b85-920a-0358aa65eced",
+    "started_at": "2026-11-29T11:25:47.837+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.007852108349969092,
+        "y": -0.19890262759585442,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0011344640137963143,
+        0.0,
+        -0.016318828506146982
+      ],
+      "move_to_pickup_only": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1795947947,
+        "nanosec": 750862913
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": 1.8815142009407287e-05,
+        "joint2": -1.0000794215057045,
+        "joint3": -0.3499560879614204,
+        "joint4": 1.899940509940358
+      },
+      "age_seconds": 0.04243612999925972
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 13.165399682999123,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.",
+    "finished_at": "2026-11-29T11:26:01.000+01:00"
+  },
+  {
+    "id": "900b471d-6da1-4cfa-866e-0ba0b4306971",
+    "started_at": "2026-11-30T06:42:50.051+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.009710537920929005,
+        "y": -0.1811027472164342,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.005829399701661061,
+        0.0,
+        -0.011623892818282236
+      ],
+      "move_to_pickup_only": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1796017369,
+        "nanosec": 954415874
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": -8.251019776798784e-05,
+        "joint2": -1.0000318631805944,
+        "joint3": -0.349946181254927,
+        "joint4": 1.8999902958630117
+      },
+      "age_seconds": 0.04764938700009225
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 18.790505425000447,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.",
+    "finished_at": "2026-11-30T06:43:08.838+01:00"
+  },
+  {
+    "id": "ac89ff33-a700-4b73-825d-fe884ace2484",
+    "started_at": "2026-11-30T06:43:15.502+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.007030921890097214,
+        "y": -0.1973442325185059,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0012566370614359172,
+        0.0,
+        -0.01619665545850738
+      ],
+      "move_to_pickup_only": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1796017395,
+        "nanosec": 434311640
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.004,
+        "gripper_right_joint": 0.004,
+        "joint1": 4.898686786182224e-05,
+        "joint2": -0.999900232817093,
+        "joint3": -0.349926264728792,
+        "joint4": 1.8999648624151944
+      },
+      "age_seconds": 0.02012867399935203
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 14.739888714000699,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.",
+    "finished_at": "2026-11-30T06:43:30.241+01:00"
+  },
+  {
+    "id": "4940ef2c-82a9-4ad8-b1d5-596b4ca361a7",
+    "started_at": "2026-11-30T06:43:34.407+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": 0.06477711565316542,
+        "y": -0.17617904960694739,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.01350884841043611,
+        0.0,
+        -0.003944444109507185
+      ],
+      "move_to_pickup_only": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1796017414,
+        "nanosec": 334362653
+      },
+      "positions_rad": {
+        "gripper_left_joint": 0.004,
+        "gripper_right_joint": 0.004,
+        "joint1": -9.135093558585741e-05,
+        "joint2": -0.9999211260850076,
+        "joint3": -0.3500088694000616,
+        "joint4": 1.899922270745039
+      },
+      "age_seconds": 0.029765764999865496
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 19.99555220699949,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.",
+    "finished_at": "2026-11-30T06:43:54.403+01:00"
+  },
+  {
+    "id": "316febd6-c513-4555-85b9-669fbde1b420",
+    "started_at": "2026-11-30T06:49:39.675+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": -0.0091445289581608,
+        "y": -0.20287999948426783,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.0006981317007977319,
+        0.0,
+        -0.016755160819145562
+      ],
+      "move_to_pickup_only": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1796017779,
+        "nanosec": 603085997
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": -1.8507118895649908e-05,
+        "joint2": -0.9999943266541231,
+        "joint3": -0.3499305235427804,
+        "joint4": 1.8999715665118302
+      },
+      "age_seconds": 0.020454071999665757
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 13.520997684000577,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.",
+    "finished_at": "2026-11-30T06:49:53.193+01:00"
+  },
+  {
+    "id": "a2cc59d5-5eb5-44f7-ba5a-c54fa4bf20dd",
+    "started_at": "2026-11-30T07:04:30.941+01:00",
+    "command": "Roll dice: /roll_dice",
+    "parameters": {
+      "pickup_position": {
+        "x": 0.06624257898467076,
+        "y": -0.11195018268824074,
+        "z": 0.02
+      },
+      "joint_offsets": [
+        -0.017453292519943295,
+        0.017453292519943295,
+        0.0,
+        0.0
+      ],
+      "move_to_pickup_only": false
+    },
+    "start_state": {
+      "stamp": {
+        "sec": 1796018670,
+        "nanosec": 840297360
+      },
+      "positions_rad": {
+        "gripper_left_joint": -0.003499999999999999,
+        "gripper_right_joint": -0.003499999999999999,
+        "joint1": -3.192975199781359e-05,
+        "joint2": -0.999949323945446,
+        "joint3": -0.34999733851603226,
+        "joint4": 1.8999440319496672
+      },
+      "age_seconds": 0.049497113000143145
+    },
+    "status": "Success",
+    "success": true,
+    "elapsed_seconds": 18.30284626000048,
+    "message": "Dice released at the midpoint of box_mid points 1 and 2, 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.",
+    "finished_at": "2026-11-30T07:04:49.241+01:00"
+  }
+]

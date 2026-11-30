@@ -20,20 +20,20 @@ namespace ludo_player
 inline constexpr double PIECE_HEIGHT = 0.024;
 inline constexpr double PIECE_RADIUS = 0.004;
 inline constexpr double PIECE_CENTER_HEIGHT = PIECE_HEIGHT / 2;
-// Zero-based box corner labels shared by the release position and the tall guide.
+// Zero-based bowl corner labels shared by the release position and the tall guide.
 inline constexpr std::array<std::size_t, 2> DICE_RELEASE_CORNERS = {1, 2};
 static_assert(DICE_RELEASE_CORNERS[0] < 4 && DICE_RELEASE_CORNERS[1] < 4 &&
               ((DICE_RELEASE_CORNERS[0] + 1) % 4 == DICE_RELEASE_CORNERS[1] ||
                (DICE_RELEASE_CORNERS[1] + 1) % 4 == DICE_RELEASE_CORNERS[0]),
-              "Dice release corners must form a box edge.");
+              "Dice release corners must form a bowl edge.");
 
 class Scene
 {
 public:
     explicit Scene(const rclcpp::Node::SharedPtr& node);
     void initialize();
-    void update_box();
-    // The configured edge midpoint lies on the box_mid curve.
+    void update_bowl();
+    // The configured edge midpoint lies on the bowl_mid curve.
     geometry_msgs::msg::Point dice_release_position(double release_height) const;
     void clear_pieces();
     planning_scene::PlanningScenePtr snapshot(const moveit::core::RobotModelConstPtr& model) const;
@@ -54,10 +54,10 @@ private:
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_publisher_;
     rclcpp::Client<moveit_msgs::srv::GetPlanningScene>::SharedPtr scene_client_;
     moveit::planning_interface::PlanningSceneInterface interface_;
-    std::string box_yaml_;
-    std::string box_geometry_;
+    std::string bowl_yaml_;
+    std::string bowl_geometry_;
     std::optional<geometry_msgs::msg::Point> dice_release_position_;
-    std::vector<geometry_msgs::msg::Point> box_tip_outline_;
+    std::vector<geometry_msgs::msg::Point> bowl_tip_outline_;
     std::vector<geometry_msgs::msg::Point> short_extension_marker_points_;
     std::set<std::string> piece_ids_;
     std::optional<std::string> attached_piece_id_;

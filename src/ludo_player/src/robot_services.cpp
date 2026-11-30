@@ -1,5 +1,5 @@
 #include <ludo_player/robot_motion.hpp>
-#include <ludo_player/box_collision.hpp>
+#include <ludo_player/bowl_collision.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -377,7 +377,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     // ** COLLISIONS ** ignore bowl and both extensions against all robot links during lower, close, and lift.
     auto allow_contact_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Allow bowl contact");
     allow_contact_propagator->allowCollisions(
-        std::vector<std::string>{"ludo_box", TALL_BOX_EXTENSION_ID},
+        std::vector<std::string>{"ludo_bowl", TALL_BOWL_EXTENSION_ID},
         arm_interface_.getRobotModel()->getLinkModelNames(), true);
     motion.task.add(std::move(allow_contact_propagator));
 
@@ -400,11 +400,11 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
 
         // ** COLLISIONS ** Turn on the the tall extension check for the two pads
         extension_propagator->allowCollisions(
-            TALL_BOX_EXTENSION_ID, std::vector<std::string>{"gripper_left_pad", "gripper_right_pad"}, false);
+            TALL_BOWL_EXTENSION_ID, std::vector<std::string>{"gripper_left_pad", "gripper_right_pad"}, false);
         motion.task.add(std::move(extension_propagator));
 
         transfer_propagator = motion.add_arm_propagator(
-            main_container, "Dice transfer above box_mid", release_joint_radians, 0.10);
+            main_container, "Dice transfer above bowl_mid", release_joint_radians, 0.10);
         motion.add_gripper_propagator("Release dice", "dice_open", 0.3);
     }
     if (!request.move_to_pickup_only)
@@ -452,7 +452,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     srv::RollDice::Response response;
     response.success = true;
     response.message = request.move_to_pickup_only ? "Robot moved to dice position." :
-        "Dice released at the midpoint of box_mid points " +
+        "Dice released at the midpoint of bowl_mid points " +
         std::to_string(DICE_RELEASE_CORNERS[0]) + " and " + std::to_string(DICE_RELEASE_CORNERS[1]) +
         ", 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.";
     return response;
