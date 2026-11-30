@@ -405,7 +405,6 @@ srv::RollDice::Response PieceMover::roll_dice(const srv::RollDice::Request& requ
 
         transfer_propagator = motion.add_arm_propagator(
             main_container, "Dice transfer above box_mid", release_joint_radians, 0.10);
-        // transfer_propagator->setPathConstraints(scene_.dice_transfer_constraints());
         motion.add_gripper_propagator("Release dice", "dice_open", 0.3);
     }
     if (!request.move_to_pickup_only)

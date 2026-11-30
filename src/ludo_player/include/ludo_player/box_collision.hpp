@@ -24,10 +24,6 @@ inline constexpr double BOX_TRANSFER_INWARD_THICKNESS = -0.010;  // Negative shi
 std::vector<geometry_msgs::msg::Point> sample_box_circle(
     const std::array<geometry_msgs::msg::Point, 4>& corners);
 
-// A solid prism over the sampled opening, used to constrain the held-dice point.
-shape_msgs::msg::Mesh make_box_containment_mesh(
-    const std::array<geometry_msgs::msg::Point, 4>& tip, double min_height, double max_height);
-
 // Loft the sampled circles linearly from base to mid to tip. Both thicknesses
 // extend in global XY, with closed wall ends and a vertical safety extension above
 // the saved rim. A rectangular floor covers the box footprint; there is no lid.

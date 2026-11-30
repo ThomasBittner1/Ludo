@@ -307,20 +307,9 @@ void Scene::update_box()
         extension_color.color.g = 0.45;
         extension_color.color.b = 0.05;
         extension_color.color.a = 0.5;
-        moveit_msgs::msg::Constraints containment;
-        containment.name = "dice_above_bowl";
-        containment.position_constraints.resize(1);
-        auto& position = containment.position_constraints.front();
-        position.header.frame_id = "world";
-        position.link_name = "piece_grasp_frame";
-        position.weight = 1.0;
-        position.constraint_region.meshes.push_back(make_box_containment_mesh(tip, base.front().z, CEILING_HEIGHT));
-        position.constraint_region.mesh_poses.resize(1);
-        position.constraint_region.mesh_poses.front().orientation.w = 1.0;
         if (!interface_.applyCollisionObjects({box, extension}, {extension_color}))
             throw std::runtime_error("MoveIt rejected the box walls.");
         box_extension_triangles_ = std::move(short_extension);
-        dice_transfer_constraints_ = std::move(containment);
         ++revision_;
         box_geometry_ = geometry;
         const auto& first = mid[DICE_RELEASE_CORNERS[0]];
@@ -351,13 +340,6 @@ geometry_msgs::msg::Point Scene::dice_release_position(double release_height) co
     auto result = *dice_release_position_;
     result.z = release_height;
     return result;
-}
-
-const moveit_msgs::msg::Constraints& Scene::dice_transfer_constraints() const
-{
-    if (dice_transfer_constraints_.position_constraints.empty())
-        throw std::runtime_error("Load the bowl geometry before planning a dice transfer.");
-    return dice_transfer_constraints_;
 }
 
 void Scene::clear_pieces()

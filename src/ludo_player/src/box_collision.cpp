@@ -249,42 +249,6 @@ std::vector<geometry_msgs::msg::Point> sample_box_circle(const Corners& corners)
     return ring;
 }
 
-shape_msgs::msg::Mesh make_box_containment_mesh(const Corners& tip,
-                                               double min_height, double max_height)
-{
-    if (!std::isfinite(min_height) || !std::isfinite(max_height) || min_height >= max_height)
-        throw std::invalid_argument("Box containment needs finite heights with minimum below maximum.");
-    const auto ring = sample_box_circle(tip);
-    const auto count = ring.size();
-    shape_msgs::msg::Mesh mesh;
-    mesh.vertices.reserve(2 * count);
-    for (const double height : {min_height, max_height})
-        for (auto point : ring)
-        {
-            point.z = height;
-            mesh.vertices.push_back(point);
-        }
-    const auto triangle = [&mesh](std::size_t first, std::size_t second, std::size_t third) {
-        shape_msgs::msg::MeshTriangle face;
-        face.vertex_indices = {static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(second),
-                               static_cast<std::uint32_t>(third)};
-        mesh.triangles.push_back(face);
-    };
-    mesh.triangles.reserve(4 * count - 4);
-    for (std::size_t index = 0; index < count; ++index)
-    {
-        const auto next = (index + 1) % count;
-        triangle(index, count + index, count + next);
-        triangle(index, count + next, next);
-    }
-    for (std::size_t index = 1; index + 1 < count; ++index)
-    {
-        triangle(0, index, index + 1);
-        triangle(count, count + index + 1, count + index);
-    }
-    return mesh;
-}
-
 moveit_msgs::msg::CollisionObject make_box_collision(const Corners& base_points,
                                                      const Corners& mid_points,
                                                      const Corners& tip_points,

@@ -8,7 +8,6 @@
 #include <Eigen/Geometry>
 
 #include <ludo_player/msg/detected_piece.hpp>
-#include <moveit_msgs/msg/constraints.hpp>
 #include <moveit/planning_scene/planning_scene.hpp>
 #include <moveit/planning_scene_interface/planning_scene_interface.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -35,7 +34,6 @@ public:
     void update_box();
     // The configured edge midpoint lies on the box_mid curve.
     geometry_msgs::msg::Point dice_release_position(double release_height) const;
-    const moveit_msgs::msg::Constraints& dice_transfer_constraints() const;
     void clear_pieces();
     planning_scene::PlanningScenePtr snapshot(const moveit::core::RobotModelConstPtr& model) const;
     planning_scene::PlanningScenePtr piece_scene(
@@ -62,7 +60,6 @@ private:
     std::optional<geometry_msgs::msg::Point> dice_release_position_;
     std::vector<geometry_msgs::msg::Point> box_tip_outline_;
     std::vector<geometry_msgs::msg::Point> box_extension_triangles_;
-    moveit_msgs::msg::Constraints dice_transfer_constraints_;
     std::vector<moveit_msgs::msg::CollisionObject> pieces_;
     std::optional<moveit_msgs::msg::AttachedCollisionObject> attached_;
     std::optional<moveit_msgs::msg::AllowedCollisionMatrix> saved_collision_matrix_;
