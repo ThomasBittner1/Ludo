@@ -146,15 +146,6 @@ def detect_markers(frame, detectors):
     return matches
 
 
-def draw_label(image, text, position):
-    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.9
-    (width, height), baseline = cv2.getTextSize(text, font, scale, 1)
-    x = max(3, min(int(position[0]), image.shape[1] - width - 4))
-    y = max(height + 3, min(int(position[1]), image.shape[0] - baseline - 4))
-    cv2.rectangle(image, (x - 3, y - height - 3), (x + width + 3, y + baseline + 3), (0, 0, 0), -1)
-    cv2.putText(image, text, (x, y), font, scale, (0, 255, 255), 1, cv2.LINE_AA)
-
-
 @dataclasses.dataclass(frozen=True)
 class PieceView:
     color: str
@@ -246,8 +237,8 @@ def make_preview(frame, matches, camera_matrix, distortion,
                 cv2.circle(preview, position, 3, (255, 255, 0), -1, cv2.LINE_AA)
                 x = position[0] + 9 if point[0] >= center[0] else position[0] - 21
                 y = position[1] + 23 if point[1] >= center[1] else position[1] - 9
-                draw_label(preview, str(corner_id), (x, y))
-            draw_label(preview, f"ID {marker_id}", center)
+                preview_dialog.draw_label(preview, str(corner_id), (x, y))
+            preview_dialog.draw_label(preview, f"ID {marker_id}", center)
     rectangle = None
     if field_points is not None:
         field_points.clear()
@@ -374,6 +365,8 @@ class GameWindow(preview_dialog.PreviewWindow):
         if calibration_mode and sender is None:
             raise ValueError("Board calibration requires a robot sender.")
         super().__init__(title, settings_path, image=GameImagePreview(), source=source)
+        self.observation_sequence = 0
+        self.observation_received_at = None
         self.calibration_mode = calibration_mode
         self.window_title = title
         self.calibration = camera_calibration.CameraModel()
@@ -616,8 +609,11 @@ class GameWindow(preview_dialog.PreviewWindow):
     def move_piece(self, piece, *, field_id):
         if piece.board_position is None:
             self.statusBar().showMessage("Piece position unavailable. Keep the ArUco markers visible.")
-            return
+            return False
         pickup = numpy.asarray(piece.board_position, dtype=float).copy()
+        if pickup.shape != (3,) or not numpy.isfinite(pickup).all():
+            self.statusBar().showMessage("Cannot move piece: expected three finite world coordinates.")
+            return False
         pickup[2] += PICKUP_HEIGHT
         lifted = pickup.copy()
         lifted[2] += LIFT_HEIGHT
@@ -632,10 +628,11 @@ class GameWindow(preview_dialog.PreviewWindow):
                 [(lifted, TILT_TABLE_HEIGHTS[1]), (lifted_destination, TILT_TABLE_HEIGHTS[1])])
             destination_offsets = numpy.round(joint_offsets.interpolate(destination, self.offset_mapping), 3)
             pieces = self.piece_snapshot(piece, pickup_tilt_degrees)
+            offsets = numpy.round(joint_offsets.interpolate(pickup, self.offset_mapping), 3)
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move piece: {error}.")
-            return
-        offsets = numpy.round(joint_offsets.interpolate(pickup, self.offset_mapping), 3)
+            return False
+        previous = self.sender.pending
         message = self.sender.plan(pickup, lifted, pickup_tilt_degrees=pickup_tilt_degrees,
                                    lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets=offsets,
                                    pieces=pieces, grasp_height=PICKUP_HEIGHT,
@@ -645,7 +642,9 @@ class GameWindow(preview_dialog.PreviewWindow):
                                    lifted_destination_tilt_degrees=lifted_tilt_degrees,
                                    destination_joint_offsets=destination_offsets)
         self.statusBar().showMessage(message)
-        self.offset_controls.update_offsets()
+        if self.calibration_mode:
+            self.offset_controls.update_offsets()
+        return self.sender.pending is not None and self.sender.pending is not previous
 
     def save_offsets(self):
         self.offset_controls.update_offsets()
@@ -760,6 +759,7 @@ class GameWindow(preview_dialog.PreviewWindow):
                 sample = self.source.latest(after_sequence=self.sequence)
                 if sample is not None:
                     self.sequence, self.frame = sample.sequence, sample.image
+                    self.frame_received_at = sample.received_at
                     now = time.perf_counter()
                     instant = 1.0 / max(now - self.last_frame_time, 1e-9)
                     self.fps = instant if not self.fps else 0.9 * self.fps + 0.1 * instant
@@ -810,9 +810,11 @@ class GameWindow(preview_dialog.PreviewWindow):
                 if radius is not None:
                     draw_tilt_circle(preview, projection, self.sender.tilt_ranges.shoulder, radius)
             if self.show_fps:
-                draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
+                preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
             self.image.set_targets(views, projection, markers, fields)
             self.show_frame(preview)
+            self.observation_sequence = self.sequence
+            self.observation_received_at = self.frame_received_at
             self.setWindowTitle(f"{self.window_title}{title.removeprefix('Game')} | {self.tracking_status}")
             self.preview_dirty = False
             self.update_menu_state()

@@ -21,6 +21,8 @@ class PieceSender:
         self.pending_phase = None
         self.pending_on_planned = None
         self.pending_plan_request = None
+        self.result_sequence = 0
+        self.last_result = None
         self.prepared_moves = {}
         self.gripper_goal = None
         self.last_move_position = None
@@ -59,6 +61,12 @@ class PieceSender:
         self.execute_client = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
         self.tilt_client = self.node.create_client(ludo_player.srv.GetTiltRangeTables, "/get_tilt_range_tables")
 
+    def finish_request(self, success, message):
+        """Publish a terminal request result for controllers without interpreting status text."""
+        self.result_sequence += 1
+        self.last_result = types.SimpleNamespace(
+            sequence=self.result_sequence, success=success, kind=self.pending_kind, message=message)
+
     def submit_move(self, request, kind="Move piece", *, client):
         import ludo_player.srv
 
@@ -70,7 +78,9 @@ class PieceSender:
         try:
             self.pending = client.call_async(request)
         except Exception as error:
-            return f"{kind} failed: {error}"
+            message = f"{kind} failed: {error}"
+            self.finish_request(False, message)
+            return message
         self.pending_client = client
         self.deadline = time.monotonic() + (120.0 if arm_move else 180.0)
         return None
@@ -438,7 +448,7 @@ class PieceSender:
         except Exception as error:
             pending.set_exception(error)
 
-    def cancel_pending(self):
+    def cancel_pending(self, message="Request cancelled locally; robot outcome unknown."):
         if self.pending_client == self.gripper_client:
             if self.gripper_goal is not None:
                 print("sending action cancellation /gripper_controller/gripper_cmd", flush=True)
@@ -449,6 +459,7 @@ class PieceSender:
         self.pending.cancel()
         self.pending = None
         self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
+        self.finish_request(None, message)
 
     def plan_finished(self, response):
         if not response.plan_id:
@@ -462,8 +473,13 @@ class PieceSender:
             "offsets": numpy.rad2deg(request.joint_offsets),
         }
         if callback is None:
+            self.finish_request(True, response.message)
             return response.message
-        return callback(response.plan_id) or response.message
+        result_sequence = self.result_sequence
+        message = callback(response.plan_id)
+        if self.pending is None and self.result_sequence == result_sequence:
+            self.finish_request(False, message or "Prepared movement was not executed.")
+        return message or response.message
 
     def check_updates(self):
         if self.node is None:
@@ -475,6 +491,11 @@ class PieceSender:
         if self.pending.done():
             future, self.pending = self.pending, None
             try:
+                if future.cancelled():
+                    self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
+                    message = "Request cancelled locally; robot outcome unknown."
+                    self.finish_request(None, message)
+                    return message
                 response = future.result()
                 if response.success and self.pending_phase == "plan":
                     return self.plan_finished(response)
@@ -486,16 +507,20 @@ class PieceSender:
                     self.joint_offsets = self.pending_joint_offsets.copy()
                 elif response.success and self.pending_kind == "Home":
                     self.last_move_position = self.joint_offsets = None
-                return response.message if response.success else self.pending_kind + " failed: " + response.message
+                message = response.message if response.success else self.pending_kind + " failed: " + response.message
+                self.finish_request(bool(response.success), message)
+                return message
             except Exception as error:
                 self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
-                return f"{self.pending_kind} failed: {error}"
+                message = f"{self.pending_kind} failed: {error}"
+                self.finish_request(False, message)
+                return message
         if time.monotonic() >= self.deadline:
             if self.pending_kind == "Roll dice":
                 self.deadline = time.monotonic() + 180.0
                 return "Still waiting for the dice-roll result; another roll is blocked until it finishes."
             message = "Scene request timed out. Check the robot; a requested move may still be running."
-            self.cancel_pending()
+            self.cancel_pending(message)
             return message
         return None
 

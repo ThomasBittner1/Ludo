@@ -380,6 +380,15 @@ class VideoSource:
         self.close()
 
 
+def draw_label(image, text, position):
+    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.9
+    (width, height), baseline = cv2.getTextSize(text, font, scale, 1)
+    x = max(3, min(int(position[0]), image.shape[1] - width - 4))
+    y = max(height + 3, min(int(position[1]), image.shape[0] - baseline - 4))
+    cv2.rectangle(image, (x - 3, y - height - 3), (x + width + 3, y + baseline + 3), (0, 0, 0), -1)
+    cv2.putText(image, text, (x, y), font, scale, (0, 255, 255), 1, cv2.LINE_AA)
+
+
 def create_application():
     # OpenCV wheels can select an incompatible Qt plugin; use PyQt's own plugin.
     plugin_path = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH")
@@ -423,6 +432,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         self.source = source
         self.sequence = 0
         self.frame = None
+        self.frame_received_at = None
         self.paused = False
         self.settings_path = pathlib.Path(settings_path)
         self.image_scale = 1.0
@@ -437,6 +447,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         layout = QtWidgets.QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 0, 0)
         self.controls_layout = QtWidgets.QVBoxLayout()
+        self.state_label = None
         layout.addLayout(self.controls_layout)
         layout.addWidget(self.scroll, 1)
         self.setCentralWidget(content)
@@ -523,6 +534,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         try:
             sample = self.source.step(direction, after_sequence=self.sequence)
             self.sequence, self.frame = sample.sequence, sample.image
+            self.frame_received_at = sample.received_at
             self.on_frame_stepped()
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.statusBar().showMessage(str(error))
@@ -567,6 +579,16 @@ class PreviewWindow(QtWidgets.QMainWindow):
 
     def draw_model(self, frame):
         return frame
+
+    def set_game_state(self, state):
+        if self.state_label is None:
+            self.state_label = QtWidgets.QLabel()
+            self.state_label.setMargin(6)
+            font = self.state_label.font()
+            font.setBold(True)
+            self.state_label.setFont(font)
+            self.controls_layout.insertWidget(0, self.state_label)
+        self.state_label.setText(f"State: {state}")
 
     def zoom_image(self, factor):
         self.image_scale = min(4.0, max(0.1, self.image_scale * factor))

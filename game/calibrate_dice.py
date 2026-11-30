@@ -359,6 +359,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
                     x, y = pixel.round().astype(int)
                     cv2.rectangle(preview, (x - 4, y - 4), (x + 4, y + 4), (0, 0, 0), cv2.FILLED)
         labels = []
+        if self.show_fps:
+            labels.append(f"FPS: {0.0 if self.paused else self.fps:.1f}")
         hough = self.hough_preview
         if self.show_dice_pips:
             hough.draw_circles(preview)
@@ -368,12 +370,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 center = tuple(int(round(value)) for value in hough.center)
                 cv2.circle(preview, center, 7, (0, 0, 0), -1, cv2.LINE_AA)
                 cv2.circle(preview, center, 5, (255, 0, 0), -1, cv2.LINE_AA)
-        if self.show_fps:
-            labels.append(f"FPS: {0.0 if self.paused else self.fps:.1f}")
         for index, label in enumerate(labels):
-            for color, thickness in (((0, 0, 0), 3), ((255, 255, 255), 1)):
-                cv2.putText(preview, label, (10, 30 + index * 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
-                            color, thickness, cv2.LINE_AA)
+            preview_dialog.draw_label(preview, label, (10, 30 + index * 36))
         self.show_frame(preview)
 
     def offset_marker_at(self, image_position):
