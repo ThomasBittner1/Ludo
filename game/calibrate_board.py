@@ -254,10 +254,10 @@ def make_preview(frame, matches, camera_matrix, distortion,
     if mapping is not None:
         fields, rectangle = mapping
         rectangle = numpy.asarray(rectangle, dtype=numpy.float32).reshape(-1, 2).copy()
+        points = numpy.asarray(fields, dtype=numpy.float32).reshape(-1, 2).copy()
+        if field_points is not None:
+            field_points.extend(points)
         if show_fields:
-            points = numpy.asarray(fields, dtype=numpy.float32).reshape(-1, 2).copy()
-            if field_points is not None:
-                field_points.extend(points)
             for index, point in enumerate(points):
                 position = tuple(point.round().astype(int))
                 color = field_color(index)

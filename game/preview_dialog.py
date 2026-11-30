@@ -560,10 +560,13 @@ class PreviewWindow(QtWidgets.QMainWindow):
 
     def show_frame(self, frame):
         self._preview_frame = frame
-        self.image.show_frame(frame, self.image_scale)
+        self.image.show_frame(self.draw_model(frame), self.image_scale)
         if self.saved_scroll is not None:
             # The scroll ranges become available after Qt lays out the image.
             QtCore.QTimer.singleShot(0, self.restore_scroll)
+
+    def draw_model(self, frame):
+        return frame
 
     def zoom_image(self, factor):
         self.image_scale = min(4.0, max(0.1, self.image_scale * factor))
