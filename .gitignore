@@ -8,8 +8,6 @@ game/setup/__pycache__
 __pycache__
 /game/setup/recording.mp4
 /game/setup/dice_recording.mp4
-/game/setup/debug_attempts.json
-/game/setup/debug_attempts.json.tmp
 /game/_game_preview.json.tmp
 /game/_dice_preview.json.tmp
 *.mp4

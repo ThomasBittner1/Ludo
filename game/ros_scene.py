@@ -1,6 +1,5 @@
 """Send world positions in metres and convert tilt and arm offsets to ROS radians."""
 
-import copy
 import time
 import pathlib
 import types
@@ -23,12 +22,6 @@ class PieceSender:
         self.pending_on_planned = None
         self.pending_plan_request = None
         self.prepared_moves = {}
-        self.continuing_plan_id = None
-        self.attempt_logger = None
-        self.pending_attempt = None
-        self.pending_started = None
-        self.joint_state = None
-        self.joint_state_received = None
         self.gripper_goal = None
         self.last_move_position = None
         self.joint_offsets = None
@@ -45,8 +38,6 @@ class PieceSender:
             import rclpy.node
             import rclpy.action
             import rclpy.task
-            import rclpy.qos
-            import sensor_msgs.msg
             import control_msgs.action
             import ludo_player.srv
         except ImportError:
@@ -60,9 +51,6 @@ class PieceSender:
         self.node = rclpy.node.Node("ludo_camera", context=self.context)
         self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
         self.executor.add_node(self.node)
-        self.node.create_subscription(
-            sensor_msgs.msg.JointState, "/joint_states", self.update_joint_state,
-            rclpy.qos.qos_profile_sensor_data)
         self.move_arm_client = self.node.create_client(ludo_player.srv.MoveArmToPosition, "/move_arm_to_position")
         self.gripper_client = rclpy.action.ActionClient(
             self.node, control_msgs.action.GripperCommand, "/gripper_controller/gripper_cmd")
@@ -71,22 +59,7 @@ class PieceSender:
         self.execute_client = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
         self.tilt_client = self.node.create_client(ludo_player.srv.GetTiltRangeTables, "/get_tilt_range_tables")
 
-    def update_joint_state(self, message):
-        self.joint_state = {
-            "stamp": {"sec": message.header.stamp.sec, "nanosec": message.header.stamp.nanosec},
-            "positions_rad": {name: float(value) if numpy.isfinite(value) else None
-                              for name, value in zip(message.name, message.position)},
-        }
-        self.joint_state_received = time.monotonic()
-
-    def finish_attempt(self, success, message):
-        if self.pending_attempt is not None:
-            self.attempt_logger.finish_attempt(
-                self.pending_attempt, success, message, time.monotonic() - self.pending_started)
-            self.pending_attempt = None
-
-    def submit_move(self, request, kind="Move piece", *, client, continue_attempt=False,
-                    attempt_request=None):
+    def submit_move(self, request, kind="Move piece", *, client):
         import ludo_player.srv
 
         arm_move = isinstance(request, ludo_player.srv.MoveArmToPosition.Request)
@@ -94,22 +67,9 @@ class PieceSender:
         self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
         if not arm_move:
             self.last_move_position = self.joint_offsets = None
-        if not continue_attempt:
-            self.pending_started = time.monotonic()
-            self.pending_attempt = None
-        if self.attempt_logger is not None and not continue_attempt:
-            import rosidl_runtime_py.convert
-
-            state = None if self.joint_state is None else dict(
-                self.joint_state, age_seconds=self.pending_started - self.joint_state_received)
-            self.pending_attempt = self.attempt_logger.start_attempt(
-                rosidl_runtime_py.convert.message_to_ordereddict(
-                    request if attempt_request is None else attempt_request), state,
-                command=f"{kind}: {client.srv_name}")
         try:
             self.pending = client.call_async(request)
         except Exception as error:
-            self.finish_attempt(False, str(error))
             return f"{kind} failed: {error}"
         self.pending_client = client
         self.deadline = time.monotonic() + (120.0 if arm_move else 180.0)
@@ -122,61 +82,6 @@ class PieceSender:
             self.pending_on_planned = on_planned
             self.pending_plan_request = request
         return error
-
-    def run_again(self, record):
-        if self.node is None:
-            return self.error
-        try:
-            parameters = copy.deepcopy(dict(record["parameters"]))
-            if "just_move_to" in parameters:
-                parameters.setdefault("move_to_pickup_only", parameters.pop("just_move_to"))
-            for fields in (parameters, *parameters.get("pieces", [])):
-                for old_name, new_name in (
-                        ("bend", "gripper_tilt_radians"),
-                        ("pickup_bend", "pickup_tilt_radians"),
-                        ("lifted_bend", "lifted_tilt_radians"),
-                        ("destination_bend", "destination_tilt_radians"),
-                        ("lifted_destination_bend", "lifted_destination_tilt_radians")):
-                    if old_name in fields:
-                        fields.setdefault(new_name, fields.pop(old_name))
-        except (KeyError, TypeError, ValueError) as error:
-            return f"Cannot repeat attempt: {error}"
-        if record["command"].endswith(": /roll_dice"):
-            try:
-                position = parameters["pickup_position"]
-                offsets = numpy.rad2deg(parameters["joint_offsets"])
-                return self.roll_dice([position[axis] for axis in ("x", "y", "z")],
-                                      joint_offsets=offsets, move_to_pickup_only=parameters["move_to_pickup_only"])
-            except (KeyError, TypeError, ValueError) as error:
-                return f"Cannot repeat attempt: {error}"
-        arm_move = record["command"].endswith((": /move_arm_to_position", ": /jog_grasp"))
-        error = self.request_error(self.move_arm_client if arm_move else self.plan_client)
-        if error:
-            return error
-        import ludo_player.srv
-        import rosidl_runtime_py.set_message
-
-        try:
-            request = (ludo_player.srv.MoveArmToPosition if arm_move else ludo_player.srv.MovePiecePlan).Request()
-            # Ordinary saved attempts used to include this field too.
-            if not arm_move and parameters.pop("no_pieces", False):
-                return "Cannot repeat an attempt from the removed no-pieces mode. Record a new movement."
-            if (not arm_move and not parameters.pop("has_destination", "destination_position" in parameters)
-                    and not parameters.get("move_to_pickup_only", False)):
-                return "Cannot repeat a pickup-and-return attempt. Choose a destination field for a new movement."
-            rosidl_runtime_py.set_message.set_message_fields(request, parameters)
-        except Exception as error:
-            return f"Cannot repeat attempt: {error}"
-        move_to_pickup_only = not arm_move and request.move_to_pickup_only
-        if arm_move or move_to_pickup_only:
-            target = request.target if arm_move else request.pickup_position
-            self.pending_target = numpy.array([target.x, target.y, target.z])
-            self.pending_joint_offsets = numpy.rad2deg(request.joint_offsets)
-            self.last_move_position = self.joint_offsets = None
-        kind = "Move robot" if arm_move or move_to_pickup_only else "Move piece"
-        error = (self.submit_move(request, kind, client=self.move_arm_client) if arm_move else
-                 self.submit_plan(request, kind, self.execute))
-        return error or "Running saved movement attempt…"
 
     def prepare_tilt_ranges(self, heights):
         self.tilt_heights = tuple(heights)
@@ -376,8 +281,6 @@ class PieceSender:
             return self.error
         error = self.request_error(self.execute_client)
         if error:
-            if self.continuing_plan_id == plan_id:
-                self.finish_attempt(False, error)
             return error
         if not isinstance(plan_id, str) or not plan_id:
             return "Supply a prepared movement's plan ID."
@@ -391,10 +294,7 @@ class PieceSender:
             self.pending_target = prepared["target"].copy()
             self.pending_joint_offsets = prepared["offsets"].copy()
         print(f"sending service /move_piece_execute: plan_id={plan_id}", flush=True)
-        error = self.submit_move(
-            request, kind, client=self.execute_client,
-            continue_attempt=self.continuing_plan_id == plan_id,
-            attempt_request=None if prepared is None else prepared["request"])
+        error = self.submit_move(request, kind, client=self.execute_client)
         if error is None:
             self.prepared_moves.pop(plan_id, None)
         return error or "Executing prepared robot movement…"
@@ -538,7 +438,7 @@ class PieceSender:
         except Exception as error:
             pending.set_exception(error)
 
-    def cancel_pending(self, message="Request cancelled locally; robot outcome unknown."):
+    def cancel_pending(self):
         if self.pending_client == self.gripper_client:
             if self.gripper_goal is not None:
                 print("sending action cancellation /gripper_controller/gripper_cmd", flush=True)
@@ -549,7 +449,6 @@ class PieceSender:
         self.pending.cancel()
         self.pending = None
         self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
-        self.finish_attempt(None, message)
 
     def plan_finished(self, response):
         if not response.plan_id:
@@ -558,22 +457,13 @@ class PieceSender:
         self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
         self.prepared_moves[response.plan_id] = {
             "kind": self.pending_kind,
-            "request": request,
             "target": numpy.array([request.pickup_position.x, request.pickup_position.y,
                                    request.pickup_position.z]),
             "offsets": numpy.rad2deg(request.joint_offsets),
         }
         if callback is None:
-            self.finish_attempt(True, response.message)
             return response.message
-        self.continuing_plan_id = response.plan_id
-        try:
-            message = callback(response.plan_id)
-        finally:
-            self.continuing_plan_id = None
-        if self.pending is None:
-            self.finish_attempt(True, response.message)
-        return message or response.message
+        return callback(response.plan_id) or response.message
 
     def check_updates(self):
         if self.node is None:
@@ -589,7 +479,6 @@ class PieceSender:
                 if response.success and self.pending_phase == "plan":
                     return self.plan_finished(response)
                 self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
-                self.finish_attempt(bool(response.success), response.message)
                 if response.success and self.pending_kind == "Move robot":
                     self.last_move_position = self.pending_target.copy()
                     self.joint_offsets = self.pending_joint_offsets.copy()
@@ -600,14 +489,13 @@ class PieceSender:
                 return response.message if response.success else self.pending_kind + " failed: " + response.message
             except Exception as error:
                 self.pending_phase = self.pending_on_planned = self.pending_plan_request = None
-                self.finish_attempt(False, str(error))
                 return f"{self.pending_kind} failed: {error}"
         if time.monotonic() >= self.deadline:
             if self.pending_kind == "Roll dice":
                 self.deadline = time.monotonic() + 180.0
                 return "Still waiting for the dice-roll result; another roll is blocked until it finishes."
             message = "Scene request timed out. Check the robot; a requested move may still be running."
-            self.cancel_pending(message)
+            self.cancel_pending()
             return message
         return None
 

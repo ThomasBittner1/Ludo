@@ -4,5 +4,5 @@ at the top of the file you can specify the iphone addresses. make it default the
 For both it should include all the drawovers that are under view. But it should not include Actions, Draw Circle and Windows
 It should keep the CTRL+/- and remembering of the ui location and scale
 
-This may bring some b
+This may need some architectural changes, so we keep the calibrate_dice.py and calibrate_
 
