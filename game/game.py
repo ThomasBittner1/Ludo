@@ -30,7 +30,7 @@ BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_game_prev
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_game_preview.json"
 PIECES_PER_COLOR = 4
 FIX_PIECE_THRESHOLD_MM = 8.0
-MODEL_CIRCLE_DIAMETER_MM = 10.0
+MODEL_CIRCLE_RADIUS_PX = 9
 
 
 class State(enum.Enum):
@@ -39,19 +39,6 @@ class State(enum.Enum):
     rolling_dice = "rolling_dice"
     checking_dice = "checking_dice"
     moving_piece = "moving_piece"
-
-
-def model_circle_radius(fields):
-    """Use the board's average image scale for equally sized model circles."""
-    first, second = numpy.triu_indices(len(fields), k=1)
-    positions = calibrate_board.FIELD_POSITIONS[:, :2]
-    metres = numpy.linalg.norm(positions[first] - positions[second], axis=1)
-    pixels = numpy.linalg.norm(fields[first] - fields[second], axis=1)
-    valid = (metres > 0) & (pixels > 0) & numpy.isfinite(pixels)
-    if not valid.any():
-        return 3
-    pixels_per_metre = float(numpy.median(pixels[valid] / metres[valid]))
-    return max(3, round(pixels_per_metre * MODEL_CIRCLE_DIAMETER_MM / 2000))
 
 
 class BoardWindow(calibrate_board.GameWindow):
@@ -266,12 +253,12 @@ class BoardWindow(calibrate_board.GameWindow):
         if not self.show_model or len(fields) < 2:
             return frame
         result = frame.copy()
-        radius = model_circle_radius(fields)
         for color, positions in self.model.items():
             for field_index in positions:
                 if 0 <= field_index < len(fields):
                     point = tuple(numpy.rint(fields[field_index]).astype(int))
-                    cv2.circle(result, point, radius, setup.piece_detection.COLOR_BGR[color], 2, cv2.LINE_AA)
+                    cv2.circle(result, point, MODEL_CIRCLE_RADIUS_PX,
+                               setup.piece_detection.COLOR_BGR[color], 2, cv2.LINE_AA)
         return result
 
     def closeEvent(self, event):
