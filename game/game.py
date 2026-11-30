@@ -453,9 +453,9 @@ class GameWindow(preview_dialog.PreviewWindow):
         quit_action.triggered.connect(self.close)
 
         actions_menu = self.menuBar().addMenu("&Actions")
-        default_action = actions_menu.addAction("Default")
-        default_action.triggered.connect(
-            lambda _checked=False: self.statusBar().showMessage(self.sender.default_pose()))
+        home_action = actions_menu.addAction("Home")
+        home_action.triggered.connect(
+            lambda _checked=False: self.statusBar().showMessage(self.sender.move_arm_home()))
         for label, posture in (("Open", "piece_open"), ("Close", "close")):
             action = actions_menu.addAction(label)
             action.triggered.connect(lambda _checked=False, posture=posture:

@@ -23,7 +23,6 @@ namespace ludo_player
 {
 namespace
 {
-constexpr bool DISABLE_CEILING_COLLISIONS = false;
 constexpr double CEILING_HEIGHT = 0.38;
 constexpr double CEILING_SIZE = 1.0;
 constexpr double CEILING_THICKNESS = 0.2;
@@ -215,26 +214,23 @@ void Scene::initialize()
     moveit_msgs::msg::CollisionObject ceiling;
     ceiling.id = "ludo_ceiling";
     ceiling.header.frame_id = "world";
-    ceiling.operation = DISABLE_CEILING_COLLISIONS ? ceiling.REMOVE : ceiling.ADD;
+    ceiling.operation = ceiling.ADD;
     ceiling.pose.position.y = CEILING_MIN_Y + CEILING_SIZE / 2;
     ceiling.pose.position.z = CEILING_HEIGHT + CEILING_THICKNESS / 2;
     ceiling.pose.orientation.w = 1.0;
     ceiling.primitives.resize(1);
     ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
     ceiling.primitives[0].dimensions = {CEILING_SIZE, CEILING_SIZE, CEILING_THICKNESS};
-    std::vector<moveit_msgs::msg::CollisionObject> objects;
-    if (!DISABLE_CEILING_COLLISIONS || !interface_.getObjects({ceiling.id}).empty())
-        objects.push_back(ceiling);
+    std::vector<moveit_msgs::msg::CollisionObject> objects{ceiling};
     for (const auto& [name, object] : interface_.getObjects({TRANSFER_FLOOR_ID}))
     {
         auto removal = object;
         removal.operation = removal.REMOVE;
         objects.push_back(removal);
     }
-    if (!objects.empty() && !interface_.applyCollisionObjects(objects))
+    if (!interface_.applyCollisionObjects(objects))
         throw std::runtime_error("Could not initialize the collision ceiling.");
-    if (!objects.empty())
-        ++revision_;
+    ++revision_;
 
     auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     request->components.components = moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX;

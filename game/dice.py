@@ -252,9 +252,9 @@ class DiceWindow(preview_dialog.PreviewWindow):
         action.triggered.connect(self.close)
 
         actions_menu = self.menuBar().addMenu("&Actions")
-        self.default_action = actions_menu.addAction("Default")
-        self.default_action.setEnabled(not self.preview_only)
-        self.default_action.triggered.connect(self.go_to_default)
+        self.home_action = actions_menu.addAction("Home")
+        self.home_action.setEnabled(not self.preview_only)
+        self.home_action.triggered.connect(self.go_home)
         for label, posture in (("Open", "dice_open"), ("Close", "dice_close")):
             action = actions_menu.addAction(label)
             action.setEnabled(not self.preview_only)
@@ -503,12 +503,12 @@ class DiceWindow(preview_dialog.PreviewWindow):
             return
         if self.sender.pending is not None:
             return
-        if not self.sender.default_client.service_is_ready():
-            self.robot_message = "Waiting for /default_pose to move the robot to its initial position…"
+        if not self.sender.home_client.service_is_ready():
+            self.robot_message = "Waiting for /move_arm_home to move the robot to its initial position…"
             return
-        self.go_to_default()
+        self.go_home()
 
-    def go_to_default(self):
+    def go_home(self):
         if self.preview_only:
             self.statusBar().showMessage(self.robot_message)
             return
@@ -516,7 +516,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.statusBar().showMessage("Waiting for the previous robot request.")
             return
         try:
-            self.robot_message = self.sender.default_pose()
+            self.robot_message = self.sender.move_arm_home()
             self.startup_future = self.sender.pending
             self.startup_state = "moving" if self.startup_future is not None else "failed"
         except Exception as error:

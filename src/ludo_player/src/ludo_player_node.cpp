@@ -63,13 +63,13 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), requests);
-        auto jog_service = node->create_service<ludo_player::srv::JogGrasp>(
-            "jog_grasp", [&](const std::shared_ptr<ludo_player::srv::JogGrasp::Request> request,
-                             std::shared_ptr<ludo_player::srv::JogGrasp::Response> response) {
+        auto move_arm_service = node->create_service<ludo_player::srv::MoveArmToPosition>(
+            "move_arm_to_position", [&](const std::shared_ptr<ludo_player::srv::MoveArmToPosition::Request> request,
+                             std::shared_ptr<ludo_player::srv::MoveArmToPosition::Response> response) {
                 try
                 {
                     scene.update_box();
-                    *response = motion.jog(*request);
+                    *response = motion.move_arm_to_position(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -77,15 +77,15 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), requests);
-        auto default_service = node->create_service<ludo_player::srv::DefaultPose>(
-            "default_pose", [&](const std::shared_ptr<ludo_player::srv::DefaultPose::Request>,
-                                std::shared_ptr<ludo_player::srv::DefaultPose::Response> response) {
+        auto home_service = node->create_service<ludo_player::srv::MoveArmHome>(
+            "move_arm_home", [&](const std::shared_ptr<ludo_player::srv::MoveArmHome::Request>,
+                                std::shared_ptr<ludo_player::srv::MoveArmHome::Response> response) {
                 try
                 {
-                    // The explicit Default action clears pieces and their floor; automatic returns keep them.
+                    // The explicit Home action clears pieces and their floor; automatic returns keep them.
                     scene.clear_pieces();
                     scene.update_box();
-                    *response = motion.default_pose();
+                    *response = motion.move_arm_home();
                     response->message = "Cleared all ROS pieces and the transfer floor. " + response->message;
                 }
                 catch (const std::exception& error)
@@ -111,7 +111,7 @@ int main(int argc, char** argv)
                 RCLCPP_INFO(node->get_logger(), "Tilt range calculation took %.3f seconds.", seconds);
             }, rclcpp::ServicesQoS(), requests);
         RCLCPP_INFO(node->get_logger(),
-                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /jog_grasp, /default_pose and /get_tilt_range_tables.");
+                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /move_arm_to_position, /move_arm_home and /get_tilt_range_tables.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
         executor.add_node(node);
         executor.spin();

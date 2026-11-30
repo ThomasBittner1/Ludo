@@ -21,8 +21,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/MovePiecePlan.srv"
   "srv/MovePieceExecute.srv"
   "srv/RollDice.srv"
-  "srv/JogGrasp.srv"
-  "srv/DefaultPose.srv"
+  "srv/MoveArmToPosition.srv"
+  "srv/MoveArmHome.srv"
   "srv/GetTiltRangeTables.srv"
   DEPENDENCIES geometry_msgs
 )

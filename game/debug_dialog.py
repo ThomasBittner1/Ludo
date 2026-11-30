@@ -78,6 +78,7 @@ class DebugDialog(QtWidgets.QDialog):
                              "Move piece: /move_piece", "Move robot: /move_piece",
                              "Move piece: /plan_piece", "Move robot: /plan_piece",
                              "Move piece: /execute_piece", "Move robot: /execute_piece",
+                             "Move robot: /move_arm_to_position", "Offset: /move_arm_to_position",
                              "Move robot: /jog_grasp", "Offset: /jog_grasp",
                              "Roll dice: /roll_dice", "Move robot: /roll_dice")]
             for record in self.records:

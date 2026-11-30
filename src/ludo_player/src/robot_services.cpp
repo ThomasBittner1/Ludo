@@ -235,7 +235,7 @@ std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& reques
         motion->task.add(std::move(detach_propagator));
         motion->add_gripper_propagator("Open gripper after placement", "piece_open", 0.3);
         motion->add_arm_propagator(main_container, "Lift after release", destination_lift_joint_radians, 0.10);
-        motion->add_arm_propagator(main_container, "Default pose", default_joints_, 1.0);
+        motion->add_arm_propagator(main_container, "Home pose", default_joints_, 1.0);
     }
     RCLCPP_INFO(node_->get_logger(), "Planning complete piece task before execution.");
     if (motion->task.plan(1) != moveit::core::MoveItErrorCode::SUCCESS || motion->task.solutions().empty())
@@ -411,7 +411,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     {
         // ** COLLISIONS ** Going back needs normal collisions with all on except the tall extension
         restore_bowl_collisions();
-        motion.add_arm_propagator(main_container, "Default pose", default_joints_, 1.0);
+        motion.add_arm_propagator(main_container, "Home pose", default_joints_, 1.0);
     }
 
     RCLCPP_INFO(node_->get_logger(), "Planning complete dice task before execution.");
@@ -458,7 +458,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     return response;
 }
 
-srv::JogGrasp::Response RobotMotion::jog(const srv::JogGrasp::Request& request)
+srv::MoveArmToPosition::Response RobotMotion::move_arm_to_position(const srv::MoveArmToPosition::Request& request)
 {
     const auto& target = request.target;
     if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z))
@@ -469,7 +469,7 @@ srv::JogGrasp::Response RobotMotion::jog(const srv::JogGrasp::Request& request)
     scene_.allow_contact(arm_interface_.getRobotModel()->getLinkModelNames(), /*all_pieces=*/true);
     try
     {
-        move_arm(joints, "Jog grasp", 0.025);
+        move_arm(joints, "Move arm to position", 0.025);
     }
     catch (...)
     {
@@ -477,20 +477,20 @@ srv::JogGrasp::Response RobotMotion::jog(const srv::JogGrasp::Request& request)
         throw;
     }
     scene_.restore_collisions();
-    srv::JogGrasp::Response response;
+    srv::MoveArmToPosition::Response response;
     response.success = true;
     response.message = "Grasp position adjusted.";
     return response;
 }
 
-srv::DefaultPose::Response RobotMotion::default_pose()
+srv::MoveArmHome::Response RobotMotion::move_arm_home()
 {
     if (default_joints_.empty())
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
-    move_arm(default_joints_, "Default pose", 1.0);
-    srv::DefaultPose::Response response;
+    move_arm(default_joints_, "Home pose", 1.0);
+    srv::MoveArmHome::Response response;
     response.success = true;
     response.message = "Robot returned to its initial position.";
     return response;

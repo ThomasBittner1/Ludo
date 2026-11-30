@@ -14,8 +14,8 @@
 #include <ludo_player/srv/move_piece_plan.hpp>
 #include <ludo_player/srv/move_piece_execute.hpp>
 #include <ludo_player/srv/roll_dice.hpp>
-#include <ludo_player/srv/jog_grasp.hpp>
-#include <ludo_player/srv/default_pose.hpp>
+#include <ludo_player/srv/move_arm_to_position.hpp>
+#include <ludo_player/srv/move_arm_home.hpp>
 #include <ludo_player/srv/get_tilt_range_tables.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
 
@@ -33,8 +33,8 @@ public:
     srv::MovePiecePlan::Response move_piece_plan(const srv::MovePiecePlan::Request& request);
     srv::MovePieceExecute::Response move_piece_execute(const srv::MovePieceExecute::Request& request);
     srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
-    srv::JogGrasp::Response jog(const srv::JogGrasp::Request& request);
-    srv::DefaultPose::Response default_pose();
+    srv::MoveArmToPosition::Response move_arm_to_position(const srv::MoveArmToPosition::Request& request);
+    srv::MoveArmHome::Response move_arm_home();
     srv::GetTiltRangeTables::Response get_tilt_range_tables(const srv::GetTiltRangeTables::Request& request) const;
 
 private:
