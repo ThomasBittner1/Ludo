@@ -23,11 +23,10 @@ class PieceSender:
         self.gripper_goal = None
         self.last_move_position = None
         self.joint_offsets = None
-        self.tilt_heights = None
         self.tilt_ranges = None
         self.zero_tilt_distances = {}
-        self.tilt_pending = None
-        self.tilt_error = "waiting for the robot"
+        self.future_getTiltRangeTables = None
+        self.tilt_error = "not requested"
         self.error = ""
         try:
             import rclpy.context
@@ -75,28 +74,37 @@ class PieceSender:
         self.deadline = time.monotonic() + (120.0 if direct_move else 180.0)
         return None
 
-    def prepare_tilt_ranges(self, heights):
-        self.tilt_heights = tuple(heights)
+    def request_tilt_ranges(self, heights):
+        """Send the tilt table request now, returning an error if it cannot start."""
+        if self.node is None:
+            return self.error
+        if self.future_getTiltRangeTables is not None:
+            return "Tilt range calculation already in progress."
         self.tilt_ranges = None
         self.zero_tilt_distances = {}
-        self.tilt_error = "waiting for the robot"
+        if not self.client_getTiltRangeTables.service_is_ready():
+            self.tilt_error = "Tilt range service unavailable. Start the ludo_player launch."
+            return self.tilt_error
+        import ludo_player.srv
+
+        request = ludo_player.srv.GetTiltRangeTables.Request()
+        request.pickup_height, request.lifted_height = heights
+        print(f"sending service /get_tilt_range_tables: pickup_height={request.pickup_height}, lifted_height={request.lifted_height} (world m)", flush=True)
+        try:
+            self.future_getTiltRangeTables = self.client_getTiltRangeTables.call_async(request)
+        except Exception as error:
+            self.tilt_error = f"unavailable: {error}"
+            return "Tilt range request failed: " + str(error)
+        self.tilt_deadline = time.monotonic() + 120.0
+        self.tilt_error = "calculating…"
+        return None
 
     def refresh_tilt_ranges(self):
-        if self.tilt_heights is None or self.tilt_ranges is not None:
+        """Collect a completed tilt table request or report its timeout."""
+        if self.future_getTiltRangeTables is None:
             return None
-        if self.tilt_pending is None:
-            if not self.client_getTiltRangeTables.service_is_ready():
-                return None
-            import ludo_player.srv
-
-            request = ludo_player.srv.GetTiltRangeTables.Request()
-            request.pickup_height, request.lifted_height = self.tilt_heights
-            print(f"sending service /get_tilt_range_tables: pickup_height={request.pickup_height}, lifted_height={request.lifted_height} (world m)", flush=True)
-            self.tilt_pending = self.client_getTiltRangeTables.call_async(request)
-            self.tilt_deadline = time.monotonic() + 120.0
-            self.tilt_error = "calculating…"
-        if self.tilt_pending.done():
-            future, self.tilt_pending = self.tilt_pending, None
+        if self.future_getTiltRangeTables.done():
+            future, self.future_getTiltRangeTables = self.future_getTiltRangeTables, None
             try:
                 response = future.result()
                 if not response.success:
@@ -109,12 +117,11 @@ class PieceSender:
                 return "Tilt ranges ready."
             except Exception as error:
                 self.tilt_error = f"unavailable: {error}"
-                self.tilt_heights = None
                 return "Tilt range calculation failed: " + str(error)
         if time.monotonic() >= self.tilt_deadline:
-            self.client_getTiltRangeTables.remove_pending_request(self.tilt_pending)
-            self.tilt_pending.cancel()
-            self.tilt_pending = self.tilt_heights = None
+            self.client_getTiltRangeTables.remove_pending_request(self.future_getTiltRangeTables)
+            self.future_getTiltRangeTables.cancel()
+            self.future_getTiltRangeTables = None
             self.tilt_error = "calculation timed out"
             return "Tilt range calculation timed out."
         return None
@@ -424,7 +431,7 @@ class PieceSender:
         error = self.submit_move(request, self.pending_kind, client=self.client_movePieceExecute)
         return error or "Executing prepared robot movement…"
 
-    def check_updates(self):
+    def process_ros_events(self):
         if self.node is None:
             return None
         self.executor.spin_once(timeout_sec=0.0)
@@ -462,9 +469,9 @@ class PieceSender:
 
     def close(self):
         if self.node is not None:
-            if self.tilt_pending is not None:
-                self.client_getTiltRangeTables.remove_pending_request(self.tilt_pending)
-                self.tilt_pending.cancel()
+            if self.future_getTiltRangeTables is not None:
+                self.client_getTiltRangeTables.remove_pending_request(self.future_getTiltRangeTables)
+                self.future_getTiltRangeTables.cancel()
             if self.pending is not None:
                 self.cancel_pending()
             self.executor.shutdown()

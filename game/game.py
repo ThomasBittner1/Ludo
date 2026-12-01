@@ -144,12 +144,12 @@ class BoardWindow(calibrate_board.GameWindow):
         if not any(field >= 0 for positions in self.model.values() for field in positions):
             self.statusBar().showMessage("Initialization needs at least one observed piece.")
             return
-        if self.sender is None:
-            self.sender = ros_scene.PieceSender()
         if self.sender.pending is not None:
             self.statusBar().showMessage("Wait for the current robot request before initializing.")
             return
-        self.sender.prepare_tilt_ranges(calibrate_board.TILT_TABLE_HEIGHTS)
+        if self.sender.tilt_ranges is None and self.sender.future_getTiltRangeTables is None:
+            self.statusBar().showMessage(self.sender.error or self.sender.tilt_error)
+            return
         self.set_state(State.fixing_pieces)
         self.fixing_active = True
         self.checked_observation_sequence = self.observation_sequence
@@ -167,12 +167,11 @@ class BoardWindow(calibrate_board.GameWindow):
         logging.info("%s", message)
 
     def tick_state_machine(self):
-        if self.sender is None:
+        if not self.timer.isActive():
+            self.state_timer.stop()
+            self.stop_fixing(self.statusBar().currentMessage())
             return
         try:
-            message = self.sender.check_updates()
-            if message and self.fixing_active:
-                self.statusBar().showMessage(message)
             if self.state is State.fixing_pieces and self.fixing_active:
                 self.fixing_pieces()
         except (OSError, ValueError, RuntimeError) as error:
@@ -235,7 +234,7 @@ class BoardWindow(calibrate_board.GameWindow):
         if self.sender.pending is not None:
             return
         if self.sender.tilt_ranges is None:
-            if self.sender.tilt_heights is None:
+            if self.sender.future_getTiltRangeTables is None:
                 self.stop_fixing(f"Cannot fix pieces: {self.sender.tilt_error}")
             else:
                 self.statusBar().showMessage("Waiting for robot tilt ranges before fixing pieces.")
@@ -265,9 +264,6 @@ class BoardWindow(calibrate_board.GameWindow):
         self.state_timer.stop()
         self.saved_settings["show_model"] = self.show_model
         super().closeEvent(event)
-        if self.sender is not None:
-            sender, self.sender = self.sender, None
-            sender.close()
 
 
 def main():
@@ -276,8 +272,10 @@ def main():
     with contextlib.ExitStack() as cleanup:
         board_source = cleanup.enter_context(preview_dialog.VideoSource(BOARD_CAMERA_URL))
         dice_source = cleanup.enter_context(preview_dialog.VideoSource(DICE_CAMERA_URL))
+        sender = ros_scene.PieceSender()
+        cleanup.callback(sender.close)
         board_window = BoardWindow(
-            board_source, calibration_mode=False, settings_path=BOARD_PREVIEW_JSON, title="Board")
+            board_source, sender, calibration_mode=False, settings_path=BOARD_PREVIEW_JSON, title="Board")
         cleanup.callback(board_window.close)
         board_window.closed.connect(board_source.close)
         dice_window = calibrate_dice.DiceWindow(

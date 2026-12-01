@@ -10,7 +10,7 @@
   ],
   "display_state": {
     "mask_enabled": true,
-    "show_fields": false,
+    "show_fields": true,
     "show_arucos": false,
     "show_pieces": true,
     "show_joint_offsets": true,
@@ -34,5 +34,6 @@
       "green": true,
       "red": true
     }
-  }
+  },
+  "window_geometry": "AdnQywADAAAAAAHQAAAAigAACUQAAAgGAAAB0AAAANQAAAlEAAAIBgAAAAAAAAAADwAAAAHQAAAA1AAACUQAAAgG"
 }

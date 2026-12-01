@@ -550,7 +550,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def tick(self):
         try:
             if self.calibration_mode:
-                message = self.sender.check_updates()
+                message = self.sender.process_ros_events()
                 if message:
                     self.robot_message = message
                     self.statusBar().showMessage(message)

@@ -360,10 +360,8 @@ class GameImagePreview(preview_dialog.ImagePreview):
 
 
 class GameWindow(preview_dialog.PreviewWindow):
-    def __init__(self, source, sender=None, *, calibration_mode=True,
+    def __init__(self, source, sender, *, calibration_mode=True,
                  settings_path=GAME_PREVIEW_JSON, title="Game"):
-        if calibration_mode and sender is None:
-            raise ValueError("Board calibration requires a robot sender.")
         super().__init__(title, settings_path, image=GameImagePreview(), source=source)
         self.observation_sequence = 0
         self.observation_received_at = None
@@ -371,8 +369,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         self.window_title = title
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender
-        if self.calibration_mode:
-            self.sender.prepare_tilt_ranges(TILT_TABLE_HEIGHTS)
+        tilt_error = self.sender.request_tilt_ranges(TILT_TABLE_HEIGHTS)
         self.detectors = load_detectors()
         self.mapper = board_mapping.BoardMapping(BOARD_YAML)
         self.set_saved_offsets(load_joint_offsets())
@@ -426,7 +423,7 @@ class GameWindow(preview_dialog.PreviewWindow):
             offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
             offset_layout.addWidget(self.offset_controls)
         self.create_menus()
-        self.statusBar().showMessage((sender.error or "Ready.") if self.calibration_mode else piece_message)
+        self.statusBar().showMessage(tilt_error or ("Ready." if self.calibration_mode else piece_message))
         self.pause_changed.connect(self.on_pause_changed)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(30)
@@ -743,13 +740,13 @@ class GameWindow(preview_dialog.PreviewWindow):
 
     def tick(self):
         try:
+            previous_ranges = self.sender.tilt_ranges
+            message = self.sender.process_ros_events()
+            if self.sender.tilt_ranges is not previous_ranges:
+                self.preview_dirty = True
+            if message:
+                self.statusBar().showMessage(message)
             if self.calibration_mode:
-                previous_ranges = self.sender.tilt_ranges
-                message = self.sender.check_updates()
-                if self.sender.tilt_ranges is not previous_ranges:
-                    self.preview_dirty = True
-                if message:
-                    self.statusBar().showMessage(message)
                 self.offset_controls.update_offsets()
             if self.menu_open:
                 return
