@@ -15,7 +15,7 @@ class PieceSender:
         self.node = None
         self.context = None
         self.pending = None
-        self.roll_client = None
+        self.client_rollDice = None
         self.pending_client = None
         self.pending_kind = "Request"
         self.pending_phase = None
@@ -51,13 +51,13 @@ class PieceSender:
         self.node = rclpy.node.Node("ludo_camera", context=self.context)
         self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
         self.executor.add_node(self.node)
-        self.move_arm_client = self.node.create_client(ludo_player.srv.MoveArmToPosition, "/move_arm_to_position")
-        self.gripper_client = rclpy.action.ActionClient(
+        self.client_moveArmToPosition = self.node.create_client(ludo_player.srv.MoveArmToPosition, "/move_arm_to_position")
+        self.client_gripperCommand = rclpy.action.ActionClient(
             self.node, control_msgs.action.GripperCommand, "/gripper_controller/gripper_cmd")
-        self.home_client = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
-        self.plan_client = self.node.create_client(ludo_player.srv.MovePiecePlan, "/move_piece_plan")
-        self.execute_client = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
-        self.tilt_client = self.node.create_client(ludo_player.srv.GetTiltRangeTables, "/get_tilt_range_tables")
+        self.client_moveArmHome = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
+        self.client_movePiecePlan = self.node.create_client(ludo_player.srv.MovePiecePlan, "/move_piece_plan")
+        self.client_movePieceExecute = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
+        self.client_getTiltRangeTables = self.node.create_client(ludo_player.srv.GetTiltRangeTables, "/get_tilt_range_tables")
 
     def finish_request(self, success, message):
         """Publish a terminal request result for controllers without interpreting status text."""
@@ -86,7 +86,7 @@ class PieceSender:
         return None
 
     def submit_plan(self, request, kind, on_planned=None):
-        error = self.submit_move(request, kind, client=self.plan_client)
+        error = self.submit_move(request, kind, client=self.client_movePiecePlan)
         if error is None:
             self.pending_phase = "plan"
             self.pending_on_planned = on_planned
@@ -103,14 +103,14 @@ class PieceSender:
         if self.tilt_heights is None or self.tilt_ranges is not None:
             return None
         if self.tilt_pending is None:
-            if not self.tilt_client.service_is_ready():
+            if not self.client_getTiltRangeTables.service_is_ready():
                 return None
             import ludo_player.srv
 
             request = ludo_player.srv.GetTiltRangeTables.Request()
             request.pickup_height, request.lifted_height = self.tilt_heights
             print(f"sending service /get_tilt_range_tables: pickup_height={request.pickup_height}, lifted_height={request.lifted_height} (world m)", flush=True)
-            self.tilt_pending = self.tilt_client.call_async(request)
+            self.tilt_pending = self.client_getTiltRangeTables.call_async(request)
             self.tilt_deadline = time.monotonic() + 120.0
             self.tilt_error = "calculating…"
         if self.tilt_pending.done():
@@ -130,7 +130,7 @@ class PieceSender:
                 self.tilt_heights = None
                 return "Tilt range calculation failed: " + str(error)
         if time.monotonic() >= self.tilt_deadline:
-            self.tilt_client.remove_pending_request(self.tilt_pending)
+            self.client_getTiltRangeTables.remove_pending_request(self.tilt_pending)
             self.tilt_pending.cancel()
             self.tilt_pending = self.tilt_heights = None
             self.tilt_error = "calculation timed out"
@@ -211,7 +211,7 @@ class PieceSender:
         """Prepare a move without moving; optionally call on_planned(plan_id) on success."""
         if self.node is None:
             return self.error
-        error = self.request_error(self.plan_client)
+        error = self.request_error(self.client_movePiecePlan)
         if error:
             return error
         import ludo_player.srv
@@ -226,9 +226,6 @@ class PieceSender:
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
         request = ludo_player.srv.MovePiecePlan.Request()
-        if (not hasattr(request, "pieces") or not hasattr(request, "move_to_pickup_only")
-                or not hasattr(request, "pickup_tilt_radians")):
-            return "MovePiecePlan interface outdated. Rebuild ludo_player and source install/setup.bash."
         if not move_to_pickup_only and not pieces:
             return "Pickup requires a camera snapshot with the selected piece first."
         if pieces:
@@ -289,7 +286,7 @@ class PieceSender:
         """Execute a previously prepared plan without calculating another path."""
         if self.node is None:
             return self.error
-        error = self.request_error(self.execute_client)
+        error = self.request_error(self.client_movePieceExecute)
         if error:
             return error
         if not isinstance(plan_id, str) or not plan_id:
@@ -304,7 +301,7 @@ class PieceSender:
             self.pending_target = prepared["target"].copy()
             self.pending_joint_offsets = prepared["offsets"].copy()
         print(f"sending service /move_piece_execute: plan_id={plan_id}", flush=True)
-        error = self.submit_move(request, kind, client=self.execute_client)
+        error = self.submit_move(request, kind, client=self.client_movePieceExecute)
         if error is None:
             self.prepared_moves.pop(plan_id, None)
         return error or "Executing prepared robot movement…"
@@ -319,9 +316,9 @@ class PieceSender:
         request = ludo_player.srv.RollDice.Request()
         if not hasattr(request, "move_to_pickup_only") or not hasattr(request, "joint_offsets"):
             return "RollDice service interface outdated. Rebuild ludo_player and source install/setup.bash."
-        if self.roll_client is None:
-            self.roll_client = self.node.create_client(ludo_player.srv.RollDice, "/roll_dice")
-        error = self.request_error(self.roll_client)
+        if self.client_rollDice is None:
+            self.client_rollDice = self.node.create_client(ludo_player.srv.RollDice, "/roll_dice")
+        error = self.request_error(self.client_rollDice)
         if error:
             return error
         position = numpy.asarray(pickup_position, dtype=numpy.float64)
@@ -338,13 +335,13 @@ class PieceSender:
             self.pending_joint_offsets = offsets.copy()
         print(f"sending service /roll_dice: pickup={position.tolist()} (world m), "
               f"joint_offsets_deg={offsets.tolist()}, move_to_pickup_only={move_to_pickup_only}", flush=True)
-        error = self.submit_move(request, "Move robot" if move_to_pickup_only else "Roll dice", client=self.roll_client)
+        error = self.submit_move(request, "Move robot" if move_to_pickup_only else "Roll dice", client=self.client_rollDice)
         return error or ("Moving to dice…" if move_to_pickup_only else "Rolling dice…")
 
     def adjust(self, target, *, gripper_tilt_degrees, joint_offsets=None):
         if self.node is None:
             return self.error
-        error = self.request_error(self.move_arm_client)
+        error = self.request_error(self.client_moveArmToPosition)
         if error:
             return error
         import ludo_player.srv
@@ -365,20 +362,20 @@ class PieceSender:
         self.joint_offsets = None
         print(f"sending service /move_arm_to_position: target={position.tolist()} (world m), "
               f"gripper_tilt_degrees={gripper_tilt_degrees}, joint_offsets_deg={offsets.tolist()}", flush=True)
-        error = self.submit_move(request, "Offset", client=self.move_arm_client)
+        error = self.submit_move(request, "Offset", client=self.client_moveArmToPosition)
         return error or "Adjusting joint offsets…"
 
     def move_arm_home(self):
         if self.node is None:
             return self.error
-        error = self.request_error(self.home_client)
+        error = self.request_error(self.client_moveArmHome)
         if error:
             return error
         import ludo_player.srv
 
         request = ludo_player.srv.MoveArmHome.Request()
         print("sending service /move_arm_home", flush=True)
-        error = self.submit_move(request, "Home", client=self.home_client)
+        error = self.submit_move(request, "Home", client=self.client_moveArmHome)
         return error or "Moving robot to its initial position…"
 
     def gripper(self, posture):
@@ -386,7 +383,7 @@ class PieceSender:
             return self.error
         if self.pending is not None:
             return "Waiting for the previous robot request."
-        if not self.gripper_client.server_is_ready():
+        if not self.client_gripperCommand.server_is_ready():
             return "Gripper controller unavailable. Start the robot launch."
         import ament_index_python.packages
         import control_msgs.action
@@ -403,13 +400,13 @@ class PieceSender:
         except Exception as error:
             return f"Cannot read gripper target: {error}"
         pending = rclpy.task.Future()
-        self.pending, self.pending_client = pending, self.gripper_client
+        self.pending, self.pending_client = pending, self.client_gripperCommand
         self.pending_kind = "Gripper"
         self.deadline = time.monotonic() + 30.0
         print(f"sending action /gripper_controller/gripper_cmd: posture={posture}, "
               f"position={goal.command.position} m", flush=True)
         try:
-            self.gripper_client.send_goal_async(goal).add_done_callback(
+            self.client_gripperCommand.send_goal_async(goal).add_done_callback(
                 lambda future: self.gripper_sent(future, pending))
         except Exception as error:
             pending.set_exception(error)
@@ -446,7 +443,7 @@ class PieceSender:
             pending.set_exception(error)
 
     def cancel_pending(self, message="Request cancelled locally; robot outcome unknown."):
-        if self.pending_client == self.gripper_client:
+        if self.pending_client == self.client_gripperCommand:
             if self.gripper_goal is not None:
                 print("sending action cancellation /gripper_controller/gripper_cmd", flush=True)
                 self.gripper_goal.cancel_goal_async()
@@ -520,11 +517,11 @@ class PieceSender:
     def close(self):
         if self.node is not None:
             if self.tilt_pending is not None:
-                self.tilt_client.remove_pending_request(self.tilt_pending)
+                self.client_getTiltRangeTables.remove_pending_request(self.tilt_pending)
                 self.tilt_pending.cancel()
             if self.pending is not None:
                 self.cancel_pending()
             self.executor.shutdown()
-            self.gripper_client.destroy()
+            self.client_gripperCommand.destroy()
             self.node.destroy_node()
             self.context.try_shutdown()

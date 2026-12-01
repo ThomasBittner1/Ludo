@@ -443,7 +443,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             return
         if self.sender.pending is not None:
             return
-        if not self.sender.home_client.service_is_ready():
+        if not self.sender.client_moveArmHome.service_is_ready():
             self.robot_message = "Waiting for /move_arm_home to move the robot to its initial position…"
             return
         self.go_home()
