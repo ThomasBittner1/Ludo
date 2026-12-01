@@ -230,14 +230,14 @@ class PieceSender:
                 if (piece_offsets.shape != (4,) or not numpy.isfinite(piece_offsets).all()
                         or not numpy.isfinite(piece_tilt_degrees)):
                     return "Every piece needs four finite joint offsets and a finite tilt in degrees."
-                entry = ludo_player.msg.DetectedPiece()
-                entry.color = piece.color
-                entry.base.header.frame_id = "world"
-                entry.base.point.x, entry.base.point.y, entry.base.point.z = map(float, position)
-                entry.joint_offsets = numpy.deg2rad(piece_offsets).tolist()
-                entry.gripper_tilt_radians = float(numpy.deg2rad(piece_tilt_degrees))
-                entry.grasp_height = float(grasp_height)
-                request.pieces.append(entry)
+                piece_msg = ludo_player.msg.DetectedPiece()
+                piece_msg.color = piece.color
+                piece_msg.base.header.frame_id = "world"
+                piece_msg.base.point.x, piece_msg.base.point.y, piece_msg.base.point.z = map(float, position)
+                piece_msg.joint_offsets = numpy.deg2rad(piece_offsets).tolist()
+                piece_msg.gripper_tilt_radians = float(numpy.deg2rad(piece_tilt_degrees))
+                piece_msg.grasp_height = float(grasp_height)
+                request.pieces.append(piece_msg)
         request.move_to_pickup_only = move_to_pickup_only
         request.pickup_tilt_radians = float(numpy.deg2rad(pickup_tilt_degrees))
         request.lifted_tilt_radians = float(numpy.deg2rad(lifted_tilt_degrees))
