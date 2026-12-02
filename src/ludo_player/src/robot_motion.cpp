@@ -4,6 +4,7 @@
 #include <cmath>
 #include <chrono>
 #include <iomanip>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <angles/angles.h>
@@ -99,15 +100,20 @@ void RobotMotion::wait_for_state(const moveit::core::RobotState& target, const s
             tolerance = default_tolerance;
         if (!std::isfinite(tolerance))
             throw std::invalid_argument(stage_name + ": tolerance for " + joint->getName() + " is not finite.");
-        tolerances.push_back(tolerance);
+        // Leave margin for MoveIt's independent measurement when it validates
+        // the next trajectory, rather than accepting the execution boundary.
+        tolerances.push_back(0.5 * tolerance);
     }
 
     const auto start = std::chrono::steady_clock::now();
     const auto deadline = start + std::chrono::duration<double>(timeout_seconds);
+    constexpr double settling_seconds = 0.2;
+    std::optional<std::chrono::steady_clock::time_point> settled_since;
     const auto context = node_->get_node_base_interface()->get_context();
     std::string last_mismatch = "no fresh joint state received";
-    RCLCPP_INFO(node_->get_logger(), "%s: waiting up to %.3f seconds for %s joints.",
-                stage_name.c_str(), timeout_seconds, group_name.c_str());
+    RCLCPP_INFO(node_->get_logger(),
+                "%s: waiting up to %.3f seconds for %s joints to stay within half the execution tolerance for %.3f seconds.",
+                stage_name.c_str(), timeout_seconds, group_name.c_str(), settling_seconds);
     while (rclcpp::ok(context))
     {
         const double remaining = std::chrono::duration<double>(deadline - std::chrono::steady_clock::now()).count();
@@ -142,18 +148,32 @@ void RobotMotion::wait_for_state(const moveit::core::RobotState& target, const s
                 mismatch << joint->getName() << " measured " << measured[0] * scale
                          << units << ", target " << expected[0] * scale
                          << units << ", error " << error * scale << units
-                         << " (allowed " << tolerances[index] * scale << units << ")";
+                         << " (settling tolerance " << tolerances[index] * scale << units << ")";
             }
             last_mismatch = mismatch.str();
-            if (last_mismatch.empty() && std::chrono::steady_clock::now() <= deadline && rclcpp::ok(context))
-            {
-                const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-                RCLCPP_INFO(node_->get_logger(), "%s: joints reached the target after %.3f seconds.",
-                            stage_name.c_str(), elapsed);
-                return;
-            }
             if (last_mismatch.empty())
-                last_mismatch = "no matching fresh joint state received before the deadline";
+            {
+                const auto now = std::chrono::steady_clock::now();
+                if (!settled_since)
+                    settled_since = now;
+                if (now - *settled_since >= std::chrono::duration<double>(settling_seconds) &&
+                    now <= deadline && rclcpp::ok(context))
+                {
+                    const double elapsed = std::chrono::duration<double>(now - start).count();
+                    RCLCPP_INFO(node_->get_logger(), "%s: joints settled at the target after %.3f seconds.",
+                                stage_name.c_str(), elapsed);
+                    return;
+                }
+                last_mismatch = "joints have not stayed within the settling tolerance for " +
+                                std::to_string(settling_seconds) + " seconds";
+            }
+            else
+                settled_since.reset();
+        }
+        else
+        {
+            settled_since.reset();
+            last_mismatch = "no fresh joint state received";
         }
         const double pause = std::min(0.02,
             std::chrono::duration<double>(deadline - std::chrono::steady_clock::now()).count());

@@ -317,8 +317,17 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                 moveit::core::robotStateToRobotStateMsg(trajectory->getFirstWayPoint(), plan.start_state);
                 trajectory->getRobotTrajectoryMsg(plan.trajectory);
                 auto& interface = gripper != motion.gripper_velocity_scalings.end() ? gripper_interface_ : arm_interface_;
-                if (interface.execute(plan) != moveit::core::MoveItErrorCode::SUCCESS)
-                    throw std::runtime_error(step->creator()->name() + ": execution failed.");
+                const auto executed = interface.execute(plan);
+                if (executed != moveit::core::MoveItErrorCode::SUCCESS)
+                {
+                    auto message = step->creator()->name() + ": execution failed (MoveIt code " +
+                                   std::to_string(executed.val) + ")";
+                    if (!executed.source.empty())
+                        message += " [" + executed.source + "]";
+                    if (!executed.message.empty())
+                        message += ": " + executed.message;
+                    throw std::runtime_error(message);
+                }
             }
         }
         else
