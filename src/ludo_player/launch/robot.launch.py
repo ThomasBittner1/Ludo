@@ -101,6 +101,8 @@ def launch_robot(context):
     player = launch_ros.actions.Node(
         package="ludo_player", executable="ludo_player_node", output="screen",
         parameters=[configuration, {"default_joint_positions": default_positions,
+                                    "joint_state_wait_timeout": launch_ros.parameter_descriptions.ParameterValue(
+                                        launch.substitutions.LaunchConfiguration("joint_state_wait_timeout"), value_type=float),
                                     "bowl_yaml": launch_ros.parameter_descriptions.ParameterValue(
                                         launch.substitutions.LaunchConfiguration("bowl_yaml"), value_type=str)}],
     )
@@ -147,6 +149,8 @@ def launch_robot(context):
 
 def generate_launch_description():
     return launch.LaunchDescription([
+        launch.actions.DeclareLaunchArgument("joint_state_wait_timeout", default_value="10.0",
+                                            description="Maximum seconds for a wait stage to reach its planned joint state."),
         launch.actions.DeclareLaunchArgument("bowl_yaml", default_value="",
                                             description="Bowl YAML path; empty uses the workspace setup file."),
         launch.actions.DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),

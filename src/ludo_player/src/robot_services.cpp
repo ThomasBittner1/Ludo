@@ -33,6 +33,12 @@ struct RobotMotion::MotionTask
     planning_scene::PlanningScenePtr initial_scene;
     std::size_t scene_revision = 0;
     std::map<const mtc::Stage*, double> gripper_velocity_scalings;
+    struct StateWait
+    {
+        std::string group_name;
+        double timeout_seconds;
+    };
+    std::map<const mtc::Stage*, StateWait> state_waits;
     bool move_to_pickup_only = false;
 
     mtc::stages::MoveTo* add_arm_propagator(mtc::ContainerBase& container, const std::string& name,
@@ -51,6 +57,23 @@ struct RobotMotion::MotionTask
         auto* stage = arm_move_propagator.get();
         container.insert(std::move(arm_move_propagator));
         return stage;
+    }
+
+    void add_wait_for_state(mtc::ContainerBase& container, const std::string& name,
+                            const std::string& group_name = "arm",
+                            std::optional<double> timeout_seconds = std::nullopt)
+    {
+        const double timeout = timeout_seconds.value_or(
+            node->get_parameter_or<double>("joint_state_wait_timeout", 10.0));
+        if (!std::isfinite(timeout) || timeout <= 0.0)
+            throw std::invalid_argument("Joint-state wait timeout must be a positive finite number of seconds.");
+        if (!task.getRobotModel()->getJointModelGroup(group_name))
+            throw std::invalid_argument("Unknown joint group for state wait: " + group_name);
+        // Pass the planned state through unchanged; execute_steps waits on measured joints.
+        auto stage = std::make_unique<mtc::stages::ModifyPlanningScene>(name);
+        stage->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
+        state_waits.emplace(stage.get(), StateWait{group_name, timeout});
+        container.insert(std::move(stage));
     }
 
     void add_gripper_propagator(const std::string& name, const std::string& pose_name,
@@ -210,6 +233,7 @@ std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& reques
     }
     motion->add_gripper_propagator("Open gripper", "piece_open", 0.3);
     motion->add_arm_propagator(main_container, "Approach pickup", lifted_joint_radians, 0.3);
+    motion->add_wait_for_state(main_container, "Wait for pickup approach");
     motion->add_arm_propagator(main_container, "Lower to pickup", pickup_joint_radians, 0.01);
     if (!request.move_to_pickup_only)
     {
@@ -272,6 +296,13 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
         if (dynamic_cast<const mtc::stages::FixedState*>(step->creator()))
             return;
         RCLCPP_INFO(node_->get_logger(), "Execute: %s", step->creator()->name().c_str());
+        const auto wait = motion.state_waits.find(step->creator());
+        if (wait != motion.state_waits.end())
+        {
+            wait_for_state(step->start()->scene()->getCurrentState(), wait->second.group_name,
+                           wait->second.timeout_seconds, step->creator()->name());
+            return;
+        }
         const auto trajectory = step->trajectory();
         if (trajectory && !trajectory->empty())
         {
