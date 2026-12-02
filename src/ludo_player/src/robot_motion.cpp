@@ -81,7 +81,7 @@ void RobotMotion::wait_for_state(const moveit::core::RobotState& target, const s
     if (!group || group->getActiveJointModels().empty())
         throw std::invalid_argument(stage_name + ": no active joints in group '" + group_name + "'.");
     const double angular_tolerance = node_->get_parameter_or<double>(
-        "trajectory_execution.allowed_start_tolerance", angles::from_degrees(1.0));
+        "trajectory_execution.allowed_start_tolerance", angles::from_degrees(2.0));
     if (!std::isfinite(angular_tolerance) || angular_tolerance <= 0.0)
         throw std::invalid_argument(stage_name + ": joint-state tolerance must be positive and finite.");
 

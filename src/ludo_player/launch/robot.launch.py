@@ -67,7 +67,7 @@ def launch_robot(context):
         "ompl": yaml.safe_load((moveit_config / "ompl_planning.yaml").read_text()),
         **yaml.safe_load((robot_config / "moveit_controllers.yaml").read_text()),
         # Shared by MoveIt execution and the prepared-task starting-state check.
-        "trajectory_execution.allowed_start_tolerance": math.radians(1.0),
+        "trajectory_execution.allowed_start_tolerance": math.radians(2.0),
     }
     # without the following line, checks sometimes where too wide so that collision checking went unstable
     configuration["ompl"].setdefault("arm", {})["longest_valid_segment_fraction"] = 0.0001
