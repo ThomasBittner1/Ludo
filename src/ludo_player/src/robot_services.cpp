@@ -232,7 +232,7 @@ std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& reques
         motion->task.add(std::move(allow_contact_propagator));
     }
     motion->add_gripper_propagator("Open gripper", "piece_open", 0.3);
-    motion->add_arm_propagator(main_container, "Approach pickup", lifted_joint_radians, 0.3);
+    motion->add_arm_propagator(main_container, "Approach pickup", lifted_joint_radians, 0.15);
     motion->add_wait_for_state(main_container, "Wait for pickup approach");
     motion->add_arm_propagator(main_container, "Lower to pickup", pickup_joint_radians, 0.01);
     if (!request.move_to_pickup_only)
