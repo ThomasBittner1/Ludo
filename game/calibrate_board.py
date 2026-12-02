@@ -33,12 +33,12 @@ DISPLAY_DEFAULTS = {
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 ARM_JOINTS = joint_offsets.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
-BOARD_Y_OFFSET = 0.012  # Board is this much farther from the robot in +Y, metres.
+BOARD_Y_OFFSET = -0.012  # Board is 12 mm farther away in -Y after the 180-degree base turn.
 COLORS = False
 PLAYER_COLORS = ((210, 139, 22), (64, 68, 215), (21, 173, 224), (91, 150, 36))  # BGR
 
 DO_RECORD = False
-PLAY_FROM_RECORDING = "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
+PLAY_FROM_RECORDING = False # "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
 CAMERA_URL = preview_dialog.DEFAULT_URL
 
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
@@ -53,7 +53,7 @@ TILT_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
                      BOARD_HEIGHT + PICKUP_HEIGHT + LIFT_HEIGHT)
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
-# Left and right are from the robot's perspective (opposite to us).
+# Left and right follow the robot's current base orientation.
 ARUCOS = {marker["id"]: marker["corners"]
           for marker in BOARD_DATA["robot_coordinates"]["aruco_markers"]}
 

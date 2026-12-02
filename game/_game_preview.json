@@ -9,7 +9,7 @@
     451
   ],
   "display_state": {
-    "mask_enabled": true,
+    "mask_enabled": false,
     "show_fields": true,
     "show_arucos": false,
     "show_pieces": true,
@@ -35,5 +35,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAHQAAAAigAACUQAAAgGAAAB0AAAANQAAAlEAAAIBgAAAAAAAAAADwAAAAHQAAAA1AAACUQAAAgG"
+  "window_geometry": "AdnQywADAAAAAAHQAAAAiQAACUQAAAgFAAAB0AAAANMAAAlEAAAIBQAAAAAAAAAADwAAAAHQAAAA0wAACUQAAAgF"
 }

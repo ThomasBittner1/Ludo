@@ -25,7 +25,8 @@ namespace
 constexpr double CEILING_HEIGHT = 0.38;
 constexpr double CEILING_SIZE = 1.0;
 constexpr double CEILING_THICKNESS = 0.2;
-constexpr double CEILING_MIN_Y = 0.01425;
+// The board is on -Y after rotating the mounted robot base by 180 degrees.
+constexpr double CEILING_MAX_Y = -0.01425;
 constexpr double PIECE_COLLISION_EXTRA_HEIGHT = 0.005;
 // Separate the colored overlay from the collision surface to prevent flickering.
 constexpr double SHORT_EXTENSION_VISUAL_OFFSET = 0.0001;
@@ -214,7 +215,7 @@ void Scene::initialize()
     ceiling.id = "ludo_ceiling";
     ceiling.header.frame_id = "world";
     ceiling.operation = ceiling.ADD;
-    ceiling.pose.position.y = CEILING_MIN_Y + CEILING_SIZE / 2;
+    ceiling.pose.position.y = CEILING_MAX_Y - CEILING_SIZE / 2;
     ceiling.pose.position.z = CEILING_HEIGHT + CEILING_THICKNESS / 2;
     ceiling.pose.orientation.w = 1.0;
     ceiling.primitives.resize(1);
@@ -556,7 +557,7 @@ void Scene::publish_environment_markers()
     ceiling.id = 0;
     ceiling.type = ceiling.CUBE;
     ceiling.action = ceiling.ADD;
-    ceiling.pose.position.y = CEILING_MIN_Y + CEILING_SIZE / 2;
+    ceiling.pose.position.y = CEILING_MAX_Y - CEILING_SIZE / 2;
     ceiling.pose.position.z = CEILING_HEIGHT + CEILING_THICKNESS / 2;
     ceiling.pose.orientation.w = 1.0;
     ceiling.scale.x = CEILING_SIZE;

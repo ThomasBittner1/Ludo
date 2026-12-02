@@ -7,7 +7,7 @@ joint_trajectory_executor:
       - joint4
 
     step_names: [home]
-    home: [0.0, -1.0, -0.35, 1.9]  # joint1 through joint4, in radians; base turned 90 degrees right.
+    home: [0.0, -1.0, -0.35, 1.9]  # joint1 through joint4, in radians relative to the mounted robot base.
 
     duration: 3.0
     epsilon: 0.01

@@ -20,7 +20,7 @@ inline constexpr double BOWL_TRANSFER_INWARD_THICKNESS = -0.010;  // Negative sh
 
 // Sample the same four cubic Bezier arcs used by the Dice circle preview.
 // Circle control corners are in world-frame metres, ordered top-left, top-right,
-// bottom-right, bottom-left (robot +X is up, +Y is left).
+// bottom-right, bottom-left (robot -X is up, -Y is left after the base remount).
 std::vector<geometry_msgs::msg::Point> sample_bowl_circle(
     const std::array<geometry_msgs::msg::Point, 4>& corners);
 

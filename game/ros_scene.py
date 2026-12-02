@@ -26,6 +26,7 @@ class PieceSender:
         self.tilt_ranges = None
         self.zero_tilt_distances = {}
         self.future_getTiltRangeTables = None
+        self.tilt_request_heights = None
         self.tilt_error = "not requested"
         self.error = ""
         try:
@@ -75,15 +76,16 @@ class PieceSender:
         return None
 
     def request_tilt_ranges(self, heights):
-        """Send the tilt table request now, returning an error if it cannot start."""
+        """Request tilt tables, queuing the heights until ROS discovers the service."""
         if self.node is None:
             return self.error
-        if self.future_getTiltRangeTables is not None:
+        if self.future_getTiltRangeTables is not None or self.tilt_request_heights is not None:
             return "Tilt range calculation already in progress."
         self.tilt_ranges = None
         self.zero_tilt_distances = {}
         if not self.client_getTiltRangeTables.service_is_ready():
-            self.tilt_error = "Tilt range service unavailable. Start the ludo_player launch."
+            self.tilt_request_heights = tuple(heights)
+            self.tilt_error = "Waiting for tilt range service /get_tilt_range_tables… Retrying automatically."
             return self.tilt_error
         import ludo_player.srv
 
@@ -100,7 +102,12 @@ class PieceSender:
         return None
 
     def refresh_tilt_ranges(self):
-        """Collect a completed tilt table request or report its timeout."""
+        """Send a queued request after discovery, then collect its result or timeout."""
+        if self.tilt_request_heights is not None:
+            if not self.client_getTiltRangeTables.service_is_ready():
+                return None
+            heights, self.tilt_request_heights = self.tilt_request_heights, None
+            return self.request_tilt_ranges(heights) or "Calculating tilt ranges…"
         if self.future_getTiltRangeTables is None:
             return None
         if self.future_getTiltRangeTables.done():

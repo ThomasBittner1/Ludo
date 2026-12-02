@@ -16,9 +16,9 @@ CIRCLE_COLORS = {"bowl_base": "cyan", "bowl_mid": "magenta", "bowl_tip": "yellow
 
 
 def ordered_corners(points):
-    """Top-left, top-right, bottom-right, bottom-left; robot +X is up, +Y is left."""
-    rows = sorted(points, key=lambda point: (-point[0], -point[1]))
-    return sorted(rows[:2], key=lambda point: -point[1]) + sorted(rows[2:], key=lambda point: point[1])
+    """Top-left, top-right, bottom-right, bottom-left; robot -X is up, -Y is left."""
+    rows = sorted(points, key=lambda point: (point[0], point[1]))
+    return sorted(rows[:2], key=lambda point: point[1]) + sorted(rows[2:], key=lambda point: -point[1])
 
 
 def inscribed_curve(corners):
