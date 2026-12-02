@@ -2,11 +2,13 @@
 #include <ludo_player/bowl_collision.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <angles/angles.h>
 #include <moveit/robot_state/conversions.hpp>
 #include <moveit/task_constructor/container.h>
@@ -20,6 +22,22 @@
 namespace ludo_player
 {
 namespace mtc = moveit::task_constructor;
+
+namespace
+{
+// Clear distance between the inner pad faces, in millimetres. Edit each pose independently.
+constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_GAPS_MM{{
+    {"open_piece", 20.0},
+    {"open_dice", 30.0},
+    {"close_piece", 8.0},
+    {"close_dice", 10.0},
+    {"release_piece", 14.0},
+}};
+
+// Calibration: 23 mm pad gap at joint zero; each finger moves half the gap change.
+constexpr double GRIPPER_ZERO_GAP_MM = 23.0;
+constexpr double GRIPPER_JOINT_METRES_PER_GAP_MM = 0.0005;
+}  // namespace
 
 struct RobotMotion::MotionTask
 {
@@ -76,7 +94,7 @@ struct RobotMotion::MotionTask
         container.insert(std::move(stage));
     }
 
-    void add_gripper_propagator(const std::string& name, const std::string& pose_name,
+    void add_gripper_propagator(const std::string& name, double joint_position,
                                 double velocity_scaling,
                                 std::optional<double> acceleration_scaling = std::nullopt)
     {
@@ -85,7 +103,7 @@ struct RobotMotion::MotionTask
         planner->setMaxAccelerationScalingFactor(acceleration_scaling.value_or(velocity_scaling));
         auto gripper_move_propagator = std::make_unique<mtc::stages::MoveTo>(name, planner);
         gripper_move_propagator->setGroup("gripper");
-        gripper_move_propagator->setGoal(pose_name);
+        gripper_move_propagator->setGoal(std::map<std::string, double>{{"gripper_left_joint", joint_position}});
         gripper_move_propagator->setTimeout(5.0);
         gripper_move_propagator->restrictDirection(mtc::stages::MoveTo::FORWARD);
         gripper_velocity_scalings[gripper_move_propagator.get()] = velocity_scaling;
@@ -140,6 +158,41 @@ void require_start_state(const moveit::core::RobotState& actual,
         }
 }
 }  // namespace
+
+void RobotMotion::initialize_gripper_poses()
+{
+    const auto& bounds = gripper_interface_.getRobotModel()->getVariableBounds("gripper_left_joint");
+    for (const auto& [pose, gap_mm] : GRIPPER_GAPS_MM)
+    {
+        if (!std::isfinite(gap_mm) || gap_mm < 0.0)
+            throw std::invalid_argument(std::string(pose) + ": gripper gap must be finite and nonnegative.");
+        const double joint_position = (gap_mm - GRIPPER_ZERO_GAP_MM) * GRIPPER_JOINT_METRES_PER_GAP_MM;
+        if (!std::isfinite(joint_position) || joint_position < bounds.min_position_ ||
+            joint_position > bounds.max_position_)
+            throw std::invalid_argument(std::string(pose) + ": " + std::to_string(gap_mm) +
+                                        " mm gap exceeds gripper travel limits.");
+        gripper_joint_positions_.emplace(pose, joint_position);
+        RCLCPP_INFO(node_->get_logger(), "Gripper pose %s: %.3f mm gap, joint position %.6f m.",
+                    pose, gap_mm, joint_position);
+    }
+}
+
+double RobotMotion::gripper_joint_target(const std::string& pose) const
+{
+    const auto found = gripper_joint_positions_.find(pose);
+    if (found == gripper_joint_positions_.end())
+        throw std::invalid_argument("Unknown gripper pose: " + pose);
+    return found->second;
+}
+
+srv::GetGripperPose::Response RobotMotion::get_gripper_pose(const srv::GetGripperPose::Request& request) const
+{
+    srv::GetGripperPose::Response response;
+    response.joint_position = gripper_joint_target(request.pose);
+    response.success = true;
+    response.message = "Gripper pose: " + request.pose;
+    return response;
+}
 
 std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& request)
 {
@@ -231,13 +284,13 @@ std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& reques
         allow_contact_propagator->allowCollisions("ludo_piece_0", gripper_interface_.getLinkNames(), true);
         motion->task.add(std::move(allow_contact_propagator));
     }
-    motion->add_gripper_propagator("Open gripper", "piece_open", 0.3);
+    motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.3);
     motion->add_arm_propagator(main_container, "Approach pickup", lifted_joint_radians, 0.15);
     motion->add_wait_for_state(main_container, "Wait for pickup approach");
     motion->add_arm_propagator(main_container, "Lower to pickup", pickup_joint_radians, 0.01);
     if (!request.move_to_pickup_only)
     {
-        motion->add_gripper_propagator("Close gripper", "close", 0.3);
+        motion->add_gripper_propagator("Close gripper", gripper_joint_target("close_piece"), 0.3);
         auto attach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Attach piece");
         attach_propagator->attachObject("ludo_piece_0", "piece_grasp_frame");
         motion->task.add(std::move(attach_propagator));
@@ -253,11 +306,11 @@ std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& reques
         motion->add_arm_propagator(*high_path_container, "Lower to destination", release_joint_radians, 0.025);
         transfer_fallbacks->insert(std::move(high_path_container));
         motion->task.add(std::move(transfer_fallbacks));
-        motion->add_gripper_propagator("Release piece slowly", "piece_open_half", 0.05);
+        motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05);
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
         detach_propagator->detachObject("ludo_piece_0", "piece_grasp_frame");
         motion->task.add(std::move(detach_propagator));
-        motion->add_gripper_propagator("Open gripper after placement", "piece_open", 0.3);
+        motion->add_gripper_propagator("Open gripper after placement", gripper_joint_target("open_piece"), 0.3);
         motion->add_arm_propagator(main_container, "Lift after release", destination_lift_joint_radians, 0.10);
         motion->add_arm_propagator(main_container, "Home pose", default_joints_, 1.0);
     }
@@ -411,7 +464,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
         motion.task.add(std::move(restore_propagator));
     };
 
-    motion.add_gripper_propagator("Open gripper", "dice_open", 0.3);
+    motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3);
     motion.add_arm_propagator(main_container, "Approach dice", approach_joint_radians, 1.0);
 
     // ** COLLISIONS ** ignore bowl and both extensions against all robot links during lower, close, and lift.
@@ -430,7 +483,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
         const auto release_joint_radians = get_arm_target_radians(release_position, request.joint_offsets, release_tilt_radians);
         if (std::abs(release_joint_radians.at("joint1") - pickup_joint_radians.at("joint1")) > std::acos(-1.0))
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
-        motion.add_gripper_propagator("Close gripper", "dice_close", 0.3);
+        motion.add_gripper_propagator("Close gripper", gripper_joint_target("close_dice"), 0.3);
         lift_propagator = motion.add_arm_propagator(main_container, "Lift dice 3 cm", approach_joint_radians, 0.025);
 
         // ** COLLISIONS ** Restore normal bowl checks before transfer (tall extension is initially ignored)
@@ -445,7 +498,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
 
         transfer_propagator = motion.add_arm_propagator(
             main_container, "Dice transfer above bowl_mid", release_joint_radians, 0.10);
-        motion.add_gripper_propagator("Release dice", "dice_open", 0.3);
+        motion.add_gripper_propagator("Release dice", gripper_joint_target("open_dice"), 0.3);
     }
     if (!request.move_to_pickup_only)
     {

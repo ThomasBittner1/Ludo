@@ -246,7 +246,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.home_action = actions_menu.addAction("Home")
         self.home_action.setEnabled(not self.preview_only)
         self.home_action.triggered.connect(self.go_home)
-        for label, posture in (("Open", "dice_open"), ("Close", "dice_close")):
+        for label, posture in (("Open", "open_dice"), ("Close", "close_dice")):
             action = actions_menu.addAction(label)
             action.setEnabled(not self.preview_only)
             action.triggered.connect(lambda _checked=False, posture=posture:

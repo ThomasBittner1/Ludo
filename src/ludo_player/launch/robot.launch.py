@@ -29,13 +29,15 @@ def robot_descriptions(config, robot_config):
     semantic = xml.etree.ElementTree.parse(robot_config / "open_manipulator_x.srdf").getroot()
     for end_effector in semantic.findall("end_effector"):
         semantic.remove(end_effector)
-    overrides = xml.etree.ElementTree.fromstring(
-        xacro.process_file(str(config / "open_manipulator_x_overrides.srdf.xacro")).toxml())
-    for override in overrides:
-        for existing in semantic.findall(override.tag):
-            if override.get("name") is not None and existing.get("name") == override.get("name"):
+    for posture in semantic.findall("group_state[@group='gripper']"):
+        semantic.remove(posture)
+    gripper_semantic = xml.etree.ElementTree.fromstring(
+        xacro.process_file(str(config / "gripper.srdf.xacro")).toxml())
+    for element in gripper_semantic:
+        for existing in semantic.findall(element.tag):
+            if element.get("name") is not None and existing.get("name") == element.get("name"):
                 semantic.remove(existing)
-        semantic.append(override)
+        semantic.append(element)
     return {
         "robot_description": xml.etree.ElementTree.tostring(robot, encoding="unicode"),
         "robot_description_semantic": xml.etree.ElementTree.tostring(semantic, encoding="unicode"),

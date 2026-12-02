@@ -448,7 +448,7 @@ class GameWindow(preview_dialog.PreviewWindow):
             home_action = actions_menu.addAction("Home")
             home_action.triggered.connect(
                 lambda _checked=False: self.statusBar().showMessage(self.sender.move_arm_home()))
-            for label, posture in (("Open", "piece_open"), ("Close", "close")):
+            for label, posture in (("Open", "open_piece"), ("Close", "close_piece")):
                 action = actions_menu.addAction(label)
                 action.triggered.connect(lambda _checked=False, posture=posture:
                                          self.statusBar().showMessage(self.sender.gripper(posture)))

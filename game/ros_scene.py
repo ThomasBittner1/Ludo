@@ -1,9 +1,7 @@
 """Send world positions in metres and convert tilt and arm offsets to ROS radians."""
 
 import time
-import pathlib
 import types
-import xml.etree.ElementTree
 
 import numpy
 
@@ -21,6 +19,7 @@ class PieceSender:
         self.result_sequence = 0
         self.last_result = None
         self.gripper_goal = None
+        self.future_getGripperPose = None
         self.last_move_position = None
         self.joint_offsets = None
         self.tilt_ranges = None
@@ -47,6 +46,7 @@ class PieceSender:
         self.client_moveArmToPosition = self.node.create_client(ludo_player.srv.MoveArmToPosition, "/move_arm_to_position")
         self.client_gripperCommand = rclpy.action.ActionClient(
             self.node, control_msgs.action.GripperCommand, "/gripper_controller/gripper_cmd")
+        self.client_getGripperPose = self.node.create_client(ludo_player.srv.GetGripperPose, "/get_gripper_pose")
         self.client_moveArmHome = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
         self.client_movePiecePlan = self.node.create_client(ludo_player.srv.MovePiecePlan, "/move_piece_plan")
         self.client_movePieceExecute = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
@@ -354,32 +354,48 @@ class PieceSender:
             return "Waiting for the previous robot request."
         if not self.client_gripperCommand.server_is_ready():
             return "Gripper controller unavailable. Start the robot launch."
-        import ament_index_python.packages
-        import control_msgs.action
+        if not self.client_getGripperPose.service_is_ready():
+            return "Gripper pose service unavailable. Start the robot launch."
+        import ludo_player.srv
         import rclpy.task
-        import xacro
 
-        try:
-            config = pathlib.Path(ament_index_python.packages.get_package_share_directory("ludo_player")) / "config"
-            semantic = xml.etree.ElementTree.fromstring(
-                xacro.process_file(str(config / "open_manipulator_x_overrides.srdf.xacro")).toxml())
-            joint = semantic.find(f"group_state[@name='{posture}'][@group='gripper']/joint")
-            goal = control_msgs.action.GripperCommand.Goal()
-            goal.command.position = float(joint.get("value"))
-        except Exception as error:
-            return f"Cannot read gripper target: {error}"
         pending = rclpy.task.Future()
         self.pending, self.pending_client = pending, self.client_gripperCommand
         self.pending_kind = "Gripper"
         self.deadline = time.monotonic() + 30.0
-        print(f"sending action /gripper_controller/gripper_cmd: posture={posture}, "
-              f"position={goal.command.position} m", flush=True)
+        request = ludo_player.srv.GetGripperPose.Request()
+        request.pose = posture
+        print(f"sending service /get_gripper_pose: pose={posture}", flush=True)
         try:
-            self.client_gripperCommand.send_goal_async(goal).add_done_callback(
-                lambda future: self.gripper_sent(future, pending))
+            self.future_getGripperPose = self.client_getGripperPose.call_async(request)
+            self.future_getGripperPose.add_done_callback(
+                lambda future: self.gripper_pose_received(future, pending, posture))
         except Exception as error:
             pending.set_exception(error)
         return f"Moving gripper to {posture}…"
+
+    def gripper_pose_received(self, future, pending, posture):
+        if self.future_getGripperPose is future:
+            self.future_getGripperPose = None
+        if pending.done() or pending.cancelled():
+            return
+        try:
+            import control_msgs.action
+
+            response = future.result()
+            if not response.success:
+                raise RuntimeError(response.message)
+            if not numpy.isfinite(response.joint_position):
+                raise ValueError("Gripper pose service returned an invalid joint position.")
+            goal = control_msgs.action.GripperCommand.Goal()
+            goal.command.position = response.joint_position
+            print(f"sending action /gripper_controller/gripper_cmd: posture={posture}, "
+                  f"position={goal.command.position} m", flush=True)
+            self.client_gripperCommand.send_goal_async(goal).add_done_callback(
+                lambda future: self.gripper_sent(future, pending))
+        except Exception as error:
+            if not pending.done() and not pending.cancelled():
+                pending.set_exception(error)
 
     def gripper_sent(self, future, pending):
         try:
@@ -412,14 +428,18 @@ class PieceSender:
             pending.set_exception(error)
 
     def cancel_pending(self, message="Request cancelled locally; robot outcome unknown."):
+        self.pending.cancel()
         if self.pending_client == self.client_gripperCommand:
+            if self.future_getGripperPose is not None:
+                future, self.future_getGripperPose = self.future_getGripperPose, None
+                self.client_getGripperPose.remove_pending_request(future)
+                future.cancel()
             if self.gripper_goal is not None:
                 print("sending action cancellation /gripper_controller/gripper_cmd", flush=True)
                 self.gripper_goal.cancel_goal_async()
                 self.gripper_goal = None
         else:
             self.pending_client.remove_pending_request(self.pending)
-        self.pending.cancel()
         self.pending = None
         self.finish_request(None, message)
 

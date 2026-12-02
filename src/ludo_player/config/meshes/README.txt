@@ -36,10 +36,10 @@ dimensions of the thin pad in the installed CAD mesh, not verified dimensions
 of the user's replacement thicker pads. The new pad thickness and footprint
 must match the physical pads; a bounding box does not reproduce corner rounding.
 
-For a total replacement thickness t measured from the rigid mounting seat,
-the left inner contact face is Y=0.0031-t metres, with a mirrored right face.
-Given the stock finger-joint offsets and opening q, the nominal jaw gap is:
-  gap = 2 * (0.021 + q + 0.0031 - t) metres
+For a total replacement thickness t, the calibrated placement below puts the
+left inner contact face at Y=-t metres, with a mirrored right face.
+Given the stock finger-joint offsets and opening q, the modeled jaw gap is:
+  gap = 2 * (0.021 + q - t) metres
 
 Current printed pad
 -------------------
@@ -49,9 +49,11 @@ from the bare mounting face. It contains a 37 x 15 x 12 mm mounting section and
 a 55 x 15 x 4 mm forward lip at heights 8..12 mm, for 92 mm total length.
 The 3 mm screw bore and 7 mm nut/washer recess (9.5 mm deep) are present in the visual mesh.
 
-The robot places the rear edge at finger X=26.2 mm on the bare Y=+/-3.1 mm
-mounting seats. Each fixed pad joint rotates the CAD frame by +/-90 degrees
-around X. Both pads share this mesh, with scale="0.001 0.001 0.001".
+The robot places the rear edge at finger X=26.2 mm and Y=0 mm in each finger
+frame. This shifts each pad 3.1 mm toward the other from the stock mounting
+seats, reducing the total jaw gap by 6.2 mm to match the physical mounting.
+Each fixed pad joint rotates the CAD frame by +/-90 degrees around X.
+Both pads share this mesh, with scale="0.001 0.001 0.001".
 Collision geometry uses the two stepped boxes and conservatively fills the
 small screw voids. Mass, centre of mass and inertia are exported from the CAD
 solid using nominal TPU density 1200 kg/m^3.
@@ -59,9 +61,15 @@ solid using nominal TPU density 1200 kg/m^3.
 To regenerate the CAD and update the robot from the same dimensions, run:
   PYTHONPATH="$HOME/Applications/FreeCAD-1.1.4/usr/lib" "$HOME/Applications/FreeCAD-1.1.4/AppRun" python cad/gripper_pad/build_pad.py --export-robot
 This updates this mesh and ../gripper_pad_dimensions.xacro together.
-The shared placement, grasp frame and bounded gripper postures are defined in
-../gripper.xacro. The printing-orientation STL is a rotated shop export and
-must not replace this robot-frame mesh.
+The shared placement and grasp frame are defined in ../gripper.xacro.
+Gripper poses are independent total gaps between the inner pad faces, in mm,
+defined in ../../src/robot_services.cpp: open_piece=20, open_dice=30,
+close_piece=8, close_dice=10, release_piece=14. The same file defines the
+linear calibration: joint_position = (gap_mm - GRIPPER_ZERO_GAP_MM) *
+GRIPPER_JOINT_METRES_PER_GAP_MM, with defaults 23 mm and 0.0005 m/mm.
+Rebuild the node and restart the robot launch after changing these values.
+The printing-orientation STL is a
+rotated shop export and must not replace this robot-frame mesh.
 
 Retained rigid-palm bounding boxes, mm:
   left:  X -23.1 .. 65.0, Y -12.15 .. 27.6, Z -29.0 .. 29.0

@@ -17,6 +17,7 @@
 #include <ludo_player/srv/move_arm_to_position.hpp>
 #include <ludo_player/srv/move_arm_home.hpp>
 #include <ludo_player/srv/get_tilt_range_tables.hpp>
+#include <ludo_player/srv/get_gripper_pose.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
 
 namespace moveit::task_constructor
@@ -36,6 +37,7 @@ public:
     srv::MoveArmToPosition::Response move_arm_to_position(const srv::MoveArmToPosition::Request& request);
     srv::MoveArmHome::Response move_arm_home();
     srv::GetTiltRangeTables::Response get_tilt_range_tables(const srv::GetTiltRangeTables::Request& request) const;
+    srv::GetGripperPose::Response get_gripper_pose(const srv::GetGripperPose::Request& request) const;
 
 private:
     struct MotionTask;
@@ -51,6 +53,8 @@ private:
         double upper_angle;
     };
     void initialize_arm_geometry();
+    void initialize_gripper_poses();
+    double gripper_joint_target(const std::string& pose) const;
     geometry_msgs::msg::Pose corrected_piece_pose(const msg::DetectedPiece& piece) const;
     std::map<std::string, double> nominal_arm_target(
         const geometry_msgs::msg::Point& point, double gripper_tilt_radians, moveit::core::RobotState& state) const;
@@ -68,6 +72,7 @@ private:
     void move_gripper_gradually(double start, double target, double motion_scaling);
 
     std::map<std::string, double> default_joints_;
+    std::map<std::string, double> gripper_joint_positions_;
     rclcpp::Node::SharedPtr node_;
     std::map<std::string, std::shared_ptr<MotionTask>> prepared_pieces_;
     std::size_t next_plan_id_ = 0;

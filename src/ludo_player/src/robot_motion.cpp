@@ -43,6 +43,7 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene)
     gripper_interface_.setMaxVelocityScalingFactor(0.3);
     gripper_interface_.setMaxAccelerationScalingFactor(0.3);
     initialize_arm_geometry();
+    initialize_gripper_poses();
 }
 
 void RobotMotion::move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
