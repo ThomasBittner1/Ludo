@@ -465,7 +465,8 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     };
 
     motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3);
-    motion.add_arm_propagator(main_container, "Approach dice", approach_joint_radians, 1.0);
+    motion.add_arm_propagator(main_container, "Approach dice", approach_joint_radians, 0.5);
+    motion.add_wait_for_state(main_container, "Wait for dice approach");
 
     // ** COLLISIONS ** ignore bowl and both extensions against all robot links during lower, close, and lift.
     auto allow_contact_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Allow bowl contact");
