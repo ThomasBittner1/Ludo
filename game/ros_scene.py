@@ -202,7 +202,8 @@ class PieceSender:
 
     def plan(self, pickup_position, lifted_position, *, pickup_tilt_degrees, lifted_tilt_degrees,
              joint_offsets, pieces, grasp_height,
-             move_to_pickup_only=False, destination_position=None, lifted_destination_position=None,
+             move_to_pickup_only=False, ignore_board_collisions=False,
+             destination_position=None, lifted_destination_position=None,
              destination_tilt_degrees=None, lifted_destination_tilt_degrees=None, destination_joint_offsets=None):
         """Plan a move and execute it automatically when planning succeeds."""
         if self.node is None:
@@ -246,6 +247,7 @@ class PieceSender:
                 piece_msg.grasp_height = float(grasp_height)
                 request.pieces.append(piece_msg)
         request.move_to_pickup_only = move_to_pickup_only
+        request.ignore_board_collisions = bool(ignore_board_collisions)
         request.pickup_tilt_radians = float(numpy.deg2rad(pickup_tilt_degrees))
         request.lifted_tilt_radians = float(numpy.deg2rad(lifted_tilt_degrees))
         request.joint_offsets = numpy.deg2rad(offsets).tolist()

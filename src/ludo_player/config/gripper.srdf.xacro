@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<robot name="open_manipulator_x" xmlns:xacro="http://www.ros.org/wiki/xacro">
+    <!-- Gripper semantics merged into the shared ROBOTIS SRDF by the launch. -->
+    <group name="gripper">
+        <joint name="gripper_left_joint"/>
+        <joint name="gripper_right_joint"/>
+        <link name="gripper_left_pad"/>
+        <link name="gripper_right_pad"/>
+    </group>
+    <!-- Register the padded fingers as the end effector. -->
+    <end_effector name="gripper" parent_link="link5" group="gripper" parent_group="arm"/>
+
+    <disable_collisions link1="gripper_left_pad" link2="gripper_left_link" reason="Adjacent"/>
+    <disable_collisions link1="gripper_right_pad" link2="gripper_right_link" reason="Adjacent"/>
+    <!-- Opposing rubber pads may touch or compress when the gripper is closed. -->
+    <disable_collisions link1="gripper_left_pad" link2="gripper_right_pad" reason="Intentional contact"/>
+</robot>

@@ -1,0 +1,7 @@
+# Named gripper pose configured in robot_services.cpp.
+string pose
+---
+bool success
+string message
+# Position of gripper_left_joint in metres; the right finger mirrors it.
+float64 joint_position

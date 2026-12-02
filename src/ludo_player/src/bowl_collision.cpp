@@ -53,74 +53,6 @@ bool convex_clockwise(const Points& points)
     return true;
 }
 
-bool negative_between(double a, double b, double c, double tolerance)
-{
-    if (c >= -tolerance || a + b + c >= -tolerance)
-        return false;
-    if (a < 0.0)
-    {
-        const double fraction = -b / (2 * a);
-        if (fraction > 0.0 && fraction < 1.0 &&
-            (a * fraction + b) * fraction + c >= -tolerance)
-            return false;
-    }
-    return true;
-}
-
-bool convex_between(const Ring& base, const Ring& tip)
-{
-    for (std::size_t index = 0; index < base.size(); ++index)
-    {
-        const auto second = (index + 1) % base.size();
-        const auto third = (index + 2) % base.size();
-        const double ux = base[second].x - base[index].x;
-        const double uy = base[second].y - base[index].y;
-        const double vx = base[third].x - base[second].x;
-        const double vy = base[third].y - base[second].y;
-        const double dux = tip[second].x - tip[index].x - ux;
-        const double duy = tip[second].y - tip[index].y - uy;
-        const double dvx = tip[third].x - tip[second].x - vx;
-        const double dvy = tip[third].y - tip[second].y - vy;
-        const double tolerance = TURN_EPSILON *
-            std::max(std::hypot(ux, uy), std::hypot(ux + dux, uy + duy)) *
-            std::max(std::hypot(vx, vy), std::hypot(vx + dvx, vy + dvy));
-        // Every interpolated ring must remain strictly clockwise and convex.
-        if (!negative_between(dux * dvy - duy * dvx,
-                              dux * vy - duy * vx + ux * dvy - uy * dvx,
-                              ux * vy - uy * vx, tolerance))
-            return false;
-    }
-    return true;
-}
-
-bool nested_between(const Ring& inside_base, const Ring& inside_tip,
-                    const Ring& outside_base, const Ring& outside_tip)
-{
-    for (std::size_t index = 0; index < outside_base.size(); ++index)
-    {
-        const auto next = (index + 1) % outside_base.size();
-        const double ux = outside_base[next].x - outside_base[index].x;
-        const double uy = outside_base[next].y - outside_base[index].y;
-        const double dux = outside_tip[next].x - outside_tip[index].x - ux;
-        const double duy = outside_tip[next].y - outside_tip[index].y - uy;
-        const double tolerance = EPSILON *
-            std::max(std::hypot(ux, uy), std::hypot(ux + dux, uy + duy));
-        for (std::size_t vertex = 0; vertex < inside_base.size(); ++vertex)
-        {
-            const double vx = inside_base[vertex].x - outside_base[index].x;
-            const double vy = inside_base[vertex].y - outside_base[index].y;
-            const double dvx = inside_tip[vertex].x - outside_tip[index].x - vx;
-            const double dvy = inside_tip[vertex].y - outside_tip[index].y - vy;
-            // Inner vertices stay on the inside of every outer edge throughout the loft.
-            if (!negative_between(dux * dvy - duy * dvx,
-                                  dux * vy - duy * vx + ux * dvy - uy * dvx,
-                                  ux * vy - uy * vx, tolerance))
-                return false;
-        }
-    }
-    return true;
-}
-
 void validate_corners(const Corners& points, const std::string& name)
 {
     for (const auto& point : points)
@@ -250,34 +182,28 @@ std::vector<geometry_msgs::msg::Point> sample_bowl_circle(const Corners& corners
     return ring;
 }
 
-moveit_msgs::msg::CollisionObject make_bowl_collision(const Corners& base_points,
-                                                     const Corners& mid_points,
-                                                     const Corners& tip_points)
+moveit_msgs::msg::CollisionObject make_bowl_collision(const Corners& tip_points)
 {
-    validate_corners(base_points, "bowl_base");
-    validate_corners(mid_points, "bowl_mid");
     validate_corners(tip_points, "bowl_tip");
-    if (mid_points.front().z <= base_points.front().z + EPSILON ||
-        tip_points.front().z <= mid_points.front().z + EPSILON)
-        throw std::invalid_argument("Bowl heights must satisfy bowl_base < bowl_mid < bowl_tip.");
+    if (tip_points.front().z <= EPSILON)
+        throw std::invalid_argument("bowl_tip must lie above ground (world Z=0).");
+    auto ground = tip_points;
+    for (auto& point : ground)
+        point.z = 0.0;
     auto raised_tip = tip_points;
     for (auto& point : raised_tip)
         point.z += BOWL_TOP_CLEARANCE;
-    constexpr std::size_t levels = 4;
+    // Keep a rim-height seam so the existing short-extension marker can select
+    // the upper wall faces; all three rings have identical XY coordinates.
+    constexpr std::size_t levels = 3;
     const std::array<Ring, levels> circles{
-        sample_bowl_circle(base_points), sample_bowl_circle(mid_points),
-        sample_bowl_circle(tip_points), sample_bowl_circle(raised_tip)};
+        sample_bowl_circle(ground), sample_bowl_circle(tip_points), sample_bowl_circle(raised_tip)};
     std::array<Ring, levels> inside;
     std::array<Ring, levels> outside;
     for (std::size_t level = 0; level < circles.size(); ++level)
     {
         inside[level] = offset_ring(circles[level], -BOWL_INWARD_THICKNESS);
         outside[level] = offset_ring(circles[level], BOWL_OUTWARD_THICKNESS);
-        if (level > 0 && (!convex_between(circles[level - 1], circles[level]) ||
-                          !convex_between(inside[level - 1], inside[level]) ||
-                          !convex_between(outside[level - 1], outside[level]) ||
-                          !nested_between(inside[level - 1], inside[level], outside[level - 1], outside[level])))
-            throw std::invalid_argument("Bowl circle walls cross or collapse between saved heights.");
     }
 
     shape_msgs::msg::Mesh wall;
@@ -324,18 +250,17 @@ moveit_msgs::msg::CollisionObject make_bowl_collision(const Corners& base_points
     pose.orientation.w = 1.0;
     object.mesh_poses.push_back(pose);
 
-    double min_x = base_points.front().x;
+    double min_x = tip_points.front().x;
     double max_x = min_x;
-    double min_y = base_points.front().y;
+    double min_y = tip_points.front().y;
     double max_y = min_y;
-    for (const auto* corners : {&base_points, &mid_points, &tip_points})
-        for (const auto& point : *corners)
-        {
-            min_x = std::min(min_x, point.x);
-            max_x = std::max(max_x, point.x);
-            min_y = std::min(min_y, point.y);
-            max_y = std::max(max_y, point.y);
-        }
+    for (const auto& point : tip_points)
+    {
+        min_x = std::min(min_x, point.x);
+        max_x = std::max(max_x, point.x);
+        min_y = std::min(min_y, point.y);
+        max_y = std::max(max_y, point.y);
+    }
     shape_msgs::msg::SolidPrimitive floor;
     floor.type = floor.BOX;
     floor.dimensions = {max_x - min_x + 2 * BOWL_OUTWARD_THICKNESS,
@@ -343,7 +268,7 @@ moveit_msgs::msg::CollisionObject make_bowl_collision(const Corners& base_points
     object.primitives.push_back(floor);
     pose.position.x = (min_x + max_x) / 2;
     pose.position.y = (min_y + max_y) / 2;
-    pose.position.z = base_points.front().z - BOWL_FLOOR_DEPTH / 2;
+    pose.position.z = -BOWL_FLOOR_DEPTH / 2;
     object.primitive_poses.push_back(pose);
     return object;
 }

@@ -280,22 +280,11 @@ void Scene::update_bowl()
     try
     {
         const auto circles = YAML::LoadFile(bowl_yaml_)["circles"];
-        const auto base = circle_corners(circles["bowl_base"], "bowl_base");
         const auto tip = circle_corners(circles["bowl_tip"], "bowl_tip");
-        auto mid = base;
-        if (circles["bowl_mid"])
-            mid = circle_corners(circles["bowl_mid"], "bowl_mid");
-        else
-            for (std::size_t index = 0; index < mid.size(); ++index)
-            {
-                mid[index].x = (base[index].x + tip[index].x) / 2;
-                mid[index].y = (base[index].y + tip[index].y) / 2;
-                mid[index].z = (base[index].z + tip[index].z) / 2;
-            }
-        const auto geometry = YAML::Dump(circles);
+        const auto geometry = YAML::Dump(circles["bowl_tip"]);
         if (geometry == bowl_geometry_)
             return;
-        const auto bowl = make_bowl_collision(base, mid, tip);
+        const auto bowl = make_bowl_collision(tip);
         const auto tall_extension = make_tall_bowl_extension_collision(tip, DICE_RELEASE_CORNERS);
         auto short_extension_points = short_extension_marker_points(bowl, tip.front().z);
         moveit_msgs::msg::ObjectColor tall_extension_color;
@@ -309,19 +298,25 @@ void Scene::update_bowl()
         short_extension_marker_points_ = std::move(short_extension_points);
         ++revision_;
         bowl_geometry_ = geometry;
-        const auto& first = mid[DICE_RELEASE_CORNERS[0]];
-        const auto& second = mid[DICE_RELEASE_CORNERS[1]];
+        geometry_msgs::msg::Point centre;
+        for (const auto& point : tip)
+        {
+            centre.x += point.x / tip.size();
+            centre.y += point.y / tip.size();
+        }
+        const auto& first = tip[DICE_RELEASE_CORNERS[0]];
+        const auto& second = tip[DICE_RELEASE_CORNERS[1]];
         auto release = first;
-        // Every edge midpoint is a tangent point on the inscribed curve.
-        release.x = (first.x + second.x) / 2;
-        release.y = (first.y + second.y) / 2;
+        // Every edge midpoint is on the inscribed curve; scale it toward the centre.
+        release.x = centre.x + DICE_RELEASE_CURVE_SCALE * ((first.x + second.x) / 2 - centre.x);
+        release.y = centre.y + DICE_RELEASE_CURVE_SCALE * ((first.y + second.y) / 2 - centre.y);
         dice_release_position_ = release;
         bowl_tip_outline_ = sample_bowl_circle(tip);
         for (auto& point : bowl_tip_outline_)
             point.z += BOWL_TOP_CLEARANCE;
         bowl_tip_outline_.push_back(bowl_tip_outline_.front());
         publish_environment_markers();
-        RCLCPP_INFO(node_->get_logger(), "Loaded lofted bowl walls from %s: %.1f mm outward, %.1f mm inward.",
+        RCLCPP_INFO(node_->get_logger(), "Loaded vertical bowl walls from bowl_tip in %s: %.1f mm outward, %.1f mm inward.",
                     bowl_yaml_.c_str(), BOWL_OUTWARD_THICKNESS * 1000, BOWL_INWARD_THICKNESS * 1000);
     }
     catch (const YAML::Exception& error)
@@ -333,7 +328,7 @@ void Scene::update_bowl()
 geometry_msgs::msg::Point Scene::dice_release_position(double release_height) const
 {
     if (!dice_release_position_)
-        throw std::runtime_error("Load the bowl_mid geometry before rolling dice.");
+        throw std::runtime_error("Load the bowl_tip geometry before rolling dice.");
     auto result = *dice_release_position_;
     result.z = release_height;
     return result;
@@ -476,12 +471,10 @@ void Scene::apply_task_scene(const moveit_msgs::msg::PlanningScene& update)
     }
 }
 
-void Scene::allow_piece_contact(const std::vector<std::string>& link_names)
+void Scene::allow_calibration_contact(bool include_bowl)
 {
     if (saved_collision_matrix_)
         throw std::runtime_error("Contact permissions have not been restored.");
-    if (piece_ids_.empty())
-        return;
     auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     request->components.components = moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX;
     auto future = scene_client_->async_send_request(request);
@@ -492,8 +485,21 @@ void Scene::allow_piece_contact(const std::vector<std::string>& link_names)
     }
     const auto original_matrix = future.get()->scene.allowed_collision_matrix;
     collision_detection::AllowedCollisionMatrix editable_matrix(original_matrix);
-    for (const auto& id : piece_ids_)
-        editable_matrix.setEntry(id, link_names, true);
+    auto ignored_objects = piece_ids_;
+    ignored_objects.insert(TRANSFER_FLOOR_ID);
+    for (const auto& id : interface_.getKnownObjectNames())
+        if (is_piece(id))
+            ignored_objects.insert(id);
+    if (include_bowl)
+    {
+        ignored_objects.insert("ludo_bowl");
+        ignored_objects.insert(TALL_BOWL_EXTENSION_ID);
+    }
+    for (const auto& id : ignored_objects)
+    {
+        editable_matrix.setEntry(id, true);
+        editable_matrix.setDefaultEntry(id, true);
+    }
     moveit_msgs::msg::PlanningScene scene_update;
     scene_update.is_diff = true;
     editable_matrix.getMessage(scene_update.allowed_collision_matrix);

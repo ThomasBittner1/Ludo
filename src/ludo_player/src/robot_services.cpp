@@ -1,5 +1,6 @@
 #include <ludo_player/robot_motion.hpp>
 #include <ludo_player/bowl_collision.hpp>
+#include <ludo_player/transfer_floor.hpp>
 
 #include <algorithm>
 #include <array>
@@ -58,6 +59,7 @@ struct RobotMotion::MotionTask
     };
     std::map<const mtc::Stage*, StateWait> state_waits;
     bool move_to_pickup_only = false;
+    bool ignore_board_collisions = false;
 
     mtc::stages::MoveTo* add_arm_propagator(mtc::ContainerBase& container, const std::string& name,
                                          const std::map<std::string, double>& joint_radians, double velocity_scaling,
@@ -241,6 +243,7 @@ std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& reques
     motion->task.setRobotModel(model);
     motion->scene_revision = scene_.revision();
     motion->move_to_pickup_only = request.move_to_pickup_only;
+    motion->ignore_board_collisions = request.ignore_board_collisions;
     if (request.pieces.empty())
         motion->initial_scene = scene_.snapshot(model)->diff();
     else
@@ -268,6 +271,21 @@ std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& reques
             transfer = state.getGlobalLinkTransform("piece_grasp_frame") * pickup_grasp.inverse();
         }
         motion->initial_scene = scene_.piece_scene(model, pieces, poses, transfer);
+    }
+    if (request.ignore_board_collisions)
+    {
+        auto& collisions = motion->initial_scene->getAllowedCollisionMatrixNonConst();
+        auto object_ids = motion->initial_scene->getWorld()->getObjectIds();
+        std::vector<const moveit::core::AttachedBody*> attached;
+        motion->initial_scene->getCurrentState().getAttachedBodies(attached);
+        for (const auto* body : attached)
+            object_ids.push_back(body->getName());
+        for (const auto& id : object_ids)
+            if (id == TRANSFER_FLOOR_ID || id.rfind("ludo_piece_", 0) == 0)
+            {
+                collisions.setEntry(id, true);
+                collisions.setDefaultEntry(id, true);
+            }
     }
     // Snapshot and all MTC scene changes remain private until move_piece_execute().
     auto& start_state = motion->initial_scene->getCurrentStateNonConst();
@@ -411,8 +429,28 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
     prepared_pieces_.clear();
     moveit_msgs::msg::PlanningScene initial;
     motion->initial_scene->getPlanningSceneDiffMsg(initial);
-    scene_.apply_task_scene(initial);
-    execute_steps(*motion->task.solutions().front(), *motion);
+    if (motion->ignore_board_collisions)
+        scene_.allow_calibration_contact(false);
+    try
+    {
+        scene_.apply_task_scene(initial);
+        execute_steps(*motion->task.solutions().front(), *motion);
+    }
+    catch (...)
+    {
+        if (motion->ignore_board_collisions)
+            try
+            {
+                scene_.restore_collisions();
+            }
+            catch (const std::exception& error)
+            {
+                RCLCPP_ERROR(node_->get_logger(), "Could not restore board collision permissions: %s", error.what());
+            }
+        throw;
+    }
+    if (motion->ignore_board_collisions)
+        scene_.restore_collisions();
     srv::MovePieceExecute::Response response;
     response.success = true;
     response.message = motion->move_to_pickup_only ? "Robot moved to pickup position." :
@@ -498,7 +536,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
         motion.task.add(std::move(extension_propagator));
 
         transfer_propagator = motion.add_arm_propagator(
-            main_container, "Dice transfer above bowl_mid", release_joint_radians, 0.10);
+            main_container, "Dice transfer above release point", release_joint_radians, 0.10);
         motion.add_gripper_propagator("Release dice", gripper_joint_target("open_dice"), 0.3);
     }
     if (!request.move_to_pickup_only)
@@ -546,7 +584,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     srv::RollDice::Response response;
     response.success = true;
     response.message = request.move_to_pickup_only ? "Robot moved to dice position." :
-        "Dice released at the midpoint of bowl_mid points " +
+        "Dice released above the inner release curve between corners " +
         std::to_string(DICE_RELEASE_CORNERS[0]) + " and " + std::to_string(DICE_RELEASE_CORNERS[1]) +
         ", 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.";
     return response;
@@ -560,7 +598,7 @@ srv::MoveArmToPosition::Response RobotMotion::move_arm_to_position(const srv::Mo
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
     const auto joints = get_arm_target_radians(target, request.joint_offsets, request.gripper_tilt_radians);
-    scene_.allow_piece_contact(arm_interface_.getRobotModel()->getLinkModelNames());
+    scene_.allow_calibration_contact(true);
     try
     {
         move_arm(joints, "Move arm to position", 0.025);

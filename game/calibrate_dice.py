@@ -46,8 +46,8 @@ RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recor
 
 
 def estimate_pose(matches, camera_matrix, distortion):
-    """Estimate robot-to-camera pose from at least two saved bowl markers."""
-    if len(matches) < 2:
+    """Estimate robot-to-camera pose using all four bowl markers."""
+    if len(matches) != 4:
         return None
     object_points = numpy.concatenate([world for world, _pixels in matches])
     image_points = numpy.concatenate([pixels.reshape(4, 2) for _world, pixels in matches]).astype(numpy.float64)
@@ -114,13 +114,17 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.camera_model = None
         self.position_status = "Waiting for 4x4 bowl markers 46, 47, 48, 49"
         self.menu_open = False
-        self.preview_only = "bowl_base" not in bowl["circles"]
-        self.robot_message = ("Bowl-tip preview only: robot movement disabled without bowl_base."
+        self.preview_only = len(self.image.circles["bowl_tip"]) != 4
+        self.robot_message = ("Bowl-tip preview only: draw all four bowl_tip corners, then restart to enable robot movement."
                               if calibration_mode and self.preview_only else "")
         self.startup_state = "preview" if not calibration_mode or self.preview_only else "waiting"
         self.startup_future = None
         self.marker_positions = {marker["id"]: numpy.asarray(marker["corners"], dtype=numpy.float64)
                                  for marker in bowl["aruco_markers"]}
+        if len(self.marker_positions) != 4:
+            raise ValueError("Dice pose estimation requires four distinct bowl ArUco markers.")
+        self.marker_image_corners = {}
+        self.marker_image_size = None
         self.marker_height = float(numpy.concatenate(list(self.marker_positions.values()))[:, 2].mean())
         self.grasp_height = self.marker_height + DICE_GRASP_HEIGHT
         if calibration_mode:
@@ -578,18 +582,30 @@ class DiceWindow(preview_dialog.PreviewWindow):
             preview = self.frame.copy()
             if ids is not None and self.show_arucos:
                 draw_markers(preview, corners, ids)
-            matches = [] if ids is None else [
-                (self.marker_positions[int(marker_id)], points)
-                for marker_id, points in zip(ids.flatten(), corners) if int(marker_id) in self.marker_positions]
-            self.camera_model = self.calibration.for_size(self.frame.shape[1::-1])
+            image_size = self.frame.shape[1::-1]
+            if image_size != self.marker_image_size:
+                self.marker_image_corners.clear()
+                self.marker_image_size = image_size
+            visible_ids = set()
+            if ids is not None:
+                for marker_id, points in zip(ids.flatten(), corners):
+                    marker_id = int(marker_id)
+                    if marker_id in self.marker_positions:
+                        self.marker_image_corners[marker_id] = points.copy()
+                        visible_ids.add(marker_id)
+            matches = [(world, self.marker_image_corners[marker_id])
+                       for marker_id, world in self.marker_positions.items()
+                       if marker_id in self.marker_image_corners]
+            self.camera_model = self.calibration.for_size(image_size)
             self.pose = estimate_pose(matches, *self.camera_model)
-            self.image.set_pose(self.pose, *self.camera_model, self.frame.shape[1::-1])
-            if len(matches) < 2:
-                self.position_status = f"Pose unavailable: {len(matches)}/4 bowl markers (need 2)"
+            self.image.set_pose(self.pose, *self.camera_model, image_size)
+            if len(matches) != 4:
+                self.position_status = f"Pose unavailable: {len(matches)}/4 bowl markers seen (need all 4)"
             elif self.pose is None:
                 self.position_status = "Pose unavailable: invalid camera geometry"
             else:
-                self.position_status = (f"Pose: {len(matches)}/4 markers, {self.pose[2]:.1f} px error | "
+                self.position_status = (f"Pose: 4/4 markers ({len(visible_ids)} visible, {4 - len(visible_ids)} cached), "
+                                        f"{self.pose[2]:.1f} px error | "
                                         f"{self.calibration.description}")
                 if self.show_robot_base:
                     board_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)

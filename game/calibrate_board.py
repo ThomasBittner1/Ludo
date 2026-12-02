@@ -587,6 +587,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         message = self.sender.plan(target, lifted, pickup_tilt_degrees=gripper_tilt_degrees,
                                    lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets=offsets,
                                    move_to_pickup_only=True,
+                                   ignore_board_collisions=self.calibration_mode,
                                    pieces=pieces, grasp_height=PICKUP_HEIGHT)
         self.statusBar().showMessage(message)
         if self.sender.pending is not previous:
@@ -632,6 +633,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         message = self.sender.plan(pickup, lifted, pickup_tilt_degrees=pickup_tilt_degrees,
                                    lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets=offsets,
                                    pieces=pieces, grasp_height=PICKUP_HEIGHT,
+                                   ignore_board_collisions=self.calibration_mode,
                                    destination_position=destination, lifted_destination_position=lifted_destination,
                                    destination_tilt_degrees=pickup_tilt_degrees,
                                    lifted_destination_tilt_degrees=lifted_tilt_degrees,

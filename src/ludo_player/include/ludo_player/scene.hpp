@@ -22,6 +22,10 @@ inline constexpr double PIECE_RADIUS = 0.004;
 inline constexpr double PIECE_CENTER_HEIGHT = PIECE_HEIGHT / 2;
 // Zero-based bowl corner labels shared by the release position and the tall guide.
 inline constexpr std::array<std::size_t, 2> DICE_RELEASE_CORNERS = {1, 2};
+// Scale bowl_tip about its centre for the release curve: 1.0 is the rim, smaller is inward.
+inline constexpr double DICE_RELEASE_CURVE_SCALE = 0.9;
+static_assert(DICE_RELEASE_CURVE_SCALE > 0.0 && DICE_RELEASE_CURVE_SCALE <= 1.0,
+              "Dice release curve scale must be greater than zero and at most one.");
 static_assert(DICE_RELEASE_CORNERS[0] < 4 && DICE_RELEASE_CORNERS[1] < 4 &&
               ((DICE_RELEASE_CORNERS[0] + 1) % 4 == DICE_RELEASE_CORNERS[1] ||
                (DICE_RELEASE_CORNERS[1] + 1) % 4 == DICE_RELEASE_CORNERS[0]),
@@ -33,7 +37,7 @@ public:
     explicit Scene(const rclcpp::Node::SharedPtr& node);
     void initialize();
     void update_bowl();
-    // The configured edge midpoint lies on the bowl_mid curve.
+    // The configured edge midpoint lies on a scaled copy of bowl_tip.
     geometry_msgs::msg::Point dice_release_position(double release_height) const;
     void clear_pieces();
     planning_scene::PlanningScenePtr snapshot(const moveit::core::RobotModelConstPtr& model) const;
@@ -44,7 +48,8 @@ public:
         const std::optional<Eigen::Isometry3d>& piece_transfer) const;
     void apply_task_scene(const moveit_msgs::msg::PlanningScene& update);
     std::size_t revision() const { return revision_; }
-    void allow_piece_contact(const std::vector<std::string>& link_names);
+    // Temporarily ignore board objects and, optionally, the bowl during calibration.
+    void allow_calibration_contact(bool include_bowl);
     void restore_collisions();
 
 private:

@@ -34,21 +34,19 @@ joint_offsets:
       joint2: 0.5
       joint3: -1.0
       joint4: -2.0
+  - position: [0.05671, 0.17032, 0.015]
+    joint_offsets_deg:
+      joint1: -1.0
+      joint2: -1.0
+      joint3: 0.0
+      joint4: -1.5
+  - position: [-0.04748, 0.18341, 0.015]
+    joint_offsets_deg:
+      joint1: -1.8
+      joint2: -1.0
+      joint3: 0.0
+      joint4: -1.5
 circles:
-  bowl_base:
-    z: 0.003
-    corners:
-      - [-0.0781, 0.0705]
-      - [-0.0793, 0.21624]
-      - [0.06831, 0.22628]
-      - [0.08189, 0.07321]
-  bowl_mid:
-    z: 0.015
-    corners:
-      - [-0.09675, 0.05658]
-      - [-0.09207, 0.23307]
-      - [0.08398, 0.24208]
-      - [0.09581, 0.0544]
   bowl_tip:
     z: 0.04
     corners:

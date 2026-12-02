@@ -12,7 +12,7 @@ import board_mapping
 import preview_dialog
 
 
-CIRCLE_COLORS = {"bowl_base": "cyan", "bowl_mid": "magenta", "bowl_tip": "yellow"}
+CIRCLE_COLORS = {"bowl_tip": "yellow"}
 
 
 def ordered_corners(points):
@@ -61,8 +61,6 @@ class CirclePreview(preview_dialog.ImagePreview):
         self.camera_matrix = self.distortion = None
         self.reference_size = [1, 1]
         for name in CIRCLE_COLORS:
-            if name == "bowl_mid" and name not in circles:
-                continue
             circle = circles.get(name)
             if not isinstance(circle, dict) or "z" not in circle or "corners" not in circle:
                 raise ValueError(f"{name} needs a Z height and XY corners.")
@@ -73,11 +71,6 @@ class CirclePreview(preview_dialog.ImagePreview):
                 raise ValueError(f"{name} needs a finite Z height and four finite XY corners.")
             self.heights[name] = height
             self.circles[name] = ordered_corners(points.tolist()) if points.size else []
-        if "bowl_mid" not in self.circles:
-            self.heights["bowl_mid"] = (self.heights["bowl_base"] + self.heights["bowl_tip"]) / 2
-            base, tip = self.circles["bowl_base"], self.circles["bowl_tip"]
-            self.circles["bowl_mid"] = ((numpy.asarray(base) + numpy.asarray(tip)) / 2).tolist() if (
-                len(base) == len(tip) == 4) else []
         self.active_circle = None
         self.dragged_index = None
         self.setMouseTracking(True)
