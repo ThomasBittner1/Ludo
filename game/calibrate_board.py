@@ -448,10 +448,10 @@ class GameWindow(preview_dialog.PreviewWindow):
             home_action = actions_menu.addAction("Home")
             home_action.triggered.connect(
                 lambda _checked=False: self.statusBar().showMessage(self.sender.move_arm_home()))
-            for label, posture in (("Open", "open_piece"), ("Close", "close_piece")):
-                action = actions_menu.addAction(label)
-                action.triggered.connect(lambda _checked=False, posture=posture:
-                                         self.statusBar().showMessage(self.sender.gripper(posture)))
+            for pose_name in ros_scene.GRIPPER_POSE_NAMES:
+                action = actions_menu.addAction(f"gripper_{pose_name}")
+                action.triggered.connect(lambda _checked=False, pose_name=pose_name:
+                                         self.statusBar().showMessage(self.sender.gripper(pose_name)))
             actions_menu.addSeparator()
             self.pause_action = actions_menu.addAction("Pause")
             self.pause_action.setCheckable(True)

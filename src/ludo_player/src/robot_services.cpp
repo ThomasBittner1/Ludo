@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -27,7 +28,7 @@ namespace mtc = moveit::task_constructor;
 namespace
 {
 // Clear distance between the inner pad faces, in millimetres. Edit each pose independently.
-constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_GAPS_MM{{
+constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_POSE_GAPS_MM{{
     {"open_piece", 20.0},
     {"open_dice", 30.0},
     {"close_piece", 8.0},
@@ -164,18 +165,18 @@ void require_start_state(const moveit::core::RobotState& actual,
 void RobotMotion::initialize_gripper_poses()
 {
     const auto& bounds = gripper_interface_.getRobotModel()->getVariableBounds("gripper_left_joint");
-    for (const auto& [pose, gap_mm] : GRIPPER_GAPS_MM)
+    for (const auto& [pose_name, gap_mm] : GRIPPER_POSE_GAPS_MM)
     {
         if (!std::isfinite(gap_mm) || gap_mm < 0.0)
-            throw std::invalid_argument(std::string(pose) + ": gripper gap must be finite and nonnegative.");
+            throw std::invalid_argument(std::string(pose_name) + ": gripper gap must be finite and nonnegative.");
         const double joint_position = (gap_mm - GRIPPER_ZERO_GAP_MM) * GRIPPER_JOINT_METRES_PER_GAP_MM;
         if (!std::isfinite(joint_position) || joint_position < bounds.min_position_ ||
             joint_position > bounds.max_position_)
-            throw std::invalid_argument(std::string(pose) + ": " + std::to_string(gap_mm) +
+            throw std::invalid_argument(std::string(pose_name) + ": " + std::to_string(gap_mm) +
                                         " mm gap exceeds gripper travel limits.");
-        gripper_joint_positions_.emplace(pose, joint_position);
+        gripper_joint_positions_.emplace(pose_name, joint_position);
         RCLCPP_INFO(node_->get_logger(), "Gripper pose %s: %.3f mm gap, joint position %.6f m.",
-                    pose, gap_mm, joint_position);
+                    pose_name, gap_mm, joint_position);
     }
 }
 
@@ -187,12 +188,29 @@ double RobotMotion::gripper_joint_target(const std::string& pose) const
     return found->second;
 }
 
-srv::GetGripperPose::Response RobotMotion::get_gripper_pose(const srv::GetGripperPose::Request& request) const
+srv::MoveGripper::Response RobotMotion::move_gripper(const srv::MoveGripper::Request& request)
 {
-    srv::GetGripperPose::Response response;
-    response.joint_position = gripper_joint_target(request.pose);
+    control_msgs::action::GripperCommand::Goal goal;
+    goal.command.position = gripper_joint_target(request.pose);
+    if (!gripper_controller_->action_server_is_ready())
+        throw std::runtime_error("Gripper controller is unavailable.");
+
+    const auto handle = gripper_controller_->async_send_goal(goal).get();
+    if (!handle)
+        throw std::runtime_error("Gripper command was rejected.");
+    auto completed = gripper_controller_->async_get_result(handle);
+    if (completed.wait_for(std::chrono::seconds(20)) != std::future_status::ready)
+    {
+        gripper_controller_->async_cancel_goal(handle);
+        throw std::runtime_error("Gripper motion timed out.");
+    }
+    const auto result = completed.get();
+    if (result.code != rclcpp_action::ResultCode::SUCCEEDED || !result.result || !result.result->reached_goal)
+        throw std::runtime_error("Gripper did not reach the requested pose: " + request.pose);
+
+    srv::MoveGripper::Response response;
     response.success = true;
-    response.message = "Gripper pose: " + request.pose;
+    response.message = "Gripper reached pose: " + request.pose;
     return response;
 }
 

@@ -250,11 +250,11 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.home_action = actions_menu.addAction("Home")
         self.home_action.setEnabled(not self.preview_only)
         self.home_action.triggered.connect(self.go_home)
-        for label, posture in (("Open", "open_dice"), ("Close", "close_dice")):
-            action = actions_menu.addAction(label)
+        for pose_name in ros_scene.GRIPPER_POSE_NAMES:
+            action = actions_menu.addAction(f"gripper_{pose_name}")
             action.setEnabled(not self.preview_only)
-            action.triggered.connect(lambda _checked=False, posture=posture:
-                                     self.show_robot_message(self.sender.gripper(posture)))
+            action.triggered.connect(lambda _checked=False, pose_name=pose_name:
+                                     self.show_robot_message(self.sender.gripper(pose_name)))
         self.roll_action = actions_menu.addAction("Roll dice")
         self.roll_action.triggered.connect(self.roll_detected_dice)
         actions_menu.addSeparator()

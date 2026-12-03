@@ -21,12 +21,12 @@ int main(int argc, char** argv)
         // Keep scene mutations serialized while MoveIt clients receive replies
         // through the node's default callback group on another executor thread.
         auto requests = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-        auto gripper_pose_service = node->create_service<ludo_player::srv::GetGripperPose>(
-            "get_gripper_pose", [&](const std::shared_ptr<ludo_player::srv::GetGripperPose::Request> request,
-                                    std::shared_ptr<ludo_player::srv::GetGripperPose::Response> response) {
+        auto gripper_service = node->create_service<ludo_player::srv::MoveGripper>(
+            "move_gripper", [&](const std::shared_ptr<ludo_player::srv::MoveGripper::Request> request,
+                                std::shared_ptr<ludo_player::srv::MoveGripper::Response> response) {
                 try
                 {
-                    *response = motion.get_gripper_pose(*request);
+                    *response = motion.move_gripper(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -124,7 +124,7 @@ int main(int argc, char** argv)
                 RCLCPP_INFO(node->get_logger(), "Tilt range calculation took %.3f seconds.", seconds);
             }, rclcpp::ServicesQoS(), requests);
         RCLCPP_INFO(node->get_logger(),
-                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /move_arm_to_position, /move_arm_home, /get_tilt_range_tables and /get_gripper_pose.");
+                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /move_arm_to_position, /move_arm_home, /get_tilt_range_tables and /move_gripper.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
         executor.add_node(node);
         executor.spin();

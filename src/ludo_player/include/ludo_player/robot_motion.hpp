@@ -17,7 +17,7 @@
 #include <ludo_player/srv/move_arm_to_position.hpp>
 #include <ludo_player/srv/move_arm_home.hpp>
 #include <ludo_player/srv/get_tilt_range_tables.hpp>
-#include <ludo_player/srv/get_gripper_pose.hpp>
+#include <ludo_player/srv/move_gripper.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
 
 namespace moveit::task_constructor
@@ -37,7 +37,7 @@ public:
     srv::MoveArmToPosition::Response move_arm_to_position(const srv::MoveArmToPosition::Request& request);
     srv::MoveArmHome::Response move_arm_home();
     srv::GetTiltRangeTables::Response get_tilt_range_tables(const srv::GetTiltRangeTables::Request& request) const;
-    srv::GetGripperPose::Response get_gripper_pose(const srv::GetGripperPose::Request& request) const;
+    srv::MoveGripper::Response move_gripper(const srv::MoveGripper::Request& request);
 
 private:
     struct MotionTask;

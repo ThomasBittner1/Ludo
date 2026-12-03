@@ -6,6 +6,7 @@ import types
 import numpy
 
 TILT_MARGIN_DEGREES = 0.1
+GRIPPER_POSE_NAMES = ("open_piece", "open_dice", "close_piece", "close_dice", "release_piece")
 
 
 class PieceSender:
@@ -18,8 +19,6 @@ class PieceSender:
         self.pending_kind = "Request"
         self.result_sequence = 0
         self.last_result = None
-        self.gripper_goal = None
-        self.future_getGripperPose = None
         self.last_move_position = None
         self.joint_offsets = None
         self.tilt_ranges = None
@@ -32,8 +31,6 @@ class PieceSender:
             import rclpy.context
             import rclpy.executors
             import rclpy.node
-            import rclpy.action
-            import control_msgs.action
             import ludo_player.srv
         except ImportError:
             self.error = "ROS scene unavailable. Source ludo_ws/install/setup.bash before starting the game."
@@ -44,9 +41,7 @@ class PieceSender:
         self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
         self.executor.add_node(self.node)
         self.client_moveArmToPosition = self.node.create_client(ludo_player.srv.MoveArmToPosition, "/move_arm_to_position")
-        self.client_gripperCommand = rclpy.action.ActionClient(
-            self.node, control_msgs.action.GripperCommand, "/gripper_controller/gripper_cmd")
-        self.client_getGripperPose = self.node.create_client(ludo_player.srv.GetGripperPose, "/get_gripper_pose")
+        self.client_moveGripper = self.node.create_client(ludo_player.srv.MoveGripper, "/move_gripper")
         self.client_moveArmHome = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
         self.client_movePiecePlan = self.node.create_client(ludo_player.srv.MovePiecePlan, "/move_piece_plan")
         self.client_movePieceExecute = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
@@ -62,8 +57,9 @@ class PieceSender:
 
         direct_move = isinstance(request, (ludo_player.srv.MoveArmToPosition.Request,
                                           ludo_player.srv.MoveArmHome.Request))
+        gripper_move = isinstance(request, ludo_player.srv.MoveGripper.Request)
         self.pending_kind = kind
-        if not direct_move:
+        if not direct_move and not gripper_move:
             self.last_move_position = self.joint_offsets = None
         try:
             self.pending = client.call_async(request)
@@ -72,7 +68,8 @@ class PieceSender:
             self.finish_request(False, message)
             return message
         self.pending_client = client
-        self.deadline = time.monotonic() + (120.0 if direct_move else 180.0)
+        timeout = 30.0 if gripper_move else (120.0 if direct_move else 180.0)
+        self.deadline = time.monotonic() + timeout
         return None
 
     def request_tilt_ranges(self, heights):
@@ -349,99 +346,23 @@ class PieceSender:
         error = self.submit_move(request, "Home", client=self.client_moveArmHome)
         return error or "Moving robot to its initial position…"
 
-    def gripper(self, posture):
+    def gripper(self, pose_name):
         if self.node is None:
             return self.error
-        if self.pending is not None:
-            return "Waiting for the previous robot request."
-        if not self.client_gripperCommand.server_is_ready():
-            return "Gripper controller unavailable. Start the robot launch."
-        if not self.client_getGripperPose.service_is_ready():
-            return "Gripper pose service unavailable. Start the robot launch."
+        error = self.request_error(self.client_moveGripper)
+        if error:
+            return error
         import ludo_player.srv
-        import rclpy.task
 
-        pending = rclpy.task.Future()
-        self.pending, self.pending_client = pending, self.client_gripperCommand
-        self.pending_kind = "Gripper"
-        self.deadline = time.monotonic() + 30.0
-        request = ludo_player.srv.GetGripperPose.Request()
-        request.pose = posture
-        print(f"sending service /get_gripper_pose: pose={posture}", flush=True)
-        try:
-            self.future_getGripperPose = self.client_getGripperPose.call_async(request)
-            self.future_getGripperPose.add_done_callback(
-                lambda future: self.gripper_pose_received(future, pending, posture))
-        except Exception as error:
-            pending.set_exception(error)
-        return f"Moving gripper to {posture}…"
-
-    def gripper_pose_received(self, future, pending, posture):
-        if self.future_getGripperPose is future:
-            self.future_getGripperPose = None
-        if pending.done() or pending.cancelled():
-            return
-        try:
-            import control_msgs.action
-
-            response = future.result()
-            if not response.success:
-                raise RuntimeError(response.message)
-            if not numpy.isfinite(response.joint_position):
-                raise ValueError("Gripper pose service returned an invalid joint position.")
-            goal = control_msgs.action.GripperCommand.Goal()
-            goal.command.position = response.joint_position
-            print(f"sending action /gripper_controller/gripper_cmd: posture={posture}, "
-                  f"position={goal.command.position} m", flush=True)
-            self.client_gripperCommand.send_goal_async(goal).add_done_callback(
-                lambda future: self.gripper_sent(future, pending))
-        except Exception as error:
-            if not pending.done() and not pending.cancelled():
-                pending.set_exception(error)
-
-    def gripper_sent(self, future, pending):
-        try:
-            handle = future.result()
-            if pending.done() or pending.cancelled():
-                if handle.accepted:
-                    print("sending action cancellation /gripper_controller/gripper_cmd", flush=True)
-                    handle.cancel_goal_async()
-                return
-            if not handle.accepted:
-                raise RuntimeError("Gripper command was rejected.")
-            self.gripper_goal = handle
-            handle.get_result_async().add_done_callback(lambda future: self.gripper_finished(future, pending))
-        except Exception as error:
-            if not pending.done() and not pending.cancelled():
-                pending.set_exception(error)
-
-    def gripper_finished(self, future, pending):
-        if pending.done() or pending.cancelled():
-            return
-        self.gripper_goal = None
-        try:
-            import action_msgs.msg
-
-            result = future.result()
-            success = result.status == action_msgs.msg.GoalStatus.STATUS_SUCCEEDED and result.result.reached_goal
-            pending.set_result(types.SimpleNamespace(
-                success=success, message="Gripper target reached." if success else "Gripper target was not reached."))
-        except Exception as error:
-            pending.set_exception(error)
+        request = ludo_player.srv.MoveGripper.Request()
+        request.pose = pose_name
+        print(f"sending service /move_gripper: pose={pose_name}", flush=True)
+        error = self.submit_move(request, "Gripper", client=self.client_moveGripper)
+        return error or f"Moving gripper to {pose_name}…"
 
     def cancel_pending(self, message="Request cancelled locally; robot outcome unknown."):
         self.pending.cancel()
-        if self.pending_client == self.client_gripperCommand:
-            if self.future_getGripperPose is not None:
-                future, self.future_getGripperPose = self.future_getGripperPose, None
-                self.client_getGripperPose.remove_pending_request(future)
-                future.cancel()
-            if self.gripper_goal is not None:
-                print("sending action cancellation /gripper_controller/gripper_cmd", flush=True)
-                self.gripper_goal.cancel_goal_async()
-                self.gripper_goal = None
-        else:
-            self.pending_client.remove_pending_request(self.pending)
+        self.pending_client.remove_pending_request(self.pending)
         self.pending = None
         self.finish_request(None, message)
 
@@ -504,6 +425,5 @@ class PieceSender:
             if self.pending is not None:
                 self.cancel_pending()
             self.executor.shutdown()
-            self.client_gripperCommand.destroy()
             self.node.destroy_node()
             self.context.try_shutdown()
