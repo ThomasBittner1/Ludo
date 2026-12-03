@@ -1,0 +1,10 @@
+/**/arm_controller:
+  ros__parameters:
+    constraints:
+      goal_time: 10.0  # Seconds allowed after the trajectory ends to reach the goal.
+      stopped_velocity_tolerance: 0.01  # rad/s
+      # About 1 degree per joint, tighter than MoveIt's 2-degree start tolerance.
+      joint1: {goal: 0.01745}
+      joint2: {goal: 0.01745}
+      joint3: {goal: 0.01745}
+      joint4: {goal: 0.01745}
