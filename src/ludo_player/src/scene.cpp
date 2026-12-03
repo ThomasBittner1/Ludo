@@ -423,13 +423,15 @@ planning_scene::PlanningScenePtr Scene::piece_scene(
     if (!result->setPlanningSceneDiffMsg(update))
         throw std::runtime_error("Could not construct the detected-piece task scene.");
     // Old calibration permissions must not follow reused piece IDs into a new snapshot.
-    // The task grants contact only between the selected piece and its own gripper.
+    // The task separately allows selected-piece contact with its gripper.
     auto& collisions = result->getAllowedCollisionMatrixNonConst();
     for (const auto& object : update.world.collision_objects)
         if (object.operation == object.ADD)
         {
             collisions.setEntry(object.id, false);
             collisions.setDefaultEntry(object.id, false);
+            // Preserve the fixed-base exemption configured by initialize().
+            collisions.setEntry(object.id, "link1", true);
         }
     return result;
 }

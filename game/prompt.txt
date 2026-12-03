@@ -1,1 +1,5 @@
 remove all the comments in the srv files
+
+
+figure out how arm_controller.yaml is used!!
+

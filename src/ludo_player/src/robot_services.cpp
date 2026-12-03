@@ -29,7 +29,7 @@ namespace
 {
 // Clear distance between the inner pad faces, in millimetres. Edit each pose independently.
 constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_POSE_GAPS_MM{{
-    {"open_piece", 20.0},
+    {"open_piece", 14.0}, // used to be 20, but in crowded areas it's too much
     {"open_dice", 30.0},
     {"close_piece", 8.0},
     {"close_dice", 15.0},
