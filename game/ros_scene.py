@@ -40,7 +40,7 @@ class PieceSender:
         self.node = rclpy.node.Node("ludo_camera", context=self.context)
         self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
         self.executor.add_node(self.node)
-        self.client_moveArmToPosition = self.node.create_client(ludo_player.srv.MoveArmToPosition, "/move_arm_to_position")
+        self.client_moveArmSimple = self.node.create_client(ludo_player.srv.MoveArmSimple, "/move_arm_simple")
         self.client_moveGripper = self.node.create_client(ludo_player.srv.MoveGripper, "/move_gripper")
         self.client_moveArmHome = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
         self.client_movePiecePlan = self.node.create_client(ludo_player.srv.MovePiecePlan, "/move_piece_plan")
@@ -55,7 +55,7 @@ class PieceSender:
     def submit_move(self, request, kind, *, client):
         import ludo_player.srv
 
-        direct_move = isinstance(request, (ludo_player.srv.MoveArmToPosition.Request,
+        direct_move = isinstance(request, (ludo_player.srv.MoveArmSimple.Request,
                                           ludo_player.srv.MoveArmHome.Request))
         gripper_move = isinstance(request, ludo_player.srv.MoveGripper.Request)
         self.pending_kind = kind
@@ -309,7 +309,7 @@ class PieceSender:
     def adjust(self, target, *, gripper_tilt_degrees, joint_offsets):
         if self.node is None:
             return self.error
-        error = self.request_error(self.client_moveArmToPosition)
+        error = self.request_error(self.client_moveArmSimple)
         if error:
             return error
         import ludo_player.srv
@@ -322,15 +322,15 @@ class PieceSender:
         offsets = numpy.asarray(joint_offsets, dtype=float)
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             return "Supply four finite joint offsets in degrees (joint1 through joint4)."
-        request = ludo_player.srv.MoveArmToPosition.Request()
+        request = ludo_player.srv.MoveArmSimple.Request()
         request.gripper_tilt_radians = float(numpy.deg2rad(gripper_tilt_degrees))
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
         self.pending_joint_offsets = offsets.copy()
         request.target.x, request.target.y, request.target.z = map(float, position)
         self.joint_offsets = None
-        print(f"sending service /move_arm_to_position: target={position.tolist()} (world m), "
+        print(f"sending service /move_arm_simple: target={position.tolist()} (world m), "
               f"gripper_tilt_degrees={gripper_tilt_degrees}, joint_offsets_deg={offsets.tolist()}", flush=True)
-        error = self.submit_move(request, "Offset", client=self.client_moveArmToPosition)
+        error = self.submit_move(request, "Offset", client=self.client_moveArmSimple)
         return error or "Adjusting joint offsets…"
 
     def move_arm_home(self):

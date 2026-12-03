@@ -214,7 +214,7 @@ srv::MoveGripper::Response RobotMotion::move_gripper(const srv::MoveGripper::Req
     return response;
 }
 
-std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& request)
+srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePlan::Request& request)
 {
     if (!request.move_to_pickup_only && request.pieces.empty())
         throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
@@ -361,13 +361,8 @@ std::string RobotMotion::prepare_piece(const srv::MovePiecePlan::Request& reques
                     "-" + std::to_string(++next_plan_id_);
     // Retain ownership of the task: its solution points into its stage graph.
     prepared_pieces_[id] = std::move(motion);
-    return id;
-}
-
-srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePlan::Request& request)
-{
     srv::MovePiecePlan::Response response;
-    response.plan_id = prepare_piece(request);
+    response.plan_id = id;
     response.success = true;
     response.message = "Complete piece task planned; robot has not moved.";
     return response;
@@ -608,7 +603,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     return response;
 }
 
-srv::MoveArmToPosition::Response RobotMotion::move_arm_to_position(const srv::MoveArmToPosition::Request& request)
+srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimple::Request& request)
 {
     const auto& target = request.target;
     if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z))
@@ -627,7 +622,7 @@ srv::MoveArmToPosition::Response RobotMotion::move_arm_to_position(const srv::Mo
         throw;
     }
     scene_.restore_collisions();
-    srv::MoveArmToPosition::Response response;
+    srv::MoveArmSimple::Response response;
     response.success = true;
     response.message = "Grasp position adjusted.";
     return response;

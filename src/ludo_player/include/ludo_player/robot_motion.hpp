@@ -14,7 +14,7 @@
 #include <ludo_player/srv/move_piece_plan.hpp>
 #include <ludo_player/srv/move_piece_execute.hpp>
 #include <ludo_player/srv/roll_dice.hpp>
-#include <ludo_player/srv/move_arm_to_position.hpp>
+#include <ludo_player/srv/move_arm_simple.hpp>
 #include <ludo_player/srv/move_arm_home.hpp>
 #include <ludo_player/srv/get_tilt_range_tables.hpp>
 #include <ludo_player/srv/move_gripper.hpp>
@@ -34,14 +34,13 @@ public:
     srv::MovePiecePlan::Response move_piece_plan(const srv::MovePiecePlan::Request& request);
     srv::MovePieceExecute::Response move_piece_execute(const srv::MovePieceExecute::Request& request);
     srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
-    srv::MoveArmToPosition::Response move_arm_to_position(const srv::MoveArmToPosition::Request& request);
+    srv::MoveArmSimple::Response move_arm_simple(const srv::MoveArmSimple::Request& request);
     srv::MoveArmHome::Response move_arm_home();
     srv::GetTiltRangeTables::Response get_tilt_range_tables(const srv::GetTiltRangeTables::Request& request) const;
     srv::MoveGripper::Response move_gripper(const srv::MoveGripper::Request& request);
 
 private:
     struct MotionTask;
-    std::string prepare_piece(const srv::MovePiecePlan::Request& request);
     void execute_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& motion);
     static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry

@@ -76,13 +76,13 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), requests);
-        auto move_arm_service = node->create_service<ludo_player::srv::MoveArmToPosition>(
-            "move_arm_to_position", [&](const std::shared_ptr<ludo_player::srv::MoveArmToPosition::Request> request,
-                             std::shared_ptr<ludo_player::srv::MoveArmToPosition::Response> response) {
+        auto move_arm_service = node->create_service<ludo_player::srv::MoveArmSimple>(
+            "move_arm_simple", [&](const std::shared_ptr<ludo_player::srv::MoveArmSimple::Request> request,
+                                   std::shared_ptr<ludo_player::srv::MoveArmSimple::Response> response) {
                 try
                 {
                     scene.update_bowl();
-                    *response = motion.move_arm_to_position(*request);
+                    *response = motion.move_arm_simple(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -124,7 +124,7 @@ int main(int argc, char** argv)
                 RCLCPP_INFO(node->get_logger(), "Tilt range calculation took %.3f seconds.", seconds);
             }, rclcpp::ServicesQoS(), requests);
         RCLCPP_INFO(node->get_logger(),
-                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /move_arm_to_position, /move_arm_home, /get_tilt_range_tables and /move_gripper.");
+                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /move_arm_simple, /move_arm_home, /get_tilt_range_tables and /move_gripper.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
         executor.add_node(node);
         executor.spin();
