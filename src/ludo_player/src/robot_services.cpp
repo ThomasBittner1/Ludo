@@ -174,7 +174,7 @@ void RobotMotion::initialize_gripper_poses()
             joint_position > bounds.max_position_)
             throw std::invalid_argument(std::string(pose_name) + ": " + std::to_string(gap_mm) +
                                         " mm gap exceeds gripper travel limits.");
-        gripper_joint_positions_.emplace(pose_name, joint_position);
+        gripper_joint_positions_[pose_name] = joint_position;
         RCLCPP_INFO(node_->get_logger(), "Gripper pose %s: %.3f mm gap, joint position %.6f m.",
                     pose_name, gap_mm, joint_position);
     }
