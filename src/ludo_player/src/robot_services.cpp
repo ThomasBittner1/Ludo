@@ -81,19 +81,16 @@ struct RobotMotion::MotionTask
     }
 
     void add_wait_for_state(mtc::ContainerBase& container, const std::string& name,
-                            const std::string& group_name = "arm",
-                            std::optional<double> timeout_seconds = std::nullopt)
+                            const std::string& group_name, double timeout_seconds)
     {
-        const double timeout = timeout_seconds.value_or(
-            node->get_parameter_or<double>("joint_state_wait_timeout", 10.0));
-        if (!std::isfinite(timeout) || timeout <= 0.0)
+        if (!std::isfinite(timeout_seconds) || timeout_seconds <= 0.0)
             throw std::invalid_argument("Joint-state wait timeout must be a positive finite number of seconds.");
         if (!task.getRobotModel()->getJointModelGroup(group_name))
             throw std::invalid_argument("Unknown joint group for state wait: " + group_name);
         // Pass the planned state through unchanged; execute_steps waits on measured joints.
         auto stage = std::make_unique<mtc::stages::ModifyPlanningScene>(name);
         stage->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
-        state_waits.emplace(stage.get(), StateWait{group_name, timeout});
+        state_waits.emplace(stage.get(), StateWait{group_name, timeout_seconds});
         container.insert(std::move(stage));
     }
 
@@ -322,7 +319,7 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     }
     motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.3);
     motion->add_arm_propagator(main_container, "Approach pickup", lifted_joint_radians, 0.15);
-    motion->add_wait_for_state(main_container, "Wait for pickup approach");
+    motion->add_wait_for_state(main_container, "Wait for pickup approach", "arm", 10.0);
     motion->add_arm_propagator(main_container, "Lower to pickup", pickup_joint_radians, 0.01);
     if (!request.move_to_pickup_only)
     {
@@ -517,7 +514,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
 
     motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3);
     motion.add_arm_propagator(main_container, "Approach dice", approach_joint_radians, 0.5);
-    motion.add_wait_for_state(main_container, "Wait for dice approach");
+    motion.add_wait_for_state(main_container, "Wait for dice approach", "arm", 10.0);
 
     // ** COLLISIONS ** ignore bowl and both extensions against all robot links during lower, close, and lift.
     auto allow_contact_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Allow bowl contact");
