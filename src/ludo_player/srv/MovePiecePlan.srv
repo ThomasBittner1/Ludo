@@ -9,7 +9,8 @@ float64 lifted_tilt_radians
 float64[4] joint_offsets
 # Stop after approaching and lowering, leaving the gripper open.
 bool move_to_pickup_only
-# Calibration only: ignore detected-piece and transfer-floor collisions.
+# Pickup-only calibration: ignore detected-piece and transfer-floor collisions.
+# Full piece transfers always check collisions, regardless of this flag.
 bool ignore_board_collisions
 # Required for a complete piece move; ignored when move_to_pickup_only is true.
 geometry_msgs/Point destination_position

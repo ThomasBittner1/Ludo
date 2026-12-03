@@ -633,7 +633,6 @@ class GameWindow(preview_dialog.PreviewWindow):
         message = self.sender.plan(pickup, lifted, pickup_tilt_degrees=pickup_tilt_degrees,
                                    lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets=offsets,
                                    pieces=pieces, grasp_height=PICKUP_HEIGHT,
-                                   ignore_board_collisions=self.calibration_mode,
                                    destination_position=destination, lifted_destination_position=lifted_destination,
                                    destination_tilt_degrees=pickup_tilt_degrees,
                                    lifted_destination_tilt_degrees=lifted_tilt_degrees,

@@ -1,5 +1,1 @@
-is there a way to have the robot approach fast, but for the stopping ease? right now on this :
-    motion->add_arm_propagator(main_container, "Approach pickup", lifted_joint_radians, 0.15);
-
-it seems to go very fast. I like the speed at first, but as it goes closer, I'd like it to slow down more.
-is that how the acceleration works?
+remove all the comments in the srv files

@@ -18,7 +18,8 @@
 namespace ludo_player
 {
 inline constexpr double PIECE_HEIGHT = 0.024;
-inline constexpr double PIECE_RADIUS = 0.004;
+// Collision footprint only; grasp positions and gripper openings are configured separately.
+inline constexpr double PIECE_COLLISION_RADIUS = 0.0065;  // 13 mm diameter.
 inline constexpr double PIECE_CENTER_HEIGHT = PIECE_HEIGHT / 2;
 // Zero-based bowl corner labels shared by the release position and the tall guide.
 inline constexpr std::array<std::size_t, 2> DICE_RELEASE_CORNERS = {1, 2};

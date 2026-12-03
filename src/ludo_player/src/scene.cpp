@@ -101,7 +101,7 @@ moveit_msgs::msg::CollisionObject piece_object(std::size_t index,
     object.pose = pose;
     object.primitives.resize(1);
     object.primitives[0].type = shape_msgs::msg::SolidPrimitive::CYLINDER;
-    object.primitives[0].dimensions = {PIECE_HEIGHT + PIECE_COLLISION_EXTRA_HEIGHT, PIECE_RADIUS};
+    object.primitives[0].dimensions = {PIECE_HEIGHT + PIECE_COLLISION_EXTRA_HEIGHT, PIECE_COLLISION_RADIUS};
     // Extend only the top, retaining the physical piece frame and base for grasping.
     object.primitive_poses.resize(1);
     object.primitive_poses[0].position.z = PIECE_COLLISION_EXTRA_HEIGHT / 2;
@@ -422,6 +422,15 @@ planning_scene::PlanningScenePtr Scene::piece_scene(
         detections, corrected_centers, piece_transfer, result->getWorld()->getObjectIds());
     if (!result->setPlanningSceneDiffMsg(update))
         throw std::runtime_error("Could not construct the detected-piece task scene.");
+    // Old calibration permissions must not follow reused piece IDs into a new snapshot.
+    // The task grants contact only between the selected piece and its own gripper.
+    auto& collisions = result->getAllowedCollisionMatrixNonConst();
+    for (const auto& object : update.world.collision_objects)
+        if (object.operation == object.ADD)
+        {
+            collisions.setEntry(object.id, false);
+            collisions.setDefaultEntry(object.id, false);
+        }
     return result;
 }
 

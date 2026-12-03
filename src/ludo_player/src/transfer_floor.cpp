@@ -19,14 +19,14 @@ Eigen::Vector3d closest_base_point(const Eigen::Isometry3d& piece, const Eigen::
     radial -= axis * radial.dot(axis);
     if (radial.norm() < 1e-9)
         radial = piece.linear().col(0);
-    return base + PIECE_RADIUS * radial.normalized();
+    return base + PIECE_COLLISION_RADIUS * radial.normalized();
 }
 
 double cylinder_extent(const Eigen::Isometry3d& piece, const Eigen::Vector3d& direction)
 {
     const double cosine = direction.dot(piece.linear().col(2));
     return PIECE_CENTER_HEIGHT * std::abs(cosine) +
-           PIECE_RADIUS * std::sqrt(std::max(0.0, 1.0 - cosine * cosine));
+           PIECE_COLLISION_RADIUS * std::sqrt(std::max(0.0, 1.0 - cosine * cosine));
 }
 }  // namespace
 

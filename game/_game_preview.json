@@ -27,7 +27,7 @@
       "green": 0,
       "red": 0
     },
-    "active_color": "yellow",
+    "active_color": "green",
     "enabled_colors": {
       "yellow": true,
       "blue": true,
@@ -35,5 +35,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAHNAAAAmgAACUEAAAgWAAABzQAAAOQAAAlBAAAIFgAAAAAAAAAADwAAAAHNAAAA5AAACUEAAAgW"
+  "window_geometry": "AdnQywADAAAAAAITAAAAuAAACYcAAAg0AAACEwAAAQIAAAmHAAAINAAAAAAAAAAADwAAAAITAAABAgAACYcAAAg0"
 }

@@ -239,7 +239,8 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     motion->task.setRobotModel(model);
     motion->scene_revision = scene_.revision();
     motion->move_to_pickup_only = request.move_to_pickup_only;
-    motion->ignore_board_collisions = request.ignore_board_collisions;
+    // Only pickup-only calibration may bypass board collisions; transfers always check them.
+    motion->ignore_board_collisions = request.move_to_pickup_only && request.ignore_board_collisions;
     if (request.pieces.empty())
         motion->initial_scene = scene_.snapshot(model)->diff();
     else
@@ -268,7 +269,7 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
         }
         motion->initial_scene = scene_.piece_scene(model, pieces, poses, transfer);
     }
-    if (request.ignore_board_collisions)
+    if (motion->ignore_board_collisions)
     {
         auto& collisions = motion->initial_scene->getAllowedCollisionMatrixNonConst();
         auto object_ids = motion->initial_scene->getWorld()->getObjectIds();
@@ -299,7 +300,7 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
         motion->task.add(std::move(allow_contact_propagator));
     }
     motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.3, 0.3);
-    motion->add_arm_propagator(main_container, "Approach pickup", lifted_joint_radians, 0.3, 0.01);
+    motion->add_arm_propagator(main_container, "Approach pickup", lifted_joint_radians, 0.5, 0.1);
     motion->add_arm_propagator(main_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01);
     if (!request.move_to_pickup_only)
     {
