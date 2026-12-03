@@ -66,8 +66,6 @@ private:
         double gripper_tilt_radians) const;
     void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
                   double motion_scaling);
-    void wait_for_state(const moveit::core::RobotState& target, const std::string& group_name,
-                        double timeout_seconds, const std::string& stage_name);
     void move_gripper_gradually(double start, double target, double motion_scaling);
 
     std::map<std::string, double> default_joints_;

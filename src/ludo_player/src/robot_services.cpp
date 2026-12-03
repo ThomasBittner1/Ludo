@@ -32,13 +32,11 @@ constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_POSE_GAPS_MM{{
     {"open_piece", 20.0},
     {"open_dice", 30.0},
     {"close_piece", 8.0},
-    {"close_dice", 10.0},
+    {"close_dice", 15.0},
     {"release_piece", 14.0},
 }};
 
-// Calibration: 23 mm pad gap at joint zero; each finger moves half the gap change.
-constexpr double GRIPPER_ZERO_GAP_MM = 23.0;
-constexpr double GRIPPER_JOINT_METRES_PER_GAP_MM = 0.0005;
+constexpr double DICE_RELEASE_HEIGHT_OFFSET_M = 0.15;
 }  // namespace
 
 struct RobotMotion::MotionTask
@@ -53,12 +51,6 @@ struct RobotMotion::MotionTask
     planning_scene::PlanningScenePtr initial_scene;
     std::size_t scene_revision = 0;
     std::map<const mtc::Stage*, double> gripper_velocity_scalings;
-    struct StateWait
-    {
-        std::string group_name;
-        double timeout_seconds;
-    };
-    std::map<const mtc::Stage*, StateWait> state_waits;
     bool move_to_pickup_only = false;
     bool ignore_board_collisions = false;
 
@@ -78,20 +70,6 @@ struct RobotMotion::MotionTask
         auto* stage = arm_move_propagator.get();
         container.insert(std::move(arm_move_propagator));
         return stage;
-    }
-
-    void add_wait_for_state(mtc::ContainerBase& container, const std::string& name,
-                            const std::string& group_name, double timeout_seconds)
-    {
-        if (!std::isfinite(timeout_seconds) || timeout_seconds <= 0.0)
-            throw std::invalid_argument("Joint-state wait timeout must be a positive finite number of seconds.");
-        if (!task.getRobotModel()->getJointModelGroup(group_name))
-            throw std::invalid_argument("Unknown joint group for state wait: " + group_name);
-        // Pass the planned state through unchanged; execute_steps waits on measured joints.
-        auto stage = std::make_unique<mtc::stages::ModifyPlanningScene>(name);
-        stage->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
-        state_waits.emplace(stage.get(), StateWait{group_name, timeout_seconds});
-        container.insert(std::move(stage));
     }
 
     void add_gripper_propagator(const std::string& name, double joint_position,
@@ -161,6 +139,10 @@ void require_start_state(const moveit::core::RobotState& actual,
 
 void RobotMotion::initialize_gripper_poses()
 {
+    // Calibration: 23 mm pad gap at joint zero; each finger moves half the gap change.
+    constexpr double GRIPPER_ZERO_GAP_MM = 23.0;
+    constexpr double GRIPPER_JOINT_METRES_PER_GAP_MM = 0.0005;
+
     const auto& bounds = gripper_interface_.getRobotModel()->getVariableBounds("gripper_left_joint");
     for (const auto& [pose_name, gap_mm] : GRIPPER_POSE_GAPS_MM)
     {
@@ -319,7 +301,6 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     }
     motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.3);
     motion->add_arm_propagator(main_container, "Approach pickup", lifted_joint_radians, 0.15);
-    motion->add_wait_for_state(main_container, "Wait for pickup approach", "arm", 10.0);
     motion->add_arm_propagator(main_container, "Lower to pickup", pickup_joint_radians, 0.01);
     if (!request.move_to_pickup_only)
     {
@@ -377,13 +358,6 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
         if (dynamic_cast<const mtc::stages::FixedState*>(step->creator()))
             return;
         RCLCPP_INFO(node_->get_logger(), "Execute: %s", step->creator()->name().c_str());
-        const auto wait = motion.state_waits.find(step->creator());
-        if (wait != motion.state_waits.end())
-        {
-            wait_for_state(step->start()->scene()->getCurrentState(), wait->second.group_name,
-                           wait->second.timeout_seconds, step->creator()->name());
-            return;
-        }
         const auto trajectory = step->trajectory();
         if (trajectory && !trajectory->empty())
         {
@@ -514,7 +488,6 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
 
     motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3);
     motion.add_arm_propagator(main_container, "Approach dice", approach_joint_radians, 0.5);
-    motion.add_wait_for_state(main_container, "Wait for dice approach", "arm", 10.0);
 
     // ** COLLISIONS ** ignore bowl and both extensions against all robot links during lower, close, and lift.
     auto allow_contact_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Allow bowl contact");
@@ -528,7 +501,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     mtc::stages::MoveTo* transfer_propagator = nullptr;
     if (!request.move_to_pickup_only)
     {
-        const auto release_position = scene_.dice_release_position(pickup_position.z + 0.1125);
+        const auto release_position = scene_.dice_release_position(pickup_position.z + DICE_RELEASE_HEIGHT_OFFSET_M);
         const auto release_joint_radians = get_arm_target_radians(release_position, request.joint_offsets, release_tilt_radians);
         if (std::abs(release_joint_radians.at("joint1") - pickup_joint_radians.at("joint1")) > std::acos(-1.0))
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
@@ -596,7 +569,8 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     response.message = request.move_to_pickup_only ? "Robot moved to dice position." :
         "Dice released above the inner release curve between corners " +
         std::to_string(DICE_RELEASE_CORNERS[0]) + " and " + std::to_string(DICE_RELEASE_CORNERS[1]) +
-        ", 11.25 cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.";
+        ", " + std::to_string(DICE_RELEASE_HEIGHT_OFFSET_M * 100.0) +
+        " cm higher than pickup with a 45-degree outward tilt; robot returned to its initial position.";
     return response;
 }
 

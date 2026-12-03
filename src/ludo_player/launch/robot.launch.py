@@ -68,6 +68,8 @@ def launch_robot(context):
         **yaml.safe_load((robot_config / "moveit_controllers.yaml").read_text()),
         # Shared by MoveIt execution and the prepared-task starting-state check.
         "trajectory_execution.allowed_start_tolerance": math.radians(2.0),
+        # Allow the controller's 10-second goal grace period plus a reporting margin.
+        "trajectory_execution.allowed_goal_duration_margin": 10.5,
     }
     # without the following line, checks sometimes where too wide so that collision checking went unstable
     configuration["ompl"].setdefault("arm", {})["longest_valid_segment_fraction"] = 0.0001
@@ -84,6 +86,7 @@ def launch_robot(context):
     spawner = launch_ros.actions.Node(
         package="controller_manager", executable="spawner", output="screen",
         arguments=["joint_state_broadcaster", "arm_controller", "gripper_controller",
+                   "--param-file", str(config / "arm_controller.yaml"),
                    "--controller-manager-timeout", "30"],
     )
     move_group = launch_ros.actions.Node(
@@ -116,6 +119,8 @@ def launch_robot(context):
         # The vendor launch owns hardware, controllers and the startup pose.
         # Keep its stock model/TF separate from our padded gripper model.
         bringup = launch.actions.GroupAction([
+            # The vendor spawner forwards this file to the arm controller.
+            launch_ros.actions.SetParametersFromFile(str(config / "arm_controller.yaml")),
             launch_ros.actions.SetRemap(src="robot_state_publisher:/robot_description", dst="/bringup/robot_description"),
             launch_ros.actions.SetRemap(src="controller_manager:/robot_description", dst="/bringup/robot_description"),
             launch_ros.actions.SetRemap(src="robot_state_publisher:/tf", dst="/bringup/tf"),

@@ -3,7 +3,7 @@
 # straightens to grasp vertically at pickup, lifts 3 cm using the near-vertical
 # approach pose, then releases above an edge midpoint on a scaled bowl_tip curve
 # (DICE_RELEASE_CORNERS and DICE_RELEASE_CURVE_SCALE in scene.hpp).
-# Release Z is pickup Z plus 11.25 cm,
+# Release Z is pickup Z plus DICE_RELEASE_HEIGHT_OFFSET_M (robot_services.cpp),
 # with a 45-degree outward tilt, before returning to the initial pose.
 # The rim safety extension is 1.5 cm. During transfer, the 15 cm
 # release-side arc checks collisions only against the two gripper pads.
