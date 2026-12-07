@@ -436,6 +436,15 @@ planning_scene::PlanningScenePtr Scene::piece_scene(
     return result;
 }
 
+void Scene::apply_task_scene(const moveit_msgs::msg::PlanningScene& update,
+                             const moveit_msgs::msg::AllowedCollisionMatrix& collision_restore)
+{
+    if (saved_collision_matrix_)
+        throw std::runtime_error("Restore collision permissions before starting another task.");
+    saved_collision_matrix_ = collision_restore;
+    apply_task_scene(update);
+}
+
 void Scene::apply_task_scene(const moveit_msgs::msg::PlanningScene& update)
 {
     auto changes = update;

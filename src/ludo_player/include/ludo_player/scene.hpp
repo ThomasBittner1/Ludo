@@ -48,6 +48,9 @@ public:
         const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
         const std::optional<Eigen::Isometry3d>& piece_transfer) const;
     void apply_task_scene(const moveit_msgs::msg::PlanningScene& update);
+    // Save permissions before applying a task's temporary collision changes.
+    void apply_task_scene(const moveit_msgs::msg::PlanningScene& update,
+                          const moveit_msgs::msg::AllowedCollisionMatrix& collision_restore);
     std::size_t revision() const { return revision_; }
     // Temporarily ignore board objects and, optionally, the bowl during calibration.
     void allow_calibration_contact(bool include_bowl);

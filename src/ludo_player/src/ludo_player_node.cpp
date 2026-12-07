@@ -39,7 +39,7 @@ int main(int argc, char** argv)
                               std::shared_ptr<ludo_player::srv::MovePiecePlan::Response> response) {
                 try
                 {
-                    scene.update_bowl();
+                    scene.restore_collisions();
                     *response = motion.move_piece_plan(*request);
                 }
                 catch (const std::exception& error)
@@ -53,7 +53,7 @@ int main(int argc, char** argv)
                                  std::shared_ptr<ludo_player::srv::MovePieceExecute::Response> response) {
                 try
                 {
-                    scene.update_bowl();
+                    scene.restore_collisions();
                     *response = motion.move_piece_execute(*request);
                 }
                 catch (const std::exception& error)

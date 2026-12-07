@@ -50,7 +50,7 @@ struct RobotMotion::MotionTask
     planning_scene::PlanningScenePtr initial_scene;
     std::size_t scene_revision = 0;
     std::map<const mtc::Stage*, double> gripper_velocity_scalings;
-    std::optional<collision_detection::AllowedCollisionMatrix> post_release_collision_matrix;
+    moveit_msgs::msg::AllowedCollisionMatrix collision_restore;
     bool move_to_pickup_only = false;
 
     mtc::stages::MoveTo* add_arm_propagator(mtc::ContainerBase& container, const std::string& name,
@@ -84,6 +84,17 @@ struct RobotMotion::MotionTask
         gripper_move_propagator->restrictDirection(mtc::stages::MoveTo::FORWARD);
         gripper_velocity_scalings[gripper_move_propagator.get()] = velocity_scaling;
         task.add(std::move(gripper_move_propagator));
+    }
+
+    void add_collision_propagator(const std::string& name,
+                                  const collision_detection::AllowedCollisionMatrix& matrix)
+    {
+        auto stage = std::make_unique<mtc::stages::ModifyPlanningScene>(name);
+        stage->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
+        stage->setCallback([matrix](const auto& scene, const auto&) {
+            scene->getAllowedCollisionMatrixNonConst() = matrix;
+        });
+        task.add(std::move(stage));
     }
 };
 
@@ -266,6 +277,34 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
         }
         motion->initial_scene = scene_.piece_scene(model, pieces, poses, transfer);
     }
+
+    const auto restore_collisions = motion->initial_scene->getAllowedCollisionMatrix();
+    auto piece_move_collisions = restore_collisions;
+    // Ignore the bowl walls, floor, and both extensions throughout piece moves.
+    for (const auto* id : {"ludo_bowl", TALL_BOWL_EXTENSION_ID})
+    {
+        piece_move_collisions.setEntry(id, true);
+        piece_move_collisions.setDefaultEntry(id, true);
+    }
+    // Gripper contact is enabled separately by the stage below.
+    motion->initial_scene->getAllowedCollisionMatrixNonConst() = piece_move_collisions;
+    if (!request.pieces.empty())
+    {
+        const auto gripper_links = gripper_interface_.getLinkNames();
+        piece_move_collisions.setEntry("ludo_piece_0", gripper_links, true);
+    }
+    restore_collisions.getMessage(motion->collision_restore);
+
+    // Attaching and detaching the piece changes its location, but not its name.
+    auto collision_names = model->getLinkModelNames();
+    const auto objects = motion->initial_scene->getWorld()->getObjectIds();
+    collision_names.insert(collision_names.end(), objects.begin(), objects.end());
+    std::vector<const moveit::core::AttachedBody*> attached;
+    motion->initial_scene->getCurrentState().getAttachedBodies(attached);
+    for (const auto* body : attached)
+        collision_names.push_back(body->getName());
+    const collision_detection::AllowedCollisionMatrix release_lift_collisions(collision_names, true);
+
     // Snapshot and all MTC scene changes remain private until move_piece_execute().
     auto& start_state = motion->initial_scene->getCurrentStateNonConst();
     start_state.setVariablePositions(current->getVariablePositions());
@@ -276,11 +315,7 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
 
     auto& main_container = *motion->task.stages();
     if (!request.pieces.empty())
-    {
-        auto allow_contact_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Allow gripper contact");
-        allow_contact_propagator->allowCollisions("ludo_piece_0", gripper_interface_.getLinkNames(), true);
-        motion->task.add(std::move(allow_contact_propagator));
-    }
+        motion->add_collision_propagator("Allow gripper contact", piece_move_collisions);
     motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.3, 0.3);
     motion->add_arm_propagator(main_container, "Approach pickup", lifted_joint_radians, 0.5, 0.1);
     motion->add_arm_propagator(main_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01);
@@ -308,28 +343,10 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
         motion->task.add(std::move(detach_propagator));
         // motion->add_gripper_propagator("Open gripper after placement", gripper_joint_target("open_piece"), 0.3, 0.3);
 
-        auto ignore_lift_collisions = std::make_unique<mtc::stages::ModifyPlanningScene>("Ignore collisions for release lift");
-        ignore_lift_collisions->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
-        ignore_lift_collisions->setCallback([motion_ptr = motion.get()](const auto& scene, const auto&) {
-            motion_ptr->post_release_collision_matrix = scene->getAllowedCollisionMatrix();
-            auto names = scene->getRobotModel()->getLinkModelNames();
-            const auto objects = scene->getWorld()->getObjectIds();
-            names.insert(names.end(), objects.begin(), objects.end());
-            std::vector<const moveit::core::AttachedBody*> attached;
-            scene->getCurrentState().getAttachedBodies(attached);
-            for (const auto* body : attached)
-                names.push_back(body->getName());
-            scene->getAllowedCollisionMatrixNonConst() = collision_detection::AllowedCollisionMatrix(names, true);
-        });
-        motion->task.add(std::move(ignore_lift_collisions));
+        motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         motion->add_arm_propagator(main_container, "Lift after release", destination_lift_joint_radians, 0.10, 0.10);
 
-        auto restore_lift_collisions = std::make_unique<mtc::stages::ModifyPlanningScene>("Restore collisions after release lift");
-        restore_lift_collisions->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
-        restore_lift_collisions->setCallback([motion_ptr = motion.get()](const auto& scene, const auto&) {
-            scene->getAllowedCollisionMatrixNonConst() = *motion_ptr->post_release_collision_matrix;
-        });
-        motion->task.add(std::move(restore_lift_collisions));
+        motion->add_collision_propagator("Restore collisions after release lift", piece_move_collisions);
         motion->add_arm_propagator(main_container, "Home pose", default_joints_, 1.0, 1.0);
     }
     RCLCPP_INFO(node_->get_logger(), "Planning complete piece task before execution.");
@@ -419,23 +436,20 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
     motion->initial_scene->getPlanningSceneDiffMsg(initial);
     try
     {
-        scene_.apply_task_scene(initial);
+        scene_.apply_task_scene(initial, motion->collision_restore);
         execute_steps(*motion->task.solutions().front(), *motion);
+        scene_.restore_collisions();
     }
     catch (...)
     {
-        if (motion->post_release_collision_matrix)
-            try
-            {
-                moveit_msgs::msg::PlanningScene restore;
-                restore.is_diff = true;
-                motion->post_release_collision_matrix->getMessage(restore.allowed_collision_matrix);
-                scene_.apply_task_scene(restore);
-            }
-            catch (const std::exception& error)
-            {
-                RCLCPP_ERROR(node_->get_logger(), "Could not restore release-lift collision permissions: %s", error.what());
-            }
+        try
+        {
+            scene_.restore_collisions();
+        }
+        catch (const std::exception& error)
+        {
+            RCLCPP_ERROR(node_->get_logger(), "Could not restore piece-move collision permissions: %s", error.what());
+        }
         throw;
     }
     srv::MovePieceExecute::Response response;
