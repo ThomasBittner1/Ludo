@@ -247,6 +247,18 @@ void Scene::initialize()
     // link1 is fixed to world: ignore it for existing pairs and future objects.
     collisions.setEntry("link1", true);
     collisions.setDefaultEntry("link1", true);
+    // Pieces and their floor are ignored unless a piece task enables their checks.
+    auto object_names = interface_.getKnownObjectNames();
+    for (const auto& [name, attachment] : interface_.getAttachedObjects())
+        object_names.push_back(name);
+    object_names.emplace_back(TRANSFER_FLOOR_ID);
+    for (const auto& name : object_names)
+    {
+        if (!is_piece(name) && name != TRANSFER_FLOOR_ID)
+            continue;
+        collisions.setEntry(name, true);
+        collisions.setDefaultEntry(name, true);
+    }
     // The whole bowl, including its extension, checks only the final arm sections.
     collisions.setDefaultEntry("ludo_bowl", false);
     collisions.setEntry("ludo_bowl", std::vector<std::string>{"link1", "link2", "link3"}, true);
@@ -422,16 +434,14 @@ planning_scene::PlanningScenePtr Scene::piece_scene(
         detections, corrected_centers, piece_transfer, result->getWorld()->getObjectIds());
     if (!result->setPlanningSceneDiffMsg(update))
         throw std::runtime_error("Could not construct the detected-piece task scene.");
-    // Old calibration permissions must not follow reused piece IDs into a new snapshot.
-    // The task separately allows selected-piece contact with its gripper.
+    // Reset new and reused IDs to the shared default: collisions are allowed.
+    // Piece tasks separately enable their collision checks.
     auto& collisions = result->getAllowedCollisionMatrixNonConst();
     for (const auto& object : update.world.collision_objects)
         if (object.operation == object.ADD)
         {
-            collisions.setEntry(object.id, false);
-            collisions.setDefaultEntry(object.id, false);
-            // Preserve the fixed-base exemption configured by initialize().
-            collisions.setEntry(object.id, "link1", true);
+            collisions.setEntry(object.id, true);
+            collisions.setDefaultEntry(object.id, true);
         }
     return result;
 }

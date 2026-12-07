@@ -42,6 +42,7 @@ public:
     geometry_msgs::msg::Point dice_release_position(double release_height) const;
     void clear_pieces();
     planning_scene::PlanningScenePtr snapshot(const moveit::core::RobotModelConstPtr& model) const;
+    // Build detected-piece geometry with collisions allowed; piece tasks enable their checks.
     planning_scene::PlanningScenePtr piece_scene(
         const moveit::core::RobotModelConstPtr& model,
         const std::vector<msg::DetectedPiece>& detections,

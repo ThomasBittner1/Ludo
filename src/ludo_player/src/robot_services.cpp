@@ -281,6 +281,21 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
 
     const auto restore_collisions = motion->initial_scene->getAllowedCollisionMatrix();
     auto piece_move_collisions = restore_collisions;
+    auto object_names = motion->initial_scene->getWorld()->getObjectIds();
+    std::vector<const moveit::core::AttachedBody*> attached;
+    motion->initial_scene->getCurrentState().getAttachedBodies(attached);
+    for (const auto* body : attached)
+        object_names.push_back(body->getName());
+    // Piece and transfer-floor checks are enabled only for this task.
+    for (const auto& name : object_names)
+    {
+        if (name != TRANSFER_FLOOR_ID && name.compare(0, 11, "ludo_piece_") != 0)
+            continue;
+        piece_move_collisions.setEntry(name, false);
+        piece_move_collisions.setDefaultEntry(name, false);
+        // Preserve the fixed-base exemption configured by Scene::initialize().
+        piece_move_collisions.setEntry(name, "link1", true);
+    }
     // Ignore the bowl walls, floor, and both extensions throughout piece moves.
     for (const auto* id : {"ludo_bowl", TALL_BOWL_EXTENSION_ID})
     {
@@ -298,12 +313,7 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
 
     // Attaching and detaching the piece changes its location, but not its name.
     auto collision_names = model->getLinkModelNames();
-    const auto objects = motion->initial_scene->getWorld()->getObjectIds();
-    collision_names.insert(collision_names.end(), objects.begin(), objects.end());
-    std::vector<const moveit::core::AttachedBody*> attached;
-    motion->initial_scene->getCurrentState().getAttachedBodies(attached);
-    for (const auto* body : attached)
-        collision_names.push_back(body->getName());
+    collision_names.insert(collision_names.end(), object_names.begin(), object_names.end());
     const collision_detection::AllowedCollisionMatrix release_lift_collisions(collision_names, true);
 
     // Snapshot and all MTC scene changes remain private until move_piece_execute().
@@ -491,27 +501,11 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     motion.initial_scene = scene_.snapshot(model)->diff();
 
     const auto restore_collisions = motion.initial_scene->getAllowedCollisionMatrix();
-    auto dice_collisions = restore_collisions;
-    auto object_names = motion.initial_scene->getWorld()->getObjectIds();
-    std::vector<const moveit::core::AttachedBody*> attached;
-    motion.initial_scene->getCurrentState().getAttachedBodies(attached);
-    for (const auto* body : attached)
-        object_names.push_back(body->getName());
-    // Ignore pieces and their transfer floor throughout the dice task, including approach and home.
-    for (const auto& name : object_names)
-    {
-        if (name != TRANSFER_FLOOR_ID && name.compare(0, 11, "ludo_piece_") != 0)
-            continue;
-        dice_collisions.setEntry(name, true);
-        dice_collisions.setDefaultEntry(name, true);
-    }
-    motion.initial_scene->getAllowedCollisionMatrixNonConst() = dice_collisions;
-
-    auto pickup_collisions = dice_collisions;
+    auto pickup_collisions = restore_collisions;
     // Ignore the bowl and both extensions against robot links during lower, close, and lift.
     pickup_collisions.setEntry(
         std::vector<std::string>{"ludo_bowl", TALL_BOWL_EXTENSION_ID}, model->getLinkModelNames(), true);
-    auto dice_carry_collisions = dice_collisions;
+    auto dice_carry_collisions = restore_collisions;
     // Check the tall extension against the pads during transfer and release.
     dice_carry_collisions.setEntry(
         TALL_BOWL_EXTENSION_ID, std::vector<std::string>{"gripper_left_pad", "gripper_right_pad"}, false);
@@ -529,7 +523,6 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     motion.task.add(std::move(starting_scene_generator));
     auto& main_container = *motion.task.stages();
 
-    motion.add_collision_propagator("Ignore piece and transfer floor collisions", dice_collisions);
     motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3, 0.3);
     motion.add_arm_propagator(main_container, "Approach dice", approach_joint_radians, 0.5, 0.5);
     motion.add_collision_propagator("Allow bowl contact", pickup_collisions);
@@ -550,7 +543,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
         transfer_propagator = motion.add_arm_propagator(
             main_container, "Dice transfer above release point", release_joint_radians, 0.10, 0.10);
         motion.add_gripper_propagator("Release dice", gripper_joint_target("open_dice"), 0.3, 0.3);
-        motion.add_collision_propagator("Restore bowl collisions", dice_collisions);
+        motion.add_collision_propagator("Restore bowl collisions", restore_collisions);
         motion.add_arm_propagator(main_container, "Home pose", default_joints_, 1.0, 1.0);
     }
 
