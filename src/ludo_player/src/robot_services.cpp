@@ -1,5 +1,6 @@
 #include <ludo_player/robot_motion.hpp>
 #include <ludo_player/bowl_collision.hpp>
+#include <ludo_player/transfer_floor.hpp>
 
 #include <algorithm>
 #include <array>
@@ -496,10 +497,10 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     motion.initial_scene->getCurrentState().getAttachedBodies(attached);
     for (const auto* body : attached)
         object_names.push_back(body->getName());
-    // Ignore pieces throughout the dice task, including approach and home.
+    // Ignore pieces and their transfer floor throughout the dice task, including approach and home.
     for (const auto& name : object_names)
     {
-        if (name.compare(0, 11, "ludo_piece_") != 0)
+        if (name != TRANSFER_FLOOR_ID && name.compare(0, 11, "ludo_piece_") != 0)
             continue;
         dice_collisions.setEntry(name, true);
         dice_collisions.setDefaultEntry(name, true);
@@ -528,7 +529,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     motion.task.add(std::move(starting_scene_generator));
     auto& main_container = *motion.task.stages();
 
-    motion.add_collision_propagator("Ignore piece collisions", dice_collisions);
+    motion.add_collision_propagator("Ignore piece and transfer floor collisions", dice_collisions);
     motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3, 0.3);
     motion.add_arm_propagator(main_container, "Approach dice", approach_joint_radians, 0.5, 0.5);
     motion.add_collision_propagator("Allow bowl contact", pickup_collisions);
