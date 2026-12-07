@@ -587,7 +587,6 @@ class GameWindow(preview_dialog.PreviewWindow):
         message = self.sender.plan(target, lifted, pickup_tilt_degrees=gripper_tilt_degrees,
                                    lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets=offsets,
                                    move_to_pickup_only=True,
-                                   ignore_board_collisions=self.calibration_mode,
                                    pieces=pieces, grasp_height=PICKUP_HEIGHT)
         self.statusBar().showMessage(message)
         if self.sender.pending is not previous:

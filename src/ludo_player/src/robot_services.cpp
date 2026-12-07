@@ -1,6 +1,5 @@
 #include <ludo_player/robot_motion.hpp>
 #include <ludo_player/bowl_collision.hpp>
-#include <ludo_player/transfer_floor.hpp>
 
 #include <algorithm>
 #include <array>
@@ -53,7 +52,6 @@ struct RobotMotion::MotionTask
     std::map<const mtc::Stage*, double> gripper_velocity_scalings;
     std::optional<collision_detection::AllowedCollisionMatrix> post_release_collision_matrix;
     bool move_to_pickup_only = false;
-    bool ignore_board_collisions = false;
 
     mtc::stages::MoveTo* add_arm_propagator(mtc::ContainerBase& container, const std::string& name,
                                          const std::map<std::string, double>& joint_radians, double velocity_scaling,
@@ -240,8 +238,6 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     motion->task.setRobotModel(model);
     motion->scene_revision = scene_.revision();
     motion->move_to_pickup_only = request.move_to_pickup_only;
-    // Only pickup-only calibration may bypass board collisions; transfers always check them.
-    motion->ignore_board_collisions = request.move_to_pickup_only && request.ignore_board_collisions;
     if (request.pieces.empty())
         motion->initial_scene = scene_.snapshot(model)->diff();
     else
@@ -269,21 +265,6 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
             transfer = state.getGlobalLinkTransform("piece_grasp_frame") * pickup_grasp.inverse();
         }
         motion->initial_scene = scene_.piece_scene(model, pieces, poses, transfer);
-    }
-    if (motion->ignore_board_collisions)
-    {
-        auto& collisions = motion->initial_scene->getAllowedCollisionMatrixNonConst();
-        auto object_ids = motion->initial_scene->getWorld()->getObjectIds();
-        std::vector<const moveit::core::AttachedBody*> attached;
-        motion->initial_scene->getCurrentState().getAttachedBodies(attached);
-        for (const auto* body : attached)
-            object_ids.push_back(body->getName());
-        for (const auto& id : object_ids)
-            if (id == TRANSFER_FLOOR_ID || id.rfind("ludo_piece_", 0) == 0)
-            {
-                collisions.setEntry(id, true);
-                collisions.setDefaultEntry(id, true);
-            }
     }
     // Snapshot and all MTC scene changes remain private until move_piece_execute().
     auto& start_state = motion->initial_scene->getCurrentStateNonConst();
@@ -436,8 +417,6 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
     prepared_pieces_.clear();
     moveit_msgs::msg::PlanningScene initial;
     motion->initial_scene->getPlanningSceneDiffMsg(initial);
-    if (motion->ignore_board_collisions)
-        scene_.allow_calibration_contact(false);
     try
     {
         scene_.apply_task_scene(initial);
@@ -457,19 +436,8 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
             {
                 RCLCPP_ERROR(node_->get_logger(), "Could not restore release-lift collision permissions: %s", error.what());
             }
-        if (motion->ignore_board_collisions)
-            try
-            {
-                scene_.restore_collisions();
-            }
-            catch (const std::exception& error)
-            {
-                RCLCPP_ERROR(node_->get_logger(), "Could not restore board collision permissions: %s", error.what());
-            }
         throw;
     }
-    if (motion->ignore_board_collisions)
-        scene_.restore_collisions();
     srv::MovePieceExecute::Response response;
     response.success = true;
     response.message = motion->move_to_pickup_only ? "Robot moved to pickup position." :

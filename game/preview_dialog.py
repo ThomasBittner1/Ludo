@@ -25,7 +25,7 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 LOG = logging.getLogger(__name__)
-DEFAULT_URL = "http://192.168.178.103:8080/mjpeg"
+DEFAULT_URL = "http://192.168.178.104:8080/mjpeg"
 CAMERA_USERNAME = "tbittner"
 CAMERA_PASSWORD = "eben55555"
 IO_TIMEOUT = 5.0

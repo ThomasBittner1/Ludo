@@ -1,25 +1,14 @@
-# Plan a complete piece move without moving the robot or changing the live scene.
-# Grasp-frame positions in world coordinates, in metres. Lift vertically above pickup.
 geometry_msgs/Point pickup_position
 geometry_msgs/Point lifted_position
-# Gripper tilt from vertically down at each position, in radians.
 float64 pickup_tilt_radians
 float64 lifted_tilt_radians
-# Additive offsets at both positions, joint1 through joint4, in radians.
 float64[4] joint_offsets
-# Stop after approaching and lowering, leaving the gripper open.
 bool move_to_pickup_only
-# Pickup-only calibration: ignore detected-piece and transfer-floor collisions.
-# Full piece transfers always check collisions, regardless of this flag.
-bool ignore_board_collisions
-# Required for a complete piece move; ignored when move_to_pickup_only is true.
 geometry_msgs/Point destination_position
 geometry_msgs/Point lifted_destination_position
 float64 destination_tilt_radians
 float64 lifted_destination_tilt_radians
 float64[4] destination_joint_offsets
-# Complete camera snapshot, ordered with the pickup piece first.
-# Required for pickup.
 ludo_player/DetectedPiece[] pieces
 ---
 bool success

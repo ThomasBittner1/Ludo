@@ -1,6 +1,4 @@
-# Named gripper pose configured in robot_services.cpp.
 string pose
 ---
-# True only when the gripper has reached the requested pose.
 bool success
 string message

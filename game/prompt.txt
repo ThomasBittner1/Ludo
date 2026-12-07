@@ -1,3 +1,25 @@
+I don't like the callbacks like this:
+        ignore_lift_collisions->setCallback([motion_ptr = motion.get()](const auto& scene, const auto&) {
+            motion_ptr->post_release_collision_matrix = scene->getAllowedCollisionMatrix();
+            auto names = scene->getRobotModel()->getLinkModelNames();
+            const auto objects = scene->getWorld()->getObjectIds();
+            names.insert(names.end(), objects.begin(), objects.end());
+            std::vector<const moveit::core::AttachedBody*> attached;
+            scene->getCurrentState().getAttachedBodies(attached);
+            for (const auto* body : attached)
+                names.push_back(body->getName());
+            scene->getAllowedCollisionMatrixNonConst() = collision_detection::AllowedCollisionMatrix(names, true);
+        });
+
+instead, just solve it using
+ignore_lift_collisions->allowCollisions(names, names, true);
+
+the result should still be the same, but if you think it might not, then tell me before you do it.
+
+This should be to have it more readable, while code shouldn't grow much, if it even grows.
+
+
+
 remove all the comments in the srv files
 
 

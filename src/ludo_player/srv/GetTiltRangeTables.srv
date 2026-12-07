@@ -1,4 +1,3 @@
-# Absolute world Z values for the pickup and lifted tilt tables, in metres.
 float64 pickup_height
 float64 lifted_height
 ---
