@@ -490,13 +490,29 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     motion.initial_scene = scene_.snapshot(model)->diff();
 
     const auto restore_collisions = motion.initial_scene->getAllowedCollisionMatrix();
-    auto pickup_collisions = restore_collisions;
+    auto dice_collisions = restore_collisions;
+    auto object_names = motion.initial_scene->getWorld()->getObjectIds();
+    std::vector<const moveit::core::AttachedBody*> attached;
+    motion.initial_scene->getCurrentState().getAttachedBodies(attached);
+    for (const auto* body : attached)
+        object_names.push_back(body->getName());
+    // Ignore pieces throughout the dice task, including approach and home.
+    for (const auto& name : object_names)
+    {
+        if (name.compare(0, 11, "ludo_piece_") != 0)
+            continue;
+        dice_collisions.setEntry(name, true);
+        dice_collisions.setDefaultEntry(name, true);
+    }
+    motion.initial_scene->getAllowedCollisionMatrixNonConst() = dice_collisions;
+
+    auto pickup_collisions = dice_collisions;
     // Ignore the bowl and both extensions against robot links during lower, close, and lift.
     pickup_collisions.setEntry(
         std::vector<std::string>{"ludo_bowl", TALL_BOWL_EXTENSION_ID}, model->getLinkModelNames(), true);
-    auto transfer_collisions = restore_collisions;
+    auto dice_carry_collisions = dice_collisions;
     // Check the tall extension against the pads during transfer and release.
-    transfer_collisions.setEntry(
+    dice_carry_collisions.setEntry(
         TALL_BOWL_EXTENSION_ID, std::vector<std::string>{"gripper_left_pad", "gripper_right_pad"}, false);
 
     moveit_msgs::msg::PlanningScene collision_restore;
@@ -512,6 +528,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     motion.task.add(std::move(starting_scene_generator));
     auto& main_container = *motion.task.stages();
 
+    motion.add_collision_propagator("Ignore piece collisions", dice_collisions);
     motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3, 0.3);
     motion.add_arm_propagator(main_container, "Approach dice", approach_joint_radians, 0.5, 0.5);
     motion.add_collision_propagator("Allow bowl contact", pickup_collisions);
@@ -527,12 +544,12 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
         motion.add_gripper_propagator("Close gripper", gripper_joint_target("close_dice"), 0.3, 0.3);
         lift_propagator = motion.add_arm_propagator(main_container, "Lift dice 3 cm", approach_joint_radians, 0.025, 0.025);
-        motion.add_collision_propagator("Check tall extension against pads", transfer_collisions);
+        motion.add_collision_propagator("Check tall extension against pads", dice_carry_collisions);
 
         transfer_propagator = motion.add_arm_propagator(
             main_container, "Dice transfer above release point", release_joint_radians, 0.10, 0.10);
         motion.add_gripper_propagator("Release dice", gripper_joint_target("open_dice"), 0.3, 0.3);
-        motion.add_collision_propagator("Restore bowl collisions", restore_collisions);
+        motion.add_collision_propagator("Restore bowl collisions", dice_collisions);
         motion.add_arm_propagator(main_container, "Home pose", default_joints_, 1.0, 1.0);
     }
 
@@ -551,8 +568,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     try
     {
         execute_steps(solution, motion);
-        if (request.move_to_pickup_only)
-            scene_.apply_task_scene(collision_restore);
+        scene_.apply_task_scene(collision_restore);
     }
     catch (...)
     {
