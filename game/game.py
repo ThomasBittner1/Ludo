@@ -18,6 +18,7 @@ from PyQt5 import QtWidgets
 
 import calibrate_board
 import calibrate_dice
+import joint_offsets
 import preview_dialog
 import ros_scene
 import setup.piece_detection
@@ -32,6 +33,22 @@ DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_game_previe
 PIECES_PER_COLOR = 4
 FIX_PIECE_THRESHOLD_MM = 8.0
 MODEL_CIRCLE_RADIUS_PX = 9
+DICE_READ_STABLE_SECONDS = 0.6
+
+MAIN_PATH_FIELDS = tuple(range(40))
+HOME_FIELDS = {
+    "blue": tuple(range(40, 44)),
+    "red": tuple(range(44, 48)),
+    "yellow": tuple(range(48, 52)),
+    "green": tuple(range(52, 56)),
+}
+FINISH_FIELDS = {
+    "blue": tuple(range(56, 60)),
+    "red": tuple(range(60, 64)),
+    "yellow": tuple(range(64, 68)),
+    "green": tuple(range(68, 72)),
+}
+MAIN_PATH_ENTRY_FIELDS = {"blue": 0, "red": 10, "yellow": 20, "green": 30}
 
 
 class State(enum.Enum):
@@ -45,7 +62,7 @@ class State(enum.Enum):
 class BoardWindow(calibrate_board.GameWindow):
     state_changed = QtCore.pyqtSignal(str)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, dice_window=None, **kwargs):
         self.model = {
             "yellow": [-1, -1, -1, -1],
             "blue": [-1, -1, -1, -1],
@@ -55,6 +72,13 @@ class BoardWindow(calibrate_board.GameWindow):
         self.show_model = True
         self.state = State.not_initialized
         self.current_player = None
+        self.dice_window = dice_window
+        self.dice_value = None
+        self.roll_result_sequence = None
+        self.checked_dice_sequence = -1
+        self.dice_observe_after = 0.0
+        self.dice_candidate = None
+        self.dice_candidate_since = 0.0
         self.fixing_active = False
         self.waiting_for_move = False
         self.move_result_sequence = None
@@ -96,8 +120,9 @@ class BoardWindow(calibrate_board.GameWindow):
 
     def update_model_from_observation(self):
         """Replace the model using piece centers in the currently displayed snapshot."""
-        if self.fixing_active:
-            self.statusBar().showMessage("Model targets stay fixed while correcting pieces.")
+        if self.fixing_active or (self.state in (State.rolling_dice, State.checking_dice)
+                                  and self.state_timer.isActive()):
+            self.statusBar().showMessage("Model targets stay fixed while correcting pieces or rolling dice.")
             return False
         if not self.show_pieces:
             self.statusBar().showMessage("Turn on View > Pieces before updating the model.")
@@ -135,6 +160,9 @@ class BoardWindow(calibrate_board.GameWindow):
     def initialize(self):
         if self.fixing_active or self.waiting_for_move:
             return
+        if self.state in (State.rolling_dice, State.checking_dice) and self.state_timer.isActive():
+            self.statusBar().showMessage("Wait for the dice turn to finish before initializing.")
+            return
         if self.paused:
             self.statusBar().showMessage("Resume the board preview before initializing.")
             return
@@ -153,12 +181,15 @@ class BoardWindow(calibrate_board.GameWindow):
             self.statusBar().showMessage(self.sender.error or self.sender.tilt_error)
             return
         self.current_player = None
+        self.dice_value = None
+        self.roll_result_sequence = None
         self.set_state(State.fixing_pieces)
         self.fixing_active = True
         self.checked_observation_sequence = self.observation_sequence
         self.observe_after = time.monotonic()
         self.initialize_action.setEnabled(False)
         self.update_model_action.setEnabled(False)
+        self.state_timer.start()
         self.statusBar().showMessage("fixing_pieces: waiting for a fresh board observation.")
 
     def stop_fixing(self, message):
@@ -180,7 +211,12 @@ class BoardWindow(calibrate_board.GameWindow):
         dialog.exec_()
         self.current_player = players.get(dialog.clickedButton())
         if self.current_player is not None:
-            self.statusBar().showMessage(f"{self.current_player.capitalize()} goes first.")
+            self.dice_value = None
+            self.roll_result_sequence = None
+            self.initialize_action.setEnabled(False)
+            self.update_model_action.setEnabled(False)
+            self.set_state(State.rolling_dice)
+            self.statusBar().showMessage(f"rolling_dice: finding dice for {self.current_player.capitalize()}.")
 
     def tick_state_machine(self):
         if not self.timer.isActive():
@@ -190,8 +226,85 @@ class BoardWindow(calibrate_board.GameWindow):
         try:
             if self.state is State.fixing_pieces and self.fixing_active:
                 self.fixing_pieces()
+            elif self.state is State.rolling_dice:
+                self.rolling_dice()
+            elif self.state is State.checking_dice:
+                self.checking_dice()
         except (OSError, ValueError, RuntimeError) as error:
-            self.stop_fixing(f"Piece correction stopped: {error}")
+            self.state_timer.stop()
+            self.stop_fixing(f"{self.state.value} stopped: {error}")
+
+    def fresh_dice_frame(self):
+        view = self.dice_window
+        return (not self.paused and view is not None and view.timer.isActive() and not view.paused
+                and view.frame is not None and view.hough_preview.frame is view.frame
+                and view.frame_received_at is not None
+                and time.monotonic() - view.frame_received_at <= preview_dialog.MAX_FRAME_AGE)
+
+    def rolling_dice(self):
+        if self.roll_result_sequence is not None:
+            if self.sender.pending is not None or self.sender.result_sequence <= self.roll_result_sequence:
+                self.statusBar().showMessage("rolling_dice: waiting for the robot to finish.")
+                return
+            result = self.sender.last_result
+            if result is None or result.success is not True:
+                raise RuntimeError(result.message if result is not None else "No dice-roll result received.")
+            self.dice_window.hough_preview.reset_tracking()
+            self.dice_observe_after = time.monotonic()
+            self.checked_dice_sequence = self.dice_window.sequence
+            self.dice_candidate = None
+            self.set_state(State.checking_dice)
+            self.statusBar().showMessage("checking_dice: waiting for a stable dice value.")
+            return
+        if self.sender.pending is not None:
+            self.statusBar().showMessage("rolling_dice: waiting for the current robot request.")
+            return
+        if not self.fresh_dice_frame():
+            self.statusBar().showMessage("rolling_dice: waiting for a live, unpaused dice view.")
+            return
+        view = self.dice_window
+        center = view.hough_preview.center
+        position = None if center is None else view.dice_position(center)
+        if position is None:
+            self.statusBar().showMessage("rolling_dice: waiting to locate the dice inside the bowl.")
+            return
+        offsets = numpy.round(joint_offsets.interpolate(position, view.offset_mapping), 3)
+        sequence = self.sender.result_sequence
+        message = self.sender.roll_dice(position, joint_offsets=offsets, move_to_pickup_only=False)
+        if self.sender.pending is None:
+            raise RuntimeError(message)
+        self.roll_result_sequence = sequence
+        view.hough_preview.reset_tracking()
+        self.statusBar().showMessage("rolling_dice: " + message)
+
+    def checking_dice(self):
+        view = self.dice_window
+        if not self.fresh_dice_frame() or view.frame_received_at <= self.dice_observe_after:
+            self.dice_candidate = None
+            self.statusBar().showMessage("checking_dice: waiting for a fresh dice observation.")
+            return
+        if view.sequence <= self.checked_dice_sequence:
+            return
+        self.checked_dice_sequence = view.sequence
+        tracks = view.hough_preview.dot_tracks
+        count = len(tracks)
+        if not 1 <= count <= 6 or any(not track.visible or not track.confirmed for track in tracks):
+            self.dice_candidate = None
+            self.statusBar().showMessage("checking_dice: waiting for all dice pips to stabilize.")
+            return
+        if count != self.dice_candidate:
+            self.dice_candidate = count
+            self.dice_candidate_since = view.frame_received_at
+            return
+        if view.frame_received_at - self.dice_candidate_since < DICE_READ_STABLE_SECONDS:
+            return
+        self.dice_value = count
+        self.set_state(State.moving_piece)
+        self.initialize_action.setEnabled(True)
+        self.update_model_action.setEnabled(True)
+        message = f"moving_piece: {self.current_player.capitalize()} rolled {self.dice_value}."
+        self.statusBar().showMessage(message)
+        logging.info("%s", message)
 
     def fixing_pieces(self):
         if self.waiting_for_move:
@@ -291,14 +404,15 @@ def main():
         dice_source = cleanup.enter_context(preview_dialog.VideoSource(DICE_CAMERA_URL))
         sender = ros_scene.PieceSender()
         cleanup.callback(sender.close)
-        board_window = BoardWindow(
-            board_source, sender, calibration_mode=False, settings_path=BOARD_PREVIEW_JSON, title="Board")
-        cleanup.callback(board_window.close)
-        board_window.closed.connect(board_source.close)
         dice_window = calibrate_dice.DiceWindow(
             dice_source, calibration_mode=False, settings_path=DICE_PREVIEW_JSON, title="Dice")
         cleanup.callback(dice_window.close)
         dice_window.closed.connect(dice_source.close)
+        board_window = BoardWindow(
+            board_source, sender, dice_window=dice_window, calibration_mode=False,
+            settings_path=BOARD_PREVIEW_JSON, title="Board")
+        cleanup.callback(board_window.close)
+        board_window.closed.connect(board_source.close)
         board_window.state_changed.connect(dice_window.set_game_state)
         dice_window.set_game_state(board_window.state.value)
         for window in (board_window, dice_window):
