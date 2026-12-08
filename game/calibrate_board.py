@@ -27,6 +27,7 @@ DISPLAY_DEFAULTS = {
     "show_fields": True,
     "show_arucos": True,
     "show_pieces": True,
+    "show_piece_labels": True,
     "show_joint_offsets": True,
     "show_fps": True,
 }
@@ -463,6 +464,7 @@ class GameWindow(preview_dialog.PreviewWindow):
                                ("Fields", "show_fields", "F"),
                                ("ArUco markers", "show_arucos", "A"),
                                ("Pieces", "show_pieces", "P"),
+                               ("Piece labels", "show_piece_labels", None),
                                ("Joint offset markers", "show_joint_offsets", "B"),
                                ("FPS", "show_fps", None)))
         if self.calibration_mode:
@@ -503,7 +505,7 @@ class GameWindow(preview_dialog.PreviewWindow):
         return f"{piece.color.capitalize()} #{identifier}" if identifier is not None else f"{piece.color.capitalize()} piece"
 
     def draw_model(self, frame):
-        if not self.show_pieces or not self.image.pieces:
+        if not self.show_pieces or not self.show_piece_labels or not self.image.pieces:
             return frame
         preview = frame.copy()
         identifiers = self.piece_ids()

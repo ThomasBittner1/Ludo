@@ -13,18 +13,19 @@
     "show_fields": false,
     "show_arucos": true,
     "show_pieces": true,
+    "show_piece_labels": false,
     "show_joint_offsets": false,
     "show_fps": true,
     "display_elements": {
-      "contours": true,
-      "lines": true,
+      "contours": false,
+      "lines": false,
       "labels": false,
       "base_centers": false
     },
     "blend_percents": {
       "yellow": 0,
       "blue": 0,
-      "green": 0,
+      "green": 44,
       "red": 0
     },
     "active_color": "green",
@@ -35,5 +36,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAHyAAAAmQAACaIAAAgVAAAB8gAAAOMAAAmiAAAIFQAAAAAAAAAADwAAAAHyAAAA4wAACaIAAAgV"
+  "window_geometry": "AdnQywADAAAAAAHsAAAAkgAACZwAAAgOAAAB7AAAANwAAAmcAAAIDgAAAAAAAAAADwAAAAHsAAAA3AAACZwAAAgO"
 }
