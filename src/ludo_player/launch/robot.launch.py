@@ -71,8 +71,8 @@ def launch_robot(context):
         # Allow the controller's 10-second goal grace period plus a reporting margin.
         "trajectory_execution.allowed_goal_duration_margin": 10.5,
     }
-    # without the following line, checks sometimes where too wide so that collision checking went unstable
-    configuration["ompl"].setdefault("arm", {})["longest_valid_segment_fraction"] = 0.0001
+    # Keep collision checks finer than the OMPL default of 0.01.
+    configuration["ompl"].setdefault("arm", {})["longest_valid_segment_fraction"] = 0.001
     state_publisher = launch_ros.actions.Node(
         package="robot_state_publisher", executable="robot_state_publisher", output="screen",
         name="ludo_robot_state_publisher",

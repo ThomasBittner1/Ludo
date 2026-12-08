@@ -1,0 +1,6 @@
+# Keep one ready outcome plan and cancel unused speculative planning for this roll.
+string dice_roll_id
+string plan_id
+---
+bool success
+string message

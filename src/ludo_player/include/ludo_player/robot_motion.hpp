@@ -55,7 +55,7 @@ private:
         const srv::MovePiecePlan::Request& request,
         const planning_scene::PlanningSceneConstPtr& baseline,
         const moveit::core::RobotState* starting_state,
-        const std::shared_ptr<DicePlanningContext>& dice);
+        const std::shared_ptr<DicePlanningContext>& dice, bool return_home);
     std::shared_ptr<MotionTask> prepare_dice_task(
         const srv::RollDice::Request& request,
         const planning_scene::PlanningSceneConstPtr& baseline,

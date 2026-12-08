@@ -10,6 +10,7 @@ namespace
 {
 constexpr double FLOOR_CLEARANCE = 0.001;
 constexpr double FLOOR_DEPTH = 0.05;
+constexpr double FLOOR_SIDE_EXTENSION = 0.30;  // Extra metres beyond each footprint edge.
 
 Eigen::Vector3d closest_base_point(const Eigen::Isometry3d& piece, const Eigen::Vector3d& point)
 {
@@ -66,6 +67,7 @@ moveit_msgs::msg::CollisionObject make_transfer_floor(const Eigen::Isometry3d& p
             size = std::max(size, 2 * (std::abs(direction.dot(piece->translation() - midpoint)) +
                                       cylinder_extent(*piece, direction) + FLOOR_CLEARANCE));
     }
+    size += 2 * FLOOR_SIDE_EXTENSION;
 
     Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
     pose.linear().col(0) = forward;

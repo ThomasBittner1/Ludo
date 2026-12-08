@@ -38,6 +38,15 @@ constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_POSE_GAPS_MM{{
 }};
 
 constexpr double DICE_RELEASE_HEIGHT_OFFSET_M = 0.15;
+
+std::string describe_piece_pose(const std::string& stage, const geometry_msgs::msg::Point& position, double tilt)
+{
+    std::ostringstream description;
+    description << stage << " at world (x=" << std::fixed << std::setprecision(4)
+                << position.x << ", y=" << position.y << ", z=" << position.z
+                << ") m, tilt=" << std::setprecision(1) << angles::to_degrees(tilt) << " deg";
+    return description.str();
+}
 }  // namespace
 
 struct RobotMotion::MotionTask
@@ -54,6 +63,7 @@ struct RobotMotion::MotionTask
     std::map<const mtc::Stage*, double> gripper_velocity_scalings;
     moveit_msgs::msg::AllowedCollisionMatrix collision_restore;
     bool move_to_pickup_only = false;
+    std::string piece_step_description;
 
     mtc::stages::MoveTo* add_arm_propagator(mtc::ContainerBase& container, const std::string& name,
                                          const std::map<std::string, double>& joint_radians, double velocity_scaling,
@@ -306,7 +316,20 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
             move.destination_joint_offsets = following.destination_joint_offsets;
             move.pieces = following.pieces;
         }
-        auto task = prepare_piece_task(move, baseline, starting_state.get(), prepared->dice);
+        const auto step = "move " + std::to_string(index + 1) + " of " +
+            std::to_string(request.following_moves.size() + 1) +
+            (move.pieces.empty() ? std::string() : " (" + move.pieces.front().color + " piece)");
+        std::shared_ptr<MotionTask> task;
+        try
+        {
+            task = prepare_piece_task(move, baseline, starting_state.get(), prepared->dice,
+                                      index == request.following_moves.size());
+        }
+        catch (const std::exception& error)
+        {
+            throw std::runtime_error("Planning " + step + " failed: " + error.what());
+        }
+        task->piece_step_description = step;
         if (prepared->moves.empty() && !prepared->dice)
             prepared->scene_revision = task->scene_revision;
         auto end_scene = task->task.solutions().front()->end()->scene()->diff();
@@ -372,7 +395,7 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_piece_task(
     const srv::MovePiecePlan::Request& request,
     const planning_scene::PlanningSceneConstPtr& baseline,
     const moveit::core::RobotState* starting_state,
-    const std::shared_ptr<DicePlanningContext>& dice)
+    const std::shared_ptr<DicePlanningContext>& dice, bool return_home)
 {
     if (!request.move_to_pickup_only && request.pieces.empty())
         throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
@@ -401,8 +424,19 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_piece_task(
     if (!current)
         throw std::runtime_error("Current robot state is unavailable.");
 
-    const auto pickup_joint_radians = get_arm_target_radians(pickup, request.joint_offsets, request.pickup_tilt_radians);
-    const auto lifted_joint_radians = get_arm_target_radians(lifted, request.joint_offsets, request.lifted_tilt_radians);
+    const auto piece_arm_target = [&](const char* stage, const geometry_msgs::msg::Point& position,
+                                      const std::array<double, 4>& offsets, double tilt) {
+        try
+        {
+            return get_arm_target_radians(position, offsets, tilt);
+        }
+        catch (const std::exception& error)
+        {
+            throw std::runtime_error(describe_piece_pose(stage, position, tilt) + ": " + error.what());
+        }
+    };
+    const auto pickup_joint_radians = piece_arm_target("Piece pickup", pickup, request.joint_offsets, request.pickup_tilt_radians);
+    const auto lifted_joint_radians = piece_arm_target("Piece above pickup", lifted, request.joint_offsets, request.lifted_tilt_radians);
     auto transfer_lift_joint_radians = pickup_joint_radians;
     for (auto& [name, position] : transfer_lift_joint_radians)
         position += TRANSFER_LIFT_FRACTION * (lifted_joint_radians.at(name) - position);
@@ -410,8 +444,8 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_piece_task(
     std::map<std::string, double> destination_lift_joint_radians;
     if (!request.move_to_pickup_only)
     {
-        release_joint_radians = get_arm_target_radians(release, request.destination_joint_offsets, request.destination_tilt_radians);
-        destination_lift_joint_radians = get_arm_target_radians(
+        release_joint_radians = piece_arm_target("Piece placement", release, request.destination_joint_offsets, request.destination_tilt_radians);
+        destination_lift_joint_radians = piece_arm_target("Piece above placement",
             lifted_destination, request.destination_joint_offsets, request.lifted_destination_tilt_radians);
     }
 
@@ -432,8 +466,22 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_piece_task(
         first.gripper_tilt_radians = request.pickup_tilt_radians;
         first.joint_offsets = request.joint_offsets;
         std::vector<geometry_msgs::msg::Pose> poses;
-        for (const auto& piece : pieces)
-            poses.push_back(corrected_piece_pose(piece));
+        for (std::size_t index = 0; index < pieces.size(); ++index)
+        {
+            const auto& piece = pieces[index];
+            try
+            {
+                poses.push_back(corrected_piece_pose(piece));
+            }
+            catch (const std::exception& error)
+            {
+                auto grasp = piece.base.point;
+                grasp.z += piece.grasp_height;
+                throw std::runtime_error(describe_piece_pose("Scene geometry for snapshot piece " +
+                    std::to_string(index + 1) + " (" + piece.color + ")", grasp, piece.gripper_tilt_radians) +
+                    ": " + error.what());
+            }
+        }
         std::optional<Eigen::Isometry3d> transfer;
         if (!request.move_to_pickup_only)
         {
@@ -528,7 +576,10 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_piece_task(
         motion->add_arm_propagator(main_container, "Lift after release", destination_lift_joint_radians, 0.10, 0.10);
 
         motion->add_collision_propagator("Restore collisions after release lift", piece_move_collisions);
-        motion->add_arm_propagator(main_container, "Home pose", default_joints_, 1.0, 1.0);
+        // Intermediate tasks end lifted clear of the placed piece. Their end
+        // scene/state becomes the starting point for the next pickup.
+        if (return_home)
+            motion->add_arm_propagator(main_container, "Home pose", default_joints_, 1.0, 1.0);
     }
     RCLCPP_INFO(node_->get_logger(), "Planning complete piece task before execution.");
     if (dice)
@@ -660,17 +711,24 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
             throw std::runtime_error("Scene changed since planning; prepare the piece move again.");
         for (const auto& motion : prepared->moves)
         {
-            const auto current = arm_interface_.getCurrentState(2.0);
-            if (!current)
-                throw std::runtime_error("Current robot state is unavailable.");
-            require_start_state(*current, motion->initial_scene->getCurrentState(),
-                node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", angles::from_degrees(2.0)));
-            moveit_msgs::msg::PlanningScene initial;
-            motion->initial_scene->getPlanningSceneDiffMsg(initial);
-            scene_.apply_task_scene(initial, motion->collision_restore);
-            execute_steps(*motion->task.solutions().front(), *motion);
-            ++response.completed_moves;
-            scene_.restore_collisions();
+            try
+            {
+                const auto current = arm_interface_.getCurrentState(2.0);
+                if (!current)
+                    throw std::runtime_error("Current robot state is unavailable.");
+                require_start_state(*current, motion->initial_scene->getCurrentState(),
+                    node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", angles::from_degrees(2.0)));
+                moveit_msgs::msg::PlanningScene initial;
+                motion->initial_scene->getPlanningSceneDiffMsg(initial);
+                scene_.apply_task_scene(initial, motion->collision_restore);
+                execute_steps(*motion->task.solutions().front(), *motion);
+                ++response.completed_moves;
+                scene_.restore_collisions();
+            }
+            catch (const std::exception& error)
+            {
+                throw std::runtime_error("Executing " + motion->piece_step_description + " failed: " + error.what());
+            }
         }
         response.success = true;
         response.message = prepared->moves.front()->move_to_pickup_only ? "Robot moved to pickup position." :
@@ -733,22 +791,31 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_dice_task(
             throw std::runtime_error(message.str());
         }
     };
+    const auto reachable_dice_tilt = [&](const char* stage, const geometry_msgs::msg::Point& position) {
+        auto reference = starting_state;
+        const auto intervals = get_tilt_intervals(
+            position, angles::from_degrees(-45.0), 0.0, reference, &request.joint_offsets);
+        if (intervals.max_tilts_radians.empty())
+            throw std::runtime_error(describe_target(stage, position) +
+                ", searched tilt=-45.0..0.0 deg: no reachable gripper tilt.");
+        // Prefer vertical. Otherwise stay slightly inside the closest feasible
+        // interval rather than commanding its joint-limit boundary.
+        double tilt = intervals.max_tilts_radians.back();
+        if (tilt < 0.0)
+            tilt -= std::min(angles::from_degrees(0.1),
+                             (tilt - intervals.min_tilts_radians.back()) / 2.0);
+        RCLCPP_INFO(node_->get_logger(), "Dice %s tilt: %.1f degrees.", stage, angles::to_degrees(tilt));
+        return tilt;
+    };
 
     auto approach_position = pickup_position;
     approach_position.z += 0.03;
     const double release_tilt_radians = angles::from_degrees(-45.0);  // Outward from vertically down.
     // Validate the requested poses before the first gripper or arm motion.
-    const auto pickup_joint_radians = dice_arm_target("pickup", pickup_position, 0.0);
-    auto reference = starting_state;
-    const auto tilt_intervals = get_tilt_intervals(
-        approach_position, angles::from_degrees(-45.0), 0.0, reference, &request.joint_offsets);
-    if (tilt_intervals.max_tilts_radians.empty())
-        throw std::runtime_error(describe_target("approach", approach_position) +
-            ", searched tilt=-45.0..0.0 deg: no reachable tilt at 3 cm above pickup.");
-    // Intervals are ordered from -45 to 0 degrees, so the last endpoint is closest to vertical.
-    const double approach_tilt_radians = tilt_intervals.max_tilts_radians.back();
+    const double pickup_tilt_radians = reachable_dice_tilt("pickup", pickup_position);
+    const auto pickup_joint_radians = dice_arm_target("pickup", pickup_position, pickup_tilt_radians);
+    const double approach_tilt_radians = reachable_dice_tilt("approach", approach_position);
     const auto approach_joint_radians = dice_arm_target("approach", approach_position, approach_tilt_radians);
-    RCLCPP_INFO(node_->get_logger(), "Dice approach tilt: %.1f degrees.", angles::to_degrees(approach_tilt_radians));
     auto result = std::make_shared<MotionTask>(node_, "dice_roll");
     auto& motion = *result;
     const auto model = arm_interface_.getRobotModel();

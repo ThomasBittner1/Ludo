@@ -31,6 +31,8 @@ Blue
 
 The second row follows the selected first player and subsequent turns. A six keeps
 the same player displayed. Before a player is selected, it says `Waiting to start`.
+After selecting the first player, choose **Roll dice** or **Use current dice**.
+The latter reads the current value and plans its piece move without rolling first.
 Once the dice reading is stable, the second row shows the result, for example
 `Blue rolled 6`, including while the game waits for its prepared move plan.
 The result stays visible during the move and clears when the next roll starts.
