@@ -71,6 +71,20 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), requests);
+        auto dice_plan_service = node->create_service<ludo_player::srv::RollDicePlan>(
+            "roll_dice_plan", [&](const std::shared_ptr<ludo_player::srv::RollDicePlan::Request> request,
+                                  std::shared_ptr<ludo_player::srv::RollDicePlan::Response> response) {
+                // This planner only reads an immutable predicted piece end scene.
+                try
+                {
+                    *response = motion.roll_dice_plan(*request);
+                }
+                catch (const std::exception& error)
+                {
+                    response->success = false;
+                    response->message = error.what();
+                }
+            }, rclcpp::ServicesQoS(), planning_requests);
         auto roll_service = node->create_service<ludo_player::srv::RollDice>(
             "roll_dice", [&](const std::shared_ptr<ludo_player::srv::RollDice::Request> request,
                              std::shared_ptr<ludo_player::srv::RollDice::Response> response) {
@@ -136,7 +150,7 @@ int main(int argc, char** argv)
                 RCLCPP_INFO(node->get_logger(), "Tilt range calculation took %.3f seconds.", seconds);
             }, rclcpp::ServicesQoS(), requests);
         RCLCPP_INFO(node->get_logger(),
-                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /move_arm_simple, /move_arm_home, /get_tilt_range_tables and /move_gripper.");
+                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice_plan, /roll_dice, /move_arm_simple, /move_arm_home, /get_tilt_range_tables and /move_gripper.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 3);
         executor.add_node(node);
         executor.spin();

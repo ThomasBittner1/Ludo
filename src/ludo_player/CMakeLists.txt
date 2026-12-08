@@ -22,6 +22,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/MovePiecePlan.srv"
   "srv/MovePieceExecute.srv"
   "srv/RollDice.srv"
+  "srv/RollDicePlan.srv"
   "srv/MoveArmSimple.srv"
   "srv/MoveArmHome.srv"
   "srv/GetTiltRangeTables.srv"

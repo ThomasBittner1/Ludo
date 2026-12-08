@@ -17,6 +17,7 @@
 #include <ludo_player/srv/move_piece_plan.hpp>
 #include <ludo_player/srv/move_piece_execute.hpp>
 #include <ludo_player/srv/roll_dice.hpp>
+#include <ludo_player/srv/roll_dice_plan.hpp>
 #include <ludo_player/srv/move_arm_simple.hpp>
 #include <ludo_player/srv/move_arm_home.hpp>
 #include <ludo_player/srv/get_tilt_range_tables.hpp>
@@ -37,6 +38,7 @@ public:
     srv::MovePiecePlan::Response move_piece_plan(const srv::MovePiecePlan::Request& request);
     srv::MovePieceExecute::Response move_piece_execute(const srv::MovePieceExecute::Request& request);
     srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
+    srv::RollDicePlan::Response roll_dice_plan(const srv::RollDicePlan::Request& request);
     srv::MoveArmSimple::Response move_arm_simple(const srv::MoveArmSimple::Request& request);
     srv::MoveArmHome::Response move_arm_home();
     srv::GetTiltRangeTables::Response get_tilt_range_tables(const srv::GetTiltRangeTables::Request& request) const;
@@ -46,10 +48,16 @@ private:
     struct MotionTask;
     struct PreparedPiecePlan;
     struct DicePlanningContext;
+    struct PreparedDicePlan;
     std::shared_ptr<MotionTask> prepare_piece_task(
         const srv::MovePiecePlan::Request& request,
         const planning_scene::PlanningSceneConstPtr& baseline,
         const moveit::core::RobotState* starting_state);
+    std::shared_ptr<MotionTask> prepare_dice_task(
+        const srv::RollDice::Request& request,
+        const planning_scene::PlanningSceneConstPtr& baseline,
+        const moveit::core::RobotState& starting_state,
+        const geometry_msgs::msg::Point& release_position);
     void execute_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& motion);
     static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry
@@ -81,6 +89,9 @@ private:
     std::map<std::string, double> gripper_joint_positions_;
     rclcpp::Node::SharedPtr node_;
     std::map<std::string, std::shared_ptr<PreparedPiecePlan>> prepared_pieces_;
+    std::shared_ptr<PreparedPiecePlan> active_piece_;
+    std::shared_ptr<PreparedDicePlan> prepared_dice_;
+    std::string prepared_dice_id_;
     std::shared_ptr<DicePlanningContext> dice_planning_;
     std::set<std::string> expired_dice_roll_ids_;
     std::mutex prepared_mutex_;
