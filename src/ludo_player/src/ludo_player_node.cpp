@@ -1,6 +1,7 @@
 #include <chrono>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include <rclcpp/rclcpp.hpp>
@@ -18,12 +19,15 @@ int main(int argc, char** argv)
         ludo_player::Scene scene(node);
         scene.initialize();
         ludo_player::RobotMotion motion(node, scene);
-        // Keep scene mutations serialized while MoveIt clients receive replies
-        // through the node's default callback group on another executor thread.
+        // Motion remains serialized. Private outcome planning can run beside it;
+        // a third executor thread serves the MoveIt client responses.
         auto requests = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+        auto planning_requests = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+        std::mutex motion_mutex;
         auto gripper_service = node->create_service<ludo_player::srv::MoveGripper>(
             "move_gripper", [&](const std::shared_ptr<ludo_player::srv::MoveGripper::Request> request,
                                 std::shared_ptr<ludo_player::srv::MoveGripper::Response> response) {
+                std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
                     *response = motion.move_gripper(*request);
@@ -37,9 +41,13 @@ int main(int argc, char** argv)
         auto plan_service = node->create_service<ludo_player::srv::MovePiecePlan>(
             "move_piece_plan", [&](const std::shared_ptr<ludo_player::srv::MovePiecePlan::Request> request,
                               std::shared_ptr<ludo_player::srv::MovePiecePlan::Response> response) {
+                std::unique_lock<std::mutex> motion_lock(motion_mutex, std::defer_lock);
+                if (request->dice_roll_id.empty())
+                    motion_lock.lock();
                 try
                 {
-                    scene.restore_collisions();
+                    if (request->dice_roll_id.empty())
+                        scene.restore_collisions();
                     *response = motion.move_piece_plan(*request);
                 }
                 catch (const std::exception& error)
@@ -47,10 +55,11 @@ int main(int argc, char** argv)
                     response->success = false;
                     response->message = error.what();
                 }
-            }, rclcpp::ServicesQoS(), requests);
+            }, rclcpp::ServicesQoS(), planning_requests);
         auto execute_service = node->create_service<ludo_player::srv::MovePieceExecute>(
             "move_piece_execute", [&](const std::shared_ptr<ludo_player::srv::MovePieceExecute::Request> request,
                                  std::shared_ptr<ludo_player::srv::MovePieceExecute::Response> response) {
+                std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
                     scene.restore_collisions();
@@ -65,9 +74,9 @@ int main(int argc, char** argv)
         auto roll_service = node->create_service<ludo_player::srv::RollDice>(
             "roll_dice", [&](const std::shared_ptr<ludo_player::srv::RollDice::Request> request,
                              std::shared_ptr<ludo_player::srv::RollDice::Response> response) {
+                std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
-                    scene.update_bowl();
                     *response = motion.roll_dice(*request);
                 }
                 catch (const std::exception& error)
@@ -79,6 +88,7 @@ int main(int argc, char** argv)
         auto move_arm_service = node->create_service<ludo_player::srv::MoveArmSimple>(
             "move_arm_simple", [&](const std::shared_ptr<ludo_player::srv::MoveArmSimple::Request> request,
                                    std::shared_ptr<ludo_player::srv::MoveArmSimple::Response> response) {
+                std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
                     scene.update_bowl();
@@ -93,6 +103,7 @@ int main(int argc, char** argv)
         auto home_service = node->create_service<ludo_player::srv::MoveArmHome>(
             "move_arm_home", [&](const std::shared_ptr<ludo_player::srv::MoveArmHome::Request>,
                                 std::shared_ptr<ludo_player::srv::MoveArmHome::Response> response) {
+                std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
                     // The explicit Home action clears pieces and their floor; automatic returns keep them.
@@ -110,6 +121,7 @@ int main(int argc, char** argv)
         auto tilt_service = node->create_service<ludo_player::srv::GetTiltRangeTables>(
             "get_tilt_range_tables", [&](const std::shared_ptr<ludo_player::srv::GetTiltRangeTables::Request> request,
                                    std::shared_ptr<ludo_player::srv::GetTiltRangeTables::Response> response) {
+                std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 const auto start = std::chrono::steady_clock::now();
                 try
                 {
@@ -125,7 +137,7 @@ int main(int argc, char** argv)
             }, rclcpp::ServicesQoS(), requests);
         RCLCPP_INFO(node->get_logger(),
                     "Ready: /move_piece_plan, /move_piece_execute, /roll_dice, /move_arm_simple, /move_arm_home, /get_tilt_range_tables and /move_gripper.");
-        rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
+        rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 3);
         executor.add_node(node);
         executor.spin();
     }

@@ -412,11 +412,12 @@ planning_scene::PlanningScenePtr Scene::piece_scene(
     const moveit::core::RobotModelConstPtr& model,
     const std::vector<msg::DetectedPiece>& detections,
     const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
-    const std::optional<Eigen::Isometry3d>& piece_transfer) const
+    const std::optional<Eigen::Isometry3d>& piece_transfer,
+    const planning_scene::PlanningSceneConstPtr& baseline) const
 {
-    if (saved_collision_matrix_)
+    if (!baseline && saved_collision_matrix_)
         throw std::runtime_error("Restore collision permissions before updating the detected pieces.");
-    auto result = snapshot(model)->diff();
+    auto result = baseline ? baseline->diff() : snapshot(model)->diff();
     std::vector<const moveit::core::AttachedBody*> attached;
     result->getCurrentState().getAttachedBodies(attached);
     for (const auto* body : attached)

@@ -10,6 +10,8 @@ float64 destination_tilt_radians
 float64 lifted_destination_tilt_radians
 float64[4] destination_joint_offsets
 ludo_player/DetectedPiece[] pieces
+string dice_roll_id
+ludo_player/PieceMove[] following_moves
 ---
 bool success
 string message

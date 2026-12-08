@@ -2,8 +2,11 @@
 
 #include <array>
 #include <cstddef>
+#include <condition_variable>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 #include <control_msgs/action/gripper_command.hpp>
@@ -41,6 +44,12 @@ public:
 
 private:
     struct MotionTask;
+    struct PreparedPiecePlan;
+    struct DicePlanningContext;
+    std::shared_ptr<MotionTask> prepare_piece_task(
+        const srv::MovePiecePlan::Request& request,
+        const planning_scene::PlanningSceneConstPtr& baseline,
+        const moveit::core::RobotState* starting_state);
     void execute_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& motion);
     static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry
@@ -71,7 +80,11 @@ private:
     std::map<std::string, double> default_joints_;
     std::map<std::string, double> gripper_joint_positions_;
     rclcpp::Node::SharedPtr node_;
-    std::map<std::string, std::shared_ptr<MotionTask>> prepared_pieces_;
+    std::map<std::string, std::shared_ptr<PreparedPiecePlan>> prepared_pieces_;
+    std::shared_ptr<DicePlanningContext> dice_planning_;
+    std::set<std::string> expired_dice_roll_ids_;
+    std::mutex prepared_mutex_;
+    std::condition_variable dice_plan_ready_;
     std::size_t next_plan_id_ = 0;
     Scene& scene_;
     // MoveIt interfaces for planning and executing arm and gripper motions.

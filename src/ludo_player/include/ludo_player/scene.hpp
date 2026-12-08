@@ -47,7 +47,8 @@ public:
         const moveit::core::RobotModelConstPtr& model,
         const std::vector<msg::DetectedPiece>& detections,
         const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
-        const std::optional<Eigen::Isometry3d>& piece_transfer) const;
+        const std::optional<Eigen::Isometry3d>& piece_transfer,
+        const planning_scene::PlanningSceneConstPtr& baseline = nullptr) const;
     void apply_task_scene(const moveit_msgs::msg::PlanningScene& update);
     // Save permissions before applying a task's temporary collision changes.
     void apply_task_scene(const moveit_msgs::msg::PlanningScene& update,

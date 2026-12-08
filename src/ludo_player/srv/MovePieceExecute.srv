@@ -2,3 +2,4 @@ string plan_id
 ---
 bool success
 string message
+uint32 completed_moves

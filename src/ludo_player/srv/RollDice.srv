@@ -1,6 +1,7 @@
 geometry_msgs/Point pickup_position
 float64[4] joint_offsets
 bool move_to_pickup_only
+string dice_roll_id
 ---
 bool success
 string message

@@ -18,6 +18,7 @@ find_package(rosidl_default_generators REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/TiltRange.msg"
   "msg/DetectedPiece.msg"
+  "msg/PieceMove.msg"
   "srv/MovePiecePlan.srv"
   "srv/MovePieceExecute.srv"
   "srv/RollDice.srv"

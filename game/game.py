@@ -4,12 +4,14 @@ Run: python game/game.py
 """
 
 import contextlib
+import dataclasses
 import enum
 import logging
 import pathlib
 import random
 import sys
 import time
+import uuid
 
 import cv2
 import numpy
@@ -35,6 +37,8 @@ PIECES_PER_COLOR = 4
 FIX_PIECE_THRESHOLD_MM = 8.0
 MODEL_CIRCLE_RADIUS_PX = 9
 DICE_READ_STABLE_SECONDS = 0.6
+PREPLAN_POSITION_TOLERANCE_MM = 3.0
+PREPLAN_TIMEOUT_SECONDS = 600.0
 
 MAIN_PATH_FIELDS = tuple(range(40))
 HOME_FIELDS = {
@@ -79,6 +83,11 @@ class BoardWindow(calibrate_board.GameWindow):
         self.dice_value = None
         self.winner = None
         self.piece_moves = None
+        self.prepared_outcomes = {}
+        self.planning_positions = {}
+        self.planning_model = None
+        self.dice_roll_id = None
+        self.prepared_plan_id = None
         self.roll_result_sequence = None
         self.checked_dice_sequence = -1
         self.dice_observe_after = 0.0
@@ -189,6 +198,8 @@ class BoardWindow(calibrate_board.GameWindow):
         self.dice_value = None
         self.winner = None
         self.piece_moves = None
+        self.prepared_outcomes.clear()
+        self.prepared_plan_id = None
         self.roll_result_sequence = None
         self.set_state(State.fixing_pieces)
         self.fixing_active = True
@@ -270,6 +281,10 @@ class BoardWindow(calibrate_board.GameWindow):
             self.set_state(State.checking_dice)
             self.statusBar().showMessage("checking_dice: waiting for a stable dice value.")
             return
+        winner = self.winning_player()
+        if winner is not None:
+            self.declare_winner(winner)
+            return
         if self.sender.pending is not None:
             self.statusBar().showMessage("rolling_dice: waiting for the current robot request.")
             return
@@ -282,12 +297,20 @@ class BoardWindow(calibrate_board.GameWindow):
         if position is None:
             self.statusBar().showMessage("rolling_dice: waiting to locate the dice inside the bowl.")
             return
+        if not self.prepare_roll_outcomes():
+            return
         offsets = numpy.round(joint_offsets.interpolate(position, view.offset_mapping), 3)
         sequence = self.sender.result_sequence
-        message = self.sender.roll_dice(position, joint_offsets=offsets, move_to_pickup_only=False)
+        message = self.sender.roll_dice(position, joint_offsets=offsets, move_to_pickup_only=False,
+                                        dice_roll_id=self.dice_roll_id)
         if self.sender.pending is None:
             raise RuntimeError(message)
         self.roll_result_sequence = sequence
+        for outcome in self.prepared_outcomes.values():
+            parameters = outcome.pop("parameters")
+            outcome["future"] = self.sender.prepare_piece_plan(
+                **parameters[0], dice_roll_id=self.dice_roll_id, following_moves=parameters[1:])
+            outcome["deadline"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
         view.hough_preview.reset_tracking()
         self.statusBar().showMessage("rolling_dice: " + message)
 
@@ -312,8 +335,24 @@ class BoardWindow(calibrate_board.GameWindow):
             return
         if view.frame_received_at - self.dice_candidate_since < DICE_READ_STABLE_SECONDS:
             return
+        outcome = self.prepared_outcomes[count]
+        future = outcome["future"]
+        if not future.done():
+            if time.monotonic() >= outcome["deadline"]:
+                raise RuntimeError(f"{outcome['description']}: planning timed out for roll {count}.")
+            self.statusBar().showMessage(f"checking_dice: rolled {count}; waiting for its prepared plan.")
+            return
+        try:
+            response = future.result()
+        except Exception as error:
+            raise RuntimeError(f"{outcome['description']}: planning failed for roll {count}: {error}") from error
+        if response is None:
+            raise RuntimeError(f"{outcome['description']}: no plan was returned for roll {count}.")
+        if not response.success or not response.plan_id:
+            raise RuntimeError(f"{outcome['description']}: planning failed for roll {count}: {response.message}")
         self.dice_value = count
-        self.piece_moves = None
+        self.piece_moves = list(outcome["moves"])
+        self.prepared_plan_id = response.plan_id
         self.observe_after = time.monotonic()
         self.checked_observation_sequence = self.observation_sequence
         self.set_state(State.moving_piece)
@@ -333,9 +372,9 @@ class BoardWindow(calibrate_board.GameWindow):
         self.set_state(State.game_over)
         QtWidgets.QMessageBox.information(self, "Game over", f"{color.capitalize()} has won!")
 
-    def prepare_piece_moves(self):
+    def choose_piece_moves(self, dice_value):
         color = self.current_player
-        if color not in self.model or self.dice_value not in range(1, 7):
+        if color not in self.model or dice_value not in range(1, 7):
             raise ValueError("Moving a piece needs a current player and a dice value from 1 to 6.")
         candidates = [(index, field) for index, field in enumerate(self.model[color])
                       if field >= 0 and field not in FINISH_FIELDS[color]]
@@ -348,12 +387,12 @@ class BoardWindow(calibrate_board.GameWindow):
             destination = START_FIELDS[color]
         elif source in MAIN_PATH_FIELDS:
             progress = (source - START_FIELDS[color]) % len(MAIN_PATH_FIELDS)
-            if progress + self.dice_value >= len(MAIN_PATH_FIELDS):
+            if progress + dice_value >= len(MAIN_PATH_FIELDS):
                 destination = next((field for field in FINISH_FIELDS[color] if field not in occupied), None)
                 if destination is None:
                     raise RuntimeError(f"No free finish field for {color}.")
             else:
-                destination = MAIN_PATH_FIELDS[(source + self.dice_value) % len(MAIN_PATH_FIELDS)]
+                destination = MAIN_PATH_FIELDS[(source + dice_value) % len(MAIN_PATH_FIELDS)]
         else:
             raise ValueError(f"The {color} piece at field {source} is outside its home and main path.")
         moves = []
@@ -364,7 +403,79 @@ class BoardWindow(calibrate_board.GameWindow):
                 raise RuntimeError(f"No free home field for the captured {owner} piece.")
             moves.append((owner, occupant_index, destination, home))
         moves.append((color, index, source, destination))
-        self.piece_moves = moves
+        return moves
+
+    def prepare_roll_outcomes(self):
+        received_at = self.observation_received_at
+        if (not self.show_pieces or received_at is None
+                or time.monotonic() - received_at > preview_dialog.MAX_FRAME_AGE):
+            self.statusBar().showMessage("rolling_dice: waiting for a fresh board observation to prepare moves.")
+            return False
+        pieces = {}
+        for color, positions in self.model.items():
+            for index, field in enumerate(positions):
+                if field < 0:
+                    continue
+                piece = self.observed_piece(color, index)
+                if piece is None:
+                    self.statusBar().showMessage(f"rolling_dice: waiting to observe {color} at field {field}.")
+                    return False
+                pieces[color, index] = piece
+        outcomes = {}
+        for value in range(1, 7):
+            moves = self.choose_piece_moves(value)
+            predicted = dict(pieces)
+            parameters = []
+            for color, index, source, destination in moves:
+                piece = predicted[color, index]
+                description = f"Move {color.capitalize()} #{index + 1} to field {destination}"
+                try:
+                    move_parameters = self.piece_move_parameters(piece, field_id=destination,
+                                                                  pieces=list(predicted.values()))
+                except ValueError as error:
+                    raise ValueError(f"{description}: {error}") from error
+                move_parameters["description"] = description
+                parameters.append(move_parameters)
+                predicted[color, index] = dataclasses.replace(
+                    piece, board_position=calibrate_board.FIELD_POSITIONS[destination].copy())
+            outcomes[value] = {"moves": moves, "parameters": parameters,
+                               "description": "; then ".join(move["description"] for move in parameters)}
+        self.prepared_outcomes = outcomes
+        self.planning_positions = {key: piece.board_position.copy() for key, piece in pieces.items()}
+        self.planning_model = {color: list(positions) for color, positions in self.model.items()}
+        self.dice_roll_id = uuid.uuid4().hex
+        return True
+
+    def piece_ids(self):
+        identities = super().piece_ids()
+        for color, positions in self.model.items():
+            pieces = [piece for piece in self.image.pieces if piece.color == color]
+            known = [index for index, field in enumerate(positions)
+                     if 0 <= field < len(calibrate_board.FIELD_POSITIONS)]
+            located = [(piece, numpy.asarray(piece.board_position, dtype=float)) for piece in pieces
+                       if piece.board_position is not None]
+            located = [(piece, position) for piece, position in located
+                       if position.shape == (3,) and numpy.isfinite(position).all()]
+            if not known or not located:
+                continue
+            measured = numpy.asarray([position[:2] for _piece, position in located])
+            targets = calibrate_board.FIELD_POSITIONS[[positions[index] for index in known], :2]
+            distances = numpy.linalg.norm(measured[:, None, :] - targets[None, :, :], axis=2)
+            piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
+            matched = {id(located[piece_index][0]): known[target_index] + 1
+                       for piece_index, target_index in zip(piece_indices, target_indices)}
+            used = set(matched.values())
+            identities.update(matched)
+            for piece in pieces:
+                if id(piece) in matched:
+                    continue
+                identity = identities.get(id(piece), 1)
+                if identity in used:
+                    identity = next(value for value in range(1, len(pieces) + len(known) + 1)
+                                    if value not in used)
+                identities[id(piece)] = identity
+                used.add(identity)
+        return identities
 
     def observed_piece(self, color, index):
         known = [piece_index for piece_index, field in enumerate(self.model[color]) if field >= 0]
@@ -387,39 +498,41 @@ class BoardWindow(calibrate_board.GameWindow):
             if self.sender.pending is not None or self.sender.result_sequence <= self.move_result_sequence:
                 return
             result = self.sender.last_result
-            if result is None or result.success is not True:
-                raise RuntimeError(result.message if result is not None else "No piece-move result received.")
-            color, index, source, destination = self.piece_moves.pop(0)
-            self.model[color][index] = destination
+            if result is None:
+                raise RuntimeError("No piece-move result received.")
+            completed = result.completed_moves
+            if not 0 <= completed <= len(self.piece_moves):
+                raise RuntimeError("The robot returned an invalid completed-move count.")
+            for color, index, source, destination in self.piece_moves[:completed]:
+                self.model[color][index] = destination
             self.waiting_for_move = False
-            self.observe_after = time.monotonic()
-            self.checked_observation_sequence = self.observation_sequence
             if self._preview_frame is not None:
                 self.show_frame(self._preview_frame)
-            if not self.piece_moves:
-                winner = self.winning_player()
-                if winner is not None:
-                    self.declare_winner(winner)
-                    return
-                if self.dice_value == 6:
-                    message = f"{self.current_player.capitalize()} rolled a six and rolls again."
-                else:
-                    self.current_player = PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)]
-                    message = f"{self.current_player.capitalize()}'s turn."
-                self.dice_value = None
-                self.roll_result_sequence = None
-                self.piece_moves = None
-                self.set_state(State.rolling_dice)
-                self.statusBar().showMessage("rolling_dice: " + message)
+            if result.success is not True:
+                raise RuntimeError(result.message)
+            if completed != len(self.piece_moves):
+                raise RuntimeError("The robot did not complete all prepared moves.")
+            winner = self.winning_player()
+            if winner is not None:
+                self.declare_winner(winner)
+                return
+            if self.dice_value == 6:
+                message = f"{self.current_player.capitalize()} rolled a six and rolls again."
             else:
-                self.statusBar().showMessage("Captured piece returned home; waiting for a fresh board observation.")
+                self.current_player = PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)]
+                message = f"{self.current_player.capitalize()}'s turn."
+            self.dice_value = None
+            self.roll_result_sequence = None
+            self.piece_moves = None
+            self.prepared_plan_id = None
+            self.prepared_outcomes.clear()
+            self.set_state(State.rolling_dice)
+            self.statusBar().showMessage("rolling_dice: " + message)
             return
         winner = self.winning_player()
         if winner is not None:
             self.declare_winner(winner)
             return
-        if self.piece_moves is None:
-            self.prepare_piece_moves()
         if self.paused or not self.show_pieces:
             self.statusBar().showMessage("Resume the board preview and turn on Pieces to move.")
             return
@@ -431,18 +544,24 @@ class BoardWindow(calibrate_board.GameWindow):
         if self.sender.pending is not None:
             return
         self.checked_observation_sequence = self.observation_sequence
-        color, index, source, destination = self.piece_moves[0]
-        if self.model[color][index] != source:
-            raise RuntimeError("The model changed during the planned piece move.")
-        piece = self.observed_piece(color, index)
-        if piece is None:
-            self.statusBar().showMessage(f"moving_piece: waiting to observe {color} at field {source}.")
-            return
+        if self.model != self.planning_model:
+            raise RuntimeError("The board model changed after planning. Initialize again.")
+        for (color, index), position in self.planning_positions.items():
+            piece = self.observed_piece(color, index)
+            if piece is None:
+                self.statusBar().showMessage(f"moving_piece: waiting to verify the {color} pieces.")
+                return
+            if numpy.linalg.norm(piece.board_position - position) * 1000 > PREPLAN_POSITION_TOLERANCE_MM:
+                raise RuntimeError("A board piece moved after planning. Initialize again.")
+        if not self.prepared_plan_id or not self.piece_moves:
+            raise RuntimeError("No prepared move is available for this dice value.")
         self.move_result_sequence = self.sender.result_sequence
-        if not self.move_piece(piece, field_id=destination):
-            raise RuntimeError(self.statusBar().currentMessage())
+        message = self.sender.execute_piece_plan(
+            self.prepared_plan_id, description=self.prepared_outcomes[self.dice_value]["description"])
+        if self.sender.pending is None:
+            raise RuntimeError(message)
         self.waiting_for_move = True
-        self.statusBar().showMessage(f"moving_piece: moving {color} from field {source} to {destination}.")
+        self.statusBar().showMessage("moving_piece: " + message)
 
     def handle_fixing_pieces(self):
         if self.waiting_for_move:
@@ -513,9 +632,10 @@ class BoardWindow(calibrate_board.GameWindow):
             return
         self.waiting_for_move = True
         self.statusBar().showMessage(
-            f"fixing_pieces: moving {piece.color} to field {field_index} ({distance_mm:.1f} mm off center).")
+            f"fixing_pieces: moving {self.piece_name(piece)} to field {field_index} ({distance_mm:.1f} mm off center).")
 
     def draw_model(self, frame):
+        frame = super().draw_model(frame)
         fields = numpy.asarray(self.image.field_points, dtype=float).reshape(-1, 2)
         if not self.show_model or len(fields) < 2:
             return frame

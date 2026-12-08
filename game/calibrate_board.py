@@ -483,11 +483,42 @@ class GameWindow(preview_dialog.PreviewWindow):
     def invalidate_pieces(self):
         self.preview_dirty = True
 
-    def piece_snapshot(self, selected, pickup_tilt_degrees):
-        """Use the displayed frame's detections, with the selected object first."""
-        if not any(piece is selected for piece in self.image.pieces):
+    def piece_ids(self):
+        """Number each color by its nearest field until the game assigns model slots."""
+        fields = numpy.asarray(self.image.field_points, dtype=float).reshape(-1, 2)
+
+        def field_order(piece):
+            if len(fields):
+                return int(numpy.argmin(numpy.linalg.norm(fields - piece.center, axis=1)))
+            return tuple(float(value) for value in piece.center)
+
+        identifiers = {}
+        for color in setup.piece_detection.COLORS:
+            pieces = sorted((piece for piece in self.image.pieces if piece.color == color), key=field_order)
+            identifiers.update({id(piece): index + 1 for index, piece in enumerate(pieces)})
+        return identifiers
+
+    def piece_name(self, piece):
+        identifier = self.piece_ids().get(id(piece))
+        return f"{piece.color.capitalize()} #{identifier}" if identifier is not None else f"{piece.color.capitalize()} piece"
+
+    def draw_model(self, frame):
+        if not self.show_pieces or not self.image.pieces:
+            return frame
+        preview = frame.copy()
+        identifiers = self.piece_ids()
+        for piece in self.image.pieces:
+            identifier = identifiers.get(id(piece))
+            if identifier is not None:
+                preview_dialog.draw_label(preview, f"{piece.color.capitalize()} #{identifier}", piece.center + [12, -12])
+        return preview
+
+    def piece_snapshot(self, selected, pickup_tilt_degrees, *, pieces=None):
+        """Use the supplied or displayed detections, with the selected object first."""
+        pieces = self.image.pieces if pieces is None else pieces
+        if not any(piece is selected for piece in pieces):
             raise ValueError("The selected piece is no longer in the displayed frame.")
-        ordered = [selected] + [piece for piece in self.image.pieces if piece is not selected]
+        ordered = [selected] + [piece for piece in pieces if piece is not selected]
         snapshot = []
         for piece in ordered:
             if piece.board_position is None:
@@ -602,14 +633,13 @@ class GameWindow(preview_dialog.PreviewWindow):
         if accepted:
             self.move_piece(piece, field_id=field_id)
 
-    def move_piece(self, piece, *, field_id):
+    def piece_move_parameters(self, piece, *, field_id, pieces=None):
+        """Build a complete piece-plan request without starting a robot request."""
         if piece.board_position is None:
-            self.statusBar().showMessage("Piece position unavailable. Keep the ArUco markers visible.")
-            return False
+            raise ValueError("Piece position unavailable. Keep the ArUco markers visible.")
         pickup = numpy.asarray(piece.board_position, dtype=float).copy()
         if pickup.shape != (3,) or not numpy.isfinite(pickup).all():
-            self.statusBar().showMessage("Cannot move piece: expected three finite world coordinates.")
-            return False
+            raise ValueError("Cannot move piece: expected three finite world coordinates.")
         pickup[2] += PICKUP_HEIGHT
         lifted = pickup.copy()
         lifted[2] += LIFT_HEIGHT
@@ -623,19 +653,34 @@ class GameWindow(preview_dialog.PreviewWindow):
             lifted_tilt_degrees = self.sender.common_tilt_degrees(
                 [(lifted, TILT_TABLE_HEIGHTS[1]), (lifted_destination, TILT_TABLE_HEIGHTS[1])])
             destination_offsets = numpy.round(joint_offsets.interpolate(destination, self.offset_mapping), 3)
-            pieces = self.piece_snapshot(piece, pickup_tilt_degrees)
+            snapshot = self.piece_snapshot(piece, pickup_tilt_degrees, pieces=pieces)
             offsets = numpy.round(joint_offsets.interpolate(pickup, self.offset_mapping), 3)
         except ValueError as error:
-            self.statusBar().showMessage(f"Cannot move piece: {error}.")
+            raise ValueError(f"Cannot move piece: {error}.") from error
+        return {
+            "pickup_position": pickup,
+            "lifted_position": lifted,
+            "pickup_tilt_degrees": pickup_tilt_degrees,
+            "lifted_tilt_degrees": lifted_tilt_degrees,
+            "joint_offsets": offsets,
+            "pieces": snapshot,
+            "grasp_height": PICKUP_HEIGHT,
+            "destination_position": destination,
+            "lifted_destination_position": lifted_destination,
+            "destination_tilt_degrees": pickup_tilt_degrees,
+            "lifted_destination_tilt_degrees": lifted_tilt_degrees,
+            "destination_joint_offsets": destination_offsets,
+            "description": f"Move {self.piece_name(piece)} to field {field_id}",
+        }
+
+    def move_piece(self, piece, *, field_id):
+        try:
+            parameters = self.piece_move_parameters(piece, field_id=field_id)
+        except ValueError as error:
+            self.statusBar().showMessage(f"Move {self.piece_name(piece)} to field {field_id}: {error}")
             return False
         previous = self.sender.pending
-        message = self.sender.plan(pickup, lifted, pickup_tilt_degrees=pickup_tilt_degrees,
-                                   lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets=offsets,
-                                   pieces=pieces, grasp_height=PICKUP_HEIGHT,
-                                   destination_position=destination, lifted_destination_position=lifted_destination,
-                                   destination_tilt_degrees=pickup_tilt_degrees,
-                                   lifted_destination_tilt_degrees=lifted_tilt_degrees,
-                                   destination_joint_offsets=destination_offsets)
+        message = self.sender.plan(**parameters)
         self.statusBar().showMessage(message)
         if self.calibration_mode:
             self.offset_controls.update_offsets()
