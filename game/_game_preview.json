@@ -1,16 +1,16 @@
 {
-  "image_scale": 1.4641000000000022,
+  "image_scale": 1.1000000000000016,
   "window_size": [
     1909,
     1843
   ],
   "scroll_position": [
     0,
-    869
+    349
   ],
   "display_state": {
     "mask_enabled": false,
-    "show_fields": false,
+    "show_fields": true,
     "show_arucos": true,
     "show_pieces": true,
     "show_joint_offsets": false,
