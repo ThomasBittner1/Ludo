@@ -100,10 +100,29 @@ class BoardWindow(calibrate_board.GameWindow):
         self.observe_after = 0.0
         super().__init__(*args, **kwargs)
         self.set_game_state(self.state.value)
+        current_panel = QtWidgets.QGroupBox("Motor current (mA)")
+        current_layout = QtWidgets.QHBoxLayout(current_panel)
+        self.motor_current_labels = {}
+        for joint, name in ros_scene.MOTOR_CURRENT_LABELS:
+            label = QtWidgets.QLabel(f"{name}: unavailable")
+            current_layout.addWidget(label)
+            self.motor_current_labels[joint] = label
+        self.controls_layout.addWidget(current_panel)
+        self.current_timer = QtCore.QTimer(self)
+        self.current_timer.setInterval(100)
+        self.current_timer.timeout.connect(self.update_motor_currents)
+        self.current_timer.start()
         self.state_timer = QtCore.QTimer(self)
         self.state_timer.setInterval(100)
         self.state_timer.timeout.connect(self.tick_state_machine)
         self.state_timer.start()
+
+    def update_motor_currents(self):
+        readings = self.sender.motor_current_values()
+        for joint, name in ros_scene.MOTOR_CURRENT_LABELS:
+            value = readings.get(joint)
+            text = "unavailable" if value is None else f"{value:+.0f} mA"
+            self.motor_current_labels[joint].setText(f"{name}: {text}")
 
     def set_state(self, state):
         self.state = state
@@ -649,6 +668,7 @@ class BoardWindow(calibrate_board.GameWindow):
         return result
 
     def closeEvent(self, event):
+        self.current_timer.stop()
         self.state_timer.stop()
         self.saved_settings["show_model"] = self.show_model
         super().closeEvent(event)

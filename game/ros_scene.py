@@ -7,6 +7,15 @@ import numpy
 
 TILT_MARGIN_DEGREES = 0.1
 GRIPPER_POSE_NAMES = ("open_piece", "open_dice", "close_piece", "close_dice", "release_piece")
+MOTOR_CURRENT_LABELS = (("joint1", "Joint 1"), ("joint2", "Joint 2"),
+                        ("joint3", "Joint 3"), ("joint4", "Joint 4"),
+                        ("gripper_left_joint", "Gripper"))
+MOTOR_CURRENT_INTERFACES = {f"dxl{index}": joint
+                            for index, (joint, _label) in enumerate(MOTOR_CURRENT_LABELS, 1)}
+# The installed XM430-W350 driver exports Present Current as signed raw counts.
+# https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/#present-current126
+MOTOR_CURRENT_MA_PER_COUNT = 2.69
+MOTOR_CURRENT_TIMEOUT_SECONDS = 1.0
 
 
 class PieceSender:
@@ -29,10 +38,14 @@ class PieceSender:
         self.tilt_request_heights = None
         self.tilt_error = "not requested"
         self.error = ""
+        self.motor_currents = {}
+        self.motor_current_received_at = None
         try:
             import rclpy.context
             import rclpy.executors
             import rclpy.node
+            import rclpy.qos
+            import control_msgs.msg
             import ludo_player.srv
         except ImportError:
             self.error = "ROS scene unavailable. Source ludo_ws/install/setup.bash before starting the game."
@@ -42,12 +55,35 @@ class PieceSender:
         self.node = rclpy.node.Node("ludo_camera", context=self.context)
         self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
         self.executor.add_node(self.node)
+        self.motor_current_subscription = self.node.create_subscription(
+            control_msgs.msg.DynamicJointState, "/dynamic_joint_states", self.receive_motor_currents,
+            rclpy.qos.QoSProfile(depth=1, reliability=rclpy.qos.ReliabilityPolicy.BEST_EFFORT))
         self.client_moveArmSimple = self.node.create_client(ludo_player.srv.MoveArmSimple, "/move_arm_simple")
         self.client_moveGripper = self.node.create_client(ludo_player.srv.MoveGripper, "/move_gripper")
         self.client_moveArmHome = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
         self.client_movePiecePlan = self.node.create_client(ludo_player.srv.MovePiecePlan, "/move_piece_plan")
         self.client_movePieceExecute = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
         self.client_getTiltRangeTables = self.node.create_client(ludo_player.srv.GetTiltRangeTables, "/get_tilt_range_tables")
+
+    def receive_motor_currents(self, message):
+        currents = {}
+        for name, interfaces in zip(message.joint_names, message.interface_values):
+            joint = MOTOR_CURRENT_INTERFACES.get(name)
+            if joint is None:
+                continue
+            for interface, value in zip(interfaces.interface_names, interfaces.values):
+                if interface == "Present Current" and numpy.isfinite(value):
+                    currents[joint] = float(value) * MOTOR_CURRENT_MA_PER_COUNT
+                    break
+        self.motor_currents = currents
+        self.motor_current_received_at = time.monotonic()
+
+    def motor_current_values(self):
+        """Return signed milliamps; missing or stale feedback remains unavailable."""
+        fresh = (self.motor_current_received_at is not None
+                 and time.monotonic() - self.motor_current_received_at <= MOTOR_CURRENT_TIMEOUT_SECONDS)
+        return {joint: self.motor_currents.get(joint) if fresh else None
+                for joint, _label in MOTOR_CURRENT_LABELS}
 
     def finish_request(self, success, message, completed_moves=0):
         """Publish a terminal request result for controllers without interpreting status text."""
