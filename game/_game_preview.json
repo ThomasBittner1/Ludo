@@ -10,7 +10,7 @@
   ],
   "display_state": {
     "mask_enabled": false,
-    "show_fields": true,
+    "show_fields": false,
     "show_arucos": true,
     "show_pieces": true,
     "show_joint_offsets": false,
@@ -27,7 +27,7 @@
       "green": 0,
       "red": 0
     },
-    "active_color": "green",
+    "active_color": "red",
     "enabled_colors": {
       "yellow": true,
       "blue": true,
@@ -35,5 +35,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAGYAAAApwAACQwAAAgjAAABmAAAAPEAAAkMAAAIIwAAAAAAAAAADwAAAAGYAAAA8QAACQwAAAgj"
+  "window_geometry": "AdnQywADAAAAAAGeAAAAiwAACRIAAAgHAAABngAAANUAAAkSAAAIBwAAAAAAAAAADwAAAAGeAAAA1QAACRIAAAgH"
 }

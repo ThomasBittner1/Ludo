@@ -80,11 +80,11 @@ SLIDER_GROUPS = (
         SliderSpec("blur_kernel", "Median blur kernel (px)", 1, 31, step=2),
     )),
     ("Contour filters", (
-        SliderSpec("min_area", "Minimum area (px squared)", 0, 100000, tooltip=(
+        SliderSpec("min_area", "Minimum area (px squared)", 0, 20000, tooltip=(
             "Smallest accepted contour area, measured in full-resolution square pixels.\n"
             "Increase to reject small specks and noise."
         )),
-        SliderSpec("max_area", "Maximum area (px squared)", 1, 100000, tooltip=(
+        SliderSpec("max_area", "Maximum area (px squared)", 1, 20000, tooltip=(
             "Largest accepted contour area, measured in full-resolution square pixels.\n"
             "Decrease to reject large background regions or merged pieces."
         )),

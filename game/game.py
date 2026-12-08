@@ -23,7 +23,7 @@ import setup.piece_detection
 
 
 # Set each iPhone's MJPEG address here for the game.
-BOARD_CAMERA_URL = "http://192.168.178.104:8080/mjpeg"
+BOARD_CAMERA_URL = "http://192.168.178.105:8080/mjpeg"
 DICE_CAMERA_URL = "http://192.168.178.104:8080/mjpeg"
 
 BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_game_preview.json"
