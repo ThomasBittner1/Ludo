@@ -7,6 +7,7 @@ import contextlib
 import enum
 import logging
 import pathlib
+import random
 import sys
 import time
 
@@ -49,6 +50,7 @@ FINISH_FIELDS = {
     "green": tuple(range(68, 72)),
 }
 START_FIELDS = {"blue": 0, "red": 10, "yellow": 20, "green": 30}
+PLAYER_ORDER = tuple(START_FIELDS)
 
 
 class State(enum.Enum):
@@ -57,6 +59,7 @@ class State(enum.Enum):
     rolling_dice = "rolling_dice"
     checking_dice = "checking_dice"
     moving_piece = "moving_piece"
+    game_over = "game_over"
 
 
 class BoardWindow(calibrate_board.GameWindow):
@@ -74,6 +77,8 @@ class BoardWindow(calibrate_board.GameWindow):
         self.current_player = None
         self.dice_window = dice_window
         self.dice_value = None
+        self.winner = None
+        self.piece_moves = None
         self.roll_result_sequence = None
         self.checked_dice_sequence = -1
         self.dice_observe_after = 0.0
@@ -120,9 +125,9 @@ class BoardWindow(calibrate_board.GameWindow):
 
     def update_model_from_observation(self):
         """Replace the model using piece centers in the currently displayed snapshot."""
-        if self.fixing_active or (self.state in (State.rolling_dice, State.checking_dice)
+        if self.fixing_active or (self.state in (State.rolling_dice, State.checking_dice, State.moving_piece)
                                   and self.state_timer.isActive()):
-            self.statusBar().showMessage("Model targets stay fixed while correcting pieces or rolling dice.")
+            self.statusBar().showMessage("Model targets stay fixed while a game turn is running.")
             return False
         if not self.show_pieces:
             self.statusBar().showMessage("Turn on View > Pieces before updating the model.")
@@ -160,8 +165,8 @@ class BoardWindow(calibrate_board.GameWindow):
     def initialize(self):
         if self.fixing_active or self.waiting_for_move:
             return
-        if self.state in (State.rolling_dice, State.checking_dice) and self.state_timer.isActive():
-            self.statusBar().showMessage("Wait for the dice turn to finish before initializing.")
+        if self.state in (State.rolling_dice, State.checking_dice, State.moving_piece) and self.state_timer.isActive():
+            self.statusBar().showMessage("Wait for the current turn to finish before initializing.")
             return
         if self.paused:
             self.statusBar().showMessage("Resume the board preview before initializing.")
@@ -182,6 +187,8 @@ class BoardWindow(calibrate_board.GameWindow):
             return
         self.current_player = None
         self.dice_value = None
+        self.winner = None
+        self.piece_moves = None
         self.roll_result_sequence = None
         self.set_state(State.fixing_pieces)
         self.fixing_active = True
@@ -192,7 +199,7 @@ class BoardWindow(calibrate_board.GameWindow):
         self.state_timer.start()
         self.statusBar().showMessage("fixing_pieces: waiting for a fresh board observation.")
 
-    def stop_fixing(self, message):
+    def restore_idle_controls(self, message):
         self.fixing_active = False
         self.waiting_for_move = False
         self.initialize_action.setEnabled(True)
@@ -221,18 +228,20 @@ class BoardWindow(calibrate_board.GameWindow):
     def tick_state_machine(self):
         if not self.timer.isActive():
             self.state_timer.stop()
-            self.stop_fixing(self.statusBar().currentMessage())
+            self.restore_idle_controls(self.statusBar().currentMessage())
             return
         try:
             if self.state is State.fixing_pieces and self.fixing_active:
-                self.fixing_pieces()
+                self.handle_fixing_pieces()
             elif self.state is State.rolling_dice:
-                self.rolling_dice()
+                self.handle_rolling_dice()
             elif self.state is State.checking_dice:
-                self.checking_dice()
+                self.handle_checking_dice()
+            elif self.state is State.moving_piece:
+                self.handle_moving_piece()
         except (OSError, ValueError, RuntimeError) as error:
             self.state_timer.stop()
-            self.stop_fixing(f"{self.state.value} stopped: {error}")
+            self.restore_idle_controls(f"{self.state.value} stopped: {error}")
 
     def fresh_dice_frame(self):
         view = self.dice_window
@@ -241,7 +250,7 @@ class BoardWindow(calibrate_board.GameWindow):
                 and view.frame_received_at is not None
                 and time.monotonic() - view.frame_received_at <= preview_dialog.MAX_FRAME_AGE)
 
-    def rolling_dice(self):
+    def handle_rolling_dice(self):
         if self.roll_result_sequence is not None:
             if self.sender.pending is not None or self.sender.result_sequence <= self.roll_result_sequence:
                 self.statusBar().showMessage("rolling_dice: waiting for the robot to finish.")
@@ -277,7 +286,7 @@ class BoardWindow(calibrate_board.GameWindow):
         view.hough_preview.reset_tracking()
         self.statusBar().showMessage("rolling_dice: " + message)
 
-    def checking_dice(self):
+    def handle_checking_dice(self):
         view = self.dice_window
         if not self.fresh_dice_frame() or view.frame_received_at <= self.dice_observe_after:
             self.dice_candidate = None
@@ -299,20 +308,147 @@ class BoardWindow(calibrate_board.GameWindow):
         if view.frame_received_at - self.dice_candidate_since < DICE_READ_STABLE_SECONDS:
             return
         self.dice_value = count
+        self.piece_moves = None
+        self.observe_after = time.monotonic()
+        self.checked_observation_sequence = self.observation_sequence
         self.set_state(State.moving_piece)
-        self.initialize_action.setEnabled(True)
-        self.update_model_action.setEnabled(True)
         message = f"moving_piece: {self.current_player.capitalize()} rolled {self.dice_value}."
         self.statusBar().showMessage(message)
         logging.info("%s", message)
 
-    def fixing_pieces(self):
+    def winning_player(self):
+        return next((color for color, positions in self.model.items()
+                     if len(positions) == PIECES_PER_COLOR
+                     and all(field in FINISH_FIELDS[color] for field in positions)), None)
+
+    def declare_winner(self, color):
+        self.winner = color
+        self.state_timer.stop()
+        self.restore_idle_controls(f"{color.capitalize()} has won!")
+        self.set_state(State.game_over)
+        QtWidgets.QMessageBox.information(self, "Game over", f"{color.capitalize()} has won!")
+
+    def prepare_piece_moves(self):
+        color = self.current_player
+        if color not in self.model or self.dice_value not in range(1, 7):
+            raise ValueError("Moving a piece needs a current player and a dice value from 1 to 6.")
+        candidates = [(index, field) for index, field in enumerate(self.model[color])
+                      if field >= 0 and field not in FINISH_FIELDS[color]]
+        if not candidates:
+            raise RuntimeError(f"No unfinished {color} piece has a known field. Update the model and initialize again.")
+        index, source = random.choice(candidates)
+        occupied = {field: (owner, piece_index) for owner, positions in self.model.items()
+                    for piece_index, field in enumerate(positions) if field >= 0}
+        if source in HOME_FIELDS[color]:
+            destination = START_FIELDS[color]
+        elif source in MAIN_PATH_FIELDS:
+            progress = (source - START_FIELDS[color]) % len(MAIN_PATH_FIELDS)
+            if progress + self.dice_value >= len(MAIN_PATH_FIELDS):
+                destination = next((field for field in FINISH_FIELDS[color] if field not in occupied), None)
+                if destination is None:
+                    raise RuntimeError(f"No free finish field for {color}.")
+            else:
+                destination = MAIN_PATH_FIELDS[(source + self.dice_value) % len(MAIN_PATH_FIELDS)]
+        else:
+            raise ValueError(f"The {color} piece at field {source} is outside its home and main path.")
+        moves = []
+        if destination in occupied:
+            owner, occupant_index = occupied[destination]
+            home = next((field for field in HOME_FIELDS[owner] if field not in occupied), None)
+            if home is None:
+                raise RuntimeError(f"No free home field for the captured {owner} piece.")
+            moves.append((owner, occupant_index, destination, home))
+        moves.append((color, index, source, destination))
+        self.piece_moves = moves
+
+    def observed_piece(self, color, index):
+        known = [piece_index for piece_index, field in enumerate(self.model[color]) if field >= 0]
+        pieces = [piece for piece in self.image.pieces if piece.color == color]
+        if len(pieces) != len(known) or any(piece.board_position is None for piece in pieces):
+            return None
+        measured = numpy.asarray([piece.board_position for piece in pieces], dtype=float)
+        if measured.shape != (len(pieces), 3) or not numpy.isfinite(measured).all():
+            return None
+        targets = calibrate_board.FIELD_POSITIONS[[self.model[color][piece_index] for piece_index in known], :2]
+        distances = numpy.linalg.norm(measured[:, None, :2] - targets[None, :, :], axis=2)
+        piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
+        for piece_index, target_index in zip(piece_indices, target_indices):
+            if known[target_index] == index and distances[piece_index, target_index] * 1000 <= FIX_PIECE_THRESHOLD_MM:
+                return pieces[piece_index]
+        return None
+
+    def handle_moving_piece(self):
+        if self.waiting_for_move:
+            if self.sender.pending is not None or self.sender.result_sequence <= self.move_result_sequence:
+                return
+            result = self.sender.last_result
+            if result is None or result.success is not True:
+                raise RuntimeError(result.message if result is not None else "No piece-move result received.")
+            color, index, source, destination = self.piece_moves.pop(0)
+            self.model[color][index] = destination
+            self.waiting_for_move = False
+            self.observe_after = time.monotonic()
+            self.checked_observation_sequence = self.observation_sequence
+            if self._preview_frame is not None:
+                self.show_frame(self._preview_frame)
+            if not self.piece_moves:
+                self.finish_turn()
+            else:
+                self.statusBar().showMessage("Captured piece returned home; waiting for a fresh board observation.")
+            return
+        winner = self.winning_player()
+        if winner is not None:
+            self.declare_winner(winner)
+            return
+        if self.piece_moves is None:
+            self.prepare_piece_moves()
+        if self.paused or not self.show_pieces:
+            self.statusBar().showMessage("Resume the board preview and turn on Pieces to move.")
+            return
+        received_at = self.observation_received_at
+        if (received_at is None or received_at <= self.observe_after
+                or time.monotonic() - received_at > preview_dialog.MAX_FRAME_AGE
+                or self.observation_sequence <= self.checked_observation_sequence):
+            return
+        if self.sender.pending is not None:
+            return
+        self.checked_observation_sequence = self.observation_sequence
+        color, index, source, destination = self.piece_moves[0]
+        if self.model[color][index] != source:
+            raise RuntimeError("The model changed during the planned piece move.")
+        piece = self.observed_piece(color, index)
+        if piece is None:
+            self.statusBar().showMessage(f"moving_piece: waiting to observe {color} at field {source}.")
+            return
+        self.move_result_sequence = self.sender.result_sequence
+        if not self.move_piece(piece, field_id=destination):
+            raise RuntimeError(self.statusBar().currentMessage())
+        self.waiting_for_move = True
+        self.statusBar().showMessage(f"moving_piece: moving {color} from field {source} to {destination}.")
+
+    def finish_turn(self):
+        winner = self.winning_player()
+        if winner is not None:
+            self.declare_winner(winner)
+            return
+        if self.dice_value == 6:
+            message = f"{self.current_player.capitalize()} rolled a six and rolls again."
+        else:
+            self.current_player = PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)]
+            message = f"{self.current_player.capitalize()}'s turn."
+        self.dice_value = None
+        self.roll_result_sequence = None
+        self.piece_moves = None
+        self.set_state(State.rolling_dice)
+        self.statusBar().showMessage("rolling_dice: " + message)
+
+    def handle_fixing_pieces(self):
         if self.waiting_for_move:
             if self.sender.pending is not None or self.sender.result_sequence <= self.move_result_sequence:
                 return
             result = self.sender.last_result
             if result.success is not True:
-                self.stop_fixing(f"Piece correction stopped: {result.message}")
+                self.restore_idle_controls(f"Piece correction stopped: {result.message}")
                 return
             self.waiting_for_move = False
             self.checked_observation_sequence = self.observation_sequence
@@ -355,23 +491,23 @@ class BoardWindow(calibrate_board.GameWindow):
             return
         distance_mm, piece, field_index = max(corrections, key=lambda correction: correction[0])
         if distance_mm <= FIX_PIECE_THRESHOLD_MM:
-            self.stop_fixing("Ready, let's implement the other states")
+            self.restore_idle_controls("Pieces are centered. Choose the first player.")
             self.select_first_player()
             return
         if self.sender.node is None:
-            self.stop_fixing(f"Cannot fix pieces: {self.sender.error}")
+            self.restore_idle_controls(f"Cannot fix pieces: {self.sender.error}")
             return
         if self.sender.pending is not None:
             return
         if self.sender.tilt_ranges is None:
             if self.sender.future_getTiltRangeTables is None:
-                self.stop_fixing(f"Cannot fix pieces: {self.sender.tilt_error}")
+                self.restore_idle_controls(f"Cannot fix pieces: {self.sender.tilt_error}")
             else:
                 self.statusBar().showMessage("Waiting for robot tilt ranges before fixing pieces.")
             return
         self.move_result_sequence = self.sender.result_sequence
         if not self.move_piece(piece, field_id=field_index):
-            self.stop_fixing(self.statusBar().currentMessage())
+            self.restore_idle_controls(self.statusBar().currentMessage())
             return
         self.waiting_for_move = True
         self.statusBar().showMessage(
