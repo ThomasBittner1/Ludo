@@ -14,6 +14,7 @@ import cv2
 import numpy
 import scipy.optimize
 from PyQt5 import QtCore
+from PyQt5 import QtWidgets
 
 import calibrate_board
 import calibrate_dice
@@ -53,6 +54,7 @@ class BoardWindow(calibrate_board.GameWindow):
         }
         self.show_model = True
         self.state = State.not_initialized
+        self.current_player = None
         self.fixing_active = False
         self.waiting_for_move = False
         self.move_result_sequence = None
@@ -150,6 +152,7 @@ class BoardWindow(calibrate_board.GameWindow):
         if self.sender.tilt_ranges is None and self.sender.future_getTiltRangeTables is None:
             self.statusBar().showMessage(self.sender.error or self.sender.tilt_error)
             return
+        self.current_player = None
         self.set_state(State.fixing_pieces)
         self.fixing_active = True
         self.checked_observation_sequence = self.observation_sequence
@@ -165,6 +168,19 @@ class BoardWindow(calibrate_board.GameWindow):
         self.update_model_action.setEnabled(True)
         self.statusBar().showMessage(message)
         logging.info("%s", message)
+
+    def select_first_player(self):
+        dialog = QtWidgets.QMessageBox(self)
+        dialog.setWindowTitle("First player")
+        dialog.setIcon(QtWidgets.QMessageBox.Question)
+        dialog.setText("Which player should go first?")
+        players = {dialog.addButton(color.capitalize(), QtWidgets.QMessageBox.AcceptRole): color
+                   for color in self.model}
+        dialog.addButton(QtWidgets.QMessageBox.Cancel)
+        dialog.exec_()
+        self.current_player = players.get(dialog.clickedButton())
+        if self.current_player is not None:
+            self.statusBar().showMessage(f"{self.current_player.capitalize()} goes first.")
 
     def tick_state_machine(self):
         if not self.timer.isActive():
@@ -227,6 +243,7 @@ class BoardWindow(calibrate_board.GameWindow):
         distance_mm, piece, field_index = max(corrections, key=lambda correction: correction[0])
         if distance_mm <= FIX_PIECE_THRESHOLD_MM:
             self.stop_fixing("Ready, let's implement the other states")
+            self.select_first_player()
             return
         if self.sender.node is None:
             self.stop_fixing(f"Cannot fix pieces: {self.sender.error}")
