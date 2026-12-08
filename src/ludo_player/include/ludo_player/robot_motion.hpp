@@ -16,6 +16,7 @@
 #include <ludo_player/msg/detected_piece.hpp>
 #include <ludo_player/srv/move_piece_plan.hpp>
 #include <ludo_player/srv/move_piece_execute.hpp>
+#include <ludo_player/srv/select_piece_plan.hpp>
 #include <ludo_player/srv/roll_dice.hpp>
 #include <ludo_player/srv/roll_dice_plan.hpp>
 #include <ludo_player/srv/move_arm_simple.hpp>
@@ -37,6 +38,7 @@ public:
     RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene);
     srv::MovePiecePlan::Response move_piece_plan(const srv::MovePiecePlan::Request& request);
     srv::MovePieceExecute::Response move_piece_execute(const srv::MovePieceExecute::Request& request);
+    srv::SelectPiecePlan::Response select_piece_plan(const srv::SelectPiecePlan::Request& request);
     srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
     srv::RollDicePlan::Response roll_dice_plan(const srv::RollDicePlan::Request& request);
     srv::MoveArmSimple::Response move_arm_simple(const srv::MoveArmSimple::Request& request);
@@ -52,7 +54,8 @@ private:
     std::shared_ptr<MotionTask> prepare_piece_task(
         const srv::MovePiecePlan::Request& request,
         const planning_scene::PlanningSceneConstPtr& baseline,
-        const moveit::core::RobotState* starting_state);
+        const moveit::core::RobotState* starting_state,
+        const std::shared_ptr<DicePlanningContext>& dice);
     std::shared_ptr<MotionTask> prepare_dice_task(
         const srv::RollDice::Request& request,
         const planning_scene::PlanningSceneConstPtr& baseline,

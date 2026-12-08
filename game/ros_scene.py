@@ -25,6 +25,7 @@ class PieceSender:
         self.pending = None
         self.client_rollDice = None
         self.client_rollDicePlan = None
+        self.client_selectPiecePlan = None
         self.pending_client = None
         self.pending_kind = "Request"
         self.pending_description = ""
@@ -32,6 +33,7 @@ class PieceSender:
         self.last_result = None
         self.planning_futures = []
         self.dice_planning_futures = []
+        self.piece_selection_futures = []
         self.last_move_position = None
         self.joint_offsets = None
         self.tilt_ranges = None
@@ -65,6 +67,7 @@ class PieceSender:
         self.client_moveArmHome = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
         self.client_movePiecePlan = self.node.create_client(ludo_player.srv.MovePiecePlan, "/move_piece_plan")
         self.client_movePieceExecute = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
+        self.client_selectPiecePlan = self.node.create_client(ludo_player.srv.SelectPiecePlan, "/select_piece_plan")
         self.client_rollDicePlan = self.node.create_client(ludo_player.srv.RollDicePlan, "/roll_dice_plan")
         self.client_getTiltRangeTables = self.node.create_client(ludo_player.srv.GetTiltRangeTables, "/get_tilt_range_tables")
 
@@ -349,6 +352,36 @@ class PieceSender:
         self.planning_futures.append(future)
         return future
 
+    def cancel_piece_plan(self, future):
+        if not future.done():
+            self.client_movePiecePlan.remove_pending_request(future)
+            future.cancel()
+        self.planning_futures = [pending for pending in self.planning_futures if pending is not future]
+
+    def select_piece_plan(self, dice_roll_id, plan_id):
+        """Keep the required ready plan and stop the other speculative outcomes."""
+        if self.node is None:
+            raise RuntimeError(self.error)
+        if not self.client_selectPiecePlan.service_is_ready():
+            raise RuntimeError("The piece-plan selection service is unavailable.")
+        if not dice_roll_id or not plan_id:
+            raise ValueError("Selecting a piece plan needs the matching dice-roll and plan IDs.")
+        import ludo_player.srv
+
+        request = ludo_player.srv.SelectPiecePlan.Request()
+        request.dice_roll_id = dice_roll_id
+        request.plan_id = plan_id
+        print(f"sending service /select_piece_plan: dice_roll_id={dice_roll_id}, plan_id={plan_id}", flush=True)
+        future = self.client_selectPiecePlan.call_async(request)
+        self.piece_selection_futures.append(future)
+        return future
+
+    def cancel_piece_selection(self, future):
+        if not future.done():
+            self.client_selectPiecePlan.remove_pending_request(future)
+            future.cancel()
+        self.piece_selection_futures = [pending for pending in self.piece_selection_futures if pending is not future]
+
     def prepare_dice_plan(self, piece_plan_id, pickup_position, *, joint_offsets):
         """Plan the next roll independently of the piece move currently executing."""
         if self.node is None:
@@ -504,6 +537,7 @@ class PieceSender:
         self.executor.spin_once(timeout_sec=0.0)
         self.planning_futures = [future for future in self.planning_futures if not future.done()]
         self.dice_planning_futures = [future for future in self.dice_planning_futures if not future.done()]
+        self.piece_selection_futures = [future for future in self.piece_selection_futures if not future.done()]
         tilt_message = self.refresh_tilt_ranges()
         if self.pending is None:
             return tilt_message
@@ -538,12 +572,12 @@ class PieceSender:
 
     def close(self):
         if self.node is not None:
-            for future in self.planning_futures:
-                self.client_movePiecePlan.remove_pending_request(future)
-                future.cancel()
-            self.planning_futures.clear()
+            for future in tuple(self.planning_futures):
+                self.cancel_piece_plan(future)
             for future in tuple(self.dice_planning_futures):
                 self.cancel_dice_plan(future)
+            for future in tuple(self.piece_selection_futures):
+                self.cancel_piece_selection(future)
             if self.future_getTiltRangeTables is not None:
                 self.client_getTiltRangeTables.remove_pending_request(self.future_getTiltRangeTables)
                 self.future_getTiltRangeTables.cancel()

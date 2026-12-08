@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <future>
+#include <iomanip>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -109,6 +110,9 @@ struct RobotMotion::DicePlanningContext
     bool completed = false;
     bool success = false;
     bool consumed = false;
+    // Closing speculative planning does not consume the selected executable plan.
+    std::string selected_plan_id;
+    std::weak_ptr<MotionTask> active_piece_task;
     std::size_t final_revision = 0;
 };
 
@@ -255,6 +259,8 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
         prepared->dice = dice_planning_;
         if (prepared->dice->consumed || (prepared->dice->completed && !prepared->dice->success))
             throw std::runtime_error("The dice roll failed or its plans have already been consumed.");
+        if (!prepared->dice->selected_plan_id.empty())
+            throw std::runtime_error("Speculative piece planning cancelled: a plan was already selected for this roll.");
         baseline = prepared->dice->scene;
         starting_state = prepared->dice->final_state;
         prepared->dice_release_position = prepared->dice->release_position;
@@ -276,6 +282,14 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     move.following_moves.clear();
     for (std::size_t index = 0; index <= request.following_moves.size(); ++index)
     {
+        if (prepared->dice)
+        {
+            std::lock_guard<std::mutex> lock(prepared_mutex_);
+            if (prepared->dice != dice_planning_ || prepared->dice->consumed ||
+                    !prepared->dice->selected_plan_id.empty() ||
+                    (prepared->dice->completed && !prepared->dice->success))
+                throw std::runtime_error("Speculative piece planning cancelled or its dice context expired.");
+        }
         if (index)
         {
             const auto& following = request.following_moves[index - 1];
@@ -292,7 +306,7 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
             move.destination_joint_offsets = following.destination_joint_offsets;
             move.pieces = following.pieces;
         }
-        auto task = prepare_piece_task(move, baseline, starting_state.get());
+        auto task = prepare_piece_task(move, baseline, starting_state.get(), prepared->dice);
         if (prepared->moves.empty() && !prepared->dice)
             prepared->scene_revision = task->scene_revision;
         auto end_scene = task->task.solutions().front()->end()->scene()->diff();
@@ -306,8 +320,9 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     prepared->final_scene = planning_scene::PlanningScene::clone(baseline);
     std::lock_guard<std::mutex> lock(prepared_mutex_);
     if (prepared->dice && (prepared->dice != dice_planning_ || prepared->dice->consumed ||
+            !prepared->dice->selected_plan_id.empty() ||
             (prepared->dice->completed && !prepared->dice->success)))
-        throw std::runtime_error("The dice planning context expired while planning.");
+        throw std::runtime_error("Speculative piece planning cancelled or its dice context expired while planning.");
     const auto id = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
                     "-" + std::to_string(++next_plan_id_);
     prepared->id = id;
@@ -319,10 +334,45 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     return response;
 }
 
+srv::SelectPiecePlan::Response RobotMotion::select_piece_plan(const srv::SelectPiecePlan::Request& request)
+{
+    std::lock_guard<std::mutex> lock(prepared_mutex_);
+    const auto context = dice_planning_;
+    if (request.dice_roll_id.empty() || !context || context->id != request.dice_roll_id ||
+            expired_dice_roll_ids_.count(request.dice_roll_id))
+        throw std::invalid_argument("The dice planning context is unknown or expired.");
+    if (context->consumed || (context->completed && !context->success))
+        throw std::runtime_error("The dice roll failed or its piece plan was already consumed.");
+    if (!context->selected_plan_id.empty() && context->selected_plan_id != request.plan_id)
+        throw std::runtime_error("A different piece plan was already selected for this roll.");
+    const auto found = prepared_pieces_.find(request.plan_id);
+    if (found == prepared_pieces_.end() || found->second->dice != context)
+        throw std::invalid_argument("The selected piece plan is not ready or does not belong to this roll.");
+
+    context->selected_plan_id = request.plan_id;
+    // Task::preempt only interrupts planning at a stage boundary. It never stops
+    // the separately executing dice trajectory or next-roll planning task.
+    if (const auto task = context->active_piece_task.lock())
+        task->task.preempt();
+    for (auto entry = prepared_pieces_.begin(); entry != prepared_pieces_.end();)
+        if (entry->second->dice == context && entry->first != request.plan_id)
+            entry = prepared_pieces_.erase(entry);
+        else
+            ++entry;
+    dice_plan_ready_.notify_all();
+    RCLCPP_INFO(node_->get_logger(), "Selected piece plan %s for dice roll %s; cancelling unused planning.",
+                request.plan_id.c_str(), request.dice_roll_id.c_str());
+    srv::SelectPiecePlan::Response response;
+    response.success = true;
+    response.message = "Selected piece plan; unused planning cancellation requested.";
+    return response;
+}
+
 std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_piece_task(
     const srv::MovePiecePlan::Request& request,
     const planning_scene::PlanningSceneConstPtr& baseline,
-    const moveit::core::RobotState* starting_state)
+    const moveit::core::RobotState* starting_state,
+    const std::shared_ptr<DicePlanningContext>& dice)
 {
     if (!request.move_to_pickup_only && request.pieces.empty())
         throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
@@ -481,7 +531,40 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_piece_task(
         motion->add_arm_propagator(main_container, "Home pose", default_joints_, 1.0, 1.0);
     }
     RCLCPP_INFO(node_->get_logger(), "Planning complete piece task before execution.");
-    if (motion->task.plan(1) != moveit::core::MoveItErrorCode::SUCCESS || motion->task.solutions().empty())
+    if (dice)
+    {
+        std::lock_guard<std::mutex> lock(prepared_mutex_);
+        if (dice != dice_planning_ || dice->consumed || !dice->selected_plan_id.empty() ||
+                (dice->completed && !dice->success))
+            throw std::runtime_error("Speculative piece planning cancelled before planning started.");
+        dice->active_piece_task = motion;
+    }
+    moveit::core::MoveItErrorCode planned;
+    try
+    {
+        planned = motion->task.plan(1);
+    }
+    catch (...)
+    {
+        if (dice)
+        {
+            std::lock_guard<std::mutex> lock(prepared_mutex_);
+            if (dice->active_piece_task.lock() == motion)
+                dice->active_piece_task.reset();
+        }
+        throw;
+    }
+    if (dice)
+    {
+        std::lock_guard<std::mutex> lock(prepared_mutex_);
+        if (dice->active_piece_task.lock() == motion)
+            dice->active_piece_task.reset();
+        // MTC can return SUCCESS despite preemption if it found a solution first.
+        if (dice != dice_planning_ || dice->consumed || !dice->selected_plan_id.empty() ||
+                (dice->completed && !dice->success))
+            throw std::runtime_error("Speculative piece planning cancelled after selecting the needed plan.");
+    }
+    if (planned != moveit::core::MoveItErrorCode::SUCCESS || motion->task.solutions().empty())
     {
         std::ostringstream explanation;
         motion->task.explainFailure(explanation);
@@ -553,6 +636,9 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
             if (found == prepared_pieces_.end())
                 throw std::invalid_argument("Unknown or expired piece plan. Plan the move again.");
             prepared = found->second;
+            if (prepared->dice && !prepared->dice->selected_plan_id.empty() &&
+                    prepared->dice->selected_plan_id != request.plan_id)
+                throw std::runtime_error("Only the selected piece plan can execute for this roll.");
             prepared_pieces_.erase(found); // A prepared outcome can only be executed once.
             // Retain the selected plan for next-roll requests arriving during or
             // just after execution, without racing the one-use cache removal.
@@ -565,6 +651,8 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
                     throw std::runtime_error("The matching dice roll has not completed successfully.");
                 expected_revision = prepared->dice->final_revision;
                 prepared->dice->consumed = true;
+                if (const auto task = prepared->dice->active_piece_task.lock())
+                    task->task.preempt();
             }
             prepared_pieces_.clear();
         }
@@ -626,19 +714,40 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_dice_task(
                      [](double value) { return std::isfinite(value); }))
         throw std::invalid_argument("Dice joint offsets must contain four finite angles.");
 
+    const auto describe_target = [](const char* stage, const geometry_msgs::msg::Point& position) {
+        std::ostringstream description;
+        description << "Dice " << stage << " at world (x=" << std::fixed << std::setprecision(4)
+                    << position.x << ", y=" << position.y << ", z=" << position.z << ") m";
+        return description.str();
+    };
+    const auto dice_arm_target = [&](const char* stage, const geometry_msgs::msg::Point& position, double tilt) {
+        try
+        {
+            return get_arm_target_radians(position, request.joint_offsets, tilt);
+        }
+        catch (const std::exception& error)
+        {
+            std::ostringstream message;
+            message << describe_target(stage, position) << ", tilt=" << std::fixed << std::setprecision(1)
+                    << angles::to_degrees(tilt) << " deg: " << error.what();
+            throw std::runtime_error(message.str());
+        }
+    };
+
     auto approach_position = pickup_position;
     approach_position.z += 0.03;
     const double release_tilt_radians = angles::from_degrees(-45.0);  // Outward from vertically down.
     // Validate the requested poses before the first gripper or arm motion.
-    const auto pickup_joint_radians = get_arm_target_radians(pickup_position, request.joint_offsets, 0.0);
+    const auto pickup_joint_radians = dice_arm_target("pickup", pickup_position, 0.0);
     auto reference = starting_state;
     const auto tilt_intervals = get_tilt_intervals(
         approach_position, angles::from_degrees(-45.0), 0.0, reference, &request.joint_offsets);
     if (tilt_intervals.max_tilts_radians.empty())
-        throw std::runtime_error("Dice approach: no reachable tilt between -45 and 0 degrees at 3 cm above pickup.");
+        throw std::runtime_error(describe_target("approach", approach_position) +
+            ", searched tilt=-45.0..0.0 deg: no reachable tilt at 3 cm above pickup.");
     // Intervals are ordered from -45 to 0 degrees, so the last endpoint is closest to vertical.
     const double approach_tilt_radians = tilt_intervals.max_tilts_radians.back();
-    const auto approach_joint_radians = get_arm_target_radians(approach_position, request.joint_offsets, approach_tilt_radians);
+    const auto approach_joint_radians = dice_arm_target("approach", approach_position, approach_tilt_radians);
     RCLCPP_INFO(node_->get_logger(), "Dice approach tilt: %.1f degrees.", angles::to_degrees(approach_tilt_radians));
     auto result = std::make_shared<MotionTask>(node_, "dice_roll");
     auto& motion = *result;
@@ -677,7 +786,7 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_dice_task(
     {
         auto release = release_position;
         release.z = pickup_position.z + DICE_RELEASE_HEIGHT_OFFSET_M;
-        const auto release_joint_radians = get_arm_target_radians(release, request.joint_offsets, release_tilt_radians);
+        const auto release_joint_radians = dice_arm_target("release", release, release_tilt_radians);
         if (std::abs(release_joint_radians.at("joint1") - pickup_joint_radians.at("joint1")) > std::acos(-1.0))
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
         motion.add_gripper_propagator("Close gripper", gripper_joint_target("close_dice"), 0.3, 0.3);
@@ -775,7 +884,11 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
             }
         }
         if (dice_planning_)
+        {
+            if (const auto task = dice_planning_->active_piece_task.lock())
+                task->task.preempt();
             expired_dice_roll_ids_.insert(dice_planning_->id);
+        }
         prepared_dice_.reset();
         prepared_dice_id_.clear();
         active_piece_.reset();

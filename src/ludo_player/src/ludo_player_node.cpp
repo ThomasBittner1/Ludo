@@ -23,6 +23,8 @@ int main(int argc, char** argv)
         // a third executor thread serves the MoveIt client responses.
         auto requests = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
         auto planning_requests = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+        // Selection must not wait behind either a running trajectory or a planner.
+        auto selection_requests = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
         std::mutex motion_mutex;
         auto gripper_service = node->create_service<ludo_player::srv::MoveGripper>(
             "move_gripper", [&](const std::shared_ptr<ludo_player::srv::MoveGripper::Request> request,
@@ -56,6 +58,19 @@ int main(int argc, char** argv)
                     response->message = error.what();
                 }
             }, rclcpp::ServicesQoS(), planning_requests);
+        auto select_service = node->create_service<ludo_player::srv::SelectPiecePlan>(
+            "select_piece_plan", [&](const std::shared_ptr<ludo_player::srv::SelectPiecePlan::Request> request,
+                                     std::shared_ptr<ludo_player::srv::SelectPiecePlan::Response> response) {
+                try
+                {
+                    *response = motion.select_piece_plan(*request);
+                }
+                catch (const std::exception& error)
+                {
+                    response->success = false;
+                    response->message = error.what();
+                }
+            }, rclcpp::ServicesQoS(), selection_requests);
         auto execute_service = node->create_service<ludo_player::srv::MovePieceExecute>(
             "move_piece_execute", [&](const std::shared_ptr<ludo_player::srv::MovePieceExecute::Request> request,
                                  std::shared_ptr<ludo_player::srv::MovePieceExecute::Response> response) {
@@ -150,7 +165,7 @@ int main(int argc, char** argv)
                 RCLCPP_INFO(node->get_logger(), "Tilt range calculation took %.3f seconds.", seconds);
             }, rclcpp::ServicesQoS(), requests);
         RCLCPP_INFO(node->get_logger(),
-                    "Ready: /move_piece_plan, /move_piece_execute, /roll_dice_plan, /roll_dice, /move_arm_simple, /move_arm_home, /get_tilt_range_tables and /move_gripper.");
+                    "Ready: /move_piece_plan, /select_piece_plan, /move_piece_execute, /roll_dice_plan, /roll_dice, /move_arm_simple, /move_arm_home, /get_tilt_range_tables and /move_gripper.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 3);
         executor.add_node(node);
         executor.spin();
