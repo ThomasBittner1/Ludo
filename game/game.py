@@ -114,7 +114,8 @@ class BoardWindow(calibrate_board.GameWindow):
         self.last_service_message = None
         self.statusBar().messageChanged.connect(self.append_service_message)
         self.append_service_message(self.statusBar().currentMessage())
-        self.lcd_display = lcd_worker.LcdWorker(self, rows=("Current player", "Waiting to start"))
+        self.lcd_rows = ("Current player", "Waiting to start")
+        self.lcd_display = lcd_worker.LcdWorker(self, rows=self.lcd_rows)
         self.lcd_display.message.connect(lambda message: logging.info("LCD: %s", message))
         self.lcd_display.start()
         self.set_game_state(self.state.value)
@@ -144,7 +145,16 @@ class BoardWindow(calibrate_board.GameWindow):
 
     def set_current_player(self, color):
         self.current_player = color
-        self.lcd_display.submit("text", ("Current player", color.capitalize() if color else "Waiting to start"))
+        self.update_lcd_display()
+
+    def update_lcd_display(self, dice_value=None):
+        player = self.current_player.capitalize() if self.current_player else "Waiting to start"
+        if self.current_player and dice_value is not None:
+            player += f" rolled {dice_value}"
+        rows = ("Current player", player)
+        if rows != self.lcd_rows:
+            self.lcd_rows = rows
+            self.lcd_display.submit("text", rows)
 
     def append_service_message(self, message):
         if not message or message == self.last_service_message:
@@ -397,6 +407,7 @@ class BoardWindow(calibrate_board.GameWindow):
             return
         if view.frame_received_at - self.dice_candidate_since < DICE_READ_STABLE_SECONDS:
             return
+        self.update_lcd_display(count)
         outcome = self.prepared_outcomes[count]
         future = outcome["future"]
         if not future.done():
@@ -655,6 +666,7 @@ class BoardWindow(calibrate_board.GameWindow):
                 self.set_current_player(PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)])
                 message = f"{self.current_player.capitalize()}'s turn."
             self.dice_value = None
+            self.update_lcd_display()
             self.roll_result_sequence = None
             self.piece_moves = None
             self.prepared_plan_id = None
