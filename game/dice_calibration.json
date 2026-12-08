@@ -1,11 +1,11 @@
 {
   "hough": {
-    "blur": 1,
-    "distance": 4,
+    "blur": 2,
+    "distance": 8,
     "edge": 100,
-    "votes": 8,
-    "min_radius": 2,
-    "max_radius": 4,
+    "votes": 10,
+    "min_radius": 4,
+    "max_radius": 8,
     "min_h": 0,
     "max_h": 179,
     "min_s": 0,
@@ -15,6 +15,6 @@
     "circle_average": true,
     "appear_time_ms": 602,
     "disappear_time_ms": 150,
-    "match_distance_px": 4
+    "match_distance_px": 8
   }
 }
