@@ -1,0 +1,132 @@
+"""Two-row LCD controller with USB discovery and automatic reconnection."""
+
+import logging
+import pathlib
+import sys
+
+from PyQt5 import QtCore
+from PyQt5 import QtGui
+from PyQt5 import QtWidgets
+
+import lcd_worker
+
+
+class LcdWindow(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Arduino LCD")
+        self.setMinimumWidth(530)
+        self.worker = lcd_worker.LcdWorker(self)
+        self.connected = False
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(16)
+        heading = QtWidgets.QLabel("Arduino LCD")
+        heading.setStyleSheet("font-size: 24px; font-weight: 600;")
+        layout.addWidget(heading)
+        hint = QtWidgets.QLabel("16 characters per row · printable ASCII characters")
+        hint.setStyleSheet("color: #62676f;")
+        layout.addWidget(hint)
+
+        self.row_fields = []
+        for index, initial in enumerate(self.worker.rows):
+            row = QtWidgets.QHBoxLayout()
+            row.addWidget(QtWidgets.QLabel("Row " + str(index + 1)))
+            field = QtWidgets.QLineEdit(initial)
+            field.setObjectName("row" + str(index + 1))
+            field.setMaxLength(16)
+            field.setValidator(QtGui.QRegularExpressionValidator(
+                QtCore.QRegularExpression("[ -~]{0,16}"), field))
+            field.setFont(QtGui.QFont("DejaVu Sans Mono", 17))
+            field.setStyleSheet("QLineEdit { background: #ddecab; color: #233319; "
+                               "padding: 12px; border: 1px solid #aebd8a; border-radius: 5px; }")
+            field.returnPressed.connect(self.send_text)
+            row.addWidget(field, 1)
+            count = QtWidgets.QLabel(str(len(initial)) + "/16")
+            count.setMinimumWidth(42)
+            field.textChanged.connect(lambda text, label=count: label.setText(str(len(text)) + "/16"))
+            row.addWidget(count)
+            layout.addLayout(row)
+            self.row_fields.append(field)
+
+        controls = QtWidgets.QHBoxLayout()
+        self.send_button = QtWidgets.QPushButton("Send text")
+        self.send_button.setObjectName("send_text")
+        self.send_button.setDefault(True)
+        self.send_button.clicked.connect(self.send_text)
+        controls.addWidget(self.send_button)
+        self.clear_button = QtWidgets.QPushButton("Clear display")
+        self.clear_button.setObjectName("clear_display")
+        self.clear_button.clicked.connect(self.clear_display)
+        controls.addWidget(self.clear_button)
+        controls.addStretch()
+        self.backlight = QtWidgets.QCheckBox("Backlight")
+        self.backlight.setObjectName("backlight")
+        self.backlight.setChecked(True)
+        self.backlight.toggled.connect(lambda enabled: self.worker.submit("light", enabled))
+        controls.addWidget(self.backlight)
+        layout.addLayout(controls)
+
+        self.status = QtWidgets.QLabel()
+        self.status.setObjectName("connection_status")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.last_message = QtWidgets.QLabel("Connect the UNO using its USB cable.")
+        self.last_message.setWordWrap(True)
+        self.last_message.setStyleSheet("color: #62676f;")
+        layout.addWidget(self.last_message)
+        self.worker.connection_changed.connect(self.connection_changed)
+        self.worker.message.connect(self.show_message)
+        self.connection_changed(False, "Looking for Arduino UNO…")
+        self.worker.start()
+
+    def connection_changed(self, connected, text):
+        self.connected = connected
+        self.status.setText(text)
+        self.status.setStyleSheet("color: " + ("#237243;" if connected else "#956215;"))
+        self.send_button.setEnabled(connected)
+        self.clear_button.setEnabled(connected)
+        self.backlight.setEnabled(connected)
+        logging.info(text)
+
+    def show_message(self, text):
+        self.last_message.setText(text)
+        logging.info(text)
+
+    def send_text(self):
+        if self.connected:
+            self.worker.submit("text", tuple(field.text() for field in self.row_fields))
+
+    def clear_display(self):
+        if self.connected:
+            for field in self.row_fields:
+                field.clear()
+            self.worker.submit("clear")
+
+    def closeEvent(self, event):
+        self.worker.requestInterruption()
+        if not self.worker.wait(6500):
+            # Keep the thread alive until the current bounded serial request exits.
+            event.ignore()
+            self.last_message.setText("Closing the serial connection…")
+            QtCore.QTimer.singleShot(500, self.close)
+            return
+        event.accept()
+
+
+def main():
+    root = pathlib.Path(__file__).resolve().parent
+    (root / "logs").mkdir(exist_ok=True)
+    logging.basicConfig(filename=root / "logs" / "app.log", level=logging.INFO,
+                        format="%(asctime)s %(message)s")
+    application = QtWidgets.QApplication(sys.argv)
+    application.setApplicationName("Arduino LCD")
+    application.setStyle("Fusion")
+    window = LcdWindow()
+    window.show()
+    return application.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+

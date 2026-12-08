@@ -1,6 +1,7 @@
 opencv-python
 numpy
 PyQt5
+pyserial==3.5
 PyYAML
 scipy
 pybind11>=2.12

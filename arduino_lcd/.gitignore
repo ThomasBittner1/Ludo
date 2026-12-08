@@ -1,0 +1,9 @@
+.venv/
+.tools/
+.downloads/
+.arduino/
+.build/
+logs/
+__pycache__/
+device_info.json
+

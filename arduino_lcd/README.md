@@ -1,0 +1,169 @@
+# Arduino LCD
+
+USB control for the Freenove I²C LCD connected to the Arduino UNO R3. All tools,
+firmware, Python dependencies, build output, and logs live in this folder.
+
+Installed and verified on this laptop on 2026-12-08:
+
+| Item | Detected / installed |
+| --- | --- |
+| Operating system | Ubuntu 24.04.5 LTS, x86_64 |
+| Board | Arduino UNO R3, `arduino:avr:uno` |
+| USB serial port | `/dev/ttyACM0`, discovered automatically |
+| Linux driver | Built-in `cdc_acm`; no extra driver needed |
+| LCD address | `0x27`, measured with the uploaded I²C scanner |
+| Display configuration | 16 columns × 2 rows |
+| Arduino CLI | 1.6.0, installed in `.tools/bin` |
+| Board definitions | `arduino:avr` 1.8.8 |
+| LCD library | `hd44780` 1.3.2, `hd44780_I2Cexp` backpack driver |
+| Python environment | Python 3.12 virtual environment in `.venv` |
+| Python dependencies | PyQt5 and pyserial; pinned in `requirements.txt` |
+
+## Use with the game
+
+`game/game.py` starts the shared background LCD worker automatically. The screen
+shows:
+
+```text
+Current player
+Blue
+```
+
+The second row follows the selected first player and subsequent turns. A six keeps
+the same player displayed. Before a player is selected, it says `Waiting to start`.
+The game continues if the Arduino is unplugged; the worker reconnects and restores
+the latest player when it returns.
+
+The game's virtual environment already has pyserial installed. For a fresh game
+environment, install `game/requirements.txt` as usual. Start the game using its
+existing ROS/camera setup.
+
+Close the standalone LCD test window before running the game, since each application
+needs exclusive access to the UNO serial port.
+
+## Run the standalone test GUI
+
+From the workspace root:
+
+```bash
+./arduino_lcd/run.sh
+```
+
+Or run `./run.sh` from this folder. The script uses `.venv` automatically; no manual
+activation or internet connection is needed after setup.
+
+Edit either row and press **Send text** or Enter. **Clear display** clears both rows.
+The **Backlight** checkbox turns the light on or off. Each row allows 16 printable
+ASCII characters; shorter rows are padded with spaces to erase previous text.
+
+The connection status shows the port and LCD address. Port discovery runs in a
+background thread, so the GUI remains responsive during connection failures.
+The worker checks the connection every two seconds, reconnects automatically, and
+restores the last sent text and backlight setting. Opening the UNO serial port
+resets it, so reconnection takes a few seconds. Text being edited is sent only when
+you press Send text.
+
+## Wiring
+
+| LCD | UNO R3 |
+| --- | --- |
+| GND | GND |
+| VCC | 5V |
+| SDA | A4 |
+| SCL | A5 |
+
+## Repeat installation or reprogram the UNO
+
+Close the game, GUI, and serial monitors first. From this folder:
+
+```bash
+./setup.sh
+```
+
+This installs the local CLI and Python environment if needed, installs the pinned
+board core and LCD library, uploads the I²C scanner, records its results, generates
+`firmware/lcd_serial/lcd_config.h` with the detected address, and uploads/verifies the
+LCD control firmware. It then runs the real hardware checks. Internet access is
+needed to download missing dependencies. No administrator access was needed on this
+laptop; the account already belongs to `dialout`.
+
+To reprogram with dependencies already installed:
+
+```bash
+.venv/bin/python program.py
+```
+
+If more than one UNO or LCD backpack is connected, select explicitly:
+
+```bash
+.venv/bin/python program.py --port /dev/ttyACM0 --address 0x27
+```
+
+The shared detection code uses the UNO USB identity and the device recorded in
+`device_info.json`. It does not probe unrelated serial adapters, including the
+robot's FT232H adapter.
+
+## Hardware checks and logs
+
+With the game and standalone GUI closed, run:
+
+```bash
+.venv/bin/python check_hardware.py
+```
+
+This writes both complete rows, verifies the LCD controller's actual display RAM,
+checks replacement by shorter text, exercises backlight commands, verifies clearing,
+and checks that malformed serial commands are rejected without breaking subsequent
+commands. It leaves `Laptop connected` / `LCD ready` on the display.
+
+The GUI controls and reconnection were also exercised against the real UNO. An
+actual reset through its USB DTR line triggered automatic reconnection and restored
+the last text and backlight setting. A readback confirms display RAM contents;
+backlight tests confirm command acknowledgments and the firmware's reported state.
+
+Local diagnostic files:
+
+- `device_info.json`: detected board, serial identity, LCD address, and programming time.
+- `logs/setup.log` and `logs/program.log`: installation/compiler/upload output.
+- `logs/i2c_scan.txt`: scanner output, including `I2C 0x27`.
+- `logs/hardware_check.json`: real hardware check results.
+- `logs/gui_check.json` and `logs/gui_verified.png`: GUI/reconnection check results.
+- `logs/game_lcd_check.json`: all four player names and reconnect restoration verified
+  through the game's player setter and the real LCD, without starting cameras or robot services.
+- `logs/app.log`: standalone GUI connection and command history.
+
+Generated dependencies, caches, virtual environments, and logs are ignored by Git.
+
+If the port is busy, close the other application using it. If access is denied,
+check that your login session belongs to `dialout`. If display RAM verification
+passes but the characters are hard to see, adjust the LCD backpack's contrast
+trimmer. If an I²C scan finds no devices, check the four connections above.
+
+## Files and serial protocol
+
+- `app.py`: standalone two-row GUI.
+- `lcd_worker.py`: shared reconnecting Qt worker used by the GUI and game.
+- `lcd_device.py`: USB discovery, serial transport, and LCD commands.
+- `program.py`: scanner upload, address selection, firmware upload, and checks.
+- `firmware/i2c_scanner/`: I²C scanner sketch.
+- `firmware/lcd_serial/`: serial LCD firmware and generated address configuration.
+- `cli.sh`: Arduino CLI wrapper that keeps directories and build caches local.
+
+The firmware uses 115200 baud, 8N1, with newline-terminated ASCII commands:
+
+| Command | Response / behavior |
+| --- | --- |
+| `HELLO` | `READY LCD_SERIAL_1 16 2 0x27` |
+| `TEXT <64 hexadecimal characters>` | Writes 32 bytes: 16 padded characters per row; responds `OK TEXT` |
+| `CLEAR` | Clears both rows; responds `OK CLEAR` |
+| `LIGHT 0` / `LIGHT 1` | Backlight off / on; responds `OK LIGHT` |
+| `STATUS` | `STATE <0-or-1> <64-hex-characters>` describing cached text and light setting |
+| `VERIFY` | Reads LCD display RAM and compares it with cached text; responds `OK VERIFY` |
+| `PING` | `OK PING` |
+
+Errors start with `ERR`. The firmware uses fixed-size buffers and rejects invalid
+or oversized commands. The GUI verifies display RAM after each text or clear command.
+
+References: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation),
+[hd44780 library](https://github.com/duinoWitchery/hd44780),
+[pyserial](https://pyserial.readthedocs.io/en/stable/tools.html).

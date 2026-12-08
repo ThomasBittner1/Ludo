@@ -26,6 +26,10 @@ import preview_dialog
 import ros_scene
 import setup.piece_detection
 
+# Share the standalone LCD transport and background worker with the game.
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[1] / "arduino_lcd"))
+import lcd_worker
+
 
 # Set each iPhone's MJPEG address here for the game.
 BOARD_CAMERA_URL = "http://192.168.178.105:8080/mjpeg"
@@ -110,6 +114,9 @@ class BoardWindow(calibrate_board.GameWindow):
         self.last_service_message = None
         self.statusBar().messageChanged.connect(self.append_service_message)
         self.append_service_message(self.statusBar().currentMessage())
+        self.lcd_display = lcd_worker.LcdWorker(self, rows=("Current player", "Waiting to start"))
+        self.lcd_display.message.connect(lambda message: logging.info("LCD: %s", message))
+        self.lcd_display.start()
         self.set_game_state(self.state.value)
         current_panel = QtWidgets.QGroupBox("Motor current (mA)")
         current_layout = QtWidgets.QHBoxLayout(current_panel)
@@ -134,6 +141,10 @@ class BoardWindow(calibrate_board.GameWindow):
             value = readings.get(joint)
             text = "unavailable" if value is None else f"{value:+.0f} mA"
             self.motor_current_labels[joint].setText(f"{name}: {text}")
+
+    def set_current_player(self, color):
+        self.current_player = color
+        self.lcd_display.submit("text", ("Current player", color.capitalize() if color else "Waiting to start"))
 
     def append_service_message(self, message):
         if not message or message == self.last_service_message:
@@ -243,7 +254,7 @@ class BoardWindow(calibrate_board.GameWindow):
         if self.sender.tilt_ranges is None and self.sender.future_getTiltRangeTables is None:
             self.statusBar().showMessage(self.sender.error or self.sender.tilt_error)
             return
-        self.current_player = None
+        self.set_current_player(None)
         self.dice_value = None
         self.winner = None
         self.piece_moves = None
@@ -276,7 +287,7 @@ class BoardWindow(calibrate_board.GameWindow):
                    for color in self.model}
         dialog.addButton(QtWidgets.QMessageBox.Cancel)
         dialog.exec_()
-        self.current_player = players.get(dialog.clickedButton())
+        self.set_current_player(players.get(dialog.clickedButton()))
         if self.current_player is not None:
             self.dice_value = None
             self.roll_result_sequence = None
@@ -641,7 +652,7 @@ class BoardWindow(calibrate_board.GameWindow):
             if self.dice_value == 6:
                 message = f"{self.current_player.capitalize()} rolled a six and rolls again."
             else:
-                self.current_player = PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)]
+                self.set_current_player(PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)])
                 message = f"{self.current_player.capitalize()}'s turn."
             self.dice_value = None
             self.roll_result_sequence = None
@@ -773,6 +784,11 @@ class BoardWindow(calibrate_board.GameWindow):
     def closeEvent(self, event):
         self.current_timer.stop()
         self.state_timer.stop()
+        self.lcd_display.requestInterruption()
+        if not self.lcd_display.wait(6500):
+            event.ignore()
+            QtCore.QTimer.singleShot(500, self.close)
+            return
         self.service_log_window.close()
         self.saved_settings["show_model"] = self.show_model
         super().closeEvent(event)
