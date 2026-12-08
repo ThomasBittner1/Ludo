@@ -12,7 +12,7 @@ namespace ludo_player
 inline constexpr double BOWL_OUTWARD_THICKNESS = 0.010;  // Metres beyond the saved outline.
 inline constexpr double BOWL_INWARD_THICKNESS = 0.004;   // Metres into the saved opening.
 inline constexpr double BOWL_FLOOR_DEPTH = 0.050;        // Metres below ground (world Z=0).
-inline constexpr double BOWL_TOP_CLEARANCE = 0.015;     // Vertical extension above the saved rim.
+inline constexpr double BOWL_TOP_CLEARANCE = 0.025;     // Vertical extension above the saved rim.
 inline constexpr char TALL_BOWL_EXTENSION_ID[] = "ludo_bowl_extension";
 inline constexpr double BOWL_TRANSFER_TOP_CLEARANCE = 0.150;  // Extension while carrying dice over the rim.
 inline constexpr double BOWL_TRANSFER_OUTWARD_THICKNESS = 0.020;  // Outer face offset beyond the saved outline.

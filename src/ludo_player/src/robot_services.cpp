@@ -524,7 +524,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
     auto& main_container = *motion.task.stages();
 
     motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3, 0.3);
-    motion.add_arm_propagator(main_container, "Approach dice", approach_joint_radians, 0.5, 0.5);
+    motion.add_arm_propagator(main_container, "Approach dice", approach_joint_radians, 0.25, 0.5);
     motion.add_collision_propagator("Allow bowl contact", pickup_collisions);
 
     motion.add_arm_propagator(main_container, "Lower to dice", pickup_joint_radians, 0.01, 0.01);
