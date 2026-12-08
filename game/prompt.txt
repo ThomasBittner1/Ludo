@@ -1,2 +1,4 @@
-moving_piece state needs to move the current player piece forward, as many counts as the dice said. Randomly choose one of
-the current player's pieces. If the target location already has a piece, then first make another move_piece that takes that piece and put it into one of its home fields.
+moving_piece state needs to move the current player piece forward on the main path fields, as many fields as the dice said. Randomly choose one of
+the current player's pieces, that is not in a finish_field yet.
+If the target location already has a piece, then first make another move_piece that takes that piece and puts it into one of its home fields.
+If the current player reaches its start field again or further, put him into one of his Finish fields. When all of the pieces of one player are in finish fields, that player has won

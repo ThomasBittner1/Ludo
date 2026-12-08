@@ -48,7 +48,7 @@ FINISH_FIELDS = {
     "yellow": tuple(range(64, 68)),
     "green": tuple(range(68, 72)),
 }
-MAIN_PATH_ENTRY_FIELDS = {"blue": 0, "red": 10, "yellow": 20, "green": 30}
+START_FIELDS = {"blue": 0, "red": 10, "yellow": 20, "green": 30}
 
 
 class State(enum.Enum):
