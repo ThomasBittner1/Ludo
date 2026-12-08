@@ -231,7 +231,12 @@ class BoardWindow(calibrate_board.GameWindow):
             self.restore_idle_controls(self.statusBar().currentMessage())
             return
         try:
-            if self.state is State.fixing_pieces and self.fixing_active:
+            if self.state is State.not_initialized:
+                if (self.sender.tilt_ranges is not None
+                        and self.observation_received_at is not None
+                        and time.monotonic() - self.observation_received_at <= preview_dialog.MAX_FRAME_AGE):
+                    self.initialize()
+            elif self.state is State.fixing_pieces and self.fixing_active:
                 self.handle_fixing_pieces()
             elif self.state is State.rolling_dice:
                 self.handle_rolling_dice()
@@ -392,7 +397,20 @@ class BoardWindow(calibrate_board.GameWindow):
             if self._preview_frame is not None:
                 self.show_frame(self._preview_frame)
             if not self.piece_moves:
-                self.finish_turn()
+                winner = self.winning_player()
+                if winner is not None:
+                    self.declare_winner(winner)
+                    return
+                if self.dice_value == 6:
+                    message = f"{self.current_player.capitalize()} rolled a six and rolls again."
+                else:
+                    self.current_player = PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)]
+                    message = f"{self.current_player.capitalize()}'s turn."
+                self.dice_value = None
+                self.roll_result_sequence = None
+                self.piece_moves = None
+                self.set_state(State.rolling_dice)
+                self.statusBar().showMessage("rolling_dice: " + message)
             else:
                 self.statusBar().showMessage("Captured piece returned home; waiting for a fresh board observation.")
             return
@@ -425,22 +443,6 @@ class BoardWindow(calibrate_board.GameWindow):
             raise RuntimeError(self.statusBar().currentMessage())
         self.waiting_for_move = True
         self.statusBar().showMessage(f"moving_piece: moving {color} from field {source} to {destination}.")
-
-    def finish_turn(self):
-        winner = self.winning_player()
-        if winner is not None:
-            self.declare_winner(winner)
-            return
-        if self.dice_value == 6:
-            message = f"{self.current_player.capitalize()} rolled a six and rolls again."
-        else:
-            self.current_player = PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)]
-            message = f"{self.current_player.capitalize()}'s turn."
-        self.dice_value = None
-        self.roll_result_sequence = None
-        self.piece_moves = None
-        self.set_state(State.rolling_dice)
-        self.statusBar().showMessage("rolling_dice: " + message)
 
     def handle_fixing_pieces(self):
         if self.waiting_for_move:
