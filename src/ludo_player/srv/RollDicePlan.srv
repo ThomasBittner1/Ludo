@@ -1,0 +1,7 @@
+string piece_plan_id
+geometry_msgs/Point pickup_position
+float64[4] joint_offsets
+---
+bool success
+string message
+string plan_id
