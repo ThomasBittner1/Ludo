@@ -17,7 +17,7 @@ import camera_calibration
 import preview_dialog
 
 
-CAMERA_URL = preview_dialog.DEFAULT_URL
+CAMERA_URL = "http://192.168.178.104:8080/mjpeg"  # iPhone's MJPEG address; defaults to the dice camera.
 MIN_VIEWS = 10
 PREVIEW_JSON = pathlib.Path(__file__).with_name("_camera_calibration_preview.json")
 

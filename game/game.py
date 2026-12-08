@@ -22,9 +22,9 @@ import ros_scene
 import setup.piece_detection
 
 
-# Set each iPhone's MJPEG address here. Both start with the calibration camera URL.
-BOARD_CAMERA_URL = preview_dialog.DEFAULT_URL
-DICE_CAMERA_URL = preview_dialog.DEFAULT_URL
+# Set each iPhone's MJPEG address here for the game.
+BOARD_CAMERA_URL = "http://192.168.178.104:8080/mjpeg"
+DICE_CAMERA_URL = "http://192.168.178.104:8080/mjpeg"
 
 BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_game_preview.json"
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_game_preview.json"

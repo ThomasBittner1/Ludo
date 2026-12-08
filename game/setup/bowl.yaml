@@ -28,12 +28,6 @@ aruco_markers:
       - [-0.161, 0.241, 0.0]
       - [-0.138, 0.241, 0.0]
 joint_offsets:
-  - position: [-0.00051, 0.08167, 0.015]
-    joint_offsets_deg:
-      joint1: -2.0
-      joint2: 0.5
-      joint3: -1.0
-      joint4: -2.0
   - position: [0.05671, 0.17032, 0.015]
     joint_offsets_deg:
       joint1: -1.0
@@ -46,11 +40,17 @@ joint_offsets:
       joint2: -1.0
       joint3: 0.0
       joint4: -1.5
+  - position: [-0.00057, 0.08255, 0.015]
+    joint_offsets_deg:
+      joint1: -1.35
+      joint2: -1.0
+      joint3: 0.0
+      joint4: -1.5
 circles:
   bowl_tip:
     z: 0.04
     corners:
-      - [-0.11016, 0.04337]
-      - [-0.10472, 0.24473]
-      - [0.09477, 0.25096]
-      - [0.10329, 0.04171]
+      - [-0.10459, 0.04106]
+      - [-0.09992, 0.24539]
+      - [0.10497, 0.24796]
+      - [0.10478, 0.03854]

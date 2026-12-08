@@ -33,7 +33,7 @@ DICE_GRASP_HEIGHT = 0.015  # Grasp-frame height above the marker plane, in metre
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 DO_RECORD = False
 PLAY_FROM_RECORDING = False #"dice_recording.mp4" #False # "early_morning.mp4"
-CAMERA_URL = preview_dialog.DEFAULT_URL
+CAMERA_URL = "http://192.168.178.104:8080/mjpeg"  # Dice iPhone's MJPEG address.
 DISPLAY_DEFAULTS = {
     "show_arucos": True,
     "show_robot_base": True,

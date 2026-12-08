@@ -39,7 +39,7 @@ PLAYER_COLORS = ((210, 139, 22), (64, 68, 215), (21, 173, 224), (91, 150, 36))  
 
 DO_RECORD = False
 PLAY_FROM_RECORDING = False # "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
-CAMERA_URL = preview_dialog.DEFAULT_URL
+CAMERA_URL = "http://192.168.178.105:8080/mjpeg"  # Board iPhone's MJPEG address.
 
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 

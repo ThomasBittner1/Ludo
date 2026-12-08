@@ -10,8 +10,8 @@
   ],
   "display_state": {
     "mask_enabled": false,
-    "show_fields": true,
-    "show_arucos": false,
+    "show_fields": false,
+    "show_arucos": true,
     "show_pieces": true,
     "show_joint_offsets": false,
     "show_fps": true,
@@ -35,5 +35,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAGdAAAAbwAACREAAAfrAAABnQAAALkAAAkRAAAH6wAAAAAAAAAADwAAAAGdAAAAuQAACREAAAfr"
+  "window_geometry": "AdnQywADAAAAAAGYAAAApwAACQwAAAgjAAABmAAAAPEAAAkMAAAIIwAAAAAAAAAADwAAAAGYAAAA8QAACQwAAAgj"
 }
