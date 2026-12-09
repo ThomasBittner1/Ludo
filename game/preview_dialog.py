@@ -40,7 +40,7 @@ WINDOW_NAME = "GuardianEyeWebCamera"
 class CameraFrame:
     image: numpy.ndarray
     sequence: int
-    received_at: float
+    received_timestamp: float
 
 
 def approximate_camera_model(image_size):
@@ -187,9 +187,9 @@ class IPhoneCamera:
         with self._condition:
             sample = self._latest
             if (sample is None or sample.sequence <= after_sequence
-                    or time.monotonic() - sample.received_at > MAX_FRAME_AGE):
+                    or time.monotonic() - sample.received_timestamp > MAX_FRAME_AGE):
                 return None
-        return CameraFrame(sample.image.copy(), sample.sequence, sample.received_at)
+        return CameraFrame(sample.image.copy(), sample.sequence, sample.received_timestamp)
 
     @property
     def last_error(self):
@@ -236,9 +236,9 @@ class IPhoneCamera:
                 self._condition.wait_for(lambda: self._pending is not None or self._stop.is_set())
                 if self._stop.is_set():
                     return
-                jpeg, sequence, received_at, generation = self._pending
+                jpeg, sequence, received_timestamp, generation = self._pending
                 self._pending = None
-            if time.monotonic() - received_at > MAX_FRAME_AGE:
+            if time.monotonic() - received_timestamp > MAX_FRAME_AGE:
                 continue
             try:
                 image = cv2.imdecode(numpy.frombuffer(jpeg, numpy.uint8), cv2.IMREAD_COLOR)
@@ -246,8 +246,8 @@ class IPhoneCamera:
                 continue
             with self._condition:
                 if (image is not None and generation == self._generation and not self._stop.is_set()
-                        and time.monotonic() - received_at <= MAX_FRAME_AGE):
-                    self._latest = CameraFrame(image, sequence, received_at)
+                        and time.monotonic() - received_timestamp <= MAX_FRAME_AGE):
+                    self._latest = CameraFrame(image, sequence, received_timestamp)
                     self._last_error = None
 
 
@@ -432,7 +432,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         self.source = source
         self.sequence = 0
         self.frame = None
-        self.frame_received_at = None
+        self.frame_received_timestamp = None
         self.paused = False
         self.settings_path = pathlib.Path(settings_path)
         self.image_scale = 1.0
@@ -534,7 +534,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         try:
             sample = self.source.step(direction, after_sequence=self.sequence)
             self.sequence, self.frame = sample.sequence, sample.image
-            self.frame_received_at = sample.received_at
+            self.frame_received_timestamp = sample.received_timestamp
             self.on_frame_stepped()
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.statusBar().showMessage(str(error))

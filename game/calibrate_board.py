@@ -365,7 +365,7 @@ class GameWindow(preview_dialog.PreviewWindow):
                  settings_path=GAME_PREVIEW_JSON, title="Game"):
         super().__init__(title, settings_path, image=GameImagePreview(), source=source)
         self.observation_sequence = 0
-        self.observation_received_at = None
+        self.observation_received_timestamp = None
         self.calibration_mode = calibration_mode
         self.window_title = title
         self.calibration = camera_calibration.CameraModel()
@@ -801,7 +801,7 @@ class GameWindow(preview_dialog.PreviewWindow):
                 sample = self.source.latest(after_sequence=self.sequence)
                 if sample is not None:
                     self.sequence, self.frame = sample.sequence, sample.image
-                    self.frame_received_at = sample.received_at
+                    self.frame_received_timestamp = sample.received_timestamp
                     now = time.perf_counter()
                     instant = 1.0 / max(now - self.last_frame_time, 1e-9)
                     self.fps = instant if not self.fps else 0.9 * self.fps + 0.1 * instant
@@ -856,7 +856,7 @@ class GameWindow(preview_dialog.PreviewWindow):
             self.image.set_targets(views, projection, markers, fields)
             self.show_frame(preview)
             self.observation_sequence = self.sequence
-            self.observation_received_at = self.frame_received_at
+            self.observation_received_timestamp = self.frame_received_timestamp
             self.setWindowTitle(f"{self.window_title}{title.removeprefix('Game')} | {self.tracking_status}")
             self.preview_dirty = False
             self.update_menu_state()
