@@ -88,7 +88,8 @@ class BoardWindow(calibrate_board.GameWindow):
         self.dice_value = None
         self.read_existing_dice = False
         self.winner = None
-        self.piece_moves = None
+        self.game_moves = None
+        # Each roll keeps board tuples, ROS move messages and its planning future separate.
         self.prepared_outcomes = {}
         self.planning_positions = {}
         self.planning_model = None
@@ -275,7 +276,7 @@ class BoardWindow(calibrate_board.GameWindow):
         self.dice_value = None
         self.read_existing_dice = False
         self.winner = None
-        self.piece_moves = None
+        self.game_moves = None
         self.discard_piece_plans()
         self.discard_next_dice_plan()
         self.roll_result_sequence = None
@@ -376,11 +377,11 @@ class BoardWindow(calibrate_board.GameWindow):
         except Exception as error:
             self.append_service_message(f"Discarding the selected piece plan failed: {error}")
         self.prepared_plan_id = None
-        for outcome in self.prepared_outcomes.values():
-            future = outcome.get("future")
-            if future is not None:
+        for roll_outcome in self.prepared_outcomes.values():
+            plan_future = roll_outcome.get("plan_future")
+            if plan_future is not None:
                 try:
-                    self.sender.cancel_piece_plan(future)
+                    self.sender.cancel_piece_plan(plan_future)
                 except Exception as error:
                     self.append_service_message(f"Cancelling piece planning failed: {error}")
         self.prepared_outcomes.clear()
@@ -388,20 +389,20 @@ class BoardWindow(calibrate_board.GameWindow):
     def discard_next_dice_plan(self, reason=None):
         if self.next_dice_plan is None:
             return
-        plan, self.next_dice_plan = self.next_dice_plan, None
-        future = plan.get("future")
-        if future is not None:
+        dice_plan, self.next_dice_plan = self.next_dice_plan, None
+        plan_future = dice_plan.get("plan_future")
+        if plan_future is not None:
             try:
-                self.sender.cancel_dice_plan(future)
+                self.sender.cancel_dice_plan(plan_future)
             except Exception as error:
                 self.append_service_message(f"Cancelling dice planning failed: {error}")
         if reason:
             self.append_service_message("Next dice roll: " + reason + "; planning again when rolling.",
-                                        player=plan.get("player"))
+                                        player=dice_plan.get("player"))
 
     def request_dice_plan(self, position, offsets, *, speculative=False, player=None):
-        future = self.sender.prepare_dice_plan(position, joint_offsets=offsets)
-        self.next_dice_plan = {"future": future, "speculative": speculative,
+        plan_future = self.sender.submit_dice_plan(position, joint_offsets=offsets)
+        self.next_dice_plan = {"plan_future": plan_future, "speculative": speculative,
                                "position": numpy.asarray(position, dtype=float).copy(),
                                "offsets": offsets.copy(), "deadline": time.monotonic() + DICE_PLAN_TIMEOUT_SECONDS,
                                "reported": False, "player": player}
@@ -425,56 +426,56 @@ class BoardWindow(calibrate_board.GameWindow):
             offsets = numpy.round(joint_offsets.interpolate(position, view.offset_mapping), 3)
             self.request_dice_plan(position, offsets, speculative=True, player=player)
         except Exception as error:
-            self.next_dice_plan = {"future": None, "reported": True, "speculative": True,
+            self.next_dice_plan = {"plan_future": None, "reported": True, "speculative": True,
                                    "error": str(error), "player": player}
             self.append_service_message(f"Planning next dice roll failed: {error}. Will plan when rolling.", player=player)
             return
         self.append_service_message("Planning next dice roll while moving the piece.", player=player)
 
     def update_next_dice_plan(self):
-        plan = self.next_dice_plan
-        if plan is None or plan["reported"]:
+        dice_plan = self.next_dice_plan
+        if dice_plan is None or dice_plan["reported"]:
             return
-        future = plan["future"]
+        plan_future = dice_plan["plan_future"]
         try:
-            if not future.done():
-                if time.monotonic() < plan["deadline"]:
+            if not plan_future.done():
+                if time.monotonic() < dice_plan["deadline"]:
                     return
-                self.sender.cancel_dice_plan(future)
+                self.sender.cancel_dice_plan(plan_future)
                 raise TimeoutError("Dice planning timed out.")
-            response = future.result()
-            if response is None or not response.success or not response.plan_id:
-                raise RuntimeError(response.message if response is not None else "No planning response received.")
-            plan["response"] = response
+            plan_response = plan_future.result()
+            if plan_response is None or not plan_response.success or not plan_response.plan_id:
+                raise RuntimeError(plan_response.message if plan_response is not None else "No planning response received.")
+            dice_plan["plan_response"] = plan_response
         except Exception as error:
-            plan["error"] = str(error)
-            self.append_service_message(f"Planning dice roll failed: {error}.", player=plan.get("player"))
-        plan["reported"] = True
-        if "response" in plan:
-            self.append_service_message("Planning dice roll: complete dice task planned.", player=plan.get("player"))
+            dice_plan["error"] = str(error)
+            self.append_service_message(f"Planning dice roll failed: {error}.", player=dice_plan.get("player"))
+        dice_plan["reported"] = True
+        if "plan_response" in dice_plan:
+            self.append_service_message("Planning dice roll: complete dice task planned.", player=dice_plan.get("player"))
 
     def next_dice_roll_plan(self, position, offsets):
         """Return a validated planning response, or None while planning."""
         self.update_next_dice_plan()
-        plan = self.next_dice_plan
-        if plan is not None and "position" in plan and (
-                numpy.linalg.norm(numpy.asarray(position) - plan["position"]) * 1000 > PREPLAN_POSITION_TOLERANCE_MM
-                or not numpy.allclose(offsets, plan["offsets"], rtol=0.0,
+        dice_plan = self.next_dice_plan
+        if dice_plan is not None and "position" in dice_plan and (
+                numpy.linalg.norm(numpy.asarray(position) - dice_plan["position"]) * 1000 > PREPLAN_POSITION_TOLERANCE_MM
+                or not numpy.allclose(offsets, dice_plan["offsets"], rtol=0.0,
                                       atol=DICE_PLAN_OFFSET_TOLERANCE_DEGREES)):
             self.discard_next_dice_plan("dice position or calibration changed after planning")
-            plan = None
-        if plan is not None and plan["reported"] and "response" not in plan:
-            if not plan["speculative"]:
-                raise RuntimeError(plan.get("error", "Dice planning failed."))
+            dice_plan = None
+        if dice_plan is not None and dice_plan["reported"] and "plan_response" not in dice_plan:
+            if not dice_plan["speculative"]:
+                raise RuntimeError(dice_plan.get("error", "Dice planning failed."))
             self.discard_next_dice_plan()
-            plan = None
-        if plan is None:
+            dice_plan = None
+        if dice_plan is None:
             self.request_dice_plan(position, offsets, player=self.current_player)
             return None
-        if not plan["reported"]:
+        if not dice_plan["reported"]:
             self.statusBar().showMessage("rolling_dice: waiting for the prepared dice plan.")
             return None
-        return plan["response"]
+        return dice_plan["plan_response"]
 
     def handle_rolling_dice(self):
         if self.roll_result_sequence is not None:
@@ -509,11 +510,11 @@ class BoardWindow(calibrate_board.GameWindow):
             self.statusBar().showMessage("rolling_dice: waiting to locate the dice inside the bowl.")
             return
         offsets = numpy.round(joint_offsets.interpolate(position, view.offset_mapping), 3)
-        plan = self.next_dice_roll_plan(position, offsets)
-        if plan is None or not self.prepare_roll_outcomes():
+        plan_response = self.next_dice_roll_plan(position, offsets)
+        if plan_response is None or not self.prepare_roll_outcomes():
             return
         sequence = self.sender.result_sequence
-        message = self.sender.execute_dice_plan(plan.plan_id)
+        message = self.sender.execute_dice_plan(plan_response.plan_id)
         if self.sender.pending is None:
             raise RuntimeError(message)
         # Every candidate starts from the same home state and board observation.
@@ -555,33 +556,33 @@ class BoardWindow(calibrate_board.GameWindow):
                 return
             self.start_piece_plan(count)
         self.update_prepared_plans(required_value=count)
-        outcome = self.prepared_outcomes[count]
-        future = outcome["future"]
-        if not future.done():
-            if time.monotonic() >= outcome["deadline"]:
-                raise RuntimeError(f"{outcome['description']}: planning timed out for roll {count}.")
-            progress = (f" (home option {outcome['attempt']}/{outcome['attempt_count']})"
-                        if outcome["attempt_count"] > 1 else "")
+        roll_outcome = self.prepared_outcomes[count]
+        plan_future = roll_outcome["plan_future"]
+        if not plan_future.done():
+            if time.monotonic() >= roll_outcome["deadline"]:
+                raise RuntimeError(f"{roll_outcome['description']}: planning timed out for roll {count}.")
+            progress = (f" (home option {roll_outcome['attempt']}/{roll_outcome['attempt_count']})"
+                        if roll_outcome["attempt_count"] > 1 else "")
             self.statusBar().showMessage(f"checking_dice: rolled {count}; waiting for its prepared plan{progress}.")
             return
         try:
-            response = future.result()
+            plan_response = plan_future.result()
         except Exception as error:
-            raise RuntimeError(f"{outcome['description']}: planning failed for roll {count}: {error}") from error
-        if response is None:
-            raise RuntimeError(f"{outcome['description']}: no plan was returned for roll {count}.")
-        if not response.success or not response.plan_id:
-            attempts = (f"All {outcome['attempt_count']} home options failed. "
-                        if outcome["attempt_count"] > 1 else "")
-            raise RuntimeError(f"{attempts}{outcome['description']}: planning failed for roll {count}: {response.message}")
-        for value, unused in self.prepared_outcomes.items():
-            if value != count and unused.get("future") is not None:
-                self.sender.cancel_piece_plan(unused["future"])
-        outcome["future"] = None
-        self.prepared_outcomes = {count: outcome}
+            raise RuntimeError(f"{roll_outcome['description']}: planning failed for roll {count}: {error}") from error
+        if plan_response is None:
+            raise RuntimeError(f"{roll_outcome['description']}: no plan was returned for roll {count}.")
+        if not plan_response.success or not plan_response.plan_id:
+            attempts = (f"All {roll_outcome['attempt_count']} home options failed. "
+                        if roll_outcome["attempt_count"] > 1 else "")
+            raise RuntimeError(f"{attempts}{roll_outcome['description']}: planning failed for roll {count}: {plan_response.message}")
+        for value, unused_outcome in self.prepared_outcomes.items():
+            if value != count and unused_outcome.get("plan_future") is not None:
+                self.sender.cancel_piece_plan(unused_outcome["plan_future"])
+        roll_outcome["plan_future"] = None
+        self.prepared_outcomes = {count: roll_outcome}
         self.read_existing_dice = False
-        self.piece_moves = list(outcome["moves"])
-        self.prepared_plan_id = response.plan_id
+        self.game_moves = list(roll_outcome["game_moves"])
+        self.prepared_plan_id = plan_response.plan_id
         self.observe_after = time.monotonic()
         self.checked_observation_sequence = self.observation_sequence
         self.set_state(State.moving_piece)
@@ -601,7 +602,7 @@ class BoardWindow(calibrate_board.GameWindow):
         self.set_state(State.game_over)
         QtWidgets.QMessageBox.information(self, "Game over", f"{color.capitalize()} has won!")
 
-    def choose_piece_moves(self, dice_value):
+    def choose_game_moves(self, dice_value):
         """Choose an unblocked move, preferring entry into a finish field."""
         color = self.current_player
         if color not in self.model or dice_value not in range(1, 7):
@@ -635,90 +636,99 @@ class BoardWindow(calibrate_board.GameWindow):
             raise RuntimeError(f"No legal move for {color}: every destination is occupied by its own pieces.")
         finishing = [move for move in legal_moves if move[2] in FINISH_FIELDS[color]]
         index, source, destination = random.choice(finishing or legal_moves)
-        moves = []
+        game_moves = []
         if destination in occupied:
             owner, occupant_index = occupied[destination]
             home = next((field for field in HOME_FIELDS[owner] if field not in occupied), None)
             if home is None:
                 raise RuntimeError(f"No free home field for the captured {owner} piece.")
-            moves.append((owner, occupant_index, destination, home))
-        moves.append((color, index, source, destination))
-        return moves
+            game_moves.append((owner, occupant_index, destination, home))
+        game_moves.append((color, index, source, destination))
+        return game_moves
 
-    def home_move_options(self, moves):
+    def home_move_options(self, game_moves):
         """Expand interchangeable home pieces and empty capture-return fields."""
-        color, index, source, destination = moves[-1]
-        player_moves = [moves[-1]]
+        color, index, source, destination = game_moves[-1]
+        player_moves = [game_moves[-1]]
         if source in HOME_FIELDS[color]:
             player_moves.extend((color, other_index, field, destination)
                                 for other_index, field in enumerate(self.model[color])
                                 if other_index != index and field in HOME_FIELDS[color])
-        prefixes = [moves[:-1]]
-        if len(moves) == 2:
-            owner, occupant_index, occupied_field, _home = moves[0]
+        prefixes = [game_moves[:-1]]
+        if len(game_moves) == 2:
+            owner, occupant_index, occupied_field, _home = game_moves[0]
             occupied = {field for positions in self.model.values() for field in positions if field >= 0}
             prefixes = [[(owner, occupant_index, occupied_field, home)]
                         for home in HOME_FIELDS[owner] if home not in occupied]
         return [prefix + [move] for move in player_moves for prefix in prefixes]
 
-    def piece_plan_parameters(self, moves, pieces):
-        predicted = dict(pieces)
-        parameters = []
-        for color, index, source, destination in moves:
-            piece = predicted[color, index]
+    def build_piece_plan_option(self, game_moves, observed_pieces):
+        """Build ROS messages once for one candidate board-move sequence."""
+        predicted_pieces = dict(observed_pieces)
+        move_messages = []
+        move_descriptions = []
+        # Game moves are (color, piece index, source field, destination field) tuples.
+        for color, index, source, destination in game_moves:
+            piece = predicted_pieces[color, index]
             description = f"Move {color.capitalize()} #{index + 1} to field {destination}"
             try:
-                move_parameters = self.piece_move_parameters(piece, field_id=destination,
-                                                              pieces=list(predicted.values()))
+                # Board fields become world positions in metres and UI angles in degrees.
+                move_arguments = self.piece_move_parameters(piece, field_id=destination,
+                                                            pieces=list(predicted_pieces.values()))
+                # The adapter converts degrees to radians and returns a ROS PieceMove.
+                move_message = self.sender.build_piece_move(**move_arguments)
             except ValueError as error:
                 raise ValueError(f"{description}: {error}") from error
-            move_parameters["description"] = description
-            parameters.append(move_parameters)
-            predicted[color, index] = dataclasses.replace(
+            move_messages.append(move_message)
+            move_descriptions.append(description)
+            # The next move observes the predicted placement, without changing camera data.
+            predicted_pieces[color, index] = dataclasses.replace(
                 piece, board_position=calibrate_board.FIELD_POSITIONS[destination].copy())
-        return {"moves": moves, "parameters": parameters,
-                "description": "; then ".join(move["description"] for move in parameters)}
+        # Board tuples update the model; message objects go unchanged to the service.
+        return {"game_moves": game_moves, "move_messages": move_messages,
+                "description": "; then ".join(move_descriptions)}
 
     def piece_plan_option(self, value):
-        outcome = self.prepared_outcomes[value]
+        roll_outcome = self.prepared_outcomes[value]
         home = any(source in HOME_FIELDS[color] or destination in HOME_FIELDS[color]
-                   for color, _index, source, destination in outcome["moves"])
-        return f"{'home option' if home else 'option'} {outcome['attempt']}/{outcome['attempt_count']}"
+                   for color, _index, source, destination in roll_outcome["game_moves"])
+        return f"{'home option' if home else 'option'} {roll_outcome['attempt']}/{roll_outcome['attempt_count']}"
 
     def start_piece_plan(self, value):
-        outcome = self.prepared_outcomes[value]
-        parameters = outcome.pop("parameters")
+        roll_outcome = self.prepared_outcomes[value]
+        move_messages = roll_outcome["move_messages"]
         self.append_service_message(
-            f"Planning Roll {value}: trying {self.piece_plan_option(value)}: {outcome['description']}.")
-        outcome["future"] = self.sender.prepare_piece_plan(parameters)
-        outcome["deadline"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
+            f"Planning Roll {value}: trying {self.piece_plan_option(value)}: {roll_outcome['description']}.")
+        # Submission returns a future; its successful response contains the plan ID.
+        roll_outcome["plan_future"] = self.sender.submit_piece_plan(move_messages)
+        roll_outcome["deadline"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
 
     def update_prepared_plans(self, required_value=None):
         """Log completed plans and try another home option after a planning failure."""
-        for value, outcome in self.prepared_outcomes.items():
+        for value, roll_outcome in self.prepared_outcomes.items():
             if required_value is not None and value != required_value:
                 continue
-            future = outcome.get("future")
-            if future is None or not future.done() or outcome.get("reported_future") is future:
+            plan_future = roll_outcome.get("plan_future")
+            if plan_future is None or not plan_future.done() or roll_outcome.get("reported_plan_future") is plan_future:
                 continue
-            outcome["reported_future"] = future
+            roll_outcome["reported_plan_future"] = plan_future
             try:
-                response = future.result()
+                plan_response = plan_future.result()
             except Exception as error:
-                response = None
+                plan_response = None
                 message = str(error)
             else:
-                message = response.message if response is not None else "No planning response received."
-            success = response is not None and response.success and response.plan_id
+                message = plan_response.message if plan_response is not None else "No planning response received."
+            success = plan_response is not None and plan_response.success and plan_response.plan_id
             if success:
                 message = "Complete piece task planned"
             self.append_service_message(
-                f"Planning Roll {value}: {self.piece_plan_option(value)}: {outcome['description']}: {message}")
-            if success or not outcome["alternatives"]:
+                f"Planning Roll {value}: {self.piece_plan_option(value)}: {roll_outcome['description']}: {message}")
+            if success or not roll_outcome["alternatives"]:
                 continue
-            alternative = outcome["alternatives"].pop(0)
-            outcome.update(alternative)
-            outcome["attempt"] += 1
+            alternative = roll_outcome["alternatives"].pop(0)
+            roll_outcome.update(alternative)
+            roll_outcome["attempt"] += 1
             self.start_piece_plan(value)
 
     def prepare_roll_outcomes(self, dice_values=range(1, 7)):
@@ -727,7 +737,7 @@ class BoardWindow(calibrate_board.GameWindow):
                 or time.monotonic() - received_at > preview_dialog.MAX_FRAME_AGE):
             self.statusBar().showMessage("rolling_dice: waiting for a fresh board observation to prepare moves.")
             return False
-        pieces = {}
+        observed_pieces = {}
         for color, positions in self.model.items():
             for index, field in enumerate(positions):
                 if field < 0:
@@ -736,14 +746,14 @@ class BoardWindow(calibrate_board.GameWindow):
                 if piece is None:
                     self.statusBar().showMessage(f"rolling_dice: waiting to observe {color} at field {field}.")
                     return False
-                pieces[color, index] = piece
-        outcomes = {}
+                observed_pieces[color, index] = piece
+        roll_outcomes = {}
         for value in dice_values:
             options = []
             failure = None
-            for moves in self.home_move_options(self.choose_piece_moves(value)):
+            for game_moves in self.home_move_options(self.choose_game_moves(value)):
                 try:
-                    option = self.piece_plan_parameters(moves, pieces)
+                    option = self.build_piece_plan_option(game_moves, observed_pieces)
                 except ValueError as error:
                     failure = error
                     self.append_service_message(f"Planning Roll {value}: {error}")
@@ -751,13 +761,13 @@ class BoardWindow(calibrate_board.GameWindow):
                     options.append(option)
             if not options:
                 raise ValueError(f"No move option could be prepared for roll {value}: {failure}") from failure
-            outcomes[value] = {**options[0], "alternatives": options[1:],
+            roll_outcomes[value] = {**options[0], "alternatives": options[1:],
                                "attempt": 1, "attempt_count": len(options)}
         # Captures also involve a home field through their first move.
-        self.prepared_outcomes = dict(sorted(outcomes.items(), key=lambda item: any(
+        self.prepared_outcomes = dict(sorted(roll_outcomes.items(), key=lambda item: any(
             source in HOME_FIELDS[color] or destination in HOME_FIELDS[color]
-            for color, _index, source, destination in item[1]["moves"])))
-        self.planning_positions = {key: piece.board_position.copy() for key, piece in pieces.items()}
+            for color, _index, source, destination in item[1]["game_moves"])))
+        self.planning_positions = {key: piece.board_position.copy() for key, piece in observed_pieces.items()}
         self.planning_model = {color: list(positions) for color, positions in self.model.items()}
         return True
 
@@ -817,16 +827,17 @@ class BoardWindow(calibrate_board.GameWindow):
             if result is None:
                 raise RuntimeError("No piece-move result received.")
             completed = result.completed_moves
-            if not 0 <= completed <= len(self.piece_moves):
+            if not 0 <= completed <= len(self.game_moves):
                 raise RuntimeError("The robot returned an invalid completed-move count.")
-            for color, index, source, destination in self.piece_moves[:completed]:
+            # These are board-field tuples, not ROS messages or world positions.
+            for color, index, source, destination in self.game_moves[:completed]:
                 self.model[color][index] = destination
             self.waiting_for_move = False
             if self._preview_frame is not None:
                 self.show_frame(self._preview_frame)
             if result.success is not True:
                 raise RuntimeError(result.message)
-            if completed != len(self.piece_moves):
+            if completed != len(self.game_moves):
                 raise RuntimeError("The robot did not complete all prepared moves.")
             winner = self.winning_player()
             if winner is not None:
@@ -840,7 +851,7 @@ class BoardWindow(calibrate_board.GameWindow):
             self.dice_value = None
             self.update_lcd_display()
             self.roll_result_sequence = None
-            self.piece_moves = None
+            self.game_moves = None
             self.discard_piece_plans()
             self.set_state(State.rolling_dice)
             self.statusBar().showMessage("rolling_dice: " + message)
@@ -869,7 +880,7 @@ class BoardWindow(calibrate_board.GameWindow):
                 return
             if numpy.linalg.norm(piece.board_position - position) * 1000 > PREPLAN_POSITION_TOLERANCE_MM:
                 raise RuntimeError("A board piece moved after planning. Initialize again.")
-        if not self.prepared_plan_id or not self.piece_moves:
+        if not self.prepared_plan_id or not self.game_moves:
             raise RuntimeError("No prepared move is available for this dice value.")
         self.move_result_sequence = self.sender.result_sequence
         message = self.sender.execute_piece_plan(

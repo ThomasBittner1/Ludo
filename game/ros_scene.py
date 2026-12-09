@@ -251,15 +251,16 @@ class PieceSender:
             return "Scene unavailable. Start the ludo_player simulation.launch.py or real_robot.launch.py launch."
         return None
 
-    def piece_move_message(self, pickup_position, lifted_position, *, pickup_tilt_degrees, lifted_tilt_degrees,
+    def build_piece_move(self, pickup_position, lifted_position, *, pickup_tilt_degrees, lifted_tilt_degrees,
              joint_offsets, pieces, grasp_height,
              move_to_pickup_only=False,
              destination_position=None, lifted_destination_position=None,
              destination_tilt_degrees=None, lifted_destination_tilt_degrees=None, destination_joint_offsets=None,
              description=""):
-        """Build one validated PieceMove message."""
+        """Build one ROS PieceMove: world positions in metres, angles in radians."""
         import ludo_player.msg
 
+        # UI arguments use world metres and degree angles/offsets.
         pickup = numpy.asarray(pickup_position, dtype=numpy.float64)
         lifted = numpy.asarray(lifted_position, dtype=numpy.float64)
         if any(position.shape != (3,) or not numpy.isfinite(position).all() for position in (pickup, lifted)):
@@ -269,7 +270,7 @@ class PieceSender:
         offsets = numpy.asarray(joint_offsets, dtype=float)
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             raise ValueError("Supply four finite joint offsets in degrees (joint1 through joint4).")
-        request = ludo_player.msg.PieceMove()
+        move_message = ludo_player.msg.PieceMove()
         if not move_to_pickup_only and not pieces:
             raise ValueError("Pickup requires a camera snapshot with the selected piece first.")
         if pieces:
@@ -283,20 +284,22 @@ class PieceSender:
                 if (piece_offsets.shape != (4,) or not numpy.isfinite(piece_offsets).all()
                         or not numpy.isfinite(piece_tilt_degrees)):
                     raise ValueError("Every piece needs four finite joint offsets and a finite tilt in degrees.")
-                piece_msg = ludo_player.msg.DetectedPiece()
-                piece_msg.color = piece.color
-                piece_msg.base.header.frame_id = "world"
-                piece_msg.base.point.x, piece_msg.base.point.y, piece_msg.base.point.z = map(float, position)
-                piece_msg.joint_offsets = numpy.deg2rad(piece_offsets).tolist()
-                piece_msg.gripper_tilt_radians = float(numpy.deg2rad(piece_tilt_degrees))
-                piece_msg.grasp_height = float(grasp_height)
-                request.pieces.append(piece_msg)
-        request.move_to_pickup_only = move_to_pickup_only
-        request.pickup_tilt_radians = float(numpy.deg2rad(pickup_tilt_degrees))
-        request.lifted_tilt_radians = float(numpy.deg2rad(lifted_tilt_degrees))
-        request.joint_offsets = numpy.deg2rad(offsets).tolist()
-        request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, pickup)
-        request.lifted_position.x, request.lifted_position.y, request.lifted_position.z = map(float, lifted)
+                piece_message = ludo_player.msg.DetectedPiece()
+                piece_message.color = piece.color
+                piece_message.base.header.frame_id = "world"
+                piece_message.base.point.x, piece_message.base.point.y, piece_message.base.point.z = map(float, position)
+                # Convert calibration angles to ROS radians exactly once.
+                piece_message.joint_offsets = numpy.deg2rad(piece_offsets).tolist()
+                piece_message.gripper_tilt_radians = float(numpy.deg2rad(piece_tilt_degrees))
+                piece_message.grasp_height = float(grasp_height)
+                move_message.pieces.append(piece_message)
+        # Positions stay in metres; outgoing angle fields are converted to radians.
+        move_message.move_to_pickup_only = move_to_pickup_only
+        move_message.pickup_tilt_radians = float(numpy.deg2rad(pickup_tilt_degrees))
+        move_message.lifted_tilt_radians = float(numpy.deg2rad(lifted_tilt_degrees))
+        move_message.joint_offsets = numpy.deg2rad(offsets).tolist()
+        move_message.pickup_position.x, move_message.pickup_position.y, move_message.pickup_position.z = map(float, pickup)
+        move_message.lifted_position.x, move_message.lifted_position.y, move_message.lifted_position.z = map(float, lifted)
         if not move_to_pickup_only:
             destination = numpy.asarray(destination_position, dtype=float)
             lifted_destination = numpy.asarray(lifted_destination_position, dtype=float)
@@ -309,88 +312,88 @@ class PieceSender:
                 raise ValueError("Supply finite destination tilt angles in degrees.")
             if destination_offsets.shape != (4,) or not numpy.isfinite(destination_offsets).all():
                 raise ValueError("Supply four finite destination joint offsets in degrees.")
-            request.destination_position.x, request.destination_position.y, request.destination_position.z = map(float, destination)
-            request.lifted_destination_position.x, request.lifted_destination_position.y, request.lifted_destination_position.z = map(float, lifted_destination)
-            request.destination_tilt_radians = float(numpy.deg2rad(destination_tilt_degrees))
-            request.lifted_destination_tilt_radians = float(numpy.deg2rad(lifted_destination_tilt_degrees))
-            request.destination_joint_offsets = numpy.deg2rad(destination_offsets).tolist()
-        return request
+            move_message.destination_position.x, move_message.destination_position.y, move_message.destination_position.z = map(float, destination)
+            move_message.lifted_destination_position.x, move_message.lifted_destination_position.y, move_message.lifted_destination_position.z = map(float, lifted_destination)
+            move_message.destination_tilt_radians = float(numpy.deg2rad(destination_tilt_degrees))
+            move_message.lifted_destination_tilt_radians = float(numpy.deg2rad(lifted_destination_tilt_degrees))
+            move_message.destination_joint_offsets = numpy.deg2rad(destination_offsets).tolist()
+        return move_message
 
-    def piece_plan_request(self, moves, *, start_from_home=False):
-        """Build a plan request with one or two consecutive moves."""
-        import ludo_player.srv
-
-        if not 1 <= len(moves) <= 2:
-            raise ValueError("A piece plan must contain one or two moves.")
-        request = ludo_player.srv.MovePiecePlan.Request()
-        request.plan_id = uuid.uuid4().hex
-        request.start_from_home = start_from_home
-        request.moves = [self.piece_move_message(**parameters) for parameters in moves]
-        if len(request.moves) > 1 and any(move.move_to_pickup_only for move in request.moves):
-            raise ValueError("A pickup-only calibration move must be requested on its own.")
-        return request
-
-    def plan(self, pickup_position, lifted_position, **parameters):
-        """Plan a move and execute it automatically when planning succeeds."""
-        description = parameters.get("description", "")
+    def plan(self, pickup_position, lifted_position, **move_arguments):
+        """Manual control: build one move, plan it, then execute on success."""
+        description = move_arguments.get("description", "")
         if self.node is None:
             return f"{description}: {self.error}" if description else self.error
         error = self.request_error(self.client_movePiecePlan)
         if error:
             return f"{description}: {error}" if description else error
         try:
-            request = self.piece_plan_request([
-                {**parameters, "pickup_position": pickup_position, "lifted_position": lifted_position}])
+            move_message = self.build_piece_move(pickup_position, lifted_position, **move_arguments)
         except ValueError as error:
             return f"{description}: {error}" if description else str(error)
-        move = request.moves[0]
-        if move.move_to_pickup_only:
+        import ludo_player.srv
+
+        plan_request = ludo_player.srv.MovePiecePlan.Request()
+        plan_request.plan_id = uuid.uuid4().hex
+        plan_request.start_from_home = False  # Manual calibration starts at the live robot position.
+        plan_request.moves = [move_message]
+        if move_message.move_to_pickup_only:
             self.pending_target = numpy.asarray(pickup_position, dtype=float).copy()
-            self.pending_joint_offsets = numpy.asarray(parameters["joint_offsets"], dtype=float).copy()
+            self.pending_joint_offsets = numpy.asarray(move_arguments["joint_offsets"], dtype=float).copy()
         print(f"sending service /move_piece_plan: pickup={pickup_position}, "
-              f"destination={parameters.get('destination_position')}, pieces={len(move.pieces)}", flush=True)
-        error = self.submit_move(request, "Move robot" if move.move_to_pickup_only else "Move piece",
+              f"destination={move_arguments.get('destination_position')}, pieces={len(move_message.pieces)}", flush=True)
+        error = self.submit_move(plan_request, "Move robot" if move_message.move_to_pickup_only else "Move piece",
                                  client=self.client_movePiecePlan, description=description)
         return self.last_result.message if error else (description + ": planning…" if description else "Planning complete robot movement…")
 
-    def prepare_piece_plan(self, moves):
-        """Submit a speculative plan independently of the active robot request."""
+    def submit_piece_plan(self, move_messages):
+        """Send one or two already-built PieceMove messages; return the planning future."""
         if self.node is None:
             raise RuntimeError(self.error)
         if not self.client_movePiecePlan.service_is_ready():
             raise RuntimeError("The piece planning service is unavailable.")
-        request = self.piece_plan_request(moves, start_from_home=True)
-        future = self.client_movePiecePlan.call_async(request)
-        future = self.track_plan_future(future, request.plan_id)
-        self.planning_futures.append(future)
-        return future
+        if not 1 <= len(move_messages) <= 2:
+            raise ValueError("A piece plan must contain one or two moves.")
+        if len(move_messages) > 1 and any(move_message.move_to_pickup_only for move_message in move_messages):
+            raise ValueError("A pickup-only calibration move must be requested on its own.")
+        import ludo_player.srv
 
-    def track_plan_future(self, future, plan_id):
+        plan_request = ludo_player.srv.MovePiecePlan.Request()
+        plan_request.plan_id = uuid.uuid4().hex
+        plan_request.start_from_home = True
+        # Messages already contain ROS units. Submit them without rebuilding or converting.
+        plan_request.moves = move_messages
+        plan_future = self.client_movePiecePlan.call_async(plan_request)
+        plan_future = self.track_plan_future(plan_future, plan_request.plan_id)
+        self.planning_futures.append(plan_future)
+        return plan_future
+
+    def track_plan_future(self, raw_plan_future, plan_id):
         """Keep the caller's plan ID available while its service request is pending."""
         import rclpy.task
 
-        tracked = rclpy.task.Future(executor=self.executor)
-        self.pending_plan_ids[tracked] = plan_id
+        plan_future = rclpy.task.Future(executor=self.executor)
+        self.pending_plan_ids[plan_future] = plan_id
         self.owned_plan_ids.add(plan_id)
 
-        def planned(completed):
-            self.pending_plan_ids.pop(tracked, None)
-            if completed.cancelled():
+        def planned(completed_plan_future):
+            self.pending_plan_ids.pop(plan_future, None)
+            if completed_plan_future.cancelled():
                 self.owned_plan_ids.discard(plan_id)
-                tracked.cancel()
+                plan_future.cancel()
                 return
             try:
-                response = completed.result()
-                if response is None or not response.success:
+                plan_response = completed_plan_future.result()
+                if plan_response is None or not plan_response.success:
                     self.owned_plan_ids.discard(plan_id)
             except Exception as error:
                 self.owned_plan_ids.discard(plan_id)
-                tracked.set_exception(error)
+                plan_future.set_exception(error)
             else:
-                tracked.set_result(response)
+                plan_future.set_result(plan_response)
 
-        future.add_done_callback(planned)
-        return tracked
+        raw_plan_future.add_done_callback(planned)
+        return plan_future
 
     def discard_plans(self, *, plan_ids=()):
         """Discard ready or pending plans chosen by the game."""
@@ -418,27 +421,27 @@ class PieceSender:
         future.add_done_callback(discarded)
         self.discard_futures.append(future)
 
-    def discard_plan(self, future):
-        if future in self.discarded_planning_futures:
+    def discard_plan(self, plan_future):
+        if plan_future in self.discarded_planning_futures:
             return
-        plan_id = self.pending_plan_ids.get(future)
-        if plan_id is None and future.done() and not future.cancelled():
+        plan_id = self.pending_plan_ids.get(plan_future)
+        if plan_id is None and plan_future.done() and not plan_future.cancelled():
             try:
-                response = future.result()
-                if response is not None and response.success:
-                    plan_id = response.plan_id
+                plan_response = plan_future.result()
+                if plan_response is not None and plan_response.success:
+                    plan_id = plan_response.plan_id
             except Exception:
                 pass
         self.discard_plans(plan_ids=(plan_id,))
-        if not future.done():
-            self.discarded_planning_futures.add(future)
-            future.add_done_callback(self.discarded_planning_futures.discard)
+        if not plan_future.done():
+            self.discarded_planning_futures.add(plan_future)
+            plan_future.add_done_callback(self.discarded_planning_futures.discard)
 
-    def cancel_piece_plan(self, future):
-        self.discard_plan(future)
-        self.planning_futures = [pending for pending in self.planning_futures if pending is not future]
+    def cancel_piece_plan(self, plan_future):
+        self.discard_plan(plan_future)
+        self.planning_futures = [pending for pending in self.planning_futures if pending is not plan_future]
 
-    def dice_plan_request(self, pickup_position, *, joint_offsets, move_to_pickup_only=False, start_from_home=False):
+    def build_dice_plan_request(self, pickup_position, *, joint_offsets, move_to_pickup_only=False, start_from_home=False):
         import ludo_player.srv
 
         position = numpy.asarray(pickup_position, dtype=float)
@@ -447,32 +450,33 @@ class PieceSender:
             raise ValueError("Dice pickup must contain three finite world coordinates.")
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             raise ValueError("Supply four finite dice joint offsets in degrees.")
-        request = ludo_player.srv.RollDicePlan.Request()
-        request.plan_id = uuid.uuid4().hex
-        request.start_from_home = start_from_home
-        request.move_to_pickup_only = move_to_pickup_only
-        request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, position)
-        request.joint_offsets = numpy.deg2rad(offsets).tolist()
-        return request
+        plan_request = ludo_player.srv.RollDicePlan.Request()
+        plan_request.plan_id = uuid.uuid4().hex
+        plan_request.start_from_home = start_from_home
+        plan_request.move_to_pickup_only = move_to_pickup_only
+        plan_request.pickup_position.x, plan_request.pickup_position.y, plan_request.pickup_position.z = map(float, position)
+        # Keep world positions in metres and convert degree offsets to ROS radians.
+        plan_request.joint_offsets = numpy.deg2rad(offsets).tolist()
+        return plan_request
 
-    def prepare_dice_plan(self, pickup_position, *, joint_offsets):
+    def submit_dice_plan(self, pickup_position, *, joint_offsets):
         """Plan a dice motion from home without executing it."""
         if self.node is None:
             raise RuntimeError(self.error)
         if not self.client_rollDicePlan.service_is_ready():
             raise RuntimeError("The dice planning service is unavailable.")
-        request = self.dice_plan_request(pickup_position, joint_offsets=joint_offsets,
-                                         start_from_home=True)
-        print(f"sending service /roll_dice_plan: plan_id={request.plan_id}, "
+        plan_request = self.build_dice_plan_request(pickup_position, joint_offsets=joint_offsets,
+                                                    start_from_home=True)
+        print(f"sending service /roll_dice_plan: plan_id={plan_request.plan_id}, "
               f"pickup={list(pickup_position)} (world m)", flush=True)
-        future = self.client_rollDicePlan.call_async(request)
-        future = self.track_plan_future(future, request.plan_id)
-        self.dice_planning_futures.append(future)
-        return future
+        plan_future = self.client_rollDicePlan.call_async(plan_request)
+        plan_future = self.track_plan_future(plan_future, plan_request.plan_id)
+        self.dice_planning_futures.append(plan_future)
+        return plan_future
 
-    def cancel_dice_plan(self, future):
-        self.discard_plan(future)
-        self.dice_planning_futures = [pending for pending in self.dice_planning_futures if pending is not future]
+    def cancel_dice_plan(self, plan_future):
+        self.discard_plan(plan_future)
+        self.dice_planning_futures = [pending for pending in self.dice_planning_futures if pending is not plan_future]
 
     def roll_dice(self, pickup_position, *, joint_offsets, move_to_pickup_only):
         """Manual calibration convenience: plan this motion, then execute it."""
@@ -482,14 +486,14 @@ class PieceSender:
         if error:
             return error
         try:
-            request = self.dice_plan_request(pickup_position, joint_offsets=joint_offsets,
+            plan_request = self.build_dice_plan_request(pickup_position, joint_offsets=joint_offsets,
                                              move_to_pickup_only=move_to_pickup_only)
         except ValueError as error:
             return str(error)
         if move_to_pickup_only:
             self.pending_target = numpy.asarray(pickup_position, dtype=float).copy()
             self.pending_joint_offsets = numpy.asarray(joint_offsets, dtype=float).copy()
-        error = self.submit_move(request, "Move robot" if move_to_pickup_only else "Roll dice",
+        error = self.submit_move(plan_request, "Move robot" if move_to_pickup_only else "Roll dice",
                                  client=self.client_rollDicePlan)
         return error or "Planning dice movement…"
 
@@ -578,10 +582,10 @@ class PieceSender:
         self.pending = None
         self.finish_request(None, message)
 
-    def plan_finished(self, response):
+    def plan_finished(self, plan_response):
         execute = (self.execute_piece_plan if self.pending_client == self.client_movePiecePlan
                    else self.execute_dice_plan)
-        return execute(response.plan_id, kind=self.pending_kind, description=self.pending_description)
+        return execute(plan_response.plan_id, kind=self.pending_kind, description=self.pending_description)
 
     def execute_piece_plan(self, plan_id, *, kind="Move piece", description=""):
         """Execute a cached task without making another planning request."""
@@ -609,28 +613,28 @@ class PieceSender:
         if self.node is None:
             return None
         self.executor.spin_once(timeout_sec=0.0)
-        self.planning_futures = [future for future in self.planning_futures if not future.done()]
-        self.dice_planning_futures = [future for future in self.dice_planning_futures if not future.done()]
-        self.discard_futures = [future for future in self.discard_futures if not future.done()]
+        self.planning_futures = [service_future for service_future in self.planning_futures if not service_future.done()]
+        self.dice_planning_futures = [service_future for service_future in self.dice_planning_futures if not service_future.done()]
+        self.discard_futures = [service_future for service_future in self.discard_futures if not service_future.done()]
         tilt_message = self.refresh_tilt_ranges()
         if self.pending is None:
             message, self.discard_error = self.discard_error, None
             return message or tilt_message
         if self.pending.done():
-            future, self.pending = self.pending, None
+            service_future, self.pending = self.pending, None
             try:
-                response = future.result()
-                if response.success and self.pending_client in (self.client_movePiecePlan, self.client_rollDicePlan):
-                    return self.plan_finished(response)
-                if response.success and self.pending_kind == "Move robot":
+                service_response = service_future.result()
+                if service_response.success and self.pending_client in (self.client_movePiecePlan, self.client_rollDicePlan):
+                    return self.plan_finished(service_response)
+                if service_response.success and self.pending_kind == "Move robot":
                     self.last_move_position = self.pending_target.copy()
                     self.joint_offsets = self.pending_joint_offsets.copy()
-                elif response.success and self.pending_kind == "Offset":
+                elif service_response.success and self.pending_kind == "Offset":
                     self.joint_offsets = self.pending_joint_offsets.copy()
-                elif response.success and self.pending_kind == "Home":
+                elif service_response.success and self.pending_kind == "Home":
                     self.last_move_position = self.joint_offsets = None
-                message = response.message if response.success else self.pending_kind + " failed: " + response.message
-                self.finish_request(response.success, message, getattr(response, "completed_moves", 0))
+                message = service_response.message if service_response.success else self.pending_kind + " failed: " + service_response.message
+                self.finish_request(service_response.success, message, getattr(service_response, "completed_moves", 0))
                 return self.last_result.message
             except Exception as error:
                 message = f"{self.pending_kind} failed: {error}"
