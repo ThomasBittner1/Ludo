@@ -49,9 +49,10 @@ waits for cameras and services.
 **Returning from a handler does not finish the state.** The state remains
 active until something changes `self.state`.
 
-`set_state(State.checking_dice)`, for example, stores the new state, updates
-the display, and emits a signal. It does not call `handle_checking_dice()`
-itself. The next tick dispatches to that handler.
+`set_state(State.checking_dice)`, for example, stores the new state and updates
+the state labels in the board window and the dice window through
+direct method calls. It does not call `handle_checking_dice()` itself. The next
+tick dispatches to that handler.
 
 Within one state, variables remember which smaller step has been reached.
 For example, `moving_piece` covers both submitting a movement and waiting for

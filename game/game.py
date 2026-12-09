@@ -69,9 +69,7 @@ class State(enum.Enum):
 
 
 class BoardWindow(board_preview.BoardWindow):
-    state_changed = QtCore.pyqtSignal(str)
-
-    def __init__(self, *args, dice_window=None, **kwargs):
+    def __init__(self, *args, dice_window, **kwargs):
         self.model = {
             "yellow": [-1, -1, -1, -1],
             "blue": [-1, -1, -1, -1],
@@ -180,7 +178,7 @@ class BoardWindow(board_preview.BoardWindow):
     def set_state(self, state):
         self.state = state
         self.set_game_state(state.value)
-        self.state_changed.emit(state.value)
+        self.dice_window.set_game_state(state.value)
 
     def create_menus(self):
         value = self.saved_settings.get("show_model", True)
@@ -330,8 +328,7 @@ class BoardWindow(board_preview.BoardWindow):
                 self.dice_candidate = None
                 self.dice_observe_after_timestamp = time.monotonic()
                 self.checked_dice_sequence = -1
-                if self.dice_window is not None:
-                    self.dice_window.hough_preview.reset_tracking()
+                self.dice_window.hough_preview.reset_tracking()
                 self.set_state(State.checking_dice)
                 self.statusBar().showMessage("checking_dice: reading the current dice without rolling.")
             else:
@@ -363,7 +360,7 @@ class BoardWindow(board_preview.BoardWindow):
 
     def fresh_dice_frame(self):
         view = self.dice_window
-        return (not self.paused and view is not None and view.timer.isActive() and not view.paused
+        return (not self.paused and view.timer.isActive() and not view.paused
                 and view.frame is not None and view.hough_preview.frame is view.frame
                 and view.frame_received_timestamp is not None
                 and time.monotonic() - view.frame_received_timestamp <= preview_dialog.MAX_FRAME_AGE)
@@ -980,7 +977,6 @@ def main():
             settings_path=BOARD_PREVIEW_JSON, title="Board")
         cleanup.callback(board_window.close)
         board_window.closed.connect(board_source.close)
-        board_window.state_changed.connect(dice_window.set_game_state)
         dice_window.set_game_state(board_window.state.value)
         for window in (board_window, dice_window):
             window.quit_action.triggered.disconnect(window.close)
