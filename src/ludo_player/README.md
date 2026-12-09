@@ -35,9 +35,11 @@ calibration still matches the plan. Piece observations are verified by the game.
 | `/roll_dice` | Execute one prepared dice plan using only `plan_id`. |
 | `/discard_plans` | Discard ready plans and cancel queued or running planning by ID. |
 
-Planning requests accept a caller-generated `plan_id`, allowing cancellation
-before the response arrives. An empty ID assigns one on the server. Execution
-consumes a plan once, including when validation or execution fails. Discarding
+Python generates a fresh UUID for every planning request. The server requires
+this nonempty, unique `plan_id` and uses it unchanged; it does not generate IDs
+or check for duplicate caller IDs. The ID allows cancellation before the
+planning response arrives. Execution consumes a plan once, including when
+validation or execution fails. Discarding
 a plan does not stop an executing motion. Cancellation markers cover requests
 still queued in ROS; they expire after 30 minutes.
 

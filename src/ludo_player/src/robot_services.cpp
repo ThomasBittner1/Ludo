@@ -117,11 +117,6 @@ struct RobotMotion::MotionTask
 };
 
 
-struct RobotMotion::PreparedMotionPlan
-{
-    std::vector<std::shared_ptr<MotionTask>> moves;
-};
-
 namespace
 {
 double dice_transfer_rotation(const mtc::SolutionBase& solution,
@@ -253,24 +248,6 @@ void RobotMotion::require_plan_active(const std::string& id) const
         throw std::runtime_error("Motion planning cancelled.");
 }
 
-std::string RobotMotion::plan_id(const std::string& requested)
-{
-    const auto now = std::chrono::steady_clock::now();
-    // Cancellation can arrive before the queued planning request. Retain its
-    // marker briefly; unknown/already failed IDs must not accumulate forever.
-    for (auto entry = discarded_plans_.begin(); entry != discarded_plans_.end();)
-        if (now - entry->second > std::chrono::minutes(30))
-            entry = discarded_plans_.erase(entry);
-        else
-            ++entry;
-    const auto id = requested.empty() ? std::to_string(now.time_since_epoch().count()) +
-                    "-" + std::to_string(++next_plan_id_) : requested;
-    require_plan_active(id);
-    if (prepared_pieces_.count(id) || prepared_dice_.count(id))
-        throw std::invalid_argument("A plan ID cannot be reused while cached.");
-    return id;
-}
-
 void RobotMotion::plan_task(const std::shared_ptr<MotionTask>& motion, const std::string& id)
 {
     {
@@ -309,6 +286,14 @@ void RobotMotion::plan_task(const std::shared_ptr<MotionTask>& motion, const std
 srv::DiscardPlans::Response RobotMotion::discard_plans(const srv::DiscardPlans::Request& request)
 {
     std::lock_guard<std::mutex> lock(prepared_mutex_);
+    const auto now = std::chrono::steady_clock::now();
+    // Cancellation can arrive before the queued planning request. Retain its
+    // marker briefly; unknown/already failed IDs must not accumulate forever.
+    for (auto entry = discarded_plans_.begin(); entry != discarded_plans_.end();)
+        if (now - entry->second > std::chrono::minutes(30))
+            entry = discarded_plans_.erase(entry);
+        else
+            ++entry;
     for (const auto& id : request.plan_ids)
     {
         if (id.empty())
@@ -333,25 +318,27 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     if (request.moves.size() > 1 && std::any_of(request.moves.begin(), request.moves.end(),
             [](const auto& move) { return move.move_to_pickup_only; }))
         throw std::invalid_argument("A pickup-only calibration move must be requested on its own.");
-    std::string id;
+    const auto& id = request.plan_id;
+    if (id.empty())
+        throw std::invalid_argument("A caller-generated plan ID is required.");
     {
         std::lock_guard<std::mutex> lock(prepared_mutex_);
-        id = plan_id(request.plan_id);
+        require_plan_active(id);
     }
-    auto prepared = std::make_shared<PreparedMotionPlan>();
+    std::vector<std::shared_ptr<MotionTask>> tasks;
     auto initial = scene_.environment_scene(arm_interface_.getRobotModel());
     set_planning_start(*initial, request.start_from_home);
     planning_scene::PlanningSceneConstPtr baseline = initial;
     for (const auto& move : request.moves)
     {
-        const auto step = "move " + std::to_string(prepared->moves.size() + 1) + " of " +
+        const auto step = "move " + std::to_string(tasks.size() + 1) + " of " +
             std::to_string(request.moves.size()) +
             (move.pieces.empty() ? std::string() : " (" + move.pieces.front().color + " piece)");
         std::shared_ptr<MotionTask> task;
         try
         {
             task = prepare_piece_task(move, baseline);
-            if (prepared->moves.size() + 1 == request.moves.size() && !move.move_to_pickup_only)
+            if (tasks.size() + 1 == request.moves.size() && !move.move_to_pickup_only)
                 task->add_home(default_joints_, gripper_joint_target("home"));
             RCLCPP_INFO(node_->get_logger(), "Planning %s before execution.", step.c_str());
             plan_task(task, id);
@@ -365,13 +352,13 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
         end_scene->getAllowedCollisionMatrixNonConst() =
             collision_detection::AllowedCollisionMatrix(task->collision_restore);
         baseline = std::move(end_scene);
-        prepared->moves.push_back(std::move(task));
+        tasks.push_back(std::move(task));
     }
     std::lock_guard<std::mutex> lock(prepared_mutex_);
     require_plan_active(id);
     srv::MovePiecePlan::Response response;
     response.plan_id = id;
-    prepared_pieces_[response.plan_id] = std::move(prepared);
+    prepared_pieces_[response.plan_id] = std::move(tasks);
     response.success = true;
     response.message = "Complete piece task planned; robot has not moved.";
     return response;
@@ -608,7 +595,7 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
 
 srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MovePieceExecute::Request& request)
 {
-    std::shared_ptr<PreparedMotionPlan> prepared;
+    std::vector<std::shared_ptr<MotionTask>> tasks;
     srv::MovePieceExecute::Response response;
     try
     {
@@ -617,10 +604,10 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
             const auto found = prepared_pieces_.find(request.plan_id);
             if (found == prepared_pieces_.end())
                 throw std::invalid_argument("Unknown or released piece plan. Plan the move again.");
-            prepared = found->second;
+            tasks = std::move(found->second);
             prepared_pieces_.erase(found); // A plan can only be executed once.
         }
-        for (const auto& motion : prepared->moves)
+        for (const auto& motion : tasks)
         {
             try
             {
@@ -642,7 +629,7 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
             }
         }
         response.success = true;
-        response.message = prepared->moves.front()->move_to_pickup_only ? "Robot moved to pickup position." :
+        response.message = tasks.front()->move_to_pickup_only ? "Robot moved to pickup position." :
             "Piece move sequence completed.";
     }
     catch (const std::exception& failure)
@@ -782,21 +769,23 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_dice_task(
 
 srv::RollDicePlan::Response RobotMotion::roll_dice_plan(const srv::RollDicePlan::Request& request)
 {
-    std::string id;
+    const auto& id = request.plan_id;
+    if (id.empty())
+        throw std::invalid_argument("A caller-generated plan ID is required.");
     {
         std::lock_guard<std::mutex> lock(prepared_mutex_);
-        id = plan_id(request.plan_id);
+        require_plan_active(id);
     }
     geometry_msgs::msg::Point release;
     auto initial = scene_.dice_scene(arm_interface_.getRobotModel(), release);
     set_planning_start(*initial, request.start_from_home);
-    auto prepared = std::make_shared<PreparedMotionPlan>();
-    prepared->moves.push_back(prepare_dice_task(request, initial, release, id));
+    std::vector<std::shared_ptr<MotionTask>> tasks;
+    tasks.push_back(prepare_dice_task(request, initial, release, id));
     std::lock_guard<std::mutex> lock(prepared_mutex_);
     require_plan_active(id);
     srv::RollDicePlan::Response response;
     response.plan_id = id;
-    prepared_dice_[response.plan_id] = std::move(prepared);
+    prepared_dice_[response.plan_id] = std::move(tasks);
     response.success = true;
     response.message = "Complete dice task planned; robot has not moved.";
     return response;
@@ -804,16 +793,16 @@ srv::RollDicePlan::Response RobotMotion::roll_dice_plan(const srv::RollDicePlan:
 
 srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& request)
 {
-    std::shared_ptr<PreparedMotionPlan> prepared;
+    std::vector<std::shared_ptr<MotionTask>> tasks;
     {
         std::lock_guard<std::mutex> lock(prepared_mutex_);
         const auto found = prepared_dice_.find(request.plan_id);
         if (found == prepared_dice_.end())
             throw std::invalid_argument("Unknown or released dice plan. Plan the roll again.");
-        prepared = found->second;
+        tasks = std::move(found->second);
         prepared_dice_.erase(found); // A plan can only be executed once.
     }
-    const auto& motion = *prepared->moves.front();
+    const auto& motion = *tasks.front();
     scene_.require_dice_geometry(*motion.initial_scene);
     const auto current = arm_interface_.getCurrentState(2.0);
     if (!current)

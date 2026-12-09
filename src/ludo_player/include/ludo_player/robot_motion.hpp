@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <cstddef>
 #include <chrono>
 #include <map>
 #include <memory>
@@ -48,11 +47,9 @@ public:
 
 private:
     struct MotionTask;
-    struct PreparedMotionPlan;
     void set_planning_start(planning_scene::PlanningScene& scene, bool from_home);
     // These helpers require prepared_mutex_.
     void require_plan_active(const std::string& id) const;
-    std::string plan_id(const std::string& requested);
     void plan_task(const std::shared_ptr<MotionTask>& motion, const std::string& id);
     std::shared_ptr<MotionTask> prepare_piece_task(
         const msg::PieceMove& request,
@@ -91,14 +88,13 @@ private:
     std::map<std::string, double> default_joints_;
     std::map<std::string, double> gripper_joint_positions_;
     rclcpp::Node::SharedPtr node_;
-    std::map<std::string, std::shared_ptr<PreparedMotionPlan>> prepared_pieces_;
-    std::map<std::string, std::shared_ptr<PreparedMotionPlan>> prepared_dice_;
+    std::map<std::string, std::vector<std::shared_ptr<MotionTask>>> prepared_pieces_;
+    std::map<std::string, std::vector<std::shared_ptr<MotionTask>>> prepared_dice_;
     // Short-lived cancellation markers also cover requests still queued in ROS.
     std::map<std::string, std::chrono::steady_clock::time_point> discarded_plans_;
     std::string active_plan_id_;
     std::weak_ptr<MotionTask> active_planning_task_;
     std::mutex prepared_mutex_;
-    std::size_t next_plan_id_ = 0;
     Scene& scene_;
     // MoveIt interfaces for planning and executing arm and gripper motions.
     moveit::planning_interface::MoveGroupInterface arm_interface_;
