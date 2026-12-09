@@ -328,6 +328,11 @@ srv::DiscardPlans::Response RobotMotion::discard_plans(const srv::DiscardPlans::
 
 srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePlan::Request& request)
 {
+    if (request.moves.empty() || request.moves.size() > 2)
+        throw std::invalid_argument("A piece plan must contain one or two moves.");
+    if (request.moves.size() > 1 && std::any_of(request.moves.begin(), request.moves.end(),
+            [](const auto& move) { return move.move_to_pickup_only; }))
+        throw std::invalid_argument("A pickup-only calibration move must be requested on its own.");
     std::string id;
     {
         std::lock_guard<std::mutex> lock(prepared_mutex_);
@@ -337,34 +342,19 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     auto initial = scene_.environment_scene(arm_interface_.getRobotModel());
     set_planning_start(*initial, request.start_from_home);
     planning_scene::PlanningSceneConstPtr baseline = initial;
-    auto move = request;
-    move.following_moves.clear();
-    for (std::size_t index = 0; index <= request.following_moves.size(); ++index)
+    for (const auto& move : request.moves)
     {
-        if (index)
-        {
-            const auto& following = request.following_moves[index - 1];
-            move.pickup_position = following.pickup_position;
-            move.lifted_position = following.lifted_position;
-            move.pickup_tilt_radians = following.pickup_tilt_radians;
-            move.lifted_tilt_radians = following.lifted_tilt_radians;
-            move.joint_offsets = following.joint_offsets;
-            move.move_to_pickup_only = following.move_to_pickup_only;
-            move.destination_position = following.destination_position;
-            move.lifted_destination_position = following.lifted_destination_position;
-            move.destination_tilt_radians = following.destination_tilt_radians;
-            move.lifted_destination_tilt_radians = following.lifted_destination_tilt_radians;
-            move.destination_joint_offsets = following.destination_joint_offsets;
-            move.pieces = following.pieces;
-        }
-        const auto step = "move " + std::to_string(index + 1) + " of " +
-            std::to_string(request.following_moves.size() + 1) +
+        const auto step = "move " + std::to_string(prepared->moves.size() + 1) + " of " +
+            std::to_string(request.moves.size()) +
             (move.pieces.empty() ? std::string() : " (" + move.pieces.front().color + " piece)");
         std::shared_ptr<MotionTask> task;
         try
         {
-            task = prepare_piece_task(move, baseline, id,
-                                      index == request.following_moves.size());
+            task = prepare_piece_task(move, baseline);
+            if (prepared->moves.size() + 1 == request.moves.size() && !move.move_to_pickup_only)
+                task->add_home(default_joints_, gripper_joint_target("home"));
+            RCLCPP_INFO(node_->get_logger(), "Planning %s before execution.", step.c_str());
+            plan_task(task, id);
         }
         catch (const std::exception& error)
         {
@@ -388,9 +378,8 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
 }
 
 std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_piece_task(
-    const srv::MovePiecePlan::Request& request,
-    const planning_scene::PlanningSceneConstPtr& baseline,
-    const std::string& id, bool return_home)
+    const msg::PieceMove& request,
+    const planning_scene::PlanningSceneConstPtr& baseline)
 {
     if (!request.move_to_pickup_only && request.pieces.empty())
         throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
@@ -561,13 +550,9 @@ std::shared_ptr<RobotMotion::MotionTask> RobotMotion::prepare_piece_task(
         motion->add_arm_propagator(main_container, "Lift after release", destination_lift_joint_radians, 0.10, 0.10);
 
         motion->add_collision_propagator("Restore collisions after release lift", piece_move_collisions);
-        // Intermediate tasks end lifted clear of the placed piece. Their end
-        // scene/state becomes the starting point for the next pickup.
-        if (return_home)
-            motion->add_home(default_joints_, gripper_joint_target("home"));
+        // The sequence planner adds the home return to the final move only.
+        // Intermediate moves end lifted clear of the placed piece.
     }
-    RCLCPP_INFO(node_->get_logger(), "Planning complete piece task before execution.");
-    plan_task(motion, id);
     return motion;
 }
 

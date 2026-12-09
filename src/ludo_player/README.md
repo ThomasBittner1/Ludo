@@ -11,6 +11,11 @@ state and the same board observation. Manual calibration helpers use the live
 robot joint positions instead. Execution checks arm and gripper positions
 against the plan's expected start before moving.
 
+`MovePiecePlan.moves` contains one or two `PieceMove` entries. A capture puts
+the opponent's return move first and the player's move second. Each move starts
+from the preceding move's end state; only the last complete move returns the
+arm and gripper home. Pickup-only calibration is a single-entry request.
+
 Each planner builds a private scene directly from its own inputs:
 
 - Piece planning uses the ceiling, detected pieces, and the transfer floor.

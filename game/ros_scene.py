@@ -251,14 +251,14 @@ class PieceSender:
             return "Scene unavailable. Start the ludo_player simulation.launch.py or real_robot.launch.py launch."
         return None
 
-    def piece_plan_request(self, pickup_position, lifted_position, *, pickup_tilt_degrees, lifted_tilt_degrees,
+    def piece_move_message(self, pickup_position, lifted_position, *, pickup_tilt_degrees, lifted_tilt_degrees,
              joint_offsets, pieces, grasp_height,
              move_to_pickup_only=False,
              destination_position=None, lifted_destination_position=None,
              destination_tilt_degrees=None, lifted_destination_tilt_degrees=None, destination_joint_offsets=None,
              description=""):
-        """Build a validated request without submitting or executing it."""
-        import ludo_player.srv
+        """Build one validated PieceMove message."""
+        import ludo_player.msg
 
         pickup = numpy.asarray(pickup_position, dtype=numpy.float64)
         lifted = numpy.asarray(lifted_position, dtype=numpy.float64)
@@ -269,15 +269,12 @@ class PieceSender:
         offsets = numpy.asarray(joint_offsets, dtype=float)
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             raise ValueError("Supply four finite joint offsets in degrees (joint1 through joint4).")
-        request = ludo_player.srv.MovePiecePlan.Request()
-        request.plan_id = uuid.uuid4().hex
+        request = ludo_player.msg.PieceMove()
         if not move_to_pickup_only and not pieces:
             raise ValueError("Pickup requires a camera snapshot with the selected piece first.")
         if pieces:
             if grasp_height is None or not numpy.isfinite(grasp_height) or grasp_height <= 0:
                 raise ValueError("Grasp height must be a positive finite distance in metres.")
-            import ludo_player.msg
-
             for piece, piece_offsets, piece_tilt_degrees in pieces:
                 position = numpy.asarray(piece.board_position, dtype=float)
                 piece_offsets = numpy.asarray(piece_offsets, dtype=float)
@@ -319,6 +316,20 @@ class PieceSender:
             request.destination_joint_offsets = numpy.deg2rad(destination_offsets).tolist()
         return request
 
+    def piece_plan_request(self, moves, *, start_from_home=False):
+        """Build a plan request with one or two consecutive moves."""
+        import ludo_player.srv
+
+        if not 1 <= len(moves) <= 2:
+            raise ValueError("A piece plan must contain one or two moves.")
+        request = ludo_player.srv.MovePiecePlan.Request()
+        request.plan_id = uuid.uuid4().hex
+        request.start_from_home = start_from_home
+        request.moves = [self.piece_move_message(**parameters) for parameters in moves]
+        if len(request.moves) > 1 and any(move.move_to_pickup_only for move in request.moves):
+            raise ValueError("A pickup-only calibration move must be requested on its own.")
+        return request
+
     def plan(self, pickup_position, lifted_position, **parameters):
         """Plan a move and execute it automatically when planning succeeds."""
         description = parameters.get("description", "")
@@ -328,34 +339,27 @@ class PieceSender:
         if error:
             return f"{description}: {error}" if description else error
         try:
-            request = self.piece_plan_request(pickup_position, lifted_position, **parameters)
+            request = self.piece_plan_request([
+                {**parameters, "pickup_position": pickup_position, "lifted_position": lifted_position}])
         except ValueError as error:
             return f"{description}: {error}" if description else str(error)
-        if request.move_to_pickup_only:
+        move = request.moves[0]
+        if move.move_to_pickup_only:
             self.pending_target = numpy.asarray(pickup_position, dtype=float).copy()
             self.pending_joint_offsets = numpy.asarray(parameters["joint_offsets"], dtype=float).copy()
         print(f"sending service /move_piece_plan: pickup={pickup_position}, "
-              f"destination={parameters.get('destination_position')}, pieces={len(request.pieces)}", flush=True)
-        error = self.submit_move(request, "Move robot" if request.move_to_pickup_only else "Move piece",
+              f"destination={parameters.get('destination_position')}, pieces={len(move.pieces)}", flush=True)
+        error = self.submit_move(request, "Move robot" if move.move_to_pickup_only else "Move piece",
                                  client=self.client_movePiecePlan, description=description)
         return self.last_result.message if error else (description + ": planning…" if description else "Planning complete robot movement…")
 
-    def prepare_piece_plan(self, *, following_moves=(), **parameters):
+    def prepare_piece_plan(self, moves):
         """Submit a speculative plan independently of the active robot request."""
         if self.node is None:
             raise RuntimeError(self.error)
         if not self.client_movePiecePlan.service_is_ready():
             raise RuntimeError("The piece planning service is unavailable.")
-        import ludo_player.msg
-
-        request = self.piece_plan_request(**parameters)
-        request.start_from_home = True
-        for parameters in following_moves:
-            following = self.piece_plan_request(**parameters)
-            move = ludo_player.msg.PieceMove()
-            for name in move.get_fields_and_field_types():
-                setattr(move, name, getattr(following, name))
-            request.following_moves.append(move)
+        request = self.piece_plan_request(moves, start_from_home=True)
         future = self.client_movePiecePlan.call_async(request)
         future = self.track_plan_future(future, request.plan_id)
         self.planning_futures.append(future)

@@ -13,6 +13,7 @@
 
 #include <ludo_player/scene.hpp>
 #include <ludo_player/msg/detected_piece.hpp>
+#include <ludo_player/msg/piece_move.hpp>
 #include <ludo_player/srv/move_piece_plan.hpp>
 #include <ludo_player/srv/move_piece_execute.hpp>
 #include <ludo_player/srv/discard_plans.hpp>
@@ -54,9 +55,8 @@ private:
     std::string plan_id(const std::string& requested);
     void plan_task(const std::shared_ptr<MotionTask>& motion, const std::string& id);
     std::shared_ptr<MotionTask> prepare_piece_task(
-        const srv::MovePiecePlan::Request& request,
-        const planning_scene::PlanningSceneConstPtr& baseline,
-        const std::string& id, bool return_home);
+        const msg::PieceMove& request,
+        const planning_scene::PlanningSceneConstPtr& baseline);
     std::shared_ptr<MotionTask> prepare_dice_task(
         const srv::RollDicePlan::Request& request,
         const planning_scene::PlanningSceneConstPtr& baseline,

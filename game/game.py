@@ -690,8 +690,7 @@ class BoardWindow(calibrate_board.GameWindow):
         parameters = outcome.pop("parameters")
         self.append_service_message(
             f"Planning Roll {value}: trying {self.piece_plan_option(value)}: {outcome['description']}.")
-        outcome["future"] = self.sender.prepare_piece_plan(
-            **parameters[0], following_moves=parameters[1:])
+        outcome["future"] = self.sender.prepare_piece_plan(parameters)
         outcome["deadline"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
 
     def update_prepared_plans(self, required_value=None):
