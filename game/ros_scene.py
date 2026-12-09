@@ -2,6 +2,7 @@
 
 import time
 import types
+import uuid
 
 import numpy
 
@@ -25,7 +26,6 @@ class PieceSender:
         self.pending = None
         self.client_rollDice = None
         self.client_rollDicePlan = None
-        self.client_selectPiecePlan = None
         self.pending_client = None
         self.pending_kind = "Request"
         self.pending_description = ""
@@ -33,7 +33,11 @@ class PieceSender:
         self.last_result = None
         self.planning_futures = []
         self.dice_planning_futures = []
-        self.piece_selection_futures = []
+        self.discard_futures = []
+        self.discarded_planning_futures = set()
+        self.owned_plan_ids = set()
+        self.pending_plan_ids = {}
+        self.discard_error = None
         self.last_move_position = None
         self.joint_offsets = None
         self.tilt_ranges = None
@@ -67,7 +71,8 @@ class PieceSender:
         self.client_moveArmHome = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
         self.client_movePiecePlan = self.node.create_client(ludo_player.srv.MovePiecePlan, "/move_piece_plan")
         self.client_movePieceExecute = self.node.create_client(ludo_player.srv.MovePieceExecute, "/move_piece_execute")
-        self.client_selectPiecePlan = self.node.create_client(ludo_player.srv.SelectPiecePlan, "/select_piece_plan")
+        self.client_discardPlans = self.node.create_client(
+            ludo_player.srv.DiscardPlans, "/discard_plans")
         self.client_rollDicePlan = self.node.create_client(ludo_player.srv.RollDicePlan, "/roll_dice_plan")
         self.client_getTiltRangeTables = self.node.create_client(ludo_player.srv.GetTiltRangeTables, "/get_tilt_range_tables")
 
@@ -110,6 +115,8 @@ class PieceSender:
             self.last_move_position = self.joint_offsets = None
         try:
             self.pending = client.call_async(request)
+            if client in (self.client_movePiecePlan, self.client_rollDicePlan):
+                self.pending = self.track_plan_future(self.pending, request.plan_id)
         except Exception as error:
             message = f"{kind} failed: {error}"
             self.finish_request(False, message)
@@ -263,6 +270,7 @@ class PieceSender:
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             raise ValueError("Supply four finite joint offsets in degrees (joint1 through joint4).")
         request = ludo_player.srv.MovePiecePlan.Request()
+        request.plan_id = uuid.uuid4().hex
         if not move_to_pickup_only and not pieces:
             raise ValueError("Pickup requires a camera snapshot with the selected piece first.")
         if pieces:
@@ -332,7 +340,7 @@ class PieceSender:
                                  client=self.client_movePiecePlan, description=description)
         return self.last_result.message if error else (description + ": planning…" if description else "Planning complete robot movement…")
 
-    def prepare_piece_plan(self, *, dice_roll_id, following_moves=(), **parameters):
+    def prepare_piece_plan(self, *, following_moves=(), **parameters):
         """Submit a speculative plan independently of the active robot request."""
         if self.node is None:
             raise RuntimeError(self.error)
@@ -341,7 +349,7 @@ class PieceSender:
         import ludo_player.msg
 
         request = self.piece_plan_request(**parameters)
-        request.dice_roll_id = dice_roll_id
+        request.start_from_home = True
         for parameters in following_moves:
             following = self.piece_plan_request(**parameters)
             move = ludo_player.msg.PieceMove()
@@ -349,51 +357,86 @@ class PieceSender:
                 setattr(move, name, getattr(following, name))
             request.following_moves.append(move)
         future = self.client_movePiecePlan.call_async(request)
+        future = self.track_plan_future(future, request.plan_id)
         self.planning_futures.append(future)
         return future
 
-    def cancel_piece_plan(self, future):
+    def track_plan_future(self, future, plan_id):
+        """Keep the caller's plan ID available while its service request is pending."""
+        import rclpy.task
+
+        tracked = rclpy.task.Future(executor=self.executor)
+        self.pending_plan_ids[tracked] = plan_id
+        self.owned_plan_ids.add(plan_id)
+
+        def planned(completed):
+            self.pending_plan_ids.pop(tracked, None)
+            if completed.cancelled():
+                self.owned_plan_ids.discard(plan_id)
+                tracked.cancel()
+                return
+            try:
+                response = completed.result()
+                if response is None or not response.success:
+                    self.owned_plan_ids.discard(plan_id)
+            except Exception as error:
+                self.owned_plan_ids.discard(plan_id)
+                tracked.set_exception(error)
+            else:
+                tracked.set_result(response)
+
+        future.add_done_callback(planned)
+        return tracked
+
+    def discard_plans(self, *, plan_ids=()):
+        """Discard ready or pending plans chosen by the game."""
+        plans = set(filter(None, plan_ids)) & self.owned_plan_ids
+        if not plans:
+            return
+        if self.node is None or not self.client_discardPlans.service_is_ready():
+            raise RuntimeError("The plan-discard service is unavailable.")
+        import ludo_player.srv
+
+        request = ludo_player.srv.DiscardPlans.Request()
+        request.plan_ids = sorted(plans)
+        future = self.client_discardPlans.call_async(request)
+        self.owned_plan_ids.difference_update(plans)
+
+        def discarded(completed):
+            try:
+                response = completed.result()
+                if response is None or not response.success:
+                    raise RuntimeError(response.message if response is not None else "No plan-discard response.")
+            except Exception as error:
+                self.owned_plan_ids.update(plans)
+                self.discard_error = f"Discarding plans failed: {error}"
+
+        future.add_done_callback(discarded)
+        self.discard_futures.append(future)
+
+    def discard_plan(self, future):
+        if future in self.discarded_planning_futures:
+            return
+        plan_id = self.pending_plan_ids.get(future)
+        if plan_id is None and future.done() and not future.cancelled():
+            try:
+                response = future.result()
+                if response is not None and response.success:
+                    plan_id = response.plan_id
+            except Exception:
+                pass
+        self.discard_plans(plan_ids=(plan_id,))
         if not future.done():
-            self.client_movePiecePlan.remove_pending_request(future)
-            future.cancel()
+            self.discarded_planning_futures.add(future)
+            future.add_done_callback(self.discarded_planning_futures.discard)
+
+    def cancel_piece_plan(self, future):
+        self.discard_plan(future)
         self.planning_futures = [pending for pending in self.planning_futures if pending is not future]
 
-    def select_piece_plan(self, dice_roll_id, plan_id):
-        """Keep the required ready plan and stop the other speculative outcomes."""
-        if self.node is None:
-            raise RuntimeError(self.error)
-        if not self.client_selectPiecePlan.service_is_ready():
-            raise RuntimeError("The piece-plan selection service is unavailable.")
-        if not dice_roll_id or not plan_id:
-            raise ValueError("Selecting a piece plan needs the matching dice-roll and plan IDs.")
+    def dice_plan_request(self, pickup_position, *, joint_offsets, move_to_pickup_only=False, start_from_home=False):
         import ludo_player.srv
 
-        request = ludo_player.srv.SelectPiecePlan.Request()
-        request.dice_roll_id = dice_roll_id
-        request.plan_id = plan_id
-        print(f"sending service /select_piece_plan: dice_roll_id={dice_roll_id}, plan_id={plan_id}", flush=True)
-        future = self.client_selectPiecePlan.call_async(request)
-        self.piece_selection_futures.append(future)
-        return future
-
-    def cancel_piece_selection(self, future):
-        if not future.done():
-            self.client_selectPiecePlan.remove_pending_request(future)
-            future.cancel()
-        self.piece_selection_futures = [pending for pending in self.piece_selection_futures if pending is not future]
-
-    def prepare_dice_plan(self, piece_plan_id, pickup_position, *, joint_offsets):
-        """Plan the next roll independently of the piece move currently executing."""
-        if self.node is None:
-            raise RuntimeError(self.error)
-        import ludo_player.srv
-
-        if self.client_rollDicePlan is None:
-            self.client_rollDicePlan = self.node.create_client(ludo_player.srv.RollDicePlan, "/roll_dice_plan")
-        if not self.client_rollDicePlan.service_is_ready():
-            raise RuntimeError("The dice planning service is unavailable.")
-        if not piece_plan_id:
-            raise ValueError("Planning the next dice roll needs the piece plan being executed.")
         position = numpy.asarray(pickup_position, dtype=float)
         offsets = numpy.asarray(joint_offsets, dtype=float)
         if position.shape != (3,) or not numpy.isfinite(position).all():
@@ -401,52 +444,72 @@ class PieceSender:
         if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
             raise ValueError("Supply four finite dice joint offsets in degrees.")
         request = ludo_player.srv.RollDicePlan.Request()
-        request.piece_plan_id = piece_plan_id
+        request.plan_id = uuid.uuid4().hex
+        request.start_from_home = start_from_home
+        request.move_to_pickup_only = move_to_pickup_only
         request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, position)
         request.joint_offsets = numpy.deg2rad(offsets).tolist()
-        print(f"sending service /roll_dice_plan: piece_plan_id={piece_plan_id}, "
-              f"pickup={position.tolist()} (world m)", flush=True)
+        return request
+
+    def prepare_dice_plan(self, pickup_position, *, joint_offsets):
+        """Plan a dice motion from home without executing it."""
+        if self.node is None:
+            raise RuntimeError(self.error)
+        if not self.client_rollDicePlan.service_is_ready():
+            raise RuntimeError("The dice planning service is unavailable.")
+        request = self.dice_plan_request(pickup_position, joint_offsets=joint_offsets,
+                                         start_from_home=True)
+        print(f"sending service /roll_dice_plan: plan_id={request.plan_id}, "
+              f"pickup={list(pickup_position)} (world m)", flush=True)
         future = self.client_rollDicePlan.call_async(request)
+        future = self.track_plan_future(future, request.plan_id)
         self.dice_planning_futures.append(future)
         return future
 
     def cancel_dice_plan(self, future):
-        if not future.done():
-            self.client_rollDicePlan.remove_pending_request(future)
-            future.cancel()
+        self.discard_plan(future)
         self.dice_planning_futures = [pending for pending in self.dice_planning_futures if pending is not future]
 
-    def roll_dice(self, pickup_position, *, joint_offsets, move_to_pickup_only, dice_roll_id="", plan_id=""):
+    def roll_dice(self, pickup_position, *, joint_offsets, move_to_pickup_only):
+        """Manual calibration convenience: plan this motion, then execute it."""
         if self.node is None:
             return self.error
+        error = self.request_error(self.client_rollDicePlan)
+        if error:
+            return error
+        try:
+            request = self.dice_plan_request(pickup_position, joint_offsets=joint_offsets,
+                                             move_to_pickup_only=move_to_pickup_only)
+        except ValueError as error:
+            return str(error)
+        if move_to_pickup_only:
+            self.pending_target = numpy.asarray(pickup_position, dtype=float).copy()
+            self.pending_joint_offsets = numpy.asarray(joint_offsets, dtype=float).copy()
+        error = self.submit_move(request, "Move robot" if move_to_pickup_only else "Roll dice",
+                                 client=self.client_rollDicePlan)
+        return error or "Planning dice movement…"
+
+    def execute_dice_plan(self, plan_id, *, kind="Roll dice", description=""):
+        """Execute a cached dice task without making another planning request."""
+        if self.node is None:
+            return self.error
+        if not plan_id:
+            raise RuntimeError("Planning succeeded without a plan ID.")
         import ludo_player.srv
 
-        request = ludo_player.srv.RollDice.Request()
-        request.dice_roll_id = dice_roll_id
-        request.plan_id = plan_id
         if self.client_rollDice is None:
             self.client_rollDice = self.node.create_client(ludo_player.srv.RollDice, "/roll_dice")
         error = self.request_error(self.client_rollDice)
         if error:
-            return error
-        position = numpy.asarray(pickup_position, dtype=numpy.float64)
-        if position.shape != (3,) or not numpy.isfinite(position).all():
-            return "Dice grasp position must contain three finite world coordinates."
-        offsets = numpy.asarray(joint_offsets, dtype=float)
-        if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
-            return "Supply four finite joint offsets in degrees (joint1 through joint4)."
-        request.move_to_pickup_only = move_to_pickup_only
-        request.joint_offsets = numpy.deg2rad(offsets).tolist()
-        request.pickup_position.x, request.pickup_position.y, request.pickup_position.z = map(float, position)
-        if move_to_pickup_only:
-            self.pending_target = position.copy()
-            self.pending_joint_offsets = offsets.copy()
-        print(f"sending service /roll_dice: pickup={position.tolist()} (world m), "
-              f"joint_offsets_deg={offsets.tolist()}, move_to_pickup_only={move_to_pickup_only}, "
-              f"plan_id={plan_id}", flush=True)
-        error = self.submit_move(request, "Move robot" if move_to_pickup_only else "Roll dice", client=self.client_rollDice)
-        return error or ("Moving to dice…" if move_to_pickup_only else
-                         "Executing prepared dice roll…" if plan_id else "Rolling dice…")
+            self.finish_request(False, error)
+            return self.last_result.message
+        request = ludo_player.srv.RollDice.Request()
+        request.plan_id = plan_id
+        print(f"sending service /roll_dice: plan_id={plan_id}", flush=True)
+        error = self.submit_move(request, kind, client=self.client_rollDice, description=description)
+        if error is None:
+            self.owned_plan_ids.discard(plan_id)
+        return error or "Executing prepared dice movement…"
 
     def adjust(self, target, *, gripper_tilt_degrees, joint_offsets):
         if self.node is None:
@@ -503,13 +566,18 @@ class PieceSender:
         return error or f"Moving gripper to {pose_name}…"
 
     def cancel_pending(self, message="Request cancelled locally; robot outcome unknown."):
-        self.pending.cancel()
-        self.pending_client.remove_pending_request(self.pending)
+        if self.pending_client in (self.client_movePiecePlan, self.client_rollDicePlan):
+            self.discard_plan(self.pending)
+        else:
+            self.pending.cancel()
+            self.pending_client.remove_pending_request(self.pending)
         self.pending = None
         self.finish_request(None, message)
 
     def plan_finished(self, response):
-        return self.execute_piece_plan(response.plan_id, kind=self.pending_kind, description=self.pending_description)
+        execute = (self.execute_piece_plan if self.pending_client == self.client_movePiecePlan
+                   else self.execute_dice_plan)
+        return execute(response.plan_id, kind=self.pending_kind, description=self.pending_description)
 
     def execute_piece_plan(self, plan_id, *, kind="Move piece", description=""):
         """Execute a cached task without making another planning request."""
@@ -529,6 +597,8 @@ class PieceSender:
         request.plan_id = plan_id
         print(f"sending service /move_piece_execute: plan_id={plan_id}", flush=True)
         error = self.submit_move(request, kind, client=self.client_movePieceExecute, description=description)
+        if error is None:
+            self.owned_plan_ids.discard(plan_id)
         return self.last_result.message if error else (description + ": executing…" if description else "Executing prepared robot movement…")
 
     def process_ros_events(self):
@@ -537,15 +607,16 @@ class PieceSender:
         self.executor.spin_once(timeout_sec=0.0)
         self.planning_futures = [future for future in self.planning_futures if not future.done()]
         self.dice_planning_futures = [future for future in self.dice_planning_futures if not future.done()]
-        self.piece_selection_futures = [future for future in self.piece_selection_futures if not future.done()]
+        self.discard_futures = [future for future in self.discard_futures if not future.done()]
         tilt_message = self.refresh_tilt_ranges()
         if self.pending is None:
-            return tilt_message
+            message, self.discard_error = self.discard_error, None
+            return message or tilt_message
         if self.pending.done():
             future, self.pending = self.pending, None
             try:
                 response = future.result()
-                if response.success and self.pending_client == self.client_movePiecePlan:
+                if response.success and self.pending_client in (self.client_movePiecePlan, self.client_rollDicePlan):
                     return self.plan_finished(response)
                 if response.success and self.pending_kind == "Move robot":
                     self.last_move_position = self.pending_target.copy()
@@ -562,7 +633,7 @@ class PieceSender:
                 self.finish_request(False, message)
                 return self.last_result.message
         if time.monotonic() >= self.deadline:
-            if self.pending_kind == "Roll dice":
+            if self.pending_client == self.client_rollDice:
                 self.deadline = time.monotonic() + 180.0
                 return "Still waiting for the dice-roll result; another roll is blocked until it finishes."
             message = "Scene request timed out. Check the robot; a requested move may still be running."
@@ -576,13 +647,23 @@ class PieceSender:
                 self.cancel_piece_plan(future)
             for future in tuple(self.dice_planning_futures):
                 self.cancel_dice_plan(future)
-            for future in tuple(self.piece_selection_futures):
-                self.cancel_piece_selection(future)
+            if self.pending is not None:
+                self.cancel_pending()
+            try:
+                self.discard_plans(plan_ids=self.owned_plan_ids)
+                # Give plan cancellation and pending responses a short chance
+                # to finish before tearing down the ROS transport.
+                until = time.monotonic() + 12.0
+                while time.monotonic() < until and (self.discard_futures or self.discarded_planning_futures):
+                    self.executor.spin_once(timeout_sec=0.05)
+                    self.discard_futures = [future for future in self.discard_futures if not future.done()]
+                    self.planning_futures = [future for future in self.planning_futures if not future.done()]
+                    self.dice_planning_futures = [future for future in self.dice_planning_futures if not future.done()]
+            except RuntimeError as error:
+                self.discard_error = str(error)
             if self.future_getTiltRangeTables is not None:
                 self.client_getTiltRangeTables.remove_pending_request(self.future_getTiltRangeTables)
                 self.future_getTiltRangeTables.cancel()
-            if self.pending is not None:
-                self.cancel_pending()
             self.executor.shutdown()
             self.node.destroy_node()
             self.context.try_shutdown()

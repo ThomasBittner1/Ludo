@@ -1,0 +1,6 @@
+# Discard ready plans and cancel queued or running planning by caller-generated ID.
+# Executing motions are unaffected. Repeated requests are harmless.
+string[] plan_ids
+---
+bool success
+string message

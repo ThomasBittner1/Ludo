@@ -38,10 +38,12 @@ public:
     explicit Scene(const rclcpp::Node::SharedPtr& node);
     void initialize();
     void update_bowl();
-    // The configured edge midpoint lies on a scaled copy of bowl_tip.
-    geometry_msgs::msg::Point dice_release_position(double release_height) const;
     void clear_pieces();
-    planning_scene::PlanningScenePtr snapshot(const moveit::core::RobotModelConstPtr& model) const;
+    // Private planning worlds never read another task's mutable execution scene.
+    planning_scene::PlanningScenePtr environment_scene(const moveit::core::RobotModelConstPtr& model) const;
+    planning_scene::PlanningScenePtr dice_scene(const moveit::core::RobotModelConstPtr& model,
+                                               geometry_msgs::msg::Point& release_position) const;
+    void require_dice_geometry(const planning_scene::PlanningScene& expected) const;
     // Build detected-piece geometry with collisions allowed; piece tasks enable their checks.
     planning_scene::PlanningScenePtr piece_scene(
         const moveit::core::RobotModelConstPtr& model,
@@ -53,7 +55,6 @@ public:
     // Save permissions before applying a task's temporary collision changes.
     void apply_task_scene(const moveit_msgs::msg::PlanningScene& update,
                           const moveit_msgs::msg::AllowedCollisionMatrix& collision_restore);
-    std::size_t revision() const { return revision_; }
     // Temporarily ignore board objects and, optionally, the bowl during calibration.
     void allow_calibration_contact(bool include_bowl);
     void restore_collisions();
@@ -67,12 +68,10 @@ private:
     moveit::planning_interface::PlanningSceneInterface interface_;
     std::string bowl_yaml_;
     std::string bowl_geometry_;
-    std::optional<geometry_msgs::msg::Point> dice_release_position_;
     std::vector<geometry_msgs::msg::Point> bowl_tip_outline_;
     std::vector<geometry_msgs::msg::Point> short_extension_marker_points_;
     std::set<std::string> piece_ids_;
     std::optional<std::string> attached_piece_id_;
     std::optional<moveit_msgs::msg::AllowedCollisionMatrix> saved_collision_matrix_;
-    std::size_t revision_ = 0;
 };
 }  // namespace ludo_player

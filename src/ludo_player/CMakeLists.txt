@@ -21,7 +21,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/PieceMove.msg"
   "srv/MovePiecePlan.srv"
   "srv/MovePieceExecute.srv"
-  "srv/SelectPiecePlan.srv"
+  "srv/DiscardPlans.srv"
   "srv/RollDice.srv"
   "srv/RollDicePlan.srv"
   "srv/MoveArmSimple.srv"

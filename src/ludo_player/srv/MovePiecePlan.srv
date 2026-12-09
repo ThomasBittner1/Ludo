@@ -10,7 +10,11 @@ float64 destination_tilt_radians
 float64 lifted_destination_tilt_radians
 float64[4] destination_joint_offsets
 ludo_player/DetectedPiece[] pieces
-string dice_roll_id
+# Game planning starts from the configured arm and gripper home state.
+# Manual calibration can instead use the live robot position.
+bool start_from_home
+# Caller-generated ID allows cancellation before planning completes. Empty assigns an ID.
+string plan_id
 ludo_player/PieceMove[] following_moves
 ---
 bool success

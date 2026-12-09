@@ -1,6 +1,11 @@
-string piece_plan_id
 geometry_msgs/Point pickup_position
 float64[4] joint_offsets
+bool move_to_pickup_only
+# Game planning starts from the configured arm and gripper home state.
+# Manual calibration can instead use the live robot position.
+bool start_from_home
+# Caller-generated ID allows cancellation before planning completes. Empty assigns an ID.
+string plan_id
 ---
 bool success
 string message

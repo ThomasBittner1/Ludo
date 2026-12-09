@@ -64,6 +64,21 @@ std::vector<geometry_msgs::msg::Point> short_extension_marker_points(
     return result;
 }
 
+moveit_msgs::msg::CollisionObject ceiling_object()
+{
+    moveit_msgs::msg::CollisionObject ceiling;
+    ceiling.id = "ludo_ceiling";
+    ceiling.header.frame_id = "world";
+    ceiling.operation = ceiling.ADD;
+    ceiling.pose.position.y = CEILING_MAX_Y - CEILING_SIZE / 2;
+    ceiling.pose.position.z = CEILING_HEIGHT + CEILING_THICKNESS / 2;
+    ceiling.pose.orientation.w = 1.0;
+    ceiling.primitives.resize(1);
+    ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
+    ceiling.primitives[0].dimensions = {CEILING_SIZE, CEILING_SIZE, CEILING_THICKNESS};
+    return ceiling;
+}
+
 bool is_piece(const std::string& name)
 {
     return name.compare(0, 11, "ludo_piece_") == 0;
@@ -211,16 +226,7 @@ Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
 
 void Scene::initialize()
 {
-    moveit_msgs::msg::CollisionObject ceiling;
-    ceiling.id = "ludo_ceiling";
-    ceiling.header.frame_id = "world";
-    ceiling.operation = ceiling.ADD;
-    ceiling.pose.position.y = CEILING_MAX_Y - CEILING_SIZE / 2;
-    ceiling.pose.position.z = CEILING_HEIGHT + CEILING_THICKNESS / 2;
-    ceiling.pose.orientation.w = 1.0;
-    ceiling.primitives.resize(1);
-    ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
-    ceiling.primitives[0].dimensions = {CEILING_SIZE, CEILING_SIZE, CEILING_THICKNESS};
+    const auto ceiling = ceiling_object();
     std::vector<moveit_msgs::msg::CollisionObject> objects{ceiling};
     // Clear the previous transfer floor and old bowl IDs if only this node was restarted.
     for (const auto& [name, object] : interface_.getObjects({TRANSFER_FLOOR_ID, "ludo_box", "ludo_box_extension"}))
@@ -231,7 +237,6 @@ void Scene::initialize()
     }
     if (!interface_.applyCollisionObjects(objects))
         throw std::runtime_error("Could not initialize the collision ceiling.");
-    ++revision_;
 
     auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     request->components.components = moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX;
@@ -273,7 +278,6 @@ void Scene::initialize()
     collisions.getMessage(update.allowed_collision_matrix);
     if (!interface_.applyPlanningScene(update))
         throw std::runtime_error("Could not configure robot collision permissions.");
-    ++revision_;
     try
     {
         update_bowl();
@@ -294,7 +298,8 @@ void Scene::update_bowl()
         const auto circles = YAML::LoadFile(bowl_yaml_)["circles"];
         const auto tip = circle_corners(circles["bowl_tip"], "bowl_tip");
         const auto geometry = YAML::Dump(circles["bowl_tip"]);
-        if (geometry == bowl_geometry_)
+        const auto objects = interface_.getObjects({"ludo_bowl", TALL_BOWL_EXTENSION_ID});
+        if (geometry == bowl_geometry_ && objects.size() == 2)
             return;
         const auto bowl = make_bowl_collision(tip);
         const auto tall_extension = make_tall_bowl_extension_collision(tip, DICE_RELEASE_CORNERS);
@@ -308,21 +313,7 @@ void Scene::update_bowl()
         if (!interface_.applyCollisionObjects({bowl, tall_extension}, {tall_extension_color}))
             throw std::runtime_error("MoveIt rejected the bowl walls.");
         short_extension_marker_points_ = std::move(short_extension_points);
-        ++revision_;
         bowl_geometry_ = geometry;
-        geometry_msgs::msg::Point centre;
-        for (const auto& point : tip)
-        {
-            centre.x += point.x / tip.size();
-            centre.y += point.y / tip.size();
-        }
-        const auto& first = tip[DICE_RELEASE_CORNERS[0]];
-        const auto& second = tip[DICE_RELEASE_CORNERS[1]];
-        auto release = first;
-        // Every edge midpoint is on the inscribed curve; scale it toward the centre.
-        release.x = centre.x + DICE_RELEASE_CURVE_SCALE * ((first.x + second.x) / 2 - centre.x);
-        release.y = centre.y + DICE_RELEASE_CURVE_SCALE * ((first.y + second.y) / 2 - centre.y);
-        dice_release_position_ = release;
         bowl_tip_outline_ = sample_bowl_circle(tip);
         for (auto& point : bowl_tip_outline_)
             point.z += BOWL_TOP_CLEARANCE;
@@ -335,15 +326,6 @@ void Scene::update_bowl()
     {
         throw std::runtime_error("Cannot load bowl collisions from " + bowl_yaml_ + ": " + error.what());
     }
-}
-
-geometry_msgs::msg::Point Scene::dice_release_position(double release_height) const
-{
-    if (!dice_release_position_)
-        throw std::runtime_error("Load the bowl_tip geometry before rolling dice.");
-    auto result = *dice_release_position_;
-    result.z = release_height;
-    return result;
 }
 
 void Scene::clear_pieces()
@@ -381,31 +363,64 @@ void Scene::clear_pieces()
     piece_ids_.clear();
     attached_piece_id_.reset();
     saved_collision_matrix_.reset();
-    ++revision_;
 }
 
-planning_scene::PlanningScenePtr Scene::snapshot(const moveit::core::RobotModelConstPtr& model) const
+planning_scene::PlanningScenePtr Scene::environment_scene(const moveit::core::RobotModelConstPtr& model) const
 {
-    auto request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
-    request->components.components = moveit_msgs::msg::PlanningSceneComponents::SCENE_SETTINGS |
-        moveit_msgs::msg::PlanningSceneComponents::ROBOT_STATE |
-        moveit_msgs::msg::PlanningSceneComponents::ROBOT_STATE_ATTACHED_OBJECTS |
-        moveit_msgs::msg::PlanningSceneComponents::WORLD_OBJECT_GEOMETRY |
-        moveit_msgs::msg::PlanningSceneComponents::OCTOMAP |
-        moveit_msgs::msg::PlanningSceneComponents::TRANSFORMS |
-        moveit_msgs::msg::PlanningSceneComponents::ALLOWED_COLLISION_MATRIX |
-        moveit_msgs::msg::PlanningSceneComponents::LINK_PADDING_AND_SCALING |
-        moveit_msgs::msg::PlanningSceneComponents::OBJECT_COLORS;
-    auto future = scene_client_->async_send_request(request);
-    if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
-    {
-        scene_client_->remove_pending_request(future);
-        throw std::runtime_error("Could not read the planning scene.");
-    }
     auto result = std::make_shared<planning_scene::PlanningScene>(model);
-    if (!result->setPlanningSceneMsg(future.get()->scene))
-        throw std::runtime_error("Could not construct the planning scene snapshot.");
+    if (!result->processCollisionObjectMsg(ceiling_object()))
+        throw std::runtime_error("Could not construct the planning ceiling.");
+    auto& collisions = result->getAllowedCollisionMatrixNonConst();
+    collisions.setEntry("link1", true);
+    collisions.setDefaultEntry("link1", true);
     return result;
+}
+
+planning_scene::PlanningScenePtr Scene::dice_scene(const moveit::core::RobotModelConstPtr& model,
+                                                  geometry_msgs::msg::Point& release_position) const
+{
+    auto result = environment_scene(model);
+    try
+    {
+        const auto circles = YAML::LoadFile(bowl_yaml_)["circles"];
+        const auto tip = circle_corners(circles["bowl_tip"], "bowl_tip");
+        if (!result->processCollisionObjectMsg(make_bowl_collision(tip)) ||
+            !result->processCollisionObjectMsg(make_tall_bowl_extension_collision(tip, DICE_RELEASE_CORNERS)))
+            throw std::runtime_error("Could not construct the dice planning scene.");
+        geometry_msgs::msg::Point centre;
+        for (const auto& point : tip)
+        {
+            centre.x += point.x / tip.size();
+            centre.y += point.y / tip.size();
+        }
+        const auto& first = tip[DICE_RELEASE_CORNERS[0]];
+        const auto& second = tip[DICE_RELEASE_CORNERS[1]];
+        auto release = first;
+        // Every edge midpoint is on the inscribed curve; scale it toward the centre.
+        release.x = centre.x + DICE_RELEASE_CURVE_SCALE * ((first.x + second.x) / 2 - centre.x);
+        release.y = centre.y + DICE_RELEASE_CURVE_SCALE * ((first.y + second.y) / 2 - centre.y);
+        release_position = release;
+    }
+    catch (const YAML::Exception& error)
+    {
+        throw std::runtime_error("Cannot load bowl collisions from " + bowl_yaml_ + ": " + error.what());
+    }
+    auto& collisions = result->getAllowedCollisionMatrixNonConst();
+    collisions.setEntry("ludo_bowl", std::vector<std::string>{"link1", "link2", "link3"}, true);
+    collisions.setEntry(TALL_BOWL_EXTENSION_ID, true);
+    collisions.setDefaultEntry(TALL_BOWL_EXTENSION_ID, true);
+    return result;
+}
+
+void Scene::require_dice_geometry(const planning_scene::PlanningScene& expected) const
+{
+    geometry_msgs::msg::Point release;
+    const auto current = dice_scene(expected.getRobotModel(), release);
+    std::vector<moveit_msgs::msg::CollisionObject> a, b;
+    current->getCollisionObjectMsgs(a);
+    expected.getCollisionObjectMsgs(b);
+    if (a != b)
+        throw std::runtime_error("Bowl geometry changed since planning; prepare the dice motion again.");
 }
 
 planning_scene::PlanningScenePtr Scene::piece_scene(
@@ -415,9 +430,7 @@ planning_scene::PlanningScenePtr Scene::piece_scene(
     const std::optional<Eigen::Isometry3d>& piece_transfer,
     const planning_scene::PlanningSceneConstPtr& baseline) const
 {
-    if (!baseline && saved_collision_matrix_)
-        throw std::runtime_error("Restore collision permissions before updating the detected pieces.");
-    auto result = baseline ? baseline->diff() : snapshot(model)->diff();
+    auto result = baseline ? baseline->diff() : environment_scene(model)->diff();
     std::vector<const moveit::core::AttachedBody*> attached;
     result->getCurrentState().getAttachedBodies(attached);
     for (const auto* body : attached)
@@ -464,7 +477,6 @@ void Scene::apply_task_scene(const moveit_msgs::msg::PlanningScene& update)
     changes.robot_state.is_diff = true;
     if (!interface_.applyPlanningScene(changes))
         throw std::runtime_error("MoveIt rejected a task planning-scene update.");
-    ++revision_;
 
     if (!update.is_diff)
     {
@@ -538,7 +550,6 @@ void Scene::allow_calibration_contact(bool include_bowl)
     saved_collision_matrix_ = original_matrix;
     if (!interface_.applyPlanningScene(scene_update))
         throw std::runtime_error("Could not update collision permissions.");
-    ++revision_;
 }
 
 void Scene::restore_collisions()
@@ -551,7 +562,6 @@ void Scene::restore_collisions()
     if (!interface_.applyPlanningScene(update))
         throw std::runtime_error("Could not restore collision permissions.");
     saved_collision_matrix_.reset();
-    ++revision_;
 }
 
 void Scene::publish_environment_markers()
