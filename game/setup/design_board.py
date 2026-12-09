@@ -478,7 +478,7 @@ class DesignWindow(QtWidgets.QMainWindow):
             coordinates = update_robot_coordinates(self.preview.layout)
             self.statusBar().showMessage(
                 f"Updated board.yaml: {len(coordinates['field_positions'])} fields, "
-                f"{len(coordinates['aruco_markers'])} ArUco markers in robot metres. Restart calibrate_board.py to load them.")
+                f"{len(coordinates['aruco_markers'])} ArUco markers in robot metres. Restart board_calibrate.py to load them.")
         except (OSError, ValueError, KeyError, cv2.error) as error:
             QtWidgets.QMessageBox.critical(self, "Coordinate update failed", str(error))
 

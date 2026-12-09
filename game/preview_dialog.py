@@ -25,7 +25,6 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 LOG = logging.getLogger(__name__)
-DEFAULT_URL = "http://192.168.178.104:8080/mjpeg"
 CAMERA_USERNAME = "tbittner"
 CAMERA_PASSWORD = "eben55555"
 IO_TIMEOUT = 5.0
@@ -144,7 +143,11 @@ class IPhoneCamera:
     """Receive and decode the newest MJPEG frame without blocking the GUI."""
 
     def __init__(self, url=None):
-        url = DEFAULT_URL if url is None else url
+        if url is None:
+            # Resolve the shared default lazily because dice_preview imports this module.
+            import dice_preview
+
+            url = dice_preview.CAMERA_URL
         address = urllib.parse.urlsplit(url)
         if address.scheme not in ("http", "https") or not address.hostname or address.username is not None:
             raise ValueError("Use an HTTP(S) URL without credentials")

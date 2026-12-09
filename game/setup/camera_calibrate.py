@@ -1,4 +1,7 @@
-"""Calibrate the iPhone stream: Space captures a chessboard view; C saves calibration."""
+"""Calibrate the iPhone stream: Space captures a chessboard view; C saves calibration.
+
+Run: python game/setup/camera_calibrate.py
+"""
 
 import concurrent.futures
 import logging
@@ -14,10 +17,10 @@ from PyQt5 import QtWidgets
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import camera_calibration
+import dice_preview
 import preview_dialog
 
 
-CAMERA_URL = "http://192.168.178.104:8080/mjpeg"  # iPhone's MJPEG address; defaults to the dice camera.
 MIN_VIEWS = 10
 PREVIEW_JSON = pathlib.Path(__file__).with_name("_camera_calibration_preview.json")
 
@@ -193,7 +196,7 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     app = preview_dialog.create_application()
-    with preview_dialog.VideoSource(CAMERA_URL) as source:
+    with preview_dialog.VideoSource(dice_preview.CAMERA_URL) as source:
         window = CalibrationWindow(source)
         window.show()
         return app.exec_()

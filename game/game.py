@@ -18,8 +18,9 @@ import scipy.optimize
 from PyQt5 import QtCore
 from PyQt5 import QtWidgets
 
-import calibrate_board
-import calibrate_dice
+import board_helpers
+import board_preview
+import dice_preview
 import joint_offsets
 import preview_dialog
 import ros_scene
@@ -29,10 +30,6 @@ import setup.piece_detection
 sys.path.append(str(pathlib.Path(__file__).resolve().parents[1] / "arduino_lcd"))
 import lcd_worker
 
-
-# Set each iPhone's MJPEG address here for the game.
-BOARD_CAMERA_URL = "http://192.168.178.105:8080/mjpeg"
-DICE_CAMERA_URL = "http://192.168.178.104:8080/mjpeg"
 
 BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_game_preview.json"
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_game_preview.json"
@@ -71,7 +68,7 @@ class State(enum.Enum):
     game_over = "game_over"
 
 
-class BoardWindow(calibrate_board.GameWindow):
+class BoardWindow(board_preview.BoardWindow):
     state_changed = QtCore.pyqtSignal(str)
 
     def __init__(self, *args, dice_window=None, **kwargs):
@@ -662,7 +659,7 @@ class BoardWindow(calibrate_board.GameWindow):
             move_descriptions.append(description)
             # The next move observes the predicted placement, without changing camera data.
             predicted_pieces[color, index] = dataclasses.replace(
-                piece, board_position=calibrate_board.FIELD_POSITIONS[destination].copy())
+                piece, board_position=board_helpers.FIELD_POSITIONS[destination].copy())
         # Board tuples update the model; message objects go unchanged to the service.
         return {"game_moves": game_moves, "move_messages": move_messages,
                 "description": "; then ".join(move_descriptions)}
@@ -728,7 +725,7 @@ class BoardWindow(calibrate_board.GameWindow):
         for color, positions in self.model.items():
             pieces = [piece for piece in self.image.pieces if piece.color == color]
             known = [index for index, field in enumerate(positions)
-                     if 0 <= field < len(calibrate_board.FIELD_POSITIONS)]
+                     if 0 <= field < len(board_helpers.FIELD_POSITIONS)]
             located = [(piece, numpy.asarray(piece.board_position, dtype=float)) for piece in pieces
                        if piece.board_position is not None]
             located = [(piece, position) for piece, position in located
@@ -736,7 +733,7 @@ class BoardWindow(calibrate_board.GameWindow):
             if not known or not located:
                 continue
             measured = numpy.asarray([position[:2] for _piece, position in located])
-            targets = calibrate_board.FIELD_POSITIONS[[positions[index] for index in known], :2]
+            targets = board_helpers.FIELD_POSITIONS[[positions[index] for index in known], :2]
             distances = numpy.linalg.norm(measured[:, None, :] - targets[None, :, :], axis=2)
             piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
             matched = {id(located[piece_index][0]): known[target_index] + 1
@@ -762,7 +759,7 @@ class BoardWindow(calibrate_board.GameWindow):
         measured = numpy.asarray([piece.board_position for piece in pieces], dtype=float)
         if measured.shape != (len(pieces), 3) or not numpy.isfinite(measured).all():
             return None
-        targets = calibrate_board.FIELD_POSITIONS[[self.model[color][piece_index] for piece_index in known], :2]
+        targets = board_helpers.FIELD_POSITIONS[[self.model[color][piece_index] for piece_index in known], :2]
         distances = numpy.linalg.norm(measured[:, None, :2] - targets[None, :, :], axis=2)
         piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
         for piece_index, target_index in zip(piece_indices, target_indices):
@@ -902,7 +899,7 @@ class BoardWindow(calibrate_board.GameWindow):
             if measured.shape != (len(pieces), 3) or not numpy.isfinite(measured).all():
                 self.statusBar().showMessage("Waiting for valid measured piece positions.")
                 return
-            targets = calibrate_board.FIELD_POSITIONS[field_indices, :2]
+            targets = board_helpers.FIELD_POSITIONS[field_indices, :2]
             distances = numpy.linalg.norm(measured[:, None, :2] - targets[None, :, :], axis=2)
             piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
             for piece_index, target_index in zip(piece_indices, target_indices):
@@ -968,16 +965,16 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     app = preview_dialog.create_application()
     with contextlib.ExitStack() as cleanup:
-        board_source = cleanup.enter_context(preview_dialog.VideoSource(BOARD_CAMERA_URL))
-        dice_source = cleanup.enter_context(preview_dialog.VideoSource(DICE_CAMERA_URL))
+        board_source = cleanup.enter_context(preview_dialog.VideoSource(board_preview.CAMERA_URL))
+        dice_source = cleanup.enter_context(preview_dialog.VideoSource(dice_preview.CAMERA_URL))
         sender = ros_scene.PieceSender()
         cleanup.callback(sender.close)
-        dice_window = calibrate_dice.DiceWindow(
-            dice_source, calibration_mode=False, settings_path=DICE_PREVIEW_JSON, title="Dice")
+        dice_window = dice_preview.DiceWindow(
+            dice_source, settings_path=DICE_PREVIEW_JSON, title="Dice")
         cleanup.callback(dice_window.close)
         dice_window.closed.connect(dice_source.close)
         board_window = BoardWindow(
-            board_source, sender, dice_window=dice_window, calibration_mode=False,
+            board_source, sender, dice_window=dice_window,
             settings_path=BOARD_PREVIEW_JSON, title="Board")
         cleanup.callback(board_window.close)
         board_window.closed.connect(board_source.close)
