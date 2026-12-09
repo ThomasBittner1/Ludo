@@ -331,7 +331,7 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     planning_scene::PlanningSceneConstPtr baseline = initial;
     for (const auto& move : request.moves)
     {
-        const auto step = "move " + std::to_string(tasks.size() + 1) + " of " +
+        const auto move_label = "move " + std::to_string(tasks.size() + 1) + " of " +
             std::to_string(request.moves.size()) +
             (move.pieces.empty() ? std::string() : " (" + move.pieces.front().color + " piece)");
         std::shared_ptr<MotionTask> task;
@@ -340,14 +340,14 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
             task = prepare_piece_task(move, baseline);
             if (tasks.size() + 1 == request.moves.size() && !move.move_to_pickup_only)
                 task->add_home(default_joints_, gripper_joint_target("home"));
-            RCLCPP_INFO(node_->get_logger(), "Planning %s before execution.", step.c_str());
+            RCLCPP_INFO(node_->get_logger(), "Planning %s before execution.", move_label.c_str());
             plan_task(task, id);
         }
         catch (const std::exception& error)
         {
-            throw std::runtime_error("Planning " + step + " failed: " + error.what());
+            throw std::runtime_error("Planning " + move_label + " failed: " + error.what());
         }
-        task->piece_step_description = step;
+        task->piece_step_description = move_label;
         auto end_scene = task->task.solutions().front()->end()->scene()->diff();
         end_scene->getAllowedCollisionMatrixNonConst() =
             collision_detection::AllowedCollisionMatrix(task->collision_restore);
