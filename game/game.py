@@ -213,7 +213,7 @@ class BoardWindow(board_preview.BoardWindow):
                                   and self.state_timer.isActive()):
             self.statusBar().showMessage("Model targets stay fixed while a game turn is running.")
             return False
-        if not self.show_pieces:
+        if not self.piece_detection_enabled:
             self.statusBar().showMessage("Turn on View > Pieces before updating the model.")
             return False
         fields = numpy.asarray(self.image.field_points, dtype=float).reshape(-1, 2)
@@ -346,8 +346,8 @@ class BoardWindow(board_preview.BoardWindow):
         try:
             if self.state is State.not_initialized:
                 if (self.sender.tilt_ranges is not None
-                        and self.observation_received_timestamp is not None
-                        and time.monotonic() - self.observation_received_timestamp <= preview_dialog.MAX_FRAME_AGE):
+                        and self.board_observation_received_timestamp is not None
+                        and time.monotonic() - self.board_observation_received_timestamp <= preview_dialog.MAX_FRAME_AGE):
                     self.initialize()
             elif self.state is State.fixing_pieces and self.fixing_active:
                 self.handle_fixing_pieces()
@@ -696,9 +696,9 @@ class BoardWindow(board_preview.BoardWindow):
                 f"Planning Roll {value}: {piece_plan['description']}: {message}")
 
     def prepare_piece_moves(self, dice_values=range(1, 7)):
-        received_timestamp = self.observation_received_timestamp
-        if (not self.show_pieces or received_timestamp is None
-                or time.monotonic() - received_timestamp > preview_dialog.MAX_FRAME_AGE):
+        board_observation_received_timestamp = self.board_observation_received_timestamp
+        if (not self.piece_detection_enabled or board_observation_received_timestamp is None
+                or time.monotonic() - board_observation_received_timestamp > preview_dialog.MAX_FRAME_AGE):
             self.statusBar().showMessage("rolling_dice: waiting for a fresh board observation to prepare moves.")
             return False
         observed_pieces = {}
@@ -809,12 +809,13 @@ class BoardWindow(board_preview.BoardWindow):
         if winner is not None:
             self.declare_winner(winner)
             return
-        if self.paused or not self.show_pieces:
+        if self.paused or not self.piece_detection_enabled:
             self.statusBar().showMessage("Resume the board preview and turn on Pieces to move.")
             return
-        received_timestamp = self.observation_received_timestamp
-        if (received_timestamp is None or received_timestamp <= self.observe_after_timestamp
-                or time.monotonic() - received_timestamp > preview_dialog.MAX_FRAME_AGE
+        board_observation_received_timestamp = self.board_observation_received_timestamp
+        if (board_observation_received_timestamp is None
+                or board_observation_received_timestamp <= self.observe_after_timestamp
+                or time.monotonic() - board_observation_received_timestamp > preview_dialog.MAX_FRAME_AGE
                 or self.observation_sequence <= self.checked_observation_sequence):
             return
         if self.sender.pending is not None:
@@ -874,12 +875,13 @@ class BoardWindow(board_preview.BoardWindow):
             self.observe_after_timestamp = time.monotonic()
             self.statusBar().showMessage("Move finished; waiting for a fresh board observation.")
             return
-        if self.paused or not self.show_pieces:
+        if self.paused or not self.piece_detection_enabled:
             self.statusBar().showMessage("Resume the board preview and turn on Pieces to continue fixing.")
             return
-        received_timestamp = self.observation_received_timestamp
-        if (received_timestamp is None or received_timestamp <= self.observe_after_timestamp
-                or time.monotonic() - received_timestamp > preview_dialog.MAX_FRAME_AGE
+        board_observation_received_timestamp = self.board_observation_received_timestamp
+        if (board_observation_received_timestamp is None
+                or board_observation_received_timestamp <= self.observe_after_timestamp
+                or time.monotonic() - board_observation_received_timestamp > preview_dialog.MAX_FRAME_AGE
                 or self.observation_sequence <= self.checked_observation_sequence):
             return
         self.checked_observation_sequence = self.observation_sequence

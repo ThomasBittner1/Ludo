@@ -20,7 +20,7 @@ DISPLAY_DEFAULTS = {
     "mask_enabled": False,
     "show_fields": True,
     "show_arucos": True,
-    "show_pieces": True,
+    "piece_detection_enabled": True,
     "show_piece_labels": True,
     "show_joint_offsets": True,
     "show_fps": True,
@@ -29,13 +29,13 @@ DISPLAY_DEFAULTS = {
 
 def make_preview(frame, matches, camera_matrix, distortion,
                  *, pose, mapping, mask_enabled=False, show_fields=True, show_arucos=True,
-                 show_pieces=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
+                 piece_detection_enabled=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
                  field_points=None, camera_label="Approximate camera", piece_settings=None,
                  show_joint_offsets=True):
     annotated = frame.copy()
     pieces = []
     contour_count = axis_count = 0
-    if show_pieces:
+    if piece_detection_enabled:
         if piece_settings is None:
             piece_settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
         # Exclude marker polygons before contour and shape checks; the view mask only crops the display.
@@ -89,7 +89,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
         board_position = board_helpers.position_on_board(center, pose, camera_matrix, distortion)
         board_positions.append(board_position)
     status = (f" | {contour_count} contours | {axis_count} axes | {len(pieces)} pieces"
-              if show_pieces else "")
+              if piece_detection_enabled else "")
     if show_arucos:
         pose_status = "Pose: unavailable" if pose is None else f"Pose RMS: {pose[2]:.1f} px"
         status += f" | {len(matches)} markers | {pose_status}"
@@ -176,7 +176,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender, *, settings_path, title="Board"):
         super().__init__(title, settings_path, image=BoardImagePreview(), source=source)
         self.observation_sequence = 0
-        self.observation_received_timestamp = None
+        self.board_observation_received_timestamp = None
         self.window_title = title
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender
@@ -192,6 +192,8 @@ class BoardWindow(preview_dialog.PreviewWindow):
         display_state = self.saved_settings.get("display_state", {})
         if not isinstance(display_state, dict):
             display_state = {}
+        if "piece_detection_enabled" not in display_state and "show_pieces" in display_state:
+            display_state = dict(display_state, piece_detection_enabled=display_state["show_pieces"])
         for name, default in DISPLAY_DEFAULTS.items():
             value = display_state.get(name, default)
             setattr(self, name, value if isinstance(value, bool) else default)
@@ -231,7 +233,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
         self.create_view_menu((("Mask", "mask_enabled", "M"),
                                ("Fields", "show_fields", "F"),
                                ("ArUco markers", "show_arucos", "A"),
-                               ("Pieces", "show_pieces", "P"),
+                               ("Pieces", "piece_detection_enabled", "P"),
                                ("Piece labels", "show_piece_labels", None),
                                ("Joint offset markers", "show_joint_offsets", "B"),
                                ("FPS", "show_fps", None)))
@@ -263,7 +265,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
         return f"{piece.color.capitalize()} #{identifier}" if identifier is not None else f"{piece.color.capitalize()} piece"
 
     def draw_model(self, frame):
-        if not self.show_pieces or not self.show_piece_labels or not self.image.pieces:
+        if not self.piece_detection_enabled or not self.show_piece_labels or not self.image.pieces:
             return frame
         preview = frame.copy()
         identifiers = self.piece_ids()
@@ -435,7 +437,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
             preview, title, projection = make_preview(
                 self.frame, matches, *self.camera_model, pose=pose, mapping=mapping,
                 mask_enabled=self.mask_enabled, show_fields=self.show_fields,
-                show_arucos=self.show_arucos, show_pieces=self.show_pieces,
+                show_arucos=self.show_arucos, piece_detection_enabled=self.piece_detection_enabled,
                 piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
                 offset_mapping=self.offset_mapping, field_points=fields, camera_label=self.calibration.description,
                 piece_settings=self.piece_settings(), show_joint_offsets=self.show_joint_offsets)
@@ -445,7 +447,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
             self.image.set_targets(views, projection, markers, fields)
             self.show_frame(preview)
             self.observation_sequence = self.sequence
-            self.observation_received_timestamp = self.frame_received_timestamp
+            self.board_observation_received_timestamp = self.frame_received_timestamp
             self.setWindowTitle(f"{self.window_title}{title.removeprefix('Game')} | {self.tracking_status}")
             self.preview_dirty = False
             self.update_menu_state()

@@ -1,3 +1,211 @@
+# Understanding `game/game.py`
+
+## 1. What the file does
+
+`game.py` coordinates a game played with cameras and a robot. It remembers
+whose turn it is, reads the dice, chooses a piece move, requests robot plans,
+and waits for the robot to finish. Most of this happens inside `BoardWindow`.
+
+`BoardWindow` inherits camera and board-preview functionality from
+`board_preview.BoardWindow`. It uses `dice_window` for dice observations and
+`sender`, a `ros_scene.PieceSender`, to communicate with the robot services.
+`main()` creates these objects and starts the Qt application event loop.
+
+The normal flow is:
+
+```text
+not_initialized
+    |
+    v
+fixing_pieces
+    |
+    v
+rolling_dice <-------------------+
+    |                           |
+    v                           |
+checking_dice                   |
+    |                           |
+    v                           |
+moving_piece -------------------+
+    |
+    v
+game_over (if somebody has won)
+```
+
+At startup, choosing "Use current dice" skips the first `rolling_dice` state
+and goes directly from setup to `checking_dice`.
+
+## 2. A tick is one small step
+
+The `state_timer` requests a call to `tick_state_machine()` every 100 ms.
+That function checks `self.state` and calls the corresponding handler.
+
+A handler usually checks whether something is ready, does whatever work is
+currently possible, and returns. If the robot is still moving or a camera
+frame is missing, returning gives control back to Qt. A later tick calls the
+same handler again. This lets the UI keep processing events while the game
+waits for cameras and services.
+
+**Returning from a handler does not finish the state.** The state remains
+active until something changes `self.state`.
+
+`set_state(State.checking_dice)`, for example, stores the new state, updates
+the display, and emits a signal. It does not call `handle_checking_dice()`
+itself. The next tick dispatches to that handler.
+
+Within one state, variables remember which smaller step has been reached.
+For example, `moving_piece` covers both submitting a movement and waiting for
+its completion. `move_in_progress` distinguishes those two phases.
+
+## 3. What the important variables mean
+
+`state` identifies the current phase of the game. `current_player` holds a
+color name. `dice_value` is `None` until a roll has been accepted, then an
+integer from 1 to 6.
+
+`model` records the expected board field of each piece. For example,
+`model["blue"][0] == 5` means Blue's first piece belongs on field 5. A value
+of `-1` means its field is unknown. The four list positions provide piece
+identities; they are separate from board field numbers.
+
+The model and the camera observations serve different purposes. The model
+records expected placements; observations contain measured positions.
+Initialization builds the model from observations. During play, the game
+checks observations against it and updates it when robot results report
+completed moves.
+
+`game_moves` describes the selected changes to board fields. Each entry is:
+
+```text
+(color, piece_index, source_field, destination_field)
+```
+
+For example, `("blue", 0, 5, 8)` moves Blue's first piece from field 5 to
+field 8. A capture has two entries: return the opponent's piece home, then
+move the current player's piece onto the vacated field.
+
+`piece_plans_by_dice_value` stores a candidate move sequence and its robot
+planning information for each possible dice result. `prepared_plan_id`
+identifies the selected robot plan once planning has succeeded.
+
+## 4. Setup: establish a board the robot can use
+
+In `not_initialized`, the game waits for tilt calibration data and a recent
+board observation, then attempts `initialize()`. Initialization also needs
+a board pose and detected pieces. It assigns observed pieces to board fields,
+clears previous turn data, and enters `fixing_pieces`.
+
+`handle_fixing_pieces()` first sends the arm and gripper home and waits for
+success. It then compares measured piece positions with their assigned field
+centers. If a piece is more than 8 mm away, it corrects the most displaced
+piece, waits for completion, and asks for a fresh observation. It repeats
+until all modeled pieces are within the threshold.
+
+Then `select_first_player()` asks who starts and whether to roll or read the
+existing dice. The regular turn loop can now begin.
+
+## 5. Follow one complete turn
+
+Imagine Blue is the current player and eventually rolls a three.
+
+### Rolling: start the robot, then wait
+
+`handle_rolling_dice()` waits for a live dice view and a usable dice position.
+It obtains a robot plan for rolling the dice. It also calls
+`prepare_piece_moves()` to choose a candidate board move sequence for each
+possible result from 1 to 6, using the current board observation.
+
+It starts executing the dice roll, then submits the candidate piece plans.
+This overlaps piece planning with the robot's dice movement. Preparing a
+piece plan does not move a piece.
+
+On later ticks, the handler waits for the roll result. Once the robot reports
+success, it resets dice tracking and changes the state to `checking_dice`.
+
+### Checking: accept a value and select its plan
+
+`handle_checking_dice()` waits for fresh camera observations. It counts the
+tracked pips and requires them to be visible and confirmed. The count must
+remain consistent for at least 0.2 seconds before becoming `dice_value`.
+
+For our example, it accepts three and waits for the plan stored under
+`piece_plans_by_dice_value[3]`. Once that plan succeeds, it cancels unused
+candidates, copies the chosen board moves into `game_moves`, stores the
+`prepared_plan_id`, and enters `moving_piece`.
+
+If the user chose to read the existing dice at startup, this handler prepares
+only the accepted value's piece plan after reading it.
+
+### Moving: verify, execute, and finish the turn
+
+When `move_in_progress` is false, `handle_moving_piece()` waits for a fresh
+board observation and checks that the board still matches the planning
+inputs. A piece displaced more than 3 mm from its planning position causes
+an error. A valid observation allows it to execute the selected plan and
+set `move_in_progress = True`.
+
+On following ticks, the handler takes its completion branch and waits for the
+robot result. While waiting, it can prepare the next dice roll. That plan
+will be checked again against the dice position and calibration before use.
+
+When the piece result arrives, the handler updates `model` for the moves
+reported as completed. This also preserves any completed move in a sequence
+that later fails. A successful turn requires every selected move to finish.
+
+The game then checks for a winner. Otherwise, a six gives the same player
+another roll; any other value advances to the next player. Blue's three
+therefore gives Red the next turn. Player order is Blue, Red, Yellow, Green.
+The handler clears the old turn data and returns to `rolling_dice`.
+
+A player wins when all four of their modeled pieces occupy that color's
+finish fields. `declare_winner()` stops the state timer, enters `game_over`,
+and shows a message.
+
+## 6. How waiting works without a loop inside the handler
+
+There are two important kinds of asynchronous work.
+
+**Planning returns a future.** A future represents a result that may arrive
+later. `plan_future.done()` checks whether it has arrived. Once it is done,
+`plan_future.result()` retrieves the response, which must report success and
+contain a plan ID before the plan can be executed.
+
+**Robot execution is tracked through the sender.** `sender.pending` indicates
+an outstanding execution request. Before submitting one, the handler saves
+the current `sender.result_sequence`. It then waits for the request to finish
+and the sequence number to increase before inspecting `sender.last_result`.
+The sequence check prevents an older result from being mistaken for the new
+request's result.
+
+Camera observations use sequence numbers and timestamps for a similar reason:
+the game must distinguish a new image from one it already checked, and avoid
+using an image captured before a movement finished.
+
+Waiting usually just returns from the handler. Certain errors instead raise
+an exception caught by `tick_state_machine()`, which stops the state timer,
+cleans up plans, and restores the controls with an explanatory status message.
+There is no separate error state, so the state name alone does not tell you
+whether the machine is still running.
+
+## 7. A useful order for reading the code
+
+Start with `set_state()` and `tick_state_machine()`. Then read the successful
+completion branch of `handle_moving_piece()`: it shows how one turn ends and
+the next begins. Continue with the rest of that handler, followed by
+`handle_checking_dice()` and `handle_rolling_dice()`. Read setup after the
+regular turn loop makes sense.
+
+For every handler, ask: **What is it waiting for? What does it remember for
+the next tick? What lets it change state?** Some handlers put their completion
+branch before their submission branch, so source order differs from the order
+in which those branches run during a turn.
+
+After that, follow the helper chain: `choose_game_moves()` chooses board
+moves, `build_piece_plan_option()` converts them into robot messages,
+`start_piece_plan()` submits planning, and the checking and moving handlers
+select and execute the result. `choose_game_moves()` is also where to study
+the implemented movement rules and preferences.
+
 # Independent motion planning
 
 Complete dice rolls and piece-move sequences return to the same home state:
