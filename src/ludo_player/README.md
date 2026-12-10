@@ -233,10 +233,10 @@ observed pieces to their assigned fields, and `finish_setup_or_correct_piece()`
 either finishes setup or requests the largest correction. These helpers keep
 the measurement loops separate from the handlers' phase decisions.
 
-After that, follow the helper chain: `choose_game_moves()` chooses board
+After that, follow the helper chain: `choose_turn_moves()` chooses board
 moves, `build_piece_plan_option()` converts them into robot messages,
 `request_piece_move_plan()` submits planning, and the checking and moving handlers
-select and execute the result. `choose_game_moves()` is also where to study
+select and execute the result. `choose_turn_moves()` is also where to study
 the implemented movement rules and preferences.
 
 # Independent motion planning

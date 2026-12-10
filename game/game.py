@@ -642,7 +642,7 @@ class BoardWindow(board_preview.BoardWindow):
         self.restore_idle_controls(f"{color.capitalize()} has won!")
         QtWidgets.QMessageBox.information(self, "Game over", f"{color.capitalize()} has won!")
 
-    def choose_game_moves(self, dice_value):
+    def choose_turn_moves(self, dice_value):
         """Choose an unblocked move, preferring entry into a finish field."""
         color = self.current_player
         if color not in self.piece_fields_by_color or dice_value not in range(1, 7):
@@ -769,7 +769,7 @@ class BoardWindow(board_preview.BoardWindow):
             if all_pieces_observed:
                 piece_plan_options_by_dice_value = {}
                 for dice_value in dice_values:
-                    game_moves = self.choose_game_moves(dice_value)
+                    game_moves = self.choose_turn_moves(dice_value)
                     piece_plan_options_by_dice_value[dice_value] = self.build_piece_plan_option(game_moves, observed_pieces)
                 self.piece_plans_by_dice_value = piece_plan_options_by_dice_value
                 self.piece_positions_at_planning = {key: piece.board_position.copy() for key, piece in observed_pieces.items()}
