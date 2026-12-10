@@ -129,33 +129,34 @@ class PieceSender:
 
     def request_tilt_ranges(self, heights):
         """Request tilt tables, queuing the heights until ROS discovers the service."""
-        if self.node is None:
-            message = self.error
-        elif self.tilt_range_tables_future is not None or self.tilt_request_heights is not None:
-            message = "Tilt range calculation already in progress."
-        else:  # No tilt request is active; discover the service or submit the request.
-            self.tilt_ranges = None
-            self.zero_tilt_distances = {}
-            if not self.client_getTiltRangeTables.service_is_ready():
-                self.tilt_request_heights = tuple(heights)
-                self.tilt_error = "Waiting for tilt range service /get_tilt_range_tables… Retrying automatically."
-                message = self.tilt_error
-            else:  # The tilt-table service is ready.
-                import ludo_player.srv
+        if self.node is not None:
+            if self.tilt_range_tables_future is None and self.tilt_request_heights is None:
+                self.tilt_ranges = None
+                self.zero_tilt_distances = {}
+                if self.client_getTiltRangeTables.service_is_ready():
+                    import ludo_player.srv
 
-                request = ludo_player.srv.GetTiltRangeTables.Request()
-                request.pickup_height, request.lifted_height = heights
-                print(f"sending service /get_tilt_range_tables: pickup_height={request.pickup_height}, "
-                      f"lifted_height={request.lifted_height} (world m)", flush=True)
-                try:
-                    self.tilt_range_tables_future = self.client_getTiltRangeTables.call_async(request)
-                except Exception as error:
-                    self.tilt_error = f"unavailable: {error}"
-                    message = "Tilt range request failed: " + str(error)
-                else:  # The request was accepted; wait for its response.
-                    self.tilt_deadline = time.monotonic() + 120.0
-                    self.tilt_error = "calculating…"
-                    message = None
+                    request = ludo_player.srv.GetTiltRangeTables.Request()
+                    request.pickup_height, request.lifted_height = heights
+                    print(f"sending service /get_tilt_range_tables: pickup_height={request.pickup_height}, "
+                          f"lifted_height={request.lifted_height} (world m)", flush=True)
+                    try:
+                        self.tilt_range_tables_future = self.client_getTiltRangeTables.call_async(request)
+                    except Exception as error:
+                        self.tilt_error = f"unavailable: {error}"
+                        message = "Tilt range request failed: " + str(error)
+                    else:  # The request was accepted; wait for its response.
+                        self.tilt_deadline = time.monotonic() + 120.0
+                        self.tilt_error = "calculating…"
+                        message = None
+                else:  # Queue the heights until the tilt-table service is ready.
+                    self.tilt_request_heights = tuple(heights)
+                    self.tilt_error = "Waiting for tilt range service /get_tilt_range_tables… Retrying automatically."
+                    message = self.tilt_error
+            else:  # A tilt-table request is already active or queued.
+                message = "Tilt range calculation already in progress."
+        else:  # ROS is unavailable; report the connection error.
+            message = self.error
         return message
 
     def refresh_tilt_ranges(self):
@@ -216,15 +217,15 @@ class PieceSender:
         row = self.tilt_range_row(position, height)
         if self.robot_distance(position) <= self.zero_tilt_distances.get(height, 0.0) + 1e-9:
             tilt_degrees = 0.0
-        elif not row.min_tilts_radians:
-            raise ValueError("position is unreachable")
-        else:  # Choose the reachable tilt nearest zero, keeping a margin from its limits.
+        elif row.min_tilts_radians:
             candidate_tilts_radians = []
             for low_tilt_radians, high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians):
                 margin_radians = min(numpy.deg2rad(TILT_MARGIN_DEGREES), (high_tilt_radians - low_tilt_radians) / 2)
                 candidate_tilts_radians.append(
                     numpy.clip(0.0, low_tilt_radians + margin_radians, high_tilt_radians - margin_radians))
             tilt_degrees = float(numpy.rad2deg(min(candidate_tilts_radians, key=abs)))
+        else:  # No reachable tilt interval exists for this position.
+            raise ValueError("position is unreachable")
         return tilt_degrees
 
     def common_tilt_degrees(self, positions):
@@ -251,21 +252,22 @@ class PieceSender:
         except ValueError as error:
             message = str(error)
         else:  # A table row is available; describe its reachable tilt intervals.
-            if not row.min_tilts_radians:
-                message = "unreachable"
-            else:  # Format each reachable interval in degrees.
+            if row.min_tilts_radians:
                 message = " or ".join(
                     f"{numpy.rad2deg(low_tilt_radians):.1f}° to {numpy.rad2deg(high_tilt_radians):.1f}°"
                     for low_tilt_radians, high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians))
+            else:  # The table row has no reachable tilt intervals.
+                message = "unreachable"
         return message
 
     def request_error(self, client):
-        if self.pending_operation_future is not None:
+        if self.pending_operation_future is None:
+            if client.service_is_ready():
+                message = None
+            else:  # The requested service is unavailable.
+                message = "Scene unavailable. Start the ludo_player simulation.launch.py or real_robot.launch.py launch."
+        else:  # Another operation is still pending.
             message = "Waiting for the previous scene request."
-        elif not client.service_is_ready():
-            message = "Scene unavailable. Start the ludo_player simulation.launch.py or real_robot.launch.py launch."
-        else:  # The sender is idle and the service is ready.
-            message = None
         return message
 
     def build_piece_move(self, pickup_position, lifted_position, *, pickup_tilt_degrees, lifted_tilt_degrees,
@@ -339,13 +341,9 @@ class PieceSender:
     def plan(self, pickup_position, lifted_position, **move_arguments):
         """Manual control: build one move, plan it, then execute on success."""
         description = move_arguments.get("description", "")
-        if self.node is None:
-            message = f"{description}: {self.error}" if description else self.error
-        else:  # ROS is available; check whether a planning request can be submitted.
+        if self.node is not None:
             error = self.request_error(self.client_movePiecePlan)
-            if error:
-                message = f"{description}: {error}" if description else error
-            else:  # The sender and planning service are ready.
+            if not error:
                 try:
                     move_message = self.build_piece_move(pickup_position, lifted_position, **move_arguments)
                 except ValueError as error:
@@ -368,6 +366,10 @@ class PieceSender:
                         client=self.client_movePiecePlan, description=description)
                     message = (self.last_operation_result.message if error else
                                (description + ": planning…" if description else "Planning complete robot movement…"))
+            else:  # The planning request cannot be submitted yet.
+                message = f"{description}: {error}" if description else error
+        else:  # ROS is unavailable; report the connection error.
+            message = f"{description}: {self.error}" if description else self.error
         return message
 
     def submit_piece_plan(self, move_messages):
@@ -402,10 +404,7 @@ class PieceSender:
 
         def planned(completed_plan_future):
             self.pending_plan_ids.pop(plan_future, None)
-            if completed_plan_future.cancelled():
-                self.owned_plan_ids.discard(plan_id)
-                plan_future.cancel()
-            else:  # Planning finished without cancellation; propagate its response or error.
+            if not completed_plan_future.cancelled():
                 try:
                     plan_response = completed_plan_future.result()
                     if plan_response is None or not plan_response.success:
@@ -415,6 +414,9 @@ class PieceSender:
                     plan_future.set_exception(error)
                 else:  # The future returned a response, which may report planning failure.
                     plan_future.set_result(plan_response)
+            else:  # The planning future was cancelled; discard its ownership.
+                self.owned_plan_ids.discard(plan_id)
+                plan_future.cancel()
 
         raw_plan_future.add_done_callback(planned)
         return plan_future
@@ -502,13 +504,9 @@ class PieceSender:
 
     def roll_dice(self, pickup_position, *, joint_offsets, move_to_pickup_only):
         """Manual calibration convenience: plan this motion, then execute it."""
-        if self.node is None:
-            message = self.error
-        else:  # ROS is available; check whether the planning service can accept a request.
+        if self.node is not None:
             error = self.request_error(self.client_rollDicePlan)
-            if error:
-                message = error
-            else:  # The sender and dice planning service are ready.
+            if not error:
                 try:
                     plan_request = self.build_dice_plan_request(
                         pickup_position, joint_offsets=joint_offsets, move_to_pickup_only=move_to_pickup_only)
@@ -521,13 +519,15 @@ class PieceSender:
                     error = self.submit_move(plan_request, "Move robot" if move_to_pickup_only else "Roll dice",
                                              client=self.client_rollDicePlan)
                     message = error or "Planning dice movement…"
+            else:  # The dice planning request cannot be submitted yet.
+                message = error
+        else:  # ROS is unavailable; report the connection error.
+            message = self.error
         return message
 
     def execute_dice_plan(self, plan_id, *, kind="Roll dice", description=""):
         """Execute a cached dice task without making another planning request."""
-        if self.node is None:
-            message = self.error
-        else:  # ROS is available; validate and execute the selected dice plan.
+        if self.node is not None:
             if not plan_id:
                 raise RuntimeError("Planning succeeded without a plan ID.")
             import ludo_player.srv
@@ -535,10 +535,7 @@ class PieceSender:
             if self.client_rollDice is None:
                 self.client_rollDice = self.node.create_client(ludo_player.srv.RollDice, "/roll_dice")
             error = self.request_error(self.client_rollDice)
-            if error:
-                self.finish_request(False, error)
-                message = self.last_operation_result.message
-            else:  # The execution service is ready.
+            if not error:
                 request = ludo_player.srv.RollDice.Request()
                 request.plan_id = plan_id
                 print(f"sending service /roll_dice: plan_id={plan_id}", flush=True)
@@ -546,65 +543,67 @@ class PieceSender:
                 if error is None:
                     self.owned_plan_ids.discard(plan_id)
                 message = error or "Executing prepared dice movement…"
+            else:  # Execution cannot start; publish the failed operation result.
+                self.finish_request(False, error)
+                message = self.last_operation_result.message
+        else:  # ROS is unavailable; report the connection error.
+            message = self.error
         return message
 
     def adjust(self, target, *, gripper_tilt_degrees, joint_offsets):
-        if self.node is None:
-            message = self.error
-        else:  # ROS is available; check the adjustment service.
+        if self.node is not None:
             error = self.request_error(self.client_moveArmSimple)
-            if error:
-                message = error
-            else:  # The sender is ready; validate the calibration target.
+            if not error:
                 import ludo_player.srv
 
                 position = numpy.asarray(target, dtype=numpy.float64)
-                if position.shape != (3,) or not numpy.isfinite(position).all():
+                if position.shape == (3,) and numpy.isfinite(position).all():
+                    if numpy.isfinite(gripper_tilt_degrees):
+                        offsets = numpy.asarray(joint_offsets, dtype=float)
+                        if offsets.shape == (4,) and numpy.isfinite(offsets).all():
+                            request = ludo_player.srv.MoveArmSimple.Request()
+                            request.gripper_tilt_radians = float(numpy.deg2rad(gripper_tilt_degrees))
+                            request.joint_offsets = numpy.deg2rad(offsets).tolist()
+                            self.pending_joint_offsets = offsets.copy()
+                            request.target.x, request.target.y, request.target.z = map(float, position)
+                            self.joint_offsets = None
+                            print(f"sending service /move_arm_simple: target={position.tolist()} (world m), "
+                                  f"gripper_tilt_degrees={gripper_tilt_degrees}, "
+                                  f"joint_offsets_deg={offsets.tolist()}", flush=True)
+                            error = self.submit_move(request, "Offset", client=self.client_moveArmSimple)
+                            message = error or "Adjusting joint offsets…"
+                        else:  # Four finite joint offsets are required.
+                            message = "Supply four finite joint offsets in degrees (joint1 through joint4)."
+                    else:  # The requested tilt angle is not finite.
+                        message = "Supply a finite tilt angle in degrees."
+                else:  # The grasp target has invalid coordinates.
                     message = "Grasp target must contain three finite coordinates."
-                elif not numpy.isfinite(gripper_tilt_degrees):
-                    message = "Supply a finite tilt angle in degrees."
-                else:  # The position and tilt are valid; check the joint offsets.
-                    offsets = numpy.asarray(joint_offsets, dtype=float)
-                    if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
-                        message = "Supply four finite joint offsets in degrees (joint1 through joint4)."
-                    else:  # All calibration inputs are valid; request the adjustment.
-                        request = ludo_player.srv.MoveArmSimple.Request()
-                        request.gripper_tilt_radians = float(numpy.deg2rad(gripper_tilt_degrees))
-                        request.joint_offsets = numpy.deg2rad(offsets).tolist()
-                        self.pending_joint_offsets = offsets.copy()
-                        request.target.x, request.target.y, request.target.z = map(float, position)
-                        self.joint_offsets = None
-                        print(f"sending service /move_arm_simple: target={position.tolist()} (world m), "
-                              f"gripper_tilt_degrees={gripper_tilt_degrees}, "
-                              f"joint_offsets_deg={offsets.tolist()}", flush=True)
-                        error = self.submit_move(request, "Offset", client=self.client_moveArmSimple)
-                        message = error or "Adjusting joint offsets…"
+            else:  # The adjustment request cannot be submitted yet.
+                message = error
+        else:  # ROS is unavailable; report the connection error.
+            message = self.error
         return message
 
     def move_arm_home(self):
-        if self.node is None:
-            message = self.error
-        else:  # ROS is available; check whether homing can start.
+        if self.node is not None:
             error = self.request_error(self.client_moveArmHome)
-            if error:
-                message = error
-            else:  # The sender and homing service are ready.
+            if not error:
                 import ludo_player.srv
 
                 request = ludo_player.srv.MoveArmHome.Request()
                 print("sending service /move_arm_home", flush=True)
                 error = self.submit_move(request, "Home", client=self.client_moveArmHome)
                 message = error or "Moving robot to its initial position…"
+            else:  # The homing request cannot be submitted yet.
+                message = error
+        else:  # ROS is unavailable; report the connection error.
+            message = self.error
         return message
 
     def gripper(self, pose_name):
-        if self.node is None:
-            message = self.error
-        else:  # ROS is available; check whether a gripper command can start.
+        if self.node is not None:
             error = self.request_error(self.client_moveGripper)
-            if error:
-                message = error
-            else:  # The sender and gripper service are ready.
+            if not error:
                 import ludo_player.srv
 
                 request = ludo_player.srv.MoveGripper.Request()
@@ -612,6 +611,10 @@ class PieceSender:
                 print(f"sending service /move_gripper: pose={pose_name}", flush=True)
                 error = self.submit_move(request, "Gripper", client=self.client_moveGripper)
                 message = error or f"Moving gripper to {pose_name}…"
+            else:  # The gripper request cannot be submitted yet.
+                message = error
+        else:  # ROS is unavailable; report the connection error.
+            message = self.error
         return message
 
     def cancel_pending(self, message="Request cancelled locally; robot outcome unknown."):
@@ -630,18 +633,13 @@ class PieceSender:
 
     def execute_piece_plan(self, plan_id, *, kind="Move piece", description=""):
         """Execute a cached task without making another planning request."""
-        if self.node is None:
-            message = self.error
-        else:  # ROS is available; validate and execute the selected piece plan.
+        if self.node is not None:
             if not plan_id:
                 raise RuntimeError("Planning succeeded without a plan ID.")
             if self.pending_operation_future is None:
                 self.pending_description = description
             error = self.request_error(self.client_movePieceExecute)
-            if error:
-                self.finish_request(False, error)
-                message = self.last_operation_result.message
-            else:  # The execution service is ready.
+            if not error:
                 import ludo_player.srv
 
                 request = ludo_player.srv.MovePieceExecute.Request()
@@ -652,6 +650,11 @@ class PieceSender:
                     self.owned_plan_ids.discard(plan_id)
                 message = (self.last_operation_result.message if error else
                            (description + ": executing…" if description else "Executing prepared robot movement…"))
+            else:  # Execution cannot start; publish the failed operation result.
+                self.finish_request(False, error)
+                message = self.last_operation_result.message
+        else:  # ROS is unavailable; report the connection error.
+            message = self.error
         return message
 
     def process_ros_events(self):
@@ -662,18 +665,19 @@ class PieceSender:
             self.dice_planning_futures = [future for future in self.dice_planning_futures if not future.done()]
             self.discard_futures = [future for future in self.discard_futures if not future.done()]
             tilt_message = self.refresh_tilt_ranges()
-            if self.pending_operation_future is None:
+            if self.pending_operation_future is not None:
+                if self.pending_operation_future.done():
+                    message = self.process_completed_operation()
+                elif time.monotonic() >= self.deadline:
+                    if self.pending_client == self.client_rollDice:
+                        self.deadline = time.monotonic() + 180.0
+                        message = "Still waiting for the dice-roll result; another roll is blocked until it finishes."
+                    else:  # Another operation timed out; cancel local tracking and report the uncertainty.
+                        message = "Scene request timed out. Check the robot; a requested move may still be running."
+                        self.cancel_pending(message)
+            else:  # No operation is pending; report background status.
                 message, self.discard_error = self.discard_error, None
                 message = message or tilt_message
-            elif self.pending_operation_future.done():
-                message = self.process_completed_operation()
-            elif time.monotonic() >= self.deadline:
-                if self.pending_client == self.client_rollDice:
-                    self.deadline = time.monotonic() + 180.0
-                    message = "Still waiting for the dice-roll result; another roll is blocked until it finishes."
-                else:  # Another operation timed out; cancel local tracking and report the uncertainty.
-                    message = "Scene request timed out. Check the robot; a requested move may still be running."
-                    self.cancel_pending(message)
         return message
 
     def process_completed_operation(self):
