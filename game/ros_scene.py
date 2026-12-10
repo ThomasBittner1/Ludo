@@ -219,11 +219,7 @@ class PieceSender:
         # Round up to the next sampled distance, tolerating floating-point noise at grid points.
         return next(row for row in tilt_rows_at_height if row.distance >= distance_from_shoulder_m - 1e-9)
 
-    def automatic_tilt_degrees(self, position, height_m, *, preferred_tilt_degrees=0.0):
-        """Choose a reachable tilt nearest the preferred angle for one position."""
-        return self.common_tilt_degrees([(position, height_m)], preferred_tilt_degrees=preferred_tilt_degrees)
-
-    def common_tilt_degrees(self, positions_and_heights_m, *, preferred_tilt_degrees=0.0):
+    def choose_tilt_degrees(self, positions_and_heights_m, *, preferred_tilt_degrees=0.0):
         """Choose the tilt nearest the preference, with a margin inside the shared ranges."""
         if not positions_and_heights_m:
             raise ValueError("No positions supplied for a common tilt.")

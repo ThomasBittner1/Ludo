@@ -298,8 +298,8 @@ class BoardWindow(preview_dialog.PreviewWindow):
                 if piece is selected:
                     piece_tilt_degrees = pickup_tilt_degrees
                 else:  # Surrounding pieces use their own table tilt.
-                    piece_tilt_degrees = self.sender.automatic_tilt_degrees(
-                        pickup_position_m, board_helpers.TILT_TABLE_HEIGHTS[0])
+                    piece_tilt_degrees = self.sender.choose_tilt_degrees([
+                        (pickup_position_m, board_helpers.TILT_TABLE_HEIGHTS[0])])
                 joint_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
                 snapshot.append((piece, joint_offsets_degrees, piece_tilt_degrees))
         if not snapshot or snapshot[0][0] is not selected:
@@ -344,15 +344,15 @@ class BoardWindow(preview_dialog.PreviewWindow):
             destination_position_m[2] += board_helpers.PICKUP_HEIGHT
             lifted_destination_position_m = destination_position_m.copy()
             lifted_destination_position_m[2] += board_helpers.LIFT_HEIGHT
-            shared_grasp_tilt_degrees = self.sender.common_tilt_degrees([
+            shared_grasp_tilt_degrees = self.sender.choose_tilt_degrees([
                 (pickup_position_m, board_helpers.TILT_TABLE_HEIGHTS[0]),
                 (destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[0]),
             ])
-            lifted_tilt_degrees = self.sender.automatic_tilt_degrees(
-                lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1],
+            lifted_tilt_degrees = self.sender.choose_tilt_degrees(
+                [(lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
-            lifted_destination_tilt_degrees = self.sender.automatic_tilt_degrees(
-                lifted_destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[1],
+            lifted_destination_tilt_degrees = self.sender.choose_tilt_degrees(
+                [(lifted_destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
             destination_offsets_degrees = numpy.round(joint_offsets.interpolate(destination_position_m, self.offset_mapping), 3)
             snapshot = self.piece_snapshot(piece, shared_grasp_tilt_degrees, pieces=pieces)

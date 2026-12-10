@@ -71,7 +71,7 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
         self.offset_window.setWindowTitle("Joint offsets")
         self.offset_window.resize(460, 250)
         self.offset_controls = joint_offsets.JointOffsetControls(
-            self.sender, tilt_degrees_for_position=self.automatic_tilt_degrees,
+            self.sender, tilt_degrees_for_position=self.tilt_degrees_for_position,
             is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
         self.offset_controls.message.connect(self.statusBar().showMessage)
         self.offset_controls.save_button.clicked.connect(self.save_offsets)
@@ -148,9 +148,9 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
     def update_menu_state(self):
         self.pause_action.setChecked(self.paused)
 
-    def automatic_tilt_degrees(self, position):
+    def tilt_degrees_for_position(self, position):
         try:
-            return self.sender.automatic_tilt_degrees(position, board_helpers.TILT_TABLE_HEIGHTS[0])
+            return self.sender.choose_tilt_degrees([(position, board_helpers.TILT_TABLE_HEIGHTS[0])])
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return None
@@ -162,15 +162,15 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
         super().set_saved_offsets(records)
 
     def move_robot_to(self, position, *, piece=None):
-        gripper_tilt_degrees = self.automatic_tilt_degrees(position)
+        gripper_tilt_degrees = self.tilt_degrees_for_position(position)
         if gripper_tilt_degrees is not None:
             pickup_position_m = numpy.asarray(position, dtype=float).copy()
             pickup_position_m[2] += board_helpers.PICKUP_HEIGHT
             lifted_position_m = pickup_position_m.copy()
             lifted_position_m[2] += board_helpers.LIFT_HEIGHT
             try:
-                lifted_tilt_degrees = self.sender.automatic_tilt_degrees(
-                    lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1], preferred_tilt_degrees=gripper_tilt_degrees)
+                lifted_tilt_degrees = self.sender.choose_tilt_degrees(
+                    [(lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])], preferred_tilt_degrees=gripper_tilt_degrees)
                 pieces = self.piece_snapshot(piece, gripper_tilt_degrees) if piece is not None else ()
             except ValueError as error:
                 self.statusBar().showMessage(f"Cannot move robot: {error}.")

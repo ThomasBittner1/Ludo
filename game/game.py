@@ -533,6 +533,10 @@ class BoardWindow(board_preview.BoardWindow):
                 self.show_status_message("Waiting for a stable dice value.")
             else:  # The dice-roll operation has not produced a new result yet.
                 self.show_status_message("Waiting for the robot to finish.")
+                if not self.piece_plans_by_dice_value and self.prepare_piece_moves():
+                    # Prepare all outcomes from home while the dice task executes.
+                    for dice_value in self.piece_plans_by_dice_value:
+                        self.request_piece_move_plan(dice_value)
         else:  # Prepare and request the dice roll.
             if has_no_value(self.sender.pending_operation_future):
                 if self.fresh_dice_frame():
@@ -543,17 +547,13 @@ class BoardWindow(board_preview.BoardWindow):
                         joint_offsets_degrees = numpy.round(
                             joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
                         plan_response = self.get_dice_roll_plan(dice_position_m, joint_offsets_degrees)
-                        if has_value(plan_response) and self.prepare_piece_moves():
+                        if has_value(plan_response):
                             operation_result_counter = self.sender.operation_result_counter
                             message = self.sender.execute_dice_plan(plan_response.plan_id)
                             if has_no_value(self.sender.pending_operation_future):
                                 raise RuntimeError(message)
-                            # Every candidate starts from the same home state and board observation.
-                            # Only the game waits for roll success before executing the chosen plan.
                             self.dice_roll_plan = None
                             self.operation_result_counter_before_roll = operation_result_counter
-                            for dice_value in self.piece_plans_by_dice_value:
-                                self.request_piece_move_plan(dice_value)
                             dice_window.hough_preview.reset_tracking()
                             self.show_status_message(message)
                     else:  # The dice position cannot be measured yet.
@@ -589,9 +589,9 @@ class BoardWindow(board_preview.BoardWindow):
                 self.show_status_message("Waiting for a fresh dice observation.")
 
         if has_value(self.dice_value):  # Wait for the matching piece plan and select it.
-            if not self.use_existing_dice_value or self.piece_plans_by_dice_value:
+            if self.piece_plans_by_dice_value:
                 piece_moves_prepared = True
-            else:  # Prepare a piece plan for the existing dice value.
+            else:  # Prepare the selected move if no plans were ready during rolling.
                 piece_moves_prepared = self.prepare_piece_moves(dice_values=(self.dice_value,))
                 if piece_moves_prepared:
                     self.request_piece_move_plan(self.dice_value)
