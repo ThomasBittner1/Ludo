@@ -372,7 +372,7 @@ class BoardWindow(board_preview.BoardWindow):
                 if self.state is State.not_initialized:
                     if (has_value(self.sender.tilt_range_tables)
                             and helpers.is_timestamp_recent(
-                                self.board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE)):
+                                self.board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)):
                         self.initialize()
                 elif self.state is State.fixing_pieces and self.piece_correction_active:
                     self.handle_fixing_pieces()
@@ -393,7 +393,7 @@ class BoardWindow(board_preview.BoardWindow):
         dice_window = self.dice_window
         return (not self.paused and dice_window.timer.isActive() and not dice_window.paused
                 and has_value(dice_window.frame) and dice_window.hough_preview.frame is dice_window.frame
-                and helpers.is_timestamp_recent(dice_window.frame_received_timestamp, preview_dialog.MAX_FRAME_AGE))
+                and helpers.is_timestamp_recent(dice_window.frame_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS))
 
     def discard_piece_plans(self):
         try:
@@ -751,7 +751,7 @@ class BoardWindow(board_preview.BoardWindow):
         board_observation_received_timestamp = self.board_observation_received_timestamp
         moves_prepared = False
         if (self.piece_detection_enabled
-                and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE)):
+                and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)):
             observed_pieces = {}
             all_pieces_observed = True
             for color, field_indices in self.piece_fields_by_color.items():
@@ -877,7 +877,7 @@ class BoardWindow(board_preview.BoardWindow):
                 board_observation_received_timestamp = self.board_observation_received_timestamp
                 if (has_value(board_observation_received_timestamp)
                         and board_observation_received_timestamp > self.board_observation_cutoff_timestamp
-                        and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE)
+                        and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)
                         and self.observation_sequence > self.last_checked_observation_sequence
                         and has_no_value(self.sender.pending_operation_future)):
                     self.last_checked_observation_sequence = self.observation_sequence
@@ -931,7 +931,7 @@ class BoardWindow(board_preview.BoardWindow):
                     board_observation_received_timestamp = self.board_observation_received_timestamp
                     if (has_value(board_observation_received_timestamp)
                             and board_observation_received_timestamp > self.board_observation_cutoff_timestamp
-                            and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE)
+                            and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)
                             and self.observation_sequence > self.last_checked_observation_sequence):
                         self.last_checked_observation_sequence = self.observation_sequence
                         corrections = self.measure_piece_corrections()

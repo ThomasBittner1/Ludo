@@ -18,8 +18,8 @@ MAX_FRAME_GAP_SECONDS = 0.5
 class _DotTrack:
     circle: numpy.ndarray
     image_center: numpy.ndarray
-    first_seen_seconds: float
-    last_seen_seconds: float
+    first_seen_timestamp: float
+    last_seen_timestamp: float
     confirmed: bool = False
     visible: bool = True
 
@@ -86,89 +86,94 @@ class _PreviewWindow(QtWidgets.QWidget):
 
 def crop_rectangle(frame, points, reference_size, mask_points=None):
     """Return a masked color crop, its mask, and the frame-to-crop transform."""
-    if len(points) != 4:
-        return None
-    scale = (numpy.asarray(frame.shape[1::-1], dtype=numpy.float32)
-             / numpy.asarray(reference_size, dtype=numpy.float32))
-    corners = (numpy.asarray(points, dtype=numpy.float32) + 0.5) * scale - 0.5
-    if not numpy.isfinite(corners).all() or not cv2.isContourConvex(corners) or cv2.contourArea(corners) < 4:
-        return None
-    width = round(max(numpy.linalg.norm(corners[1] - corners[0]), numpy.linalg.norm(corners[2] - corners[3]))) + 1
-    height = round(max(numpy.linalg.norm(corners[3] - corners[0]), numpy.linalg.norm(corners[2] - corners[1]))) + 1
-    if min(width, height) < 2:
-        return None
-    target = numpy.array([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]], dtype=numpy.float32)
-    transform = cv2.getPerspectiveTransform(corners, target)
-    mask = numpy.full((height, width), 255, dtype=numpy.uint8)
-    if mask_points is not None:
-        boundary = numpy.asarray(mask_points, dtype=numpy.float32)
-        if (boundary.ndim != 2 or boundary.shape[1] != 2 or len(boundary) < 3
-                or not numpy.isfinite(boundary).all()):
-            return None
-        boundary = (boundary + 0.5) * scale - 0.5
-        boundary = cv2.perspectiveTransform(boundary.reshape(-1, 1, 2), transform)
-        if not numpy.isfinite(boundary).all() or cv2.contourArea(boundary) < 1:
-            return None
-        mask.fill(0)
-        cv2.fillPoly(mask, [boundary.round().astype(numpy.int32)], 255)
-        if not mask.any():
-            return None
-    crop = cv2.warpPerspective(frame, transform, (width, height))
-    return cv2.bitwise_and(crop, crop, mask=mask), mask, transform
+    result = None
+    if len(points) == 4:
+        image_scale_xy = (numpy.asarray(frame.shape[1::-1], dtype=numpy.float32)
+                          / numpy.asarray(reference_size, dtype=numpy.float32))
+        corners_px = (numpy.asarray(points, dtype=numpy.float32) + 0.5) * image_scale_xy - 0.5
+        if numpy.isfinite(corners_px).all() and cv2.isContourConvex(corners_px) and cv2.contourArea(corners_px) >= 4:
+            crop_width_px = round(max(numpy.linalg.norm(corners_px[1] - corners_px[0]),
+                                      numpy.linalg.norm(corners_px[2] - corners_px[3]))) + 1
+            crop_height_px = round(max(numpy.linalg.norm(corners_px[3] - corners_px[0]),
+                                       numpy.linalg.norm(corners_px[2] - corners_px[1]))) + 1
+            if min(crop_width_px, crop_height_px) >= 2:
+                target_corners_px = numpy.array([[0, 0], [crop_width_px - 1, 0],
+                                                [crop_width_px - 1, crop_height_px - 1], [0, crop_height_px - 1]],
+                                               dtype=numpy.float32)
+                image_to_crop_transform = cv2.getPerspectiveTransform(corners_px, target_corners_px)
+                crop_mask = numpy.full((crop_height_px, crop_width_px), 255, dtype=numpy.uint8)
+                mask_is_valid = True
+                if mask_points is not None:
+                    boundary_px = numpy.asarray(mask_points, dtype=numpy.float32)
+                    if (boundary_px.ndim == 2 and boundary_px.shape[1] == 2 and len(boundary_px) >= 3
+                            and numpy.isfinite(boundary_px).all()):
+                        boundary_px = (boundary_px + 0.5) * image_scale_xy - 0.5
+                        boundary_px = cv2.perspectiveTransform(boundary_px.reshape(-1, 1, 2), image_to_crop_transform)
+                        if numpy.isfinite(boundary_px).all() and cv2.contourArea(boundary_px) >= 1:
+                            crop_mask.fill(0)
+                            cv2.fillPoly(crop_mask, [boundary_px.round().astype(numpy.int32)], 255)
+                            mask_is_valid = bool(crop_mask.any())
+                        else:  # The transformed mask has no usable area.
+                            mask_is_valid = False
+                    else:  # The mask needs at least three finite XY points.
+                        mask_is_valid = False
+                if mask_is_valid:
+                    color_crop = cv2.warpPerspective(frame, image_to_crop_transform, (crop_width_px, crop_height_px))
+                    result = cv2.bitwise_and(color_crop, color_crop, mask=crop_mask), crop_mask, image_to_crop_transform
+    return result
 
 
 def detect_circles(crop, blur, distance, edge, votes, min_radius, max_radius, mask=None):
     if mask is not None:
         crop = cv2.bitwise_and(crop, crop, mask=mask)
-    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    grayscale_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     if blur:
         kernel = 2 * blur + 1
-        gray = cv2.GaussianBlur(gray, (kernel, kernel), 0)
+        grayscale_crop = cv2.GaussianBlur(grayscale_crop, (kernel, kernel), 0)
     if mask is not None:
-        gray = cv2.bitwise_and(gray, gray, mask=mask)
-    minimum, maximum = sorted((max(1, min_radius), max(1, max_radius)))
+        grayscale_crop = cv2.bitwise_and(grayscale_crop, grayscale_crop, mask=mask)
+    minimum_radius_px, maximum_radius_px = sorted((max(1, min_radius), max(1, max_radius)))
     # Hough performs edge detection internally on the grayscale image.
     circles = cv2.HoughCircles(
-        gray, cv2.HOUGH_GRADIENT, dp=1, minDist=max(1, distance),
+        grayscale_crop, cv2.HOUGH_GRADIENT, dp=1, minDist=max(1, distance),
         param1=max(1, edge), param2=max(1, votes),
-        minRadius=minimum, maxRadius=max(minimum + 1, maximum))
-    return gray, numpy.empty((0, 3), dtype=float) if circles is None else circles[0]
+        minRadius=minimum_radius_px, maxRadius=max(minimum_radius_px + 1, maximum_radius_px))
+    return grayscale_crop, numpy.empty((0, 3), dtype=float) if circles is None else circles[0]
 
 
 def filter_circles_hsv(crop, circles, min_h, max_h, min_s, max_s, min_v, max_v,
                        circle_average=False):
     """Keep candidates whose center or filled-circle mean HSV is within the bounds."""
     circles = numpy.asarray(circles)
-    if not len(circles):
-        return circles
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    height, width = hsv.shape[:2]
-    minimum = numpy.array([min_h, min_s, min_v])
-    maximum = numpy.array([max_h, max_s, max_v])
-    accepted = numpy.zeros(len(circles), dtype=bool)
-    for index, (x, y, radius) in enumerate(circles):
-        if not numpy.isfinite([x, y, radius]).all() or radius <= 0:
-            continue
-        if circle_average:
-            left = max(0, int(numpy.ceil(x - radius)))
-            right = min(width, int(numpy.floor(x + radius)) + 1)
-            top = max(0, int(numpy.ceil(y - radius)))
-            bottom = min(height, int(numpy.floor(y + radius)) + 1)
-            if left >= right or top >= bottom:
-                continue
-            rows, columns = numpy.ogrid[top:bottom, left:right]
-            mask = (columns - x) ** 2 + (rows - y) ** 2 <= radius ** 2
-            if not mask.any():
-                continue
-            value = hsv[top:bottom, left:right][mask].mean(axis=0)
-        else:
-            if not (0 <= x < width and 0 <= y < height):
-                continue
-            center_x, center_y = numpy.rint([x, y]).astype(int)
-            center_x, center_y = min(center_x, width - 1), min(center_y, height - 1)
-            value = hsv[center_y, center_x]
-        accepted[index] = numpy.all((minimum <= value) & (value <= maximum))
-    return circles[accepted]
+    filtered_circles = circles
+    if len(circles):
+        hsv_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        height, width = hsv_crop.shape[:2]
+        minimum_hsv = numpy.array([min_h, min_s, min_v])
+        maximum_hsv = numpy.array([max_h, max_s, max_v])
+        accepted_circles = numpy.zeros(len(circles), dtype=bool)
+        for index, (x, y, radius) in enumerate(circles):
+            sampled_hsv = None
+            if numpy.isfinite([x, y, radius]).all() and radius > 0:
+                if circle_average:
+                    left = max(0, int(numpy.ceil(x - radius)))
+                    right = min(width, int(numpy.floor(x + radius)) + 1)
+                    top = max(0, int(numpy.ceil(y - radius)))
+                    bottom = min(height, int(numpy.floor(y + radius)) + 1)
+                    if left < right and top < bottom:
+                        rows, columns = numpy.ogrid[top:bottom, left:right]
+                        circle_mask = (columns - x) ** 2 + (rows - y) ** 2 <= radius ** 2
+                        if circle_mask.any():
+                            sampled_hsv = hsv_crop[top:bottom, left:right][circle_mask].mean(axis=0)
+                else:  # Sample just the circle's center pixel.
+                    if 0 <= x < width and 0 <= y < height:
+                        center_x, center_y = numpy.rint([x, y]).astype(int)
+                        center_x, center_y = min(center_x, width - 1), min(center_y, height - 1)
+                        sampled_hsv = hsv_crop[center_y, center_x]
+                if sampled_hsv is not None:
+                    accepted_circles[index] = numpy.all((minimum_hsv <= sampled_hsv) & (sampled_hsv <= maximum_hsv))
+        filtered_circles = circles[accepted_circles]
+    return filtered_circles
 
 
 class HoughPreview:
@@ -211,28 +216,27 @@ class HoughPreview:
         self.inverse_transform = None
         self.circle_contours = []
         self.dot_tracks = []
-        self.last_frame_seconds = None
-        if not create_controls:
-            return
-        self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview)
-                        for name in (self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
-        for window, label, key, maximum in self.SLIDER_CONTROLS:
-            self.sliders[key] = self.windows[window].add_slider(
-                label, self.settings[key], maximum,
-                lambda value, key=key: self.set_setting(key, value))
-        circle_window = self.windows[self.CIRCLE_WINDOW]
-        checkbox = QtWidgets.QCheckBox("Circle average (unchecked: center pixel)")
-        checkbox.setChecked(self.settings["circle_average"])
-        checkbox.toggled.connect(lambda checked: self.set_setting("circle_average", checked))
-        circle_window.controls.addRow("HSV sampling", checkbox)
-        self.checkboxes = {"circle_average": checkbox}
-        self.sliders["appear_time_ms"].setToolTip(
-            "A new dot must be detected in every new frame for this long. Zero accepts it immediately.")
-        self.sliders["disappear_time_ms"].setToolTip(
-            "Keep a confirmed dot's outline this long after it disappears. Missing dots do not set the roll position.")
-        self.sliders["match_distance_px"].setToolTip(
-            "Maximum distance between the same dot's centers in consecutive camera images.")
-        circle_window.resize(600, 850)
+        self.last_frame_timestamp = None
+        if create_controls:
+            self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview)
+                            for name in (self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
+            for window, label, key, maximum in self.SLIDER_CONTROLS:
+                self.sliders[key] = self.windows[window].add_slider(
+                    label, self.settings[key], maximum,
+                    lambda value, key=key: self.set_setting(key, value))
+            circle_window = self.windows[self.CIRCLE_WINDOW]
+            checkbox = QtWidgets.QCheckBox("Circle average (unchecked: center pixel)")
+            checkbox.setChecked(self.settings["circle_average"])
+            checkbox.toggled.connect(lambda checked: self.set_setting("circle_average", checked))
+            circle_window.controls.addRow("HSV sampling", checkbox)
+            self.checkboxes = {"circle_average": checkbox}
+            self.sliders["appear_time_ms"].setToolTip(
+                "A new dot must be detected in every new frame for this long. Zero accepts it immediately.")
+            self.sliders["disappear_time_ms"].setToolTip(
+                "Keep a confirmed dot's outline this long after it disappears. Missing dots do not set the roll position.")
+            self.sliders["match_distance_px"].setToolTip(
+                "Maximum distance between the same dot's centers in consecutive camera images.")
+            circle_window.resize(600, 850)
 
     def apply_settings(self, saved):
         """Validate saved detector settings before applying them with or without controls."""
@@ -259,129 +263,129 @@ class HoughPreview:
 
     def reset_tracking(self):
         self.dot_tracks.clear()
-        self.last_frame_seconds = None
+        self.last_frame_timestamp = None
         self.circles = numpy.empty((0, 3), dtype=float)
         self.center = None
         self.circle_contours = []
         self.dirty = True
 
-    def update_dot_tracks(self, circles, image_centers, now_seconds):
+    def update_dot_tracks(self, circles, image_centers_px, observation_timestamp):
         # Match one detection to one track, nearest first, in the original camera image.
-        pairs = sorted((float(numpy.linalg.norm(track.image_center - center)), track_index, circle_index)
+        candidate_track_matches = sorted((float(numpy.linalg.norm(track.image_center - center)), track_index, circle_index)
                        for track_index, track in enumerate(self.dot_tracks)
-                       for circle_index, center in enumerate(image_centers))
+                       for circle_index, center in enumerate(image_centers_px))
         matched_tracks, matched_circles = set(), set()
         for track in self.dot_tracks:
             track.visible = False
-        for distance, track_index, circle_index in pairs:
-            if distance > self.settings["match_distance_px"]:
+        for center_distance_px, track_index, circle_index in candidate_track_matches:
+            if center_distance_px > self.settings["match_distance_px"]:
                 break
-            if track_index in matched_tracks or circle_index in matched_circles:
-                continue
-            track = self.dot_tracks[track_index]
-            track.circle = circles[circle_index].copy()
-            track.image_center = image_centers[circle_index].copy()
-            track.last_seen_seconds = now_seconds
-            track.visible = True
-            track.confirmed |= now_seconds - track.first_seen_seconds >= self.settings["appear_time_ms"] / 1000
-            matched_tracks.add(track_index)
-            matched_circles.add(circle_index)
+            if track_index not in matched_tracks and circle_index not in matched_circles:
+                track = self.dot_tracks[track_index]
+                track.circle = circles[circle_index].copy()
+                track.image_center = image_centers_px[circle_index].copy()
+                track.last_seen_timestamp = observation_timestamp
+                track.visible = True
+                track.confirmed |= observation_timestamp - track.first_seen_timestamp >= self.settings["appear_time_ms"] / 1000
+                matched_tracks.add(track_index)
+                matched_circles.add(circle_index)
         for index, circle in enumerate(circles):
             if index not in matched_circles:
                 self.dot_tracks.append(_DotTrack(
-                    circle.copy(), image_centers[index].copy(), now_seconds, now_seconds,
+                    circle.copy(), image_centers_px[index].copy(), observation_timestamp, observation_timestamp,
                     confirmed=self.settings["appear_time_ms"] == 0))
         # An unconfirmed dot loses all progress on its first missed frame.
         self.dot_tracks = [track for track in self.dot_tracks
                            if track.visible or (track.confirmed and
-                               now_seconds - track.last_seen_seconds < self.settings["disappear_time_ms"] / 1000)]
+                               observation_timestamp - track.last_seen_timestamp < self.settings["disappear_time_ms"] / 1000)]
 
     def update(self, frame, points, reference_size, mask_points=None):
-        now_seconds = time.monotonic()
-        new_frame = frame is not self.frame
-        if self.last_frame_seconds is not None and now_seconds - self.last_frame_seconds > MAX_FRAME_GAP_SECONDS:
+        current_timestamp = time.monotonic()
+        has_new_frame = frame is not self.frame
+        if self.last_frame_timestamp is not None and current_timestamp - self.last_frame_timestamp > MAX_FRAME_GAP_SECONDS:
             self.reset_tracking()
-        if new_frame and frame is not None:
+        if has_new_frame and frame is not None:
             if self.frame is not None and frame.shape != self.frame.shape:
                 self.reset_tracking()
-            self.last_frame_seconds = now_seconds
+            self.last_frame_timestamp = current_timestamp
         # Expire missing confirmed dots even when the camera image has not changed.
-        tracks_before = len(self.dot_tracks)
+        previous_track_count = len(self.dot_tracks)
         self.dot_tracks = [track for track in self.dot_tracks
                            if track.visible or
-                           now_seconds - track.last_seen_seconds < self.settings["disappear_time_ms"] / 1000]
-        region = (tuple(tuple(point) for point in points), tuple(reference_size),
+                           current_timestamp - track.last_seen_timestamp < self.settings["disappear_time_ms"] / 1000]
+        region_signature = (tuple(tuple(point) for point in points), tuple(reference_size),
                   None if mask_points is None else tuple(tuple(point) for point in mask_points))
-        if not new_frame and region == self.region and not self.dirty and len(self.dot_tracks) == tracks_before:
+        if not has_new_frame and region_signature == self.region and not self.dirty and len(self.dot_tracks) == previous_track_count:
             return False
-        self.frame, self.region, self.dirty = frame, region, False
-        self.circles = numpy.empty((0, 3), dtype=float)
-        self.center = None
-        self.inverse_transform = None
-        self.circle_contours = []
-        region_crop = (None if frame is None else
-                       crop_rectangle(frame, points, reference_size, mask_points))
-        if region_crop is None:
-            self.reset_tracking()
-            self.dirty = False
-            self.gray = None
-            if self.show_preview:
-                gray = numpy.zeros((200, 500), dtype=numpy.uint8)
-                message = "Waiting for camera frame" if frame is None else "Draw circle > bowl_tip"
-                cv2.putText(gray, message, (15, 100),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
-                self.windows[self.GRAY_WINDOW].show_image(gray)
-                self.windows[self.CIRCLE_WINDOW].show_image(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR))
-        else:
-            crop, mask, transform = region_crop
-            gray, circles = detect_circles(
-                crop, mask=mask, **{key: self.settings[key] for key in
-                         ("blur", "distance", "edge", "votes", "min_radius", "max_radius")})
-            circles = filter_circles_hsv(
-                crop, circles, **{key: self.settings[key] for key in
-                                  ("min_h", "max_h", "min_s", "max_s", "min_v", "max_v", "circle_average")})
-            self.gray = gray
-            self.inverse_transform = numpy.linalg.inv(transform)
-            if new_frame:
-                image_centers = cv2.perspectiveTransform(
-                    circles[:, :2].reshape(-1, 1, 2), self.inverse_transform).reshape(-1, 2) if len(circles) else []
-                self.update_dot_tracks(circles, image_centers, now_seconds)
-            confirmed = [track for track in self.dot_tracks if track.confirmed]
-            self.circles = numpy.asarray([track.circle for track in confirmed], dtype=float).reshape(-1, 3)
-            visible_circles = numpy.asarray(
-                [track.circle for track in confirmed if track.visible], dtype=float).reshape(-1, 3)
-            if len(visible_circles):
-                # Only currently observed, confirmed dots contribute to the roll position.
-                center = cv2.perspectiveTransform(
-                    visible_circles[:, :2].mean(axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
-                if numpy.isfinite(center).all():
-                    self.center = tuple(float(value) for value in center)
-            angles = numpy.linspace(0, 2 * numpy.pi, 64, endpoint=False)
-            unit_circle = numpy.column_stack((numpy.cos(angles), numpy.sin(angles)))
-            for x, y, radius in self.circles:
-                contour = cv2.perspectiveTransform(
-                    (unit_circle * radius + [x, y]).reshape(-1, 1, 2), self.inverse_transform)
-                if numpy.isfinite(contour).all() and numpy.abs(contour).max() < 1e8:
-                    self.circle_contours.append(contour)
-            if self.show_preview:
-                overlay = crop.copy()
-                # Yellow shows raw candidates for tuning; green shows accepted dots.
-                for x, y, radius in numpy.rint(circles).astype(int):
-                    cv2.circle(overlay, (x, y), radius, (0, 255, 255), 1, cv2.LINE_AA)
-                for index, (x, y, radius) in enumerate(numpy.rint(self.circles).astype(int), 1):
-                    cv2.circle(overlay, (x, y), radius, (0, 255, 0), 1, cv2.LINE_AA)
-                    cv2.circle(overlay, (x, y), 1, (0, 0, 255), -1, cv2.LINE_AA)
-                    cv2.putText(overlay, str(index), (x + radius + 2, y),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1, cv2.LINE_AA)
-                overlay = cv2.bitwise_and(overlay, overlay, mask=mask)
-                label = f"Candidates: {len(circles)} | Confirmed dots: {len(self.circles)}"
-                (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
-                cv2.rectangle(overlay, (4, 22 - height - 4), (12 + width, 26 + baseline), (0, 0, 0), -1)
-                cv2.putText(overlay, label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.55, (255, 255, 255), 1, cv2.LINE_AA)
-                self.windows[self.GRAY_WINDOW].show_image(gray)
-                self.windows[self.CIRCLE_WINDOW].show_image(overlay)
-        return True
+        else:  # The frame, region, settings, or tracked dots changed.
+            self.frame, self.region, self.dirty = frame, region_signature, False
+            self.circles = numpy.empty((0, 3), dtype=float)
+            self.center = None
+            self.inverse_transform = None
+            self.circle_contours = []
+            region_crop = (None if frame is None else
+                           crop_rectangle(frame, points, reference_size, mask_points))
+            if region_crop is not None:
+                crop, mask, image_to_crop_transform = region_crop
+                grayscale_crop, circles = detect_circles(
+                    crop, mask=mask, **{key: self.settings[key] for key in
+                             ("blur", "distance", "edge", "votes", "min_radius", "max_radius")})
+                circles = filter_circles_hsv(
+                    crop, circles, **{key: self.settings[key] for key in
+                                      ("min_h", "max_h", "min_s", "max_s", "min_v", "max_v", "circle_average")})
+                self.gray = grayscale_crop
+                self.inverse_transform = numpy.linalg.inv(image_to_crop_transform)
+                if has_new_frame:
+                    image_centers_px = cv2.perspectiveTransform(
+                        circles[:, :2].reshape(-1, 1, 2), self.inverse_transform).reshape(-1, 2) if len(circles) else []
+                    self.update_dot_tracks(circles, image_centers_px, current_timestamp)
+                confirmed_tracks = [track for track in self.dot_tracks if track.confirmed]
+                self.circles = numpy.asarray([track.circle for track in confirmed_tracks], dtype=float).reshape(-1, 3)
+                visible_circles = numpy.asarray(
+                    [track.circle for track in confirmed_tracks if track.visible], dtype=float).reshape(-1, 3)
+                if len(visible_circles):
+                    # Only currently observed, confirmed dots contribute to the roll position.
+                    center = cv2.perspectiveTransform(
+                        visible_circles[:, :2].mean(axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
+                    if numpy.isfinite(center).all():
+                        self.center = tuple(float(value) for value in center)
+                angles = numpy.linspace(0, 2 * numpy.pi, 64, endpoint=False)
+                unit_circle = numpy.column_stack((numpy.cos(angles), numpy.sin(angles)))
+                for x, y, radius in self.circles:
+                    contour = cv2.perspectiveTransform(
+                        (unit_circle * radius + [x, y]).reshape(-1, 1, 2), self.inverse_transform)
+                    if numpy.isfinite(contour).all() and numpy.abs(contour).max() < 1e8:
+                        self.circle_contours.append(contour)
+                if self.show_preview:
+                    overlay = crop.copy()
+                    # Yellow shows raw candidates for tuning; green shows accepted dots.
+                    for x, y, radius in numpy.rint(circles).astype(int):
+                        cv2.circle(overlay, (x, y), radius, (0, 255, 255), 1, cv2.LINE_AA)
+                    for index, (x, y, radius) in enumerate(numpy.rint(self.circles).astype(int), 1):
+                        cv2.circle(overlay, (x, y), radius, (0, 255, 0), 1, cv2.LINE_AA)
+                        cv2.circle(overlay, (x, y), 1, (0, 0, 255), -1, cv2.LINE_AA)
+                        cv2.putText(overlay, str(index), (x + radius + 2, y),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1, cv2.LINE_AA)
+                    overlay = cv2.bitwise_and(overlay, overlay, mask=mask)
+                    label = f"Candidates: {len(circles)} | Confirmed dots: {len(self.circles)}"
+                    (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+                    cv2.rectangle(overlay, (4, 22 - height - 4), (12 + width, 26 + baseline), (0, 0, 0), -1)
+                    cv2.putText(overlay, label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.55, (255, 255, 255), 1, cv2.LINE_AA)
+                    self.windows[self.GRAY_WINDOW].show_image(grayscale_crop)
+                    self.windows[self.CIRCLE_WINDOW].show_image(overlay)
+            else:  # The camera frame or bowl region is unavailable.
+                self.reset_tracking()
+                self.dirty = False
+                self.gray = None
+                if self.show_preview:
+                    grayscale_crop = numpy.zeros((200, 500), dtype=numpy.uint8)
+                    message = "Waiting for camera frame" if frame is None else "Draw circle > bowl_tip"
+                    cv2.putText(grayscale_crop, message, (15, 100),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
+                    self.windows[self.GRAY_WINDOW].show_image(grayscale_crop)
+                    self.windows[self.CIRCLE_WINDOW].show_image(cv2.cvtColor(grayscale_crop, cv2.COLOR_GRAY2BGR))
+            return True
 
     def draw_circles(self, image):
         """Draw accepted crop circles back onto their original camera positions."""

@@ -26,35 +26,36 @@ PREVIEW_JSON = pathlib.Path(__file__).with_name("_camera_calibration_preview.jso
 
 
 def find_corners(frame, pattern_size):
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    grayscale_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     found, corners = cv2.findChessboardCorners(
-        gray, pattern_size, cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_FAST_CHECK)
-    if not found:
+        grayscale_frame, pattern_size, cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_FAST_CHECK)
+    if found:
+        refined_corners_px = cv2.cornerSubPix(grayscale_frame, corners, (11, 11), (-1, -1),
+                                  (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 40, 0.001))
+        return refined_corners_px.reshape(-1, 1, 2)
+    else:  # The complete chessboard pattern was not detected.
         return None
-    refined = cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1),
-                              (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 40, 0.001))
-    return refined.reshape(-1, 1, 2)
 
 
 def calibrate_views(views, image_size, pattern_size, square_mm):
     if len(views) < MIN_VIEWS:
         raise ValueError(f"Record at least {MIN_VIEWS} different views first.")
     views = [numpy.asarray(view, dtype=numpy.float32).reshape(-1, 1, 2) for view in views]
-    objects = numpy.zeros((pattern_size[0] * pattern_size[1], 3), dtype=numpy.float32)
-    objects[:, :2] = numpy.mgrid[:pattern_size[0], :pattern_size[1]].T.reshape(-1, 2) * (square_mm / 1000)
-    rms, matrix, distortion, rotations, translations = cv2.calibrateCamera(
-        [objects.copy() for _ in views], views, image_size, None, None)
-    errors = []
-    for corners, rotation, translation in zip(views, rotations, translations):
-        projected, _ = cv2.projectPoints(objects, rotation, translation, matrix, distortion)
-        errors.append(float(numpy.sqrt(numpy.mean(numpy.sum(
-            (projected.reshape(-1, 2) - corners.reshape(-1, 2)) ** 2, axis=1)))))
-    if (not numpy.isfinite(rms) or not numpy.isfinite(matrix).all()
-            or not numpy.isfinite(distortion).all() or matrix[0, 0] <= 0 or matrix[1, 1] <= 0):
+    chessboard_points_m = numpy.zeros((pattern_size[0] * pattern_size[1], 3), dtype=numpy.float32)
+    chessboard_points_m[:, :2] = numpy.mgrid[:pattern_size[0], :pattern_size[1]].T.reshape(-1, 2) * (square_mm / 1000)
+    rms_reprojection_error_px, camera_matrix, distortion, rotation_vectors, translation_vectors_m = cv2.calibrateCamera(
+        [chessboard_points_m.copy() for _ in views], views, image_size, None, None)
+    view_reprojection_errors_px = []
+    for corners, rotation_vector, translation_vector_m in zip(views, rotation_vectors, translation_vectors_m):
+        projected_corners_px, _ = cv2.projectPoints(chessboard_points_m, rotation_vector, translation_vector_m, camera_matrix, distortion)
+        view_reprojection_errors_px.append(float(numpy.sqrt(numpy.mean(numpy.sum(
+            (projected_corners_px.reshape(-1, 2) - corners.reshape(-1, 2)) ** 2, axis=1)))))
+    if (not numpy.isfinite(rms_reprojection_error_px) or not numpy.isfinite(camera_matrix).all()
+            or not numpy.isfinite(distortion).all() or camera_matrix[0, 0] <= 0 or camera_matrix[1, 1] <= 0):
         raise ValueError("Calibration failed. Record more varied, tilted views.")
-    return {"image_size": list(image_size), "camera_matrix": matrix.tolist(),
+    return {"image_size": list(image_size), "camera_matrix": camera_matrix.tolist(),
             "distortion_coefficients": distortion.reshape(-1).tolist(),
-            "rms_reprojection_error": float(rms), "per_view_errors": errors,
+            "rms_reprojection_error": float(rms_reprojection_error_px), "per_view_errors": view_reprojection_errors_px,
             "pattern_size": list(pattern_size), "square_size_mm": square_mm, "view_count": len(views)}
 
 
@@ -64,21 +65,21 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
         self.source = source
         self.sequence = 0
         self.frame = self.corners = self.image_size = None
-        self.views = []
-        self.last_frame_at = 0.0
-        self.future = None
+        self.captured_views = []
+        self.last_frame_received_timestamp = 0.0
+        self.calibration_future = None
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         settings = QtWidgets.QHBoxLayout()
-        self.columns, self.rows = QtWidgets.QSpinBox(), QtWidgets.QSpinBox()
-        for field, value in ((self.columns, 9), (self.rows, 6)):
+        self.pattern_columns_input, self.pattern_rows_input = QtWidgets.QSpinBox(), QtWidgets.QSpinBox()
+        for field, value in ((self.pattern_columns_input, 9), (self.pattern_rows_input, 6)):
             field.setRange(3, 30)
             field.setValue(value)
             field.valueChanged.connect(self.clear_detection)
-        self.square = QtWidgets.QDoubleSpinBox()
-        self.square.setRange(0.1, 1000)
-        self.square.setValue(25)
-        self.square.setSuffix(" mm")
-        for label, field in (("Inner columns", self.columns), ("Inner rows", self.rows), ("Square size", self.square)):
+        self.square_size_input = QtWidgets.QDoubleSpinBox()
+        self.square_size_input.setRange(0.1, 1000)
+        self.square_size_input.setValue(25)
+        self.square_size_input.setSuffix(" mm")
+        for label, field in (("Inner columns", self.pattern_columns_input), ("Inner rows", self.pattern_rows_input), ("Square size", self.square_size_input)):
             settings.addWidget(QtWidgets.QLabel(label))
             settings.addWidget(field)
         reset = QtWidgets.QPushButton("Clear views")
@@ -94,10 +95,10 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
         instructions.setWordWrap(True)
         instructions.setMargin(8)
         self.controls_layout.addWidget(instructions)
-        self.result = QtWidgets.QLabel("Recorded views: 0 | Waiting for camera…")
-        self.result.setWordWrap(True)
-        self.result.setMargin(8)
-        self.controls_layout.addWidget(self.result)
+        self.calibration_status_label = QtWidgets.QLabel("Recorded views: 0 | Waiting for camera…")
+        self.calibration_status_label.setWordWrap(True)
+        self.calibration_status_label.setMargin(8)
+        self.controls_layout.addWidget(self.calibration_status_label)
         for shortcut in self.shortcuts:
             if shortcut.key() == QtGui.QKeySequence("Space"):
                 shortcut.activated.disconnect()
@@ -112,80 +113,82 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
         self.timer.start()
 
     def pattern_size(self):
-        return self.columns.value(), self.rows.value()
+        return self.pattern_columns_input.value(), self.pattern_rows_input.value()
 
     def clear_detection(self):
         self.corners = None
         self.sequence = 0
 
     def clear_views(self):
-        if self.future is not None:
-            return
-        self.views.clear()
-        for field in (self.columns, self.rows, self.square):
-            field.setEnabled(True)
-        self.result.setText("Recorded views: 0")
+        if self.calibration_future is None:
+            self.captured_views.clear()
+            for field in (self.pattern_columns_input, self.pattern_rows_input, self.square_size_input):
+                field.setEnabled(True)
+            self.calibration_status_label.setText("Recorded views: 0")
 
     def capture(self):
-        if self.future is not None:
-            return
-        if self.corners is None or time.monotonic() - self.last_frame_at > preview_dialog.MAX_FRAME_AGE:
-            self.statusBar().showMessage("No complete chessboard detected. Check the inner corner counts.")
-            return
-        if any(min(float(numpy.sqrt(numpy.mean(numpy.sum((self.corners - view[::step]) ** 2, axis=2))))
-                   for step in (1, -1)) < 10 * min(self.image_size) / 1080 for view in self.views):
-            self.statusBar().showMessage("This view is too similar. Tilt or move the board before recording again.")
-            return
-        self.views.append(self.corners.copy())
-        for field in (self.columns, self.rows, self.square):
-            field.setEnabled(False)
-        self.result.setText(f"Recorded views: {len(self.views)} | Minimum: {MIN_VIEWS}; aim for 15–25 varied views.")
-        self.statusBar().showMessage("View recorded. Move or tilt the board for the next view.")
+        if self.calibration_future is None:
+            if (self.corners is not None and
+                    time.monotonic() - self.last_frame_received_timestamp <= preview_dialog.MAX_FRAME_AGE_SECONDS):
+                is_distinct_view = not any(
+                    min(float(numpy.sqrt(numpy.mean(numpy.sum((self.corners - view[::step]) ** 2, axis=2))))
+                        for step in (1, -1)) < 10 * min(self.image_size) / 1080
+                    for view in self.captured_views)
+                if is_distinct_view:
+                    self.captured_views.append(self.corners.copy())
+                    for field in (self.pattern_columns_input, self.pattern_rows_input, self.square_size_input):
+                        field.setEnabled(False)
+                    self.calibration_status_label.setText(
+                        f"Recorded views: {len(self.captured_views)} | Minimum: {MIN_VIEWS}; aim for 15–25 varied views.")
+                    self.statusBar().showMessage("View recorded. Move or tilt the board for the next view.")
+                else:  # This view is too similar to a previously recorded view.
+                    self.statusBar().showMessage("This view is too similar. Tilt or move the board before recording again.")
+            else:  # The chessboard corners are missing or stale.
+                self.statusBar().showMessage("No complete chessboard detected. Check the inner corner counts.")
 
     def calibrate(self):
-        if self.future is not None:
-            return
-        if len(self.views) < MIN_VIEWS:
-            self.statusBar().showMessage(f"Record at least {MIN_VIEWS} different views first.")
-            return
-        self.future = self.executor.submit(calibrate_views, [view.copy() for view in self.views],
-                                           self.image_size, self.pattern_size(), self.square.value())
-        self.result.setText("Calibrating…")
+        if self.calibration_future is None:
+            if len(self.captured_views) >= MIN_VIEWS:
+                self.calibration_future = self.executor.submit(calibrate_views, [view.copy() for view in self.captured_views],
+                                                   self.image_size, self.pattern_size(), self.square_size_input.value())
+                self.calibration_status_label.setText("Calibrating…")
+            else:  # More distinct chessboard views are needed before calibration.
+                self.statusBar().showMessage(f"Record at least {MIN_VIEWS} different views first.")
 
     def tick(self):
         try:
-            if self.future is not None:
-                if self.future.done():
-                    future, self.future = self.future, None
-                    data = future.result()
-                    camera_calibration.save(data)
-                    self.result.setText(
-                        f"Saved {camera_calibration.CALIBRATION_FILE.name} | {len(self.views)} views | "
-                        f"RMS: {data['rms_reprojection_error']:.3f} px | "
-                        f"Worst view: {max(data['per_view_errors']):.3f} px. Restart Dice/Game to load it.")
-                return
-            sample = self.source.latest(after_sequence=self.sequence)
-            if sample is None:
-                if time.monotonic() - self.last_frame_at > preview_dialog.MAX_FRAME_AGE:
-                    self.corners = None
-                return
-            self.sequence = sample.sequence
-            self.last_frame_at = time.monotonic()
-            self.frame = sample.image
-            size = self.frame.shape[1::-1]
-            if self.image_size is not None and size != self.image_size:
-                self.clear_views()
-                self.statusBar().showMessage("Stream size changed; captured views were cleared.")
-            self.image_size = size
-            self.corners = find_corners(self.frame, self.pattern_size())
-            preview = self.frame.copy()
-            if self.corners is not None:
-                cv2.drawChessboardCorners(preview, self.pattern_size(), self.corners, True)
-            self.show_frame(preview)
-            self.setWindowTitle("Camera calibration | " + ("Board detected" if self.corners is not None else "Searching for board"))
+            if self.calibration_future is None:
+                camera_frame = self.source.latest(after_sequence=self.sequence)
+                if camera_frame is not None:
+                    self.sequence = camera_frame.sequence
+                    self.last_frame_received_timestamp = time.monotonic()
+                    self.frame = camera_frame.image
+                    frame_size = self.frame.shape[1::-1]
+                    if self.image_size is not None and frame_size != self.image_size:
+                        self.clear_views()
+                        self.statusBar().showMessage("Stream size changed; captured views were cleared.")
+                    self.image_size = frame_size
+                    self.corners = find_corners(self.frame, self.pattern_size())
+                    preview = self.frame.copy()
+                    if self.corners is not None:
+                        cv2.drawChessboardCorners(preview, self.pattern_size(), self.corners, True)
+                    self.show_frame(preview)
+                    self.setWindowTitle("Camera calibration | " + ("Board detected" if self.corners is not None else "Searching for board"))
+                else:  # There is no new camera frame; discard stale detections.
+                    if time.monotonic() - self.last_frame_received_timestamp > preview_dialog.MAX_FRAME_AGE_SECONDS:
+                        self.corners = None
+            else:  # A calibration is running; handle its result when ready.
+                if self.calibration_future.done():
+                    completed_calibration_future, self.calibration_future = self.calibration_future, None
+                    calibration_result = completed_calibration_future.result()
+                    camera_calibration.save(calibration_result)
+                    self.calibration_status_label.setText(
+                        f"Saved {camera_calibration.CALIBRATION_FILE.name} | {len(self.captured_views)} views | "
+                        f"RMS: {calibration_result['rms_reprojection_error']:.3f} px | "
+                        f"Worst view: {max(calibration_result['per_view_errors']):.3f} px. Restart Dice/Game to load it.")
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.statusBar().showMessage(str(error))
-            self.result.setText(f"Calibration not saved: {error}")
+            self.calibration_status_label.setText(f"Calibration not saved: {error}")
 
     def closeEvent(self, event):
         self.timer.stop()
@@ -195,11 +198,11 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    app = preview_dialog.create_application()
+    application = preview_dialog.create_application()
     with preview_dialog.VideoSource(dice_preview.CAMERA_URL) as source:
         window = CalibrationWindow(source)
         window.show()
-        return app.exec_()
+        return application.exec_()
 
 
 if __name__ == "__main__":

@@ -15,34 +15,68 @@ class LcdWorker(QtCore.QThread):
 
     def __init__(self, parent=None, *, rows=("Hello, Arduino!", "LCD ready")):
         super().__init__(parent)
-        self.commands = queue.Queue()
-        self.rows = rows
-        self.light = True
+        self.command_queue = queue.Queue()
+        self.desired_rows = rows
+        self.desired_backlight_enabled = True
 
     def submit(self, command, value=None):
-        self.commands.put((command, value))
+        self.command_queue.put((command, value))
 
     def collect_pending_state(self):
         # While disconnected, keep the latest desired display rather than replaying
         # old turns when the Arduino returns.
         while True:
             try:
-                command, value = self.commands.get_nowait()
+                command, value = self.command_queue.get_nowait()
             except queue.Empty:
                 return
-            if command == "text":
-                self.rows = value
-            elif command == "clear":
-                self.rows = ("", "")
-            elif command == "light":
-                self.light = value
+            else:  # A queued command updates the desired display state.
+                if command == "text":
+                    self.desired_rows = value
+                elif command == "clear":
+                    self.desired_rows = ("", "")
+                elif command == "light":
+                    self.desired_backlight_enabled = value
 
     def run(self):
-        connection = None
-        last_ping = 0.0
+        lcd_connection = None
+        last_ping_timestamp = 0.0
         try:
             while not self.isInterruptionRequested():
-                if connection is None:
+                if lcd_connection is not None:
+
+                    try:
+                        try:
+                            command, value = self.command_queue.get(timeout=0.1)
+                        except queue.Empty:
+                            if time.monotonic() - last_ping_timestamp >= 2.0:
+                                lcd_connection.ping()
+                                last_ping_timestamp = time.monotonic()
+                        else:  # A queued command can now be sent to the LCD.
+                            if command == "text":
+                                self.desired_rows = value
+                                lcd_connection.write_rows(*self.desired_rows)
+                                lcd_connection.verify()
+                                self.message.emit("Text sent; LCD readback verified.")
+                            elif command == "clear":
+                                self.desired_rows = ("", "")
+                                lcd_connection.clear()
+                                lcd_connection.verify()
+                                self.message.emit("Display cleared; LCD readback verified.")
+                            elif command == "light":
+                                self.desired_backlight_enabled = value
+                                lcd_connection.backlight(self.desired_backlight_enabled)
+                                self.message.emit("Backlight " + ("on." if self.desired_backlight_enabled else "off."))
+                            elif command != "status":
+                                raise ValueError("Unknown GUI command: " + command)
+                            self.state_received.emit(lcd_connection.status())
+                            last_ping_timestamp = time.monotonic()
+                    except (OSError, ValueError) as error:
+                        lcd_connection.close()
+                        lcd_connection = None
+                        self.connection_changed.emit(False, "Disconnected — reconnecting automatically…")
+                        self.message.emit(str(error))
+                else:  # No LCD is connected; discover a device and restore its display.
                     self.collect_pending_state()
                     ports = lcd_device.arduino_ports()
                     self.connection_changed.emit(False, "Looking for Arduino UNO…")
@@ -50,64 +84,31 @@ class LcdWorker(QtCore.QThread):
                         if self.isInterruptionRequested():
                             break
                         self.connection_changed.emit(False, "Connecting to " + port.device + "…")
-                        candidate = lcd_device.LcdConnection(port.device)
+                        candidate_connection = lcd_device.LcdConnection(port.device)
                         try:
-                            candidate.open()
+                            candidate_connection.open()
                             self.collect_pending_state()
-                            candidate.backlight(self.light)
-                            candidate.write_rows(*self.rows)
-                            candidate.verify()
-                            initial_state = candidate.status()
+                            candidate_connection.backlight(self.desired_backlight_enabled)
+                            candidate_connection.write_rows(*self.desired_rows)
+                            candidate_connection.verify()
+                            initial_display_state = candidate_connection.status()
                         except (OSError, ValueError) as error:
-                            candidate.close()
+                            candidate_connection.close()
                             self.connection_changed.emit(False, "Waiting to reconnect — " + str(error))
                             self.message.emit(str(error))
-                            continue
-                        connection = candidate
-                        last_ping = time.monotonic()
-                        self.connection_changed.emit(True, "Connected · " + port.device +
-                                                     " · LCD 16×2 · I²C " + connection.address)
-                        self.message.emit("Display connected; text readback verified.")
-                        self.state_received.emit(initial_state)
-                        break
-                    if connection is None:
-                        for unused in range(20):
+                        else:  # The candidate connected and passed display readback.
+                            lcd_connection = candidate_connection
+                            last_ping_timestamp = time.monotonic()
+                            self.connection_changed.emit(True, "Connected · " + port.device +
+                                                         " · LCD 16×2 · I²C " + lcd_connection.address)
+                            self.message.emit("Display connected; text readback verified.")
+                            self.state_received.emit(initial_display_state)
+                            break
+                    if lcd_connection is None:
+                        for _retry_step in range(20):
                             if self.isInterruptionRequested():
                                 break
                             self.msleep(100)
-                    continue
-
-                try:
-                    try:
-                        command, value = self.commands.get(timeout=0.1)
-                    except queue.Empty:
-                        if time.monotonic() - last_ping >= 2.0:
-                            connection.ping()
-                            last_ping = time.monotonic()
-                        continue
-                    if command == "text":
-                        self.rows = value
-                        connection.write_rows(*self.rows)
-                        connection.verify()
-                        self.message.emit("Text sent; LCD readback verified.")
-                    elif command == "clear":
-                        self.rows = ("", "")
-                        connection.clear()
-                        connection.verify()
-                        self.message.emit("Display cleared; LCD readback verified.")
-                    elif command == "light":
-                        self.light = value
-                        connection.backlight(self.light)
-                        self.message.emit("Backlight " + ("on." if self.light else "off."))
-                    elif command != "status":
-                        raise ValueError("Unknown GUI command: " + command)
-                    self.state_received.emit(connection.status())
-                    last_ping = time.monotonic()
-                except (OSError, ValueError) as error:
-                    connection.close()
-                    connection = None
-                    self.connection_changed.emit(False, "Disconnected — reconnecting automatically…")
-                    self.message.emit(str(error))
         finally:
-            if connection is not None:
-                connection.close()
+            if lcd_connection is not None:
+                lcd_connection.close()

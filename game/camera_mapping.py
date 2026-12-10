@@ -8,76 +8,81 @@ import yaml_helpers
 
 def project_points(positions, pose, camera_matrix, distortion):
     """Project world XYZ through the shared pose, rejecting points behind the camera."""
-    if pose is None:
+    if pose is not None:
+        positions = numpy.asarray(positions, dtype=numpy.float64).reshape(-1, 3)
+        rotation_vector, translation_vector_m, _error = pose
+        rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
+        if not numpy.any((positions @ rotation_matrix.T + translation_vector_m.reshape(1, 3))[:, 2] <= 0):
+            projected_pixels, _ = cv2.projectPoints(positions, rotation_vector, translation_vector_m, camera_matrix, distortion)
+            projected_pixels = projected_pixels.reshape(-1, 2)
+            return projected_pixels if numpy.isfinite(projected_pixels).all() and numpy.abs(projected_pixels).max() < 1e8 else None
+        else:  # At least one point lies behind the camera.
+            return None
+    else:  # There is no camera pose for this projection.
         return None
-    positions = numpy.asarray(positions, dtype=numpy.float64).reshape(-1, 3)
-    rotation, translation, _error = pose
-    matrix, _ = cv2.Rodrigues(rotation)
-    if numpy.any((positions @ matrix.T + translation.reshape(1, 3))[:, 2] <= 0):
-        return None
-    pixels, _ = cv2.projectPoints(positions, rotation, translation, camera_matrix, distortion)
-    pixels = pixels.reshape(-1, 2)
-    return pixels if numpy.isfinite(pixels).all() and numpy.abs(pixels).max() < 1e8 else None
 
 
 def draw_pose_overlay(image, base_corners, pose, camera_matrix, distortion, axis_length=0.05):
     """Draw the robot base and RGB axes."""
     axes = numpy.array([(0, 0, 0), (axis_length, 0, 0), (0, axis_length, 0),
                         (0, 0, axis_length)], dtype=numpy.float64)
-    geometry = numpy.vstack((base_corners, axes))
-    points = project_points(geometry, pose, camera_matrix, distortion)
-    if points is None or numpy.abs(points).max() > 1e7:
-        return
-    cv2.polylines(image, [points[:4].reshape(4, 2).round().astype(numpy.int32)],
-                  True, (0, 255, 0), 3, cv2.LINE_AA)
-    rotation, translation, _error = pose
-    cv2.drawFrameAxes(image, camera_matrix, distortion, rotation, translation, axis_length, 3)
+    world_geometry_m = numpy.vstack((base_corners, axes))
+    projected_pixels = project_points(world_geometry_m, pose, camera_matrix, distortion)
+    if projected_pixels is not None and (numpy.abs(projected_pixels).max() <= 10000000.0):
+        cv2.polylines(image, [projected_pixels[:4].reshape(4, 2).round().astype(numpy.int32)],
+                      True, (0, 255, 0), 3, cv2.LINE_AA)
+        rotation_vector, translation_vector_m, _error = pose
+        cv2.drawFrameAxes(image, camera_matrix, distortion, rotation_vector, translation_vector_m, axis_length, 3)
 
 
 def position_on_plane(center, pose, camera_matrix, distortion, height):
     """Intersect an original-frame pixel ray with a horizontal plane, in world metres."""
-    if pose is None:
+    if pose is not None:
+        rotation_vector, translation_vector_m, _error = pose
+        rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
+        image_pixel = numpy.asarray(center, dtype=numpy.float64).reshape(1, 1, 2)
+        normalized_pixel = cv2.undistortPoints(image_pixel, camera_matrix, distortion).reshape(2)
+        camera_origin_m = -rotation_matrix.T @ numpy.asarray(translation_vector_m).reshape(3)
+        ray_direction = rotation_matrix.T @ numpy.array([*normalized_pixel, 1.0])
+        if numpy.isfinite(ray_direction).all() and (abs(ray_direction[2]) >= 1e-09):
+            ray_distance_m = (height - camera_origin_m[2]) / ray_direction[2]
+            if numpy.isfinite(ray_distance_m) and (ray_distance_m > 0):
+                world_position_m = camera_origin_m + ray_distance_m * ray_direction
+                if numpy.isfinite(world_position_m).all():
+                    world_position_m[2] = height
+                    return world_position_m
+                else:  # The intersection produced nonfinite world coordinates.
+                    return None
+            else:  # The plane intersection is nonfinite or behind the camera.
+                return None
+        else:  # The ray is nonfinite or nearly parallel to the plane.
+            return None
+    else:  # There is no camera pose for this intersection.
         return None
-    rotation, translation, _error = pose
-    rotation_matrix, _ = cv2.Rodrigues(rotation)
-    pixel = numpy.asarray(center, dtype=numpy.float64).reshape(1, 1, 2)
-    normalized = cv2.undistortPoints(pixel, camera_matrix, distortion).reshape(2)
-    camera_origin = -rotation_matrix.T @ numpy.asarray(translation).reshape(3)
-    direction = rotation_matrix.T @ numpy.array([*normalized, 1.0])
-    if not numpy.isfinite(direction).all() or abs(direction[2]) < 1e-9:
-        return None
-    distance = (height - camera_origin[2]) / direction[2]
-    if not numpy.isfinite(distance) or distance <= 0:
-        return None
-    position = camera_origin + distance * direction
-    if not numpy.isfinite(position).all():
-        return None
-    position[2] = height
-    return position
 
 
 class BoardMapping:
     def __init__(self, path):
-        data = yaml_helpers.load(path)
-        self.reference_width = data["image_size"][0]
-        robot_coordinates = data.get("robot_coordinates")
-        if robot_coordinates is None:
-            self.field_points = self._unmirror(data["field_points"])
-            self.rectangle_points = self._unmirror(data["rectangle_points"])
-            markers = data["aruco_markers"]
-            marker_points = self._unmirror
-        else:
+        board_configuration = yaml_helpers.load(path)
+        self.reference_width = board_configuration["image_size"][0]
+        robot_coordinates = board_configuration.get("robot_coordinates")
+        if robot_coordinates is not None:
             if not isinstance(robot_coordinates, dict) or robot_coordinates.get("units") != "m":
                 raise ValueError("Robot board coordinates must use metres.")
             self.field_points = self._robot_xy(robot_coordinates["field_positions"])
             self.rectangle_points = self._robot_xy(robot_coordinates["rectangle_points"])
-            markers = robot_coordinates["aruco_markers"]
-            marker_points = self._robot_xy
+            saved_markers = robot_coordinates["aruco_markers"]
+            convert_marker_points = self._robot_xy
+        else:  # Legacy image coordinates need unmirroring.
+            self.field_points = self._unmirror(board_configuration["field_points"])
+            self.rectangle_points = self._unmirror(board_configuration["rectangle_points"])
+            saved_markers = board_configuration["aruco_markers"]
+            convert_marker_points = self._unmirror
         if self.rectangle_points.shape != (4, 2) or not cv2.isContourConvex(self.rectangle_points):
             raise ValueError("Board rectangle needs four corners in perimeter order.")
         self.marker_corners = {}
-        for marker in markers:
-            corners = marker_points(marker["corners"])
+        for marker in saved_markers:
+            corners = convert_marker_points(marker["corners"])
             if corners.shape != (4, 2):
                 raise ValueError("Each saved ArUco marker needs four corners.")
             self.marker_corners[(marker["dictionary"], marker["id"])] = corners
@@ -99,30 +104,38 @@ class BoardMapping:
 
     def map_to_frame(self, matches):
         """Return (field_points, rectangle_points), or None without a valid live mapping."""
-        reference, live = [], []
-        for name, marker_id, corners in matches:
-            saved = self.marker_corners.get((name, marker_id))
-            if saved is not None:
-                reference.append(saved)
-                live.append(corners.reshape(4, 2))
-        if not reference:
-            return None
-        transform, inliers = cv2.findHomography(
-            numpy.concatenate(reference), numpy.concatenate(live), cv2.RANSAC, 3.0)
-        if transform is None or not numpy.isfinite(transform).all() or inliers.sum() < 4:
-            return None
+        reference_marker_points, detected_marker_points = [], []
+        for dictionary_name, marker_id, corners in matches:
+            saved_marker_corners = self.marker_corners.get((dictionary_name, marker_id))
+            if saved_marker_corners is not None:
+                reference_marker_points.append(saved_marker_corners)
+                detected_marker_points.append(corners.reshape(4, 2))
+        if reference_marker_points:
+            homography_matrix, homography_inliers = cv2.findHomography(
+                numpy.concatenate(reference_marker_points), numpy.concatenate(detected_marker_points), cv2.RANSAC, 3.0)
+            if (homography_matrix is not None and
+                    numpy.isfinite(homography_matrix).all() and
+                    homography_inliers.sum() >= 4):
 
-        points = numpy.vstack((self.field_points, self.rectangle_points))
-        # A board crossing the transform's horizon cannot form a finite rectangle.
-        depth = points @ transform[2, :2] + transform[2, 2]
-        if not (numpy.all(depth > 1e-6) or numpy.all(depth < -1e-6)):
+                reference_geometry_points = numpy.vstack((self.field_points, self.rectangle_points))
+                # A board crossing the transform's horizon cannot form a finite rectangle.
+                projective_depths = reference_geometry_points @ homography_matrix[2, :2] + homography_matrix[2, 2]
+                if numpy.all(projective_depths > 1e-06) or numpy.all(projective_depths < -1e-06):
+                    mapped_geometry_pixels = cv2.perspectiveTransform(reference_geometry_points.reshape(-1, 1, 2), homography_matrix).reshape(-1, 2)
+                    mapped_rectangle_pixels = mapped_geometry_pixels[-4:]
+                    if (numpy.isfinite(mapped_geometry_pixels).all() and
+                            numpy.abs(mapped_geometry_pixels).max() <= 10000000.0 and
+                            cv2.isContourConvex(mapped_rectangle_pixels) and
+                            cv2.contourArea(mapped_rectangle_pixels) >= 1):
+                        return mapped_geometry_pixels[:-4], mapped_rectangle_pixels
+                    else:  # The mapped rectangle is invalid or too small.
+                        return None
+                else:  # The geometry crosses the homography horizon.
+                    return None
+            else:  # No finite homography with enough inliers was found.
+                return None
+        else:  # No detected markers match the saved board geometry.
             return None
-        mapped = cv2.perspectiveTransform(points.reshape(-1, 1, 2), transform).reshape(-1, 2)
-        rectangle = mapped[-4:]
-        if (not numpy.isfinite(mapped).all() or numpy.abs(mapped).max() > 1e7
-                or not cv2.isContourConvex(rectangle) or cv2.contourArea(rectangle) < 1):
-            return None
-        return mapped[:-4], rectangle
 
 
 def mask_rectangle(image, rectangle):

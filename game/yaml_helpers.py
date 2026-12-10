@@ -18,26 +18,26 @@ class _CompactDumper(yaml.SafeDumper):
 def load(path):
     path = pathlib.Path(path)
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        configuration = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as error:
         raise ValueError(f"Invalid YAML configuration in {path}: {error}") from error
-    if not isinstance(data, dict):
+    if not isinstance(configuration, dict):
         raise ValueError(f"Expected a YAML configuration mapping in {path}.")
-    return data
+    return configuration
 
 
 def save(path, data):
     path = pathlib.Path(path)
-    text = yaml.dump(data, Dumper=_CompactDumper, sort_keys=False, allow_unicode=True, width=120)
-    temporary = None
+    yaml_text = yaml.dump(data, Dumper=_CompactDumper, sort_keys=False, allow_unicode=True, width=120)
+    temporary_path = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as file:
-            temporary = pathlib.Path(file.name)
-            file.write(text)
+                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as configuration_file:
+            temporary_path = pathlib.Path(configuration_file.name)
+            configuration_file.write(yaml_text)
         if path.exists():
-            temporary.chmod(path.stat().st_mode & 0o777)
-        temporary.replace(path)
+            temporary_path.chmod(path.stat().st_mode & 0o777)
+        temporary_path.replace(path)
     finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)

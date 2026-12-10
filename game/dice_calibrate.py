@@ -79,13 +79,13 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
     def save_calibration(self):
         try:
             settings = {"hough": dict(self.hough_preview.settings)}
-            temporary = dice_preview.DICE_CALIBRATION_JSON.with_suffix(".json.tmp")
-            temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-            temporary.replace(dice_preview.DICE_CALIBRATION_JSON)
+            temporary_path = dice_preview.DICE_CALIBRATION_JSON.with_suffix(".json.tmp")
+            temporary_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+            temporary_path.replace(dice_preview.DICE_CALIBRATION_JSON)
         except (OSError, ValueError) as error:
             self.show_robot_message(f"Cannot save dice calibration: {error}")
-            return
-        self.show_robot_message(f"Saved sliders to {dice_preview.DICE_CALIBRATION_JSON.name}.")
+        else:  # The calibration sliders were saved successfully.
+            self.show_robot_message(f"Saved sliders to {dice_preview.DICE_CALIBRATION_JSON.name}.")
 
     def create_menus(self):
         self.create_file_menu()
@@ -179,52 +179,54 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
             if not isinstance(records, list):
                 raise ValueError("Expected a list of position and joint_offsets_deg records.")
             joint_offsets.OffsetMap(records)
-            config = yaml_helpers.load(dice_preview.BOWL_YAML)
-            config["joint_offsets"] = records
-            yaml_helpers.save(dice_preview.BOWL_YAML, config)
+            bowl_configuration = yaml_helpers.load(dice_preview.BOWL_YAML)
+            bowl_configuration["joint_offsets"] = records
+            yaml_helpers.save(dice_preview.BOWL_YAML, bowl_configuration)
         super().set_saved_offsets(records)
 
     def offset_marker_at(self, image_position):
-        if not self.show_joint_offsets:
-            return None
-        point = numpy.array([image_position.x(), image_position.y()])
-        for record in reversed(self.saved_offsets):
-            pixel = self.offset_pixel(record["position"])
-            if pixel is not None and numpy.max(numpy.abs(pixel - point)) <= 6:
-                return record
-        return None
+        selected_offset_record = None
+        if self.show_joint_offsets:
+            point = numpy.array([image_position.x(), image_position.y()])
+            for record in reversed(self.saved_offsets):
+                pixel = self.offset_pixel(record["position"])
+                if pixel is not None and numpy.max(numpy.abs(pixel - point)) <= 6:
+                    selected_offset_record = record
+                    break
+        return selected_offset_record
 
     def save_offsets(self):
         self.offset_controls.update_offsets()
-        if not self.offset_controls.save_button.isEnabled():
+        if self.offset_controls.save_button.isEnabled():
+            calibration_position_m = self.offset_controls.last_calibration_target_m
+            try:
+                records = yaml_helpers.load(dice_preview.BOWL_YAML).get("joint_offsets", [])
+                joint_offsets.OffsetMap(records)
+                existing = None
+                if records:
+                    distances = numpy.linalg.norm(
+                        numpy.asarray([record["position"][:2] for record in records]) - calibration_position_m[:2], axis=1)
+                    nearest_marker_index = int(numpy.argmin(distances))
+                    if distances[nearest_marker_index] <= OFFSET_MATCH_DISTANCE:
+                        existing = nearest_marker_index
+                record = {"position": numpy.round(calibration_position_m, 5).tolist(),
+                          "joint_offsets_deg": dict(zip(joint_offsets.ARM_JOINTS, self.sender.confirmed_joint_offsets_degrees.tolist()))}
+                if existing is not None:
+                    confirmation_answer = QtWidgets.QMessageBox.question(
+                        self, "Overwrite offsets?", "Overwrite the saved offsets within 1 cm of this position?",
+                        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+                    if confirmation_answer == QtWidgets.QMessageBox.Yes:
+                        records[existing] = record
+                    else:  # The overwrite was declined; leave the saved offsets unchanged.
+                        return
+                else:  # No saved marker is close enough; append a new record.
+                    records.append(record)
+                self.set_saved_offsets(records, persist=True)
+                self.show_robot_message(f"Saved offsets to {dice_preview.BOWL_YAML.name}.")
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                self.show_robot_message(f"Could not save offsets: {error}")
+        else:  # Wait for the requested robot position before saving.
             self.show_robot_message("Wait for the requested offset position to be reached before saving.")
-            return
-        position = self.offset_controls.last_move_position
-        try:
-            records = yaml_helpers.load(dice_preview.BOWL_YAML).get("joint_offsets", [])
-            joint_offsets.OffsetMap(records)
-            existing = None
-            if records:
-                distances = numpy.linalg.norm(
-                    numpy.asarray([record["position"][:2] for record in records]) - position[:2], axis=1)
-                nearest = int(numpy.argmin(distances))
-                if distances[nearest] <= OFFSET_MATCH_DISTANCE:
-                    existing = nearest
-            record = {"position": numpy.round(position, 5).tolist(),
-                      "joint_offsets_deg": dict(zip(joint_offsets.ARM_JOINTS, self.sender.confirmed_joint_offsets_degrees.tolist()))}
-            if existing is not None:
-                answer = QtWidgets.QMessageBox.question(
-                    self, "Overwrite offsets?", "Overwrite the saved offsets within 1 cm of this position?",
-                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
-                if answer != QtWidgets.QMessageBox.Yes:
-                    return
-                records[existing] = record
-            else:
-                records.append(record)
-            self.set_saved_offsets(records, persist=True)
-            self.show_robot_message(f"Saved offsets to {dice_preview.BOWL_YAML.name}.")
-        except (OSError, ValueError, TypeError, KeyError) as error:
-            self.show_robot_message(f"Could not save offsets: {error}")
 
     def delete_marker(self, record):
         try:
@@ -246,55 +248,53 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
             except Exception as error:
                 self.startup_state = "failed"
                 self.robot_message = f"Initial positioning failed: {error}"
-        if self.startup_state != "waiting":
-            return
-        if self.sender.node is None:
-            self.robot_message = self.sender.ros_initialization_error
-            return
-        if self.sender.pending_operation_future is not None:
-            return
-        if not self.sender.move_arm_home_client.service_is_ready():
-            self.robot_message = "Waiting for /move_arm_home to move the robot to its initial position…"
-            return
-        self.go_home()
+        if self.startup_state == 'waiting':
+            if self.sender.node is not None:
+                if self.sender.pending_operation_future is None:
+                    if self.sender.move_arm_home_client.service_is_ready():
+                        self.go_home()
+                    else:  # The initial homing request has not completed.
+                        self.robot_message = "Waiting for /move_arm_home to move the robot to its initial position…"
+            else:  # ROS initialization failed; show its error message.
+                self.robot_message = self.sender.ros_initialization_error
 
     def go_home(self):
-        if self.preview_only:
+        if not self.preview_only:
+            if self.sender.pending_operation_future is None:
+                try:
+                    self.robot_message = self.sender.move_arm_home()
+                    self.startup_future = self.sender.pending_operation_future
+                    self.startup_state = "moving" if self.startup_future is not None else "failed"
+                except Exception as error:
+                    self.startup_state = "failed"
+                    self.robot_message = f"Initial positioning failed: {error}"
+                self.statusBar().showMessage(self.robot_message)
+            else:  # Another robot request is still in progress.
+                self.statusBar().showMessage("Waiting for the previous robot request.")
+        else:  # The initial robot pose is not yet confirmed.
             self.statusBar().showMessage(self.robot_message)
-            return
-        if self.sender.pending_operation_future is not None:
-            self.statusBar().showMessage("Waiting for the previous robot request.")
-            return
-        try:
-            self.robot_message = self.sender.move_arm_home()
-            self.startup_future = self.sender.pending_operation_future
-            self.startup_state = "moving" if self.startup_future is not None else "failed"
-        except Exception as error:
-            self.startup_state = "failed"
-            self.robot_message = f"Initial positioning failed: {error}"
-        self.statusBar().showMessage(self.robot_message)
 
     def roll_detected_dice(self):
         center = self.hough_preview.center
-        if center is None:
+        if center is not None:
+            self.roll_dice(center)
+        else:  # No confirmed dice pip center is available.
             self.show_robot_message("No dice dots detected.")
-            return
-        self.roll_dice(center)
 
     def roll_dice(self, image_position, *, move_to_pickup_only=False):
         """Roll or move to dice at an original-camera image position."""
-        if self.startup_state != "ready":
+        if self.startup_state == 'ready':
+            pickup_position_m = self.dice_position(image_position)
+            if pickup_position_m is None:
+                self.robot_message = "Dice position unavailable: " + self.position_status
+            else:  # The dice position is valid; request the roll.
+                joint_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
+                self.robot_message = self.sender.roll_dice(pickup_position_m, joint_offsets_degrees=joint_offsets_degrees, move_to_pickup_only=move_to_pickup_only)
+                self.hough_preview.reset_tracking()
+                self.offset_controls.update_offsets()
+            self.statusBar().showMessage(self.robot_message)
+        else:  # Wait for initial homing or display the current robot error.
             self.statusBar().showMessage(self.robot_message or "Waiting for the robot's initial position.")
-            return
-        position = self.dice_position(image_position)
-        if position is None:
-            self.robot_message = "Dice position unavailable: " + self.position_status
-        else:
-            offsets = numpy.round(joint_offsets.interpolate(position, self.offset_mapping), 3)
-            self.robot_message = self.sender.roll_dice(position, joint_offsets_degrees=offsets, move_to_pickup_only=move_to_pickup_only)
-            self.hough_preview.reset_tracking()
-            self.offset_controls.update_offsets()
-        self.statusBar().showMessage(self.robot_message)
 
     def show_context_menu(self, image_position, global_position):
         self.menu_open = True
@@ -314,7 +314,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
                 menu.addAction(self.robot_message or "Waiting for the robot's initial position").setEnabled(False)
             if position is None:
                 menu.addAction("Position unavailable: " + self.position_status).setEnabled(False)
-            else:
+            else:  # Show the valid grasp coordinates in the menu.
                 x, y, z = position * 1000
                 menu.addAction(f"Grasp: X={x:.1f} Y={y:.1f} Z={z:.1f} mm").setEnabled(False)
             selected = menu.exec_(global_position)
@@ -344,13 +344,13 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    app = preview_dialog.create_application()
+    application = preview_dialog.create_application()
     video_file = RECORDING_FILE.parent / PLAY_FROM_RECORDING if PLAY_FROM_RECORDING else RECORDING_FILE
     with preview_dialog.VideoSource(dice_preview.CAMERA_URL, do_record=DO_RECORD, play_from_recording=bool(PLAY_FROM_RECORDING),
                                     recording_file=video_file) as source:
         window = DiceCalibrationWindow(source)
         window.show()
-        return app.exec_()
+        return application.exec_()
 
 
 if __name__ == "__main__":

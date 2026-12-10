@@ -20,21 +20,21 @@ def arduino_ports():
     FT232H. Opening a port can reset the device connected to it.
     """
     try:
-        remembered = json.loads((ROOT / "device_info.json").read_text())
+        saved_device_information = json.loads((ROOT / "device_info.json").read_text())
     except (OSError, ValueError):
-        remembered = {}
-    result = []
+        saved_device_information = {}
+    matching_ports = []
     for port in serial.tools.list_ports.comports():
-        known_identity = (
-            bool(remembered.get("serial_number"))
-            and port.serial_number == remembered["serial_number"]
-            and port.vid == remembered.get("vid")
-            and port.pid == remembered.get("pid")
+        matches_saved_identity = (
+            bool(saved_device_information.get("serial_number"))
+            and port.serial_number == saved_device_information["serial_number"]
+            and port.vid == saved_device_information.get("vid")
+            and port.pid == saved_device_information.get("pid")
         )
-        if (port.vid, port.pid) in UNO_USB_IDS or known_identity:
-            result.append(port)
-    return sorted(result, key=lambda port: (
-        port.serial_number != remembered.get("serial_number"), port.device))
+        if (port.vid, port.pid) in UNO_USB_IDS or matches_saved_identity:
+            matching_ports.append(port)
+    return sorted(matching_ports, key=lambda port: (
+        port.serial_number != saved_device_information.get("serial_number"), port.device))
 
 
 class LcdConnection:
@@ -51,10 +51,10 @@ class LcdConnection:
             time.sleep(2.0)
             self.serial.reset_input_buffer()
             response = self.request("HELLO", "READY ", timeout=3.0)
-            parts = response.split()
-            if len(parts) != 5 or parts[1] != PROTOCOL or parts[2:4] != ["16", "2"]:
+            handshake_parts = response.split()
+            if len(handshake_parts) != 5 or handshake_parts[1] != PROTOCOL or handshake_parts[2:4] != ["16", "2"]:
                 raise ConnectionError("This port is not running the 16x2 LCD control firmware.")
-            self.address = parts[4]
+            self.address = handshake_parts[4]
         except Exception:
             self.close()
             raise
@@ -69,32 +69,32 @@ class LcdConnection:
         if self.serial is None:
             raise ConnectionError("Arduino is disconnected.")
         self.serial.write((command + "\n").encode("ascii"))
-        deadline = time.monotonic() + timeout
-        received = bytearray()
-        while time.monotonic() < deadline:
-            chunk = self.serial.read_until(b"\n")
-            received.extend(chunk)
-            if len(received) > 256:
+        response_deadline_timestamp = time.monotonic() + timeout
+        response_buffer = bytearray()
+        while time.monotonic() < response_deadline_timestamp:
+            response_chunk = self.serial.read_until(b"\n")
+            response_buffer.extend(response_chunk)
+            if len(response_buffer) > 256:
                 raise ConnectionError("Arduino sent an invalid response.")
-            if not received.endswith(b"\n"):
-                continue
-            line = received.decode("ascii", errors="replace").strip()
-            received.clear()
-            if line.startswith("ERR "):
-                raise ConnectionError("Arduino: " + line[4:])
-            if line.startswith(expected):
-                return line
-            if line.startswith("READY "):
-                raise ConnectionError("Arduino restarted; reconnecting and restoring the display.")
+            if response_buffer.endswith(b'\n'):
+                response_line = response_buffer.decode("ascii", errors="replace").strip()
+                response_buffer.clear()
+                if response_line.startswith("ERR "):
+                    raise ConnectionError("Arduino: " + response_line[4:])
+                if response_line.startswith(expected):
+                    return response_line
+                else:  # This line is not the expected command response.
+                    if response_line.startswith("READY "):
+                        raise ConnectionError("Arduino restarted; reconnecting and restoring the display.")
         raise TimeoutError("No response from Arduino. Check the USB connection and LCD firmware.")
 
     def write_rows(self, row1, row2):
-        rows = (row1, row2)
-        for row in rows:
+        display_rows = (row1, row2)
+        for row in display_rows:
             if len(row) > 16 or any(ord(char) < 32 or ord(char) > 126 for char in row):
                 raise ValueError("Each row supports at most 16 printable ASCII characters.")
-        payload = "".join(row.ljust(16) for row in rows).encode("ascii").hex().upper()
-        self.request("TEXT " + payload, "OK TEXT")
+        row_payload_hex = "".join(row.ljust(16) for row in display_rows).encode("ascii").hex().upper()
+        self.request("TEXT " + row_payload_hex, "OK TEXT")
 
     def clear(self):
         self.request("CLEAR", "OK CLEAR")
@@ -110,8 +110,8 @@ class LcdConnection:
         response = self.request("STATUS", "STATE ").split()
         if len(response) != 3 or response[1] not in ("0", "1") or len(response[2]) != 64:
             raise ConnectionError("Arduino sent an invalid display status.")
-        text = bytes.fromhex(response[2]).decode("ascii")
-        return {"backlight": response[1] == "1", "rows": [text[:16], text[16:]],
+        display_text = bytes.fromhex(response[2]).decode("ascii")
+        return {"backlight": response[1] == "1", "rows": [display_text[:16], display_text[16:]],
                 "port": self.port, "address": self.address}
 
     def ping(self):

@@ -222,8 +222,8 @@ def validate_settings(settings):
 
 
 def load_settings(path):
-    with pathlib.Path(path).open("r", encoding="utf-8") as file:
-        settings = json.load(file)
+    with pathlib.Path(path).open("r", encoding="utf-8") as settings_file:
+        settings = json.load(settings_file)
     # Existing saves predate the base-center slider; retain all their tuned values.
     if isinstance(settings, dict) and isinstance(settings.get("colors"), dict):
         for values in settings["colors"].values():
@@ -236,12 +236,12 @@ def save_settings(path, settings):
     settings = validate_settings(settings)
     path = pathlib.Path(path)
     # Replacing a completed temporary file preserves the previous save on failure.
-    temporary = path.with_name(path.name + ".tmp")
+    temporary_path = path.with_name(path.name + ".tmp")
     try:
-        temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(path)
+        temporary_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+        temporary_path.replace(path)
     finally:
-        temporary.unlink(missing_ok=True)
+        temporary_path.unlink(missing_ok=True)
 
 
 def detect_pieces(frame, values, *, region=None):
@@ -251,19 +251,19 @@ def detect_pieces(frame, values, *, region=None):
         raise ValueError(f"Unknown color space: {color_space}")
     if color_space in ("hsv", "hsv*lab"):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        lower = (values["h_min"], values["s_min"], values["v_min"])
-        upper = (values["h_max"], values["s_max"], values["v_max"])
-        if lower[0] <= upper[0]:
-            mask = cv2.inRange(hsv, lower, upper)
-        else:
-            low_red = cv2.inRange(hsv, (0, *lower[1:]), upper)
-            high_red = cv2.inRange(hsv, lower, (179, *upper[1:]))
+        lower_color_bounds = (values["h_min"], values["s_min"], values["v_min"])
+        upper_color_bounds = (values["h_max"], values["s_max"], values["v_max"])
+        if lower_color_bounds[0] <= upper_color_bounds[0]:
+            mask = cv2.inRange(hsv, lower_color_bounds, upper_color_bounds)
+        else:  # The hue interval wraps through red at the HSV boundary.
+            low_red = cv2.inRange(hsv, (0, *lower_color_bounds[1:]), upper_color_bounds)
+            high_red = cv2.inRange(hsv, lower_color_bounds, (179, *upper_color_bounds[1:]))
             mask = cv2.bitwise_or(low_red, high_red)
     if color_space in ("lab", "hsv*lab"):
         lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
-        lower = (values["l_min"], values["a_min"], values["b_min"])
-        upper = (values["l_max"], values["a_max"], values["b_max"])
-        lab_mask = cv2.inRange(lab, lower, upper)
+        lower_color_bounds = (values["l_min"], values["a_min"], values["b_min"])
+        upper_color_bounds = (values["l_max"], values["a_max"], values["b_max"])
+        lab_mask = cv2.inRange(lab, lower_color_bounds, upper_color_bounds)
         # Normalize the product so matching pixels stay 255 rather than overflowing.
         mask = cv2.multiply(mask, lab_mask, scale=1 / 255) if color_space == "hsv*lab" else lab_mask
 
@@ -280,18 +280,16 @@ def detect_pieces(frame, values, *, region=None):
     if region is not None:
         mask = cv2.bitwise_and(mask, region)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    accepted = []
+    accepted_contours = []
     for contour in contours:
-        area = cv2.contourArea(contour)
-        if area <= 0 or not values["min_area"] <= area <= values["max_area"]:
-            continue
-        perimeter = cv2.arcLength(contour, True)
-        if perimeter <= 0:
-            continue
-        circularity = min(1.0, 4.0 * math.pi * area / (perimeter * perimeter))
-        if circularity >= values["min_circularity"]:
-            accepted.append(contour)
-    return mask, accepted
+        contour_area_px2 = cv2.contourArea(contour)
+        if contour_area_px2 > 0 and values['min_area'] <= contour_area_px2 <= values['max_area']:
+            contour_perimeter_px = cv2.arcLength(contour, True)
+            if contour_perimeter_px > 0:
+                circularity = min(1.0, 4.0 * math.pi * contour_area_px2 / (contour_perimeter_px * contour_perimeter_px))
+                if circularity >= values["min_circularity"]:
+                    accepted_contours.append(contour)
+    return mask, accepted_contours
 
 
 @dataclasses.dataclass(frozen=True)
@@ -329,37 +327,39 @@ def measure_rectangle(rectangle, contour, mask):
     first_length = numpy.linalg.norm(corners[1] - corners[0])
     second_length = numpy.linalg.norm(corners[3] - corners[0])
     # Height must follow the mirror axis; never silently rotate the base split.
-    if second_length > first_length + 1e-6:
-        return None
-    height, width = float(first_length), float(second_length)
-    if width <= 0 or height <= 0:
-        return None
-    direction = (corners[1] - corners[0]) / height
-    divider = numpy.array([(corners[0] + corners[1]) / 2,
-                        (corners[3] + corners[2]) / 2])
+    if not second_length > first_length + 1e-06:
+        height, width = float(first_length), float(second_length)
+        if not width <= 0 and (not height <= 0):
+            direction = (corners[1] - corners[0]) / height
+            divider = numpy.array([(corners[0] + corners[1]) / 2,
+                                (corners[3] + corners[2]) / 2])
 
-    # Isolate the contour so neighbouring blobs cannot contribute to its base vote.
-    x, y, w, h = cv2.boundingRect(contour)
-    x0, y0 = max(0, x), max(0, y)
-    x1, y1 = min(mask.shape[1], x + w), min(mask.shape[0], y + h)
-    first_area = second_area = 0.0
-    if x1 > x0 and y1 > y0:
-        region = numpy.zeros((y1 - y0, x1 - x0), numpy.uint8)
-        cv2.fillPoly(region, [contour - (x0, y0)], 255)
-        ys, xs = numpy.nonzero(cv2.bitwise_and(mask[y0:y1, x0:x1], region))
-        points = numpy.column_stack((xs + x0, ys + y0))
-        distance = (points - corners[0]) @ direction - height / 2
-        # Pixels whose centers lie exactly on the split contribute equally to both halves.
-        on_split = numpy.count_nonzero(numpy.abs(distance) <= 1e-6)
-        first_area = float(numpy.count_nonzero(distance < -1e-6) + on_split / 2)
-        second_area = float(numpy.count_nonzero(distance > 1e-6) + on_split / 2)
+            # Isolate the contour so neighbouring blobs cannot contribute to its base vote.
+            x, y, w, h = cv2.boundingRect(contour)
+            x0, y0 = max(0, x), max(0, y)
+            x1, y1 = min(mask.shape[1], x + w), min(mask.shape[0], y + h)
+            first_area = second_area = 0.0
+            if x1 > x0 and y1 > y0:
+                region = numpy.zeros((y1 - y0, x1 - x0), numpy.uint8)
+                cv2.fillPoly(region, [contour - (x0, y0)], 255)
+                ys, xs = numpy.nonzero(cv2.bitwise_and(mask[y0:y1, x0:x1], region))
+                points = numpy.column_stack((xs + x0, ys + y0))
+                distance = (points - corners[0]) @ direction - height / 2
+                # Pixels whose centers lie exactly on the split contribute equally to both halves.
+                on_split = numpy.count_nonzero(numpy.abs(distance) <= 1e-6)
+                first_area = float(numpy.count_nonzero(distance < -1e-6) + on_split / 2)
+                second_area = float(numpy.count_nonzero(distance > 1e-6) + on_split / 2)
 
-    base_edge = None
-    if first_area > second_area:
-        base_edge = corners[[0, 3]]
-    elif second_area > first_area:
-        base_edge = corners[[1, 2]]
-    return RectangleMeasurement(width, height, divider, base_edge)
+            base_edge = None
+            if first_area > second_area:
+                base_edge = corners[[0, 3]]
+            elif second_area > first_area:
+                base_edge = corners[[1, 2]]
+            return RectangleMeasurement(width, height, divider, base_edge)
+        else:  # The measured rectangle has no usable width or height.
+            return None
+    else:  # The rectangle height does not follow the mirror axis.
+        return None
 
 
 def estimate_base_center(axis, measurement, offset_percent):
@@ -371,15 +371,18 @@ def estimate_base_center(axis, measurement, offset_percent):
     t = blend * offset_percent / 100.0
     if t == 0:
         return center
-    if measurement.base_edge is None:
-        return None
-    # Use the endpoint towards the heavier half, keeping the point on the mirror line.
-    base_midpoint = measurement.base_edge.mean(axis=0)
-    towards_base = float((base_midpoint - center) @ (end - start))
-    if abs(towards_base) <= 1e-6:
-        return None
-    base = end if towards_base > 0 else start
-    return center + t * (base - center)
+    else:  # The base-center offset needs a reliable base direction.
+        if measurement.base_edge is not None:
+            # Use the endpoint towards the heavier half, keeping the point on the mirror line.
+            base_midpoint = measurement.base_edge.mean(axis=0)
+            towards_base = float((base_midpoint - center) @ (end - start))
+            if not abs(towards_base) <= 1e-06:
+                base = end if towards_base > 0 else start
+                return center + t * (base - center)
+            else:  # The base direction is too close to the axis midpoint.
+                return None
+        else:  # The heavier rectangle edge could not be determined.
+            return None
 
 
 def draw_rectangle_measurements(image, rectangle, measurement, *,
@@ -390,18 +393,17 @@ def draw_rectangle_measurements(image, rectangle, measurement, *,
     if show_base_edge and measurement.base_edge is not None:
         edge = measurement.base_edge.round().astype(numpy.int32)
         cv2.line(image, tuple(edge[0]), tuple(edge[1]), (255, 0, 255), 5, cv2.LINE_AA)
-    if not show_labels:
-        return
-    label = (f"W:{measurement.width:.0f} H:{measurement.height:.0f} "
-             f"ratio:{measurement.height / measurement.width:.2f}")
-    if measurement.base_edge is None:
-        label += " tie"
-    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.4
-    (text_width, text_height), baseline = cv2.getTextSize(label, font, scale, 1)
-    x = max(0, min(round(float(rectangle[:, 0].min())), image.shape[1] - text_width - 1))
-    y = max(text_height + 1, min(round(float(rectangle[:, 1].min())) - 6,
-                                image.shape[0] - baseline - 1))
-    cv2.putText(image, label, (x, y), font, scale, (0, 0, 0), 1, cv2.LINE_AA)
+    if show_labels:
+        label = (f"W:{measurement.width:.0f} H:{measurement.height:.0f} "
+                 f"ratio:{measurement.height / measurement.width:.2f}")
+        if measurement.base_edge is None:
+            label += " tie"
+        font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.4
+        (text_width, text_height), baseline = cv2.getTextSize(label, font, scale, 1)
+        x = max(0, min(round(float(rectangle[:, 0].min())), image.shape[1] - text_width - 1))
+        y = max(text_height + 1, min(round(float(rectangle[:, 1].min())) - 6,
+                                    image.shape[0] - baseline - 1))
+        cv2.putText(image, label, (x, y), font, scale, (0, 0, 0), 1, cv2.LINE_AA)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -434,50 +436,50 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
         numpy.maximum(combined_mask, mask * alpha, out=combined_mask)
         background_alpha = max(background_alpha, alpha)
         for contour in contours:
-            rectangle = measurement = center = None
+            rectangle = rectangle_measurements = center = None
             axis = fit_symmetry_axis(contour, values)
             if axis is not None:
                 axis_count += 1
                 rectangle = fit_symmetry_rectangle(contour, axis)
                 if rectangle is not None:
-                    measurement = measure_rectangle(rectangle, contour, mask)
-                    if measurement is not None:
-                        center = estimate_base_center(axis, measurement, values["base_offset_percent"])
-            else:
+                    rectangle_measurements = measure_rectangle(rectangle, contour, mask)
+                    if rectangle_measurements is not None:
+                        center = estimate_base_center(axis, rectangle_measurements, values["base_offset_percent"])
+            else:  # No reliable symmetry axis exists; use the area centroid.
                 # Use the shape's area centroid when no reliable symmetry axis exists.
-                moments = cv2.moments(contour)
-                if moments["m00"] > 0:
-                    center = numpy.array([moments["m10"], moments["m01"]]) / moments["m00"]
-            detections.append(DetectedContour(color, contour, axis, rectangle, measurement, center))
+                contour_moments = cv2.moments(contour)
+                if contour_moments["m00"] > 0:
+                    center = numpy.array([contour_moments["m10"], contour_moments["m01"]]) / contour_moments["m00"]
+            detections.append(DetectedContour(color, contour, axis, rectangle, rectangle_measurements, center))
 
-    result = frame.copy()
+    annotated_frame = frame.copy()
     if active_colors:
-        result = cv2.addWeighted(frame, 1.0 - background_alpha,
+        annotated_frame = cv2.addWeighted(frame, 1.0 - background_alpha,
                                  cv2.cvtColor(combined_mask, cv2.COLOR_GRAY2BGR), 1, 0, dtype=cv2.CV_8U)
     if display["contours"]:
         contours = [detection.contour for detection in detections]
-        cv2.drawContours(result, contours, -1, (0, 255, 0), 1)
+        cv2.drawContours(annotated_frame, contours, -1, (0, 255, 0), 1)
     for detection in detections:
         if detection.rectangle is not None:
             if detection.measurement is not None:
                 draw_rectangle_measurements(
-                    result, detection.rectangle, detection.measurement, show_midpoint=display["lines"],
+                    annotated_frame, detection.rectangle, detection.measurement, show_midpoint=display["lines"],
                     show_base_edge=display["lines"], show_labels=display["labels"])
             if display["lines"]:
                 corners = detection.rectangle.round().astype(numpy.int32)
-                cv2.polylines(result, [corners], True, (0, 255, 255), 2, cv2.LINE_AA)
+                cv2.polylines(annotated_frame, [corners], True, (0, 255, 255), 2, cv2.LINE_AA)
         if display["lines"] and detection.axis is not None:
-            cv2.line(result, detection.axis.start, detection.axis.end, (255, 255, 0), 2, cv2.LINE_AA)
+            cv2.line(annotated_frame, detection.axis.start, detection.axis.end, (255, 255, 0), 2, cv2.LINE_AA)
     pieces = []
     for detection in detections:
         if detection.center is not None:
             if display["base_centers"]:
                 point = tuple(int(round(coordinate)) for coordinate in detection.center)
-                cv2.circle(result, point, 6, (0, 0, 0), -1, cv2.LINE_AA)
-                cv2.circle(result, point, 4, (255, 255, 255), -1, cv2.LINE_AA)
-                cv2.circle(result, point, 2, COLOR_BGR[detection.color], -1, cv2.LINE_AA)
+                cv2.circle(annotated_frame, point, 6, (0, 0, 0), -1, cv2.LINE_AA)
+                cv2.circle(annotated_frame, point, 4, (255, 255, 255), -1, cv2.LINE_AA)
+                cv2.circle(annotated_frame, point, 2, COLOR_BGR[detection.color], -1, cv2.LINE_AA)
             pieces.append((detection.color, detection.contour, detection.center))
-    return result, pieces, len(detections), axis_count
+    return annotated_frame, pieces, len(detections), axis_count
 
 
 class SliderRow(QtWidgets.QWidget):
@@ -544,20 +546,20 @@ class BlendSlider(QtWidgets.QSlider):
         if event.button() == QtCore.Qt.LeftButton:
             self.setSliderDown(True)
             self._move_to(event)
-        else:
+        else:  # Forward other mouse buttons to the standard slider.
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         if self.isSliderDown():
             self._move_to(event)
-        else:
+        else:  # No left-button drag is active; use the standard slider.
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton and self.isSliderDown():
             self._move_to(event)
             self.setSliderDown(False)
-        else:
+        else:  # Forward other button releases to the standard slider.
             super().mouseReleaseEvent(event)
 
 
@@ -660,10 +662,10 @@ class ControlsDialog(QtWidgets.QWidget):
         box = QtWidgets.QGroupBox(title)
         group_layout = QtWidgets.QVBoxLayout(box)
         for spec in specs:
-            row = SliderRow(spec)
-            row.changed.connect(lambda c=color, k=spec.key: self._value_changed(c, k))
-            self.rows[color][spec.key] = row
-            group_layout.addWidget(row)
+            slider_row = SliderRow(spec)
+            slider_row.changed.connect(lambda c=color, k=spec.key: self._value_changed(c, k))
+            self.rows[color][spec.key] = slider_row
+            group_layout.addWidget(slider_row)
         return box
 
     def _update_color_range_visibility(self, color):

@@ -28,9 +28,9 @@ RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.
 
 
 def write_joint_offsets(records):
-    data = yaml_helpers.load(board_helpers.BOARD_YAML)
-    data["joint_offsets"] = records
-    yaml_helpers.save(board_helpers.BOARD_YAML, data)
+    board_configuration = yaml_helpers.load(board_helpers.BOARD_YAML)
+    board_configuration["joint_offsets"] = records
+    yaml_helpers.save(board_helpers.BOARD_YAML, board_configuration)
 
 
 def draw_tilt_circle(image, projection, shoulder, radius):
@@ -40,15 +40,13 @@ def draw_tilt_circle(image, projection, shoulder, radius):
               for angle in angles]
     height, width = image.shape[:2]
     for start, end in zip(points, points[1:]):
-        if start is None or end is None:
-            continue
-        segment = numpy.asarray([start, end])
-        if not numpy.isfinite(segment).all() or numpy.abs(segment).max() > 1e8:
-            continue
-        start, end = (tuple(map(int, point)) for point in segment.round())
-        visible, start, end = cv2.clipLine((0, 0, width, height), start, end)
-        if visible:
-            cv2.line(image, start, end, (0, 0, 0), 2, cv2.LINE_AA)
+        if start is not None and end is not None:
+            segment = numpy.asarray([start, end])
+            if numpy.isfinite(segment).all() and (numpy.abs(segment).max() <= 100000000.0):
+                start, end = (tuple(map(int, point)) for point in segment.round())
+                visible, start, end = cv2.clipLine((0, 0, width, height), start, end)
+                if visible:
+                    cv2.line(image, start, end, (0, 0, 0), 2, cv2.LINE_AA)
 
 
 class BoardCalibrationWindow(board_preview.BoardWindow):
@@ -129,7 +127,7 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
             setup.piece_detection.save_settings(setup.piece_detection.SETTINGS_FILE, self.piece_controls.settings())
         except (OSError, ValueError) as error:
             self.piece_controls.status.setText(f"Could not save piece settings: {error}")
-        else:
+        else:  # The piece settings were saved successfully.
             self.piece_controls.status.setText("Saved color and algorithm settings for all four colors.")
 
     def reload_piece_settings(self):
@@ -137,7 +135,7 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
             settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
         except (OSError, ValueError) as error:
             self.piece_controls.status.setText(f"Could not reload piece settings: {error}")
-        else:
+        else:  # The piece settings were loaded successfully.
             self.piece_controls.apply_settings(settings)
             self.piece_controls.status.setText("Reloaded color and algorithm settings for all four colors.")
 
@@ -165,32 +163,31 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
 
     def move_robot_to(self, position, *, piece=None):
         gripper_tilt_degrees = self.automatic_tilt_degrees(position)
-        if gripper_tilt_degrees is None:
-            return
-        target = numpy.asarray(position, dtype=float).copy()
-        target[2] += board_helpers.PICKUP_HEIGHT
-        lifted = target.copy()
-        lifted[2] += board_helpers.LIFT_HEIGHT
-        try:
-            lifted_tilt_degrees = self.sender.automatic_tilt_degrees(lifted, board_helpers.TILT_TABLE_HEIGHTS[1])
-            pieces = self.piece_snapshot(piece, gripper_tilt_degrees) if piece is not None else ()
-        except ValueError as error:
-            self.statusBar().showMessage(f"Cannot move robot: {error}.")
-            return
-        # Match the three decimals displayed by the degree controls.
-        offsets = numpy.round(joint_offsets.interpolate(target, self.offset_mapping), 3)
-        previous = self.sender.pending_operation_future
-        message = self.sender.plan(target, lifted, pickup_tilt_degrees=gripper_tilt_degrees,
-                                   lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets_degrees=offsets,
-                                   move_to_pickup_only=True,
-                                   pieces=pieces, grasp_height=board_helpers.PICKUP_HEIGHT)
-        self.statusBar().showMessage(message)
-        if self.sender.pending_operation_future is not previous:
-            self.offset_controls.update_offsets()
-            for edit, value in zip(self.offset_controls.edits, offsets):
-                edit.blockSignals(True)
-                edit.setText(f"{value:.3f}")
-                edit.blockSignals(False)
+        if gripper_tilt_degrees is not None:
+            pickup_position_m = numpy.asarray(position, dtype=float).copy()
+            pickup_position_m[2] += board_helpers.PICKUP_HEIGHT
+            lifted_position_m = pickup_position_m.copy()
+            lifted_position_m[2] += board_helpers.LIFT_HEIGHT
+            try:
+                lifted_tilt_degrees = self.sender.automatic_tilt_degrees(lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])
+                pieces = self.piece_snapshot(piece, gripper_tilt_degrees) if piece is not None else ()
+            except ValueError as error:
+                self.statusBar().showMessage(f"Cannot move robot: {error}.")
+            else:  # The target and its tilt angles are ready for planning.
+                # Match the three decimals displayed by the degree controls.
+                joint_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
+                previous_operation_future = self.sender.pending_operation_future
+                message = self.sender.plan(pickup_position_m, lifted_position_m, pickup_tilt_degrees=gripper_tilt_degrees,
+                                           lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets_degrees=joint_offsets_degrees,
+                                           move_to_pickup_only=True,
+                                           pieces=pieces, grasp_height=board_helpers.PICKUP_HEIGHT)
+                self.statusBar().showMessage(message)
+                if self.sender.pending_operation_future is not previous_operation_future:
+                    self.offset_controls.update_offsets()
+                    for edit, value in zip(self.offset_controls.offset_edits, joint_offsets_degrees):
+                        edit.blockSignals(True)
+                        edit.setText(f"{value:.3f}")
+                        edit.blockSignals(False)
 
     def move_piece_to_field(self, piece):
         field_id, accepted = QtWidgets.QInputDialog.getInt(
@@ -200,34 +197,35 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
 
     def save_offsets(self):
         self.offset_controls.update_offsets()
-        if not self.offset_controls.save_button.isEnabled():
+        if self.offset_controls.save_button.isEnabled():
+            measured_position_xy_m = self.offset_controls.last_calibration_target_m[:2].copy()
+            joint_offsets_degrees = self.sender.confirmed_joint_offsets_degrees.copy()
+            try:
+                distances = numpy.linalg.norm(board_helpers.FIELD_POSITIONS[:, :2] - measured_position_xy_m, axis=1)
+                field_id = int(numpy.argmin(distances))
+                if distances[field_id] > OFFSET_MATCH_DISTANCE:
+                    raise ValueError("Move the robot to a field before saving offsets.")
+                saved_offset_records = board_helpers.load_joint_offsets()
+                existing = next((index for index, offset_record in enumerate(saved_offset_records) if offset_record["field_id"] == field_id), None)
+                offset_record = {"field_id": field_id,
+                        "joint_offsets_deg": dict(zip(board_helpers.ARM_JOINTS, joint_offsets_degrees.tolist()))}
+                if existing is not None:
+                    confirmation_answer = QtWidgets.QMessageBox.question(
+                        self, "Overwrite offsets?",
+                        f"Overwrite saved offsets for field {field_id}?",
+                        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+                    if confirmation_answer == QtWidgets.QMessageBox.Yes:
+                        saved_offset_records[existing] = offset_record
+                    else:  # The overwrite was declined; leave the saved offsets unchanged.
+                        return
+                else:  # This field has no saved offsets yet.
+                    saved_offset_records.append(offset_record)
+                self.set_saved_offsets(saved_offset_records, persist=True)
+                self.statusBar().showMessage(f"Saved offsets for field {field_id} to {board_helpers.BOARD_YAML.name}.")
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                self.statusBar().showMessage(f"Could not save offsets: {error}")
+        else:  # Wait for the requested robot position before saving.
             self.statusBar().showMessage("Wait for the requested offset position to be reached before saving.")
-            return
-        measured = self.offset_controls.last_move_position[:2].copy()
-        offsets = self.sender.confirmed_joint_offsets_degrees.copy()
-        try:
-            distances = numpy.linalg.norm(board_helpers.FIELD_POSITIONS[:, :2] - measured, axis=1)
-            field_id = int(numpy.argmin(distances))
-            if distances[field_id] > OFFSET_MATCH_DISTANCE:
-                raise ValueError("Move the robot to a field before saving offsets.")
-            pairs = board_helpers.load_joint_offsets()
-            existing = next((index for index, pair in enumerate(pairs) if pair["field_id"] == field_id), None)
-            pair = {"field_id": field_id,
-                    "joint_offsets_deg": dict(zip(board_helpers.ARM_JOINTS, offsets.tolist()))}
-            if existing is not None:
-                answer = QtWidgets.QMessageBox.question(
-                    self, "Overwrite offsets?",
-                    f"Overwrite saved offsets for field {field_id}?",
-                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
-                if answer != QtWidgets.QMessageBox.Yes:
-                    return
-                pairs[existing] = pair
-            else:
-                pairs.append(pair)
-            self.set_saved_offsets(pairs, persist=True)
-            self.statusBar().showMessage(f"Saved offsets for field {field_id} to {board_helpers.BOARD_YAML.name}.")
-        except (OSError, ValueError, TypeError, KeyError) as error:
-            self.statusBar().showMessage(f"Could not save offsets: {error}")
 
     def delete_marker(self, marker):
         try:
@@ -269,7 +267,7 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
             if target is None:
                 move_position = menu.addAction("Position unavailable — keep the ArUco markers visible")
                 move_position.setEnabled(False)
-            else:
+            else:  # The target is a measured position between board fields.
                 x, y, z = target * 1000.0
                 add_move_action(f"Move robot to X={x:.1f} Y={y:.1f} Z={z:.1f} mm",
                                 lambda: self.move_robot_to(target), True)
@@ -311,7 +309,7 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
 
 
 def main():
-    app = preview_dialog.create_application()
+    application = preview_dialog.create_application()
     video_file = RECORDING_FILE.parent / PLAY_FROM_RECORDING if PLAY_FROM_RECORDING else RECORDING_FILE
     with preview_dialog.VideoSource(board_preview.CAMERA_URL, do_record=DO_RECORD, play_from_recording=bool(PLAY_FROM_RECORDING),
                                     recording_file=video_file) as source:
@@ -319,7 +317,7 @@ def main():
         try:
             window = BoardCalibrationWindow(source, sender)
             window.show()
-            return app.exec_()
+            return application.exec_()
         finally:
             sender.close()
 

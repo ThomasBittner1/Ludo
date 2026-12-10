@@ -29,7 +29,7 @@ class LcdWindow(QtWidgets.QWidget):
         layout.addWidget(hint)
 
         self.row_fields = []
-        for index, initial in enumerate(self.worker.rows):
+        for index, initial in enumerate(self.worker.desired_rows):
             row = QtWidgets.QHBoxLayout()
             row.addWidget(QtWidgets.QLabel("Row " + str(index + 1)))
             field = QtWidgets.QLineEdit(initial)
@@ -60,21 +60,21 @@ class LcdWindow(QtWidgets.QWidget):
         self.clear_button.clicked.connect(self.clear_display)
         controls.addWidget(self.clear_button)
         controls.addStretch()
-        self.backlight = QtWidgets.QCheckBox("Backlight")
-        self.backlight.setObjectName("backlight")
-        self.backlight.setChecked(True)
-        self.backlight.toggled.connect(lambda enabled: self.worker.submit("light", enabled))
-        controls.addWidget(self.backlight)
+        self.backlight_checkbox = QtWidgets.QCheckBox("Backlight")
+        self.backlight_checkbox.setObjectName("backlight")
+        self.backlight_checkbox.setChecked(True)
+        self.backlight_checkbox.toggled.connect(lambda enabled: self.worker.submit("light", enabled))
+        controls.addWidget(self.backlight_checkbox)
         layout.addLayout(controls)
 
-        self.status = QtWidgets.QLabel()
-        self.status.setObjectName("connection_status")
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        self.last_message = QtWidgets.QLabel("Connect the UNO using its USB cable.")
-        self.last_message.setWordWrap(True)
-        self.last_message.setStyleSheet("color: #62676f;")
-        layout.addWidget(self.last_message)
+        self.connection_status_label = QtWidgets.QLabel()
+        self.connection_status_label.setObjectName("connection_status")
+        self.connection_status_label.setWordWrap(True)
+        layout.addWidget(self.connection_status_label)
+        self.last_message_label = QtWidgets.QLabel("Connect the UNO using its USB cable.")
+        self.last_message_label.setWordWrap(True)
+        self.last_message_label.setStyleSheet("color: #62676f;")
+        layout.addWidget(self.last_message_label)
         self.worker.connection_changed.connect(self.connection_changed)
         self.worker.message.connect(self.show_message)
         self.connection_changed(False, "Looking for Arduino UNO…")
@@ -82,15 +82,15 @@ class LcdWindow(QtWidgets.QWidget):
 
     def connection_changed(self, connected, text):
         self.connected = connected
-        self.status.setText(text)
-        self.status.setStyleSheet("color: " + ("#237243;" if connected else "#956215;"))
+        self.connection_status_label.setText(text)
+        self.connection_status_label.setStyleSheet("color: " + ("#237243;" if connected else "#956215;"))
         self.send_button.setEnabled(connected)
         self.clear_button.setEnabled(connected)
-        self.backlight.setEnabled(connected)
+        self.backlight_checkbox.setEnabled(connected)
         logging.info(text)
 
     def show_message(self, text):
-        self.last_message.setText(text)
+        self.last_message_label.setText(text)
         logging.info(text)
 
     def send_text(self):
@@ -105,13 +105,13 @@ class LcdWindow(QtWidgets.QWidget):
 
     def closeEvent(self, event):
         self.worker.requestInterruption()
-        if not self.worker.wait(6500):
+        if self.worker.wait(6500):
+            event.accept()
+        else:  # The worker is still closing its serial connection.
             # Keep the thread alive until the current bounded serial request exits.
             event.ignore()
-            self.last_message.setText("Closing the serial connection…")
+            self.last_message_label.setText("Closing the serial connection…")
             QtCore.QTimer.singleShot(500, self.close)
-            return
-        event.accept()
 
 
 def main():

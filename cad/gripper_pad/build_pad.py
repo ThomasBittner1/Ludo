@@ -44,8 +44,8 @@ ROBOT_JOINT_POSITIONS = {
 
 def save_document(document, destination):
     """Replace a generated document without accumulating FreeCAD backups."""
-    with tempfile.TemporaryDirectory(prefix=".gripper-pad-", dir=destination.parent) as temporary:
-        cad_path = pathlib.Path(temporary) / destination.name
+    with tempfile.TemporaryDirectory(prefix=".gripper-pad-", dir=destination.parent) as temporary_directory:
+        cad_path = pathlib.Path(temporary_directory) / destination.name
         document.saveAs(str(cad_path))
         cad_path.replace(destination)
 
@@ -228,13 +228,14 @@ def origin_placement(element):
     """Convert a URDF origin (metres/radians) to a CAD placement (mm/degrees)."""
     if element is None:
         return FreeCAD.Placement()
-    xyz = [float(value) * 1000 for value in element.get("xyz", "0 0 0").split()]
-    roll, pitch, yaw = [math.degrees(float(value))
-                        for value in element.get("rpy", "0 0 0").split()]
-    rotation = FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), yaw).multiply(
-        FreeCAD.Rotation(FreeCAD.Vector(0, 1, 0), pitch)).multiply(
-        FreeCAD.Rotation(FreeCAD.Vector(1, 0, 0), roll))
-    return FreeCAD.Placement(FreeCAD.Vector(*xyz), rotation)
+    else:  # The URDF origin specifies a translation and rotation.
+        xyz = [float(value) * 1000 for value in element.get("xyz", "0 0 0").split()]
+        roll, pitch, yaw = [math.degrees(float(value))
+                            for value in element.get("rpy", "0 0 0").split()]
+        rotation = FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), yaw).multiply(
+            FreeCAD.Rotation(FreeCAD.Vector(0, 1, 0), pitch)).multiply(
+            FreeCAD.Rotation(FreeCAD.Vector(1, 0, 0), roll))
+        return FreeCAD.Placement(FreeCAD.Vector(*xyz), rotation)
 
 
 def robot_link_placements(robot):
@@ -245,30 +246,29 @@ def robot_link_placements(robot):
     while joints:
         for joint in list(joints):
             parent = joint.find("parent").get("link")
-            if parent not in placements:
-                continue
-            value = ROBOT_JOINT_POSITIONS.get(joint.get("name"), 0.0)
-            mimic = joint.find("mimic")
-            if mimic is not None:
-                value = (ROBOT_JOINT_POSITIONS[mimic.get("joint")] *
-                         float(mimic.get("multiplier", "1")) + float(mimic.get("offset", "0")))
-            limit = joint.find("limit")
-            if limit is not None and not float(limit.get("lower")) <= value <= float(limit.get("upper")):
-                raise ValueError(f"Preview joint outside its limits: {joint.get('name')}")
-            axis_element = joint.find("axis")
-            axis = FreeCAD.Vector(*[float(component) for component in
-                                    axis_element.get("xyz", "1 0 0").split()]) \
-                if axis_element is not None else FreeCAD.Vector(1, 0, 0)
-            motion = FreeCAD.Placement()
-            if joint.get("type") in ("revolute", "continuous"):
-                motion.Rotation = FreeCAD.Rotation(axis, math.degrees(value))
-            elif joint.get("type") == "prismatic":
-                motion.Base = axis * (value * 1000)
-            placements[joint.find("child").get("link")] = placements[parent].multiply(
-                origin_placement(joint.find("origin"))).multiply(motion)
-            joints.remove(joint)
-            break
-        else:
+            if parent in placements:
+                value = ROBOT_JOINT_POSITIONS.get(joint.get("name"), 0.0)
+                mimic = joint.find("mimic")
+                if mimic is not None:
+                    value = (ROBOT_JOINT_POSITIONS[mimic.get("joint")] *
+                             float(mimic.get("multiplier", "1")) + float(mimic.get("offset", "0")))
+                limit = joint.find("limit")
+                if limit is not None and not float(limit.get("lower")) <= value <= float(limit.get("upper")):
+                    raise ValueError(f"Preview joint outside its limits: {joint.get('name')}")
+                axis_element = joint.find("axis")
+                axis = FreeCAD.Vector(*[float(component) for component in
+                                        axis_element.get("xyz", "1 0 0").split()]) \
+                    if axis_element is not None else FreeCAD.Vector(1, 0, 0)
+                motion = FreeCAD.Placement()
+                if joint.get("type") in ("revolute", "continuous"):
+                    motion.Rotation = FreeCAD.Rotation(axis, math.degrees(value))
+                elif joint.get("type") == "prismatic":
+                    motion.Base = axis * (value * 1000)
+                placements[joint.find("child").get("link")] = placements[parent].multiply(
+                    origin_placement(joint.find("origin"))).multiply(motion)
+                joints.remove(joint)
+                break
+        else:  # No joint could be resolved during this pass.
             raise ValueError("Robot URDF has an unresolved joint tree.")
     return placements
 
@@ -303,25 +303,24 @@ def build_robot_assembly(parameters, destination, pad_shape):
         name = link.get("name")
         for index, visual in enumerate(link.findall("visual")):
             geometry = visual.find("geometry/mesh")
-            if geometry is None:
-                continue
-            if name in ("gripper_left_link", "gripper_right_link"):
-                mesh_path = config / "meshes" / name.replace("_link", "_palm_no_pads.stl")
-            else:
-                mesh_path = vendor / geometry.get("filename").split("open_manipulator_description/", 1)[1]
-            feature = document.addObject("Mesh::Feature", f"{name}_{index}")
-            feature.Label = name
-            mesh = Mesh.Mesh(str(mesh_path))
-            # Vendor STL coordinates are mm; URDF mesh scales convert them to metres.
-            scale = [float(value) * 1000 for value in geometry.get("scale", "1 1 1").split()]
-            matrix = FreeCAD.Matrix()
-            matrix.scale(*scale)
-            mesh.transform(matrix)
-            mesh.transform(placements[name].multiply(origin_placement(visual.find("origin"))).toMatrix())
-            feature.Mesh = mesh
-            feature.ViewObject.ShapeColor = (0.65, 0.68, 0.71)
-            robot_group.addObject(feature)
-            bounds.add(mesh.BoundBox)
+            if geometry is not None:
+                if name in ("gripper_left_link", "gripper_right_link"):
+                    mesh_path = config / "meshes" / name.replace("_link", "_palm_no_pads.stl")
+                else:  # This visual uses an existing vendor mesh.
+                    mesh_path = vendor / geometry.get("filename").split("open_manipulator_description/", 1)[1]
+                feature = document.addObject("Mesh::Feature", f"{name}_{index}")
+                feature.Label = name
+                mesh = Mesh.Mesh(str(mesh_path))
+                # Vendor STL coordinates are mm; URDF mesh scales convert them to metres.
+                scale = [float(value) * 1000 for value in geometry.get("scale", "1 1 1").split()]
+                matrix = FreeCAD.Matrix()
+                matrix.scale(*scale)
+                mesh.transform(matrix)
+                mesh.transform(placements[name].multiply(origin_placement(visual.find("origin"))).toMatrix())
+                feature.Mesh = mesh
+                feature.ViewObject.ShapeColor = (0.65, 0.68, 0.71)
+                robot_group.addObject(feature)
+                bounds.add(mesh.BoundBox)
     source = document.addObject("Part::Feature", "PadGeometry")
     source.Label = "Pad geometry (shared by both fingers)"
     source.Shape = pad_shape.copy()
@@ -363,50 +362,50 @@ def build_robot_assembly(parameters, destination, pad_shape):
 
 def export_robot(parameters, directory):
     """Copy the design-frame STL and STEP-derived physical properties to ROS."""
-    config = pathlib.Path(__file__).resolve().parents[2] / "src/ludo_player/config"
+    robot_config_directory = pathlib.Path(__file__).resolve().parents[2] / "src/ludo_player/config"
     shape = Part.Shape()
     shape.read(str(directory / "pad.step"))
     mesh = Mesh.Mesh(str(directory / "pad.stl"))
-    expected = [parameters["length_mm"], parameters["width_mm"], parameters["thickness_mm"]]
+    expected_dimensions_mm = [parameters["length_mm"], parameters["width_mm"], parameters["thickness_mm"]]
     for geometry in (shape, mesh):
         bounds = geometry.BoundBox
         if any(abs(actual - target) > 1e-5 for actual, target in
-               zip([bounds.XLength, bounds.YLength, bounds.ZLength], expected)):
+               zip([bounds.XLength, bounds.YLength, bounds.ZLength], expected_dimensions_mm)):
             raise ValueError("The STEP/STL dimensions do not match PARAMETERS.")
     if not shape.isValid() or len(shape.Solids) != 1 or not mesh.isSolid():
         raise ValueError("The STEP/STL must contain a valid closed pad.")
     solid = shape.Solids[0]
-    density = 1200.0  # Nominal TPU density in kg/m^3.
-    center = solid.CenterOfMass
-    inertia = solid.MatrixOfInertia
-    properties = {
+    density_kg_per_m3 = 1200.0  # Nominal TPU density in kg/m^3.
+    center_of_mass_mm = solid.CenterOfMass
+    volume_inertia_mm5 = solid.MatrixOfInertia
+    physical_properties = {
         "pad_base_length": parameters["base_length_mm"] / 1000,
         "pad_total_length": parameters["length_mm"] / 1000,
         "pad_width": parameters["width_mm"] / 1000,
         "pad_thickness": parameters["thickness_mm"] / 1000,
         "pad_lip_clearance": parameters["extension_start_height_mm"] / 1000,
         "pad_rear_x": parameters["rear_x_mm"] / 1000,
-        "pad_mass": solid.Volume * density * 1e-9,
+        "pad_mass": solid.Volume * density_kg_per_m3 * 1e-9,
     }
-    properties.update(zip(("pad_com_x", "pad_com_y", "pad_com_z"),
-                          [center.x / 1000, center.y / 1000, center.z / 1000]))
-    properties.update({"pad_" + name: value * density * 1e-15
+    physical_properties.update(zip(("pad_com_x", "pad_com_y", "pad_com_z"),
+                          [center_of_mass_mm.x / 1000, center_of_mass_mm.y / 1000, center_of_mass_mm.z / 1000]))
+    physical_properties.update({"pad_" + name: value * density_kg_per_m3 * 1e-15
                        for name, value in {
-                           "ixx": inertia.A11, "iyy": inertia.A22, "izz": inertia.A33,
-                           "ixy": inertia.A12, "ixz": inertia.A13, "iyz": inertia.A23,
+                           "ixx": volume_inertia_mm5.A11, "iyy": volume_inertia_mm5.A22, "izz": volume_inertia_mm5.A33,
+                           "ixy": volume_inertia_mm5.A12, "ixz": volume_inertia_mm5.A13, "iyz": volume_inertia_mm5.A23,
                        }.items()})
     namespace = "http://www.ros.org/wiki/xacro"
     xml.etree.ElementTree.register_namespace("xacro", namespace)
-    robot = xml.etree.ElementTree.Element("robot")
-    robot.append(xml.etree.ElementTree.Comment(
+    robot_xml = xml.etree.ElementTree.Element("robot")
+    robot_xml.append(xml.etree.ElementTree.Comment(
         " Generated by cad/gripper_pad/build_pad.py (robot export). Dimensions, COM and inertia use SI units. "))
-    for name, value in properties.items():
-        xml.etree.ElementTree.SubElement(robot, "{" + namespace + "}property",
+    for name, value in physical_properties.items():
+        xml.etree.ElementTree.SubElement(robot_xml, "{" + namespace + "}property",
                                          {"name": name, "value": format(value, ".15g")})
-    xml.etree.ElementTree.indent(robot, space="    ")
-    xml.etree.ElementTree.ElementTree(robot).write(
-        config / "gripper_pad_dimensions.xacro", encoding="utf-8", xml_declaration=True)
-    shutil.copyfile(directory / "pad.stl", config / "meshes/gripper_pad.stl")
+    xml.etree.ElementTree.indent(robot_xml, space="    ")
+    xml.etree.ElementTree.ElementTree(robot_xml).write(
+        robot_config_directory / "gripper_pad_dimensions.xacro", encoding="utf-8", xml_declaration=True)
+    shutil.copyfile(directory / "pad.stl", robot_config_directory / "meshes/gripper_pad.stl")
     print("Exported gripper_pad_dimensions.xacro and meshes/gripper_pad.stl")
 
 
@@ -423,24 +422,24 @@ def validate_parameters(parameters):
         raise ValueError("The lip must start between the mounting face and gripping surface.")
     if not (0 < parameters["recess_depth_mm"] < parameters["thickness_mm"]):
         raise ValueError("Screw-head recess must leave material under it.")
-    hole_local_x = parameters["hole_x_mm"] - parameters["rear_x_mm"]
-    margin = parameters["recess_diameter_mm"] / 2 + 1
-    if not margin < hole_local_x < parameters["base_length_mm"] - margin:
+    hole_local_x_mm = parameters["hole_x_mm"] - parameters["rear_x_mm"]
+    hole_margin_mm = parameters["recess_diameter_mm"] / 2 + 1
+    if not hole_margin_mm < hole_local_x_mm < parameters["base_length_mm"] - hole_margin_mm:
         raise ValueError("Hole/recess does not fit within the mounting base.")
-    if parameters["width_mm"] < 2 * margin:
+    if parameters["width_mm"] < 2 * hole_margin_mm:
         raise ValueError("Pad is too narrow around the nut/washer recess.")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=pathlib.Path,
+    argument_parser = argparse.ArgumentParser(description=__doc__)
+    argument_parser.add_argument("--output-dir", type=pathlib.Path,
                         default=pathlib.Path(__file__).resolve().parent,
                         help="CAD output folder (default: beside this script)")
-    parser.add_argument("--export-robot", action="store_true",
+    argument_parser.add_argument("--export-robot", action="store_true",
                         help="also update the ROS mesh and gripper_pad_dimensions.xacro")
-    parser.add_argument("--with-robot", action="store_true",
+    argument_parser.add_argument("--with-robot", action="store_true",
                         help="also generate a self-contained robot_with_pads.FCStd assembly")
-    arguments = parser.parse_args()
+    arguments = argument_parser.parse_args()
     validate_parameters(PARAMETERS)
     # Initialize view providers so the saved file retains colors and hides the
     # intermediate sketches/features, while showing no desktop window.

@@ -39,18 +39,18 @@ class BoardLayout:
     """Rectify the board.yaml photo coordinates into a printable millimetre layout."""
 
     def __init__(self, path=BOARD_YAML):
-        data = yaml_helpers.load(path)
-        self.image_size = data["image_size"]
-        self.mirrored = data.get("image_mirrored", True)
-        rectangle = self.reference_points(data["rectangle_points"])
+        board_configuration = yaml_helpers.load(path)
+        self.image_size = board_configuration["image_size"]
+        self.mirrored = board_configuration.get("image_mirrored", True)
+        rectangle = self.reference_points(board_configuration["rectangle_points"])
         if rectangle.shape != (4, 2) or not cv2.isContourConvex(rectangle.astype(numpy.float32)):
             raise ValueError("Board outline needs four corners in perimeter order.")
         destination = numpy.array([[1, 1], [1, 0], [0, 0], [0, 1]], dtype=numpy.float32) * BOARD_SIZE_MM
         self.transform = cv2.getPerspectiveTransform(rectangle.astype(numpy.float32), destination)
-        self.fields = self.project(data["field_points"])
+        self.fields = self.project(board_configuration["field_points"])
         self.spread_home_fields()
         self.marker_corners = {}
-        for marker in data["aruco_markers"]:
+        for marker in board_configuration["aruco_markers"]:
             key = (marker["dictionary"], marker["id"])
             if key in self.marker_corners:
                 raise ValueError(f"Duplicate marker: {key}.")
@@ -61,25 +61,23 @@ class BoardLayout:
     def spread_home_fields(self):
         """Add spacing between neighboring home fields, keeping each group centered."""
         for player in range(len(PLAYER_COLORS)):
-            home = self.fields[40 + player * 4:44 + player * 4]
-            if len(home) != 4:
-                continue
-            center = home.mean(axis=0)
-            # The four annotated home fields follow the perimeter of their square.
-            spacing = numpy.linalg.norm(home - numpy.roll(home, 1, axis=0), axis=1).mean()
-            home[:] = center + (home - center) * (1 + HOME_FIELD_EXTRA_SPACING_MM / spacing)
+            home_field_positions_mm = self.fields[40 + player * 4:44 + player * 4]
+            if len(home_field_positions_mm) == 4:
+                home_center_mm = home_field_positions_mm.mean(axis=0)
+                # The four annotated home fields follow the perimeter of their square.
+                home_spacing_mm = numpy.linalg.norm(home_field_positions_mm - numpy.roll(home_field_positions_mm, 1, axis=0), axis=1).mean()
+                home_field_positions_mm[:] = home_center_mm + (home_field_positions_mm - home_center_mm) * (1 + HOME_FIELD_EXTRA_SPACING_MM / home_spacing_mm)
 
     def symmetrize_markers(self):
-        if not self.marker_corners:
-            return
-        insets = [numpy.minimum(corners.min(axis=0), BOARD_SIZE_MM - corners.max(axis=0))
-                  for corners in self.marker_corners.values()]
-        self.marker_inset_mm = float(numpy.mean(insets))
-        near_center = self.marker_inset_mm + MARKER_SIZE_MM / 2
-        for key, corners in self.marker_corners.items():
-            center = corners.mean(axis=0)
-            target = numpy.where(center < BOARD_SIZE_MM / 2, near_center, BOARD_SIZE_MM - near_center)
-            self.marker_corners[key] = corners + target - center
+        if self.marker_corners:
+            insets = [numpy.minimum(corners.min(axis=0), BOARD_SIZE_MM - corners.max(axis=0))
+                      for corners in self.marker_corners.values()]
+            self.marker_inset_mm = float(numpy.mean(insets))
+            near_center = self.marker_inset_mm + MARKER_SIZE_MM / 2
+            for key, corners in self.marker_corners.items():
+                center = corners.mean(axis=0)
+                target = numpy.where(center < BOARD_SIZE_MM / 2, near_center, BOARD_SIZE_MM - near_center)
+                self.marker_corners[key] = corners + target - center
 
     def reference_points(self, points):
         points = numpy.asarray(points, dtype=numpy.float64).reshape(-1, 2).copy()
@@ -165,13 +163,13 @@ def calculate_robot_coordinates(layout):
 
 def update_robot_coordinates(layout, board_path=BOARD_YAML):
     """Save generated robot geometry alongside the board's photo annotations."""
-    generated = calculate_robot_coordinates(layout)
-    data = yaml_helpers.load(board_path)
+    generated_coordinates = calculate_robot_coordinates(layout)
+    board_configuration = yaml_helpers.load(board_path)
     # Keep photo annotations and manually configured geometry such as the robot base.
-    coordinates = data.get("robot_coordinates", {}).copy()
-    coordinates.update(generated)
-    data["robot_coordinates"] = coordinates
-    yaml_helpers.save(board_path, data)
+    coordinates = board_configuration.get("robot_coordinates", {}).copy()
+    coordinates.update(generated_coordinates)
+    board_configuration["robot_coordinates"] = coordinates
+    yaml_helpers.save(board_path, board_configuration)
     return coordinates
 
 
@@ -218,22 +216,21 @@ def draw_fields(root, fields):
 
 def draw_start_arrows(root, fields):
     for player, index in enumerate((0, 10, 20, 30)):
-        if index >= len(fields):
-            continue
-        center = fields[index]
-        x, y = center
-        side = numpy.argmin((x, y, BOARD_SIZE_MM - x, BOARD_SIZE_MM - y))
-        outward = numpy.array(((-1, 0), (0, -1), (1, 0), (0, 1)))[side]
-        across = numpy.array((-outward[1], outward[0]))
-        # Include half the 0.9 mm field stroke when measuring the clear gap.
-        tip = center + outward * (FIELD_DIAMETER_MM / 2 + 0.45 + START_ARROW_GAP_MM)
-        shoulder = tip + outward * 4
-        tail = tip + outward * START_ARROW_LENGTH_MM
-        points = (tip, shoulder + across * 3, shoulder + across * 0.8,
-                  tail + across * 0.8, tail - across * 0.8,
-                  shoulder - across * 0.8, shoulder - across * 3)
-        xml.etree.ElementTree.SubElement(root, "polygon", {
-            "points": polygon_points(points), "fill": PLAYER_COLORS[player]})
+        if index < len(fields):
+            center = fields[index]
+            x, y = center
+            side = numpy.argmin((x, y, BOARD_SIZE_MM - x, BOARD_SIZE_MM - y))
+            outward = numpy.array(((-1, 0), (0, -1), (1, 0), (0, 1)))[side]
+            across = numpy.array((-outward[1], outward[0]))
+            # Include half the 0.9 mm field stroke when measuring the clear gap.
+            tip = center + outward * (FIELD_DIAMETER_MM / 2 + 0.45 + START_ARROW_GAP_MM)
+            shoulder = tip + outward * 4
+            tail = tip + outward * START_ARROW_LENGTH_MM
+            points = (tip, shoulder + across * 3, shoulder + across * 0.8,
+                      tail + across * 0.8, tail - across * 0.8,
+                      shoulder - across * 0.8, shoulder - across * 3)
+            xml.etree.ElementTree.SubElement(root, "polygon", {
+                "points": polygon_points(points), "fill": PLAYER_COLORS[player]})
 
 
 def draw_markers(root, layout):
@@ -502,37 +499,37 @@ class DesignWindow(QtWidgets.QMainWindow):
             str(downloads / f"board_design.{extension}"), f"{extension.upper()} files (*.{extension})")
         dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
         dialog.setDefaultSuffix(extension)
-        if dialog.exec_() != QtWidgets.QDialog.Accepted:
-            return
-        path = pathlib.Path(dialog.selectedFiles()[0])
-        try:
-            if extension == "svg":
-                path.write_bytes(self.svg)
-            else:
-                save_pdf(path, self.svg)
-            self.statusBar().showMessage(f"Saved {path.name} — {PAGE_SIZE_MM:g} × {PAGE_SIZE_MM:g} mm, without information overlays.")
-        except (OSError, ValueError, RuntimeError) as error:
-            QtWidgets.QMessageBox.critical(self, "Export failed", str(error))
+        if dialog.exec_() == QtWidgets.QDialog.Accepted:
+            path = pathlib.Path(dialog.selectedFiles()[0])
+            try:
+                if extension == "svg":
+                    path.write_bytes(self.svg)
+                else:  # The selected output format is PDF.
+                    save_pdf(path, self.svg)
+                self.statusBar().showMessage(f"Saved {path.name} — {PAGE_SIZE_MM:g} × {PAGE_SIZE_MM:g} mm, without information overlays.")
+            except (OSError, ValueError, RuntimeError) as error:
+                QtWidgets.QMessageBox.critical(self, "Export failed", str(error))
 
 
 def main():
     previous = os.environ.get("QT_QPA_PLATFORM_PLUGIN_PATH")
     os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = QtCore.QLibraryInfo.location(QtCore.QLibraryInfo.PluginsPath)
     try:
-        app = QtWidgets.QApplication([])
+        application = QtWidgets.QApplication([])
     finally:
         if previous is None:
             os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
-        else:
+        else:  # Restore the previously selected Qt plugin path.
             os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = previous
-    app.setStyle("Fusion")
+    application.setStyle("Fusion")
     try:
         window = DesignWindow(BoardLayout())
     except (OSError, ValueError, KeyError, cv2.error) as error:
         QtWidgets.QMessageBox.critical(None, "Cannot load board", str(error))
         return 1
-    window.show()
-    return app.exec_()
+    else:  # The board window was created successfully.
+        window.show()
+        return application.exec_()
 
 
 if __name__ == "__main__":

@@ -27,11 +27,11 @@ from PyQt5 import QtWidgets
 LOG = logging.getLogger(__name__)
 CAMERA_USERNAME = "tbittner"
 CAMERA_PASSWORD = "eben55555"
-IO_TIMEOUT = 5.0
-RECONNECT_DELAY = 0.5
-MAX_FRAME_AGE = 0.5
+IO_TIMEOUT_SECONDS = 5.0
+RECONNECT_DELAY_SECONDS = 0.5
+MAX_FRAME_AGE_SECONDS = 0.5
 MAX_FRAME_BYTES = 8 * 1024 * 1024
-STARTUP_TIMEOUT = 15.0
+STARTUP_TIMEOUT_SECONDS = 15.0
 WINDOW_NAME = "GuardianEyeWebCamera"
 
 
@@ -45,11 +45,11 @@ class CameraFrame:
 def approximate_camera_model(image_size):
     """Build a pinhole camera model from frame dimensions, with zero lens distortion."""
     width, height = image_size
-    focal_length = float(max(image_size))
-    matrix = numpy.array([[focal_length, 0, (width - 1) / 2],
-                          [0, focal_length, (height - 1) / 2],
+    focal_length_px = float(max(image_size))
+    camera_matrix = numpy.array([[focal_length_px, 0, (width - 1) / 2],
+                          [0, focal_length_px, (height - 1) / 2],
                           [0, 0, 1]], dtype=numpy.float64)
-    return matrix, numpy.zeros(5)
+    return camera_matrix, numpy.zeros(5)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -63,80 +63,90 @@ class _MJPEGError(ValueError):
 
 def _connection_failure(error):
     if isinstance(error, urllib.error.HTTPError):
-        return f"HTTP {error.code}"
-    if isinstance(error, urllib.error.URLError):
-        error = error.reason
-    if isinstance(error, ConnectionRefusedError):
-        return "Connection refused: check GuardianEyeWebCamera and the Wi-Fi connection"
-    if isinstance(error, ConnectionResetError):
-        return "Connection reset: check GuardianEyeWebCamera and the Wi-Fi connection"
-    if isinstance(error, _MJPEGError):
-        return str(error)
-    return type(error).__name__ if isinstance(error, BaseException) else "Connection failed"
+        message = f"HTTP {error.code}"
+    else:  # Network and stream errors need their underlying cause.
+        if isinstance(error, urllib.error.URLError):
+            error = error.reason
+        if isinstance(error, ConnectionRefusedError):
+            message = "Connection refused: check GuardianEyeWebCamera and the Wi-Fi connection"
+        elif isinstance(error, ConnectionResetError):
+            message = "Connection reset: check GuardianEyeWebCamera and the Wi-Fi connection"
+        elif isinstance(error, _MJPEGError):
+            message = str(error)
+        else:  # Unknown failures use the exception type or a generic message.
+            message = type(error).__name__ if isinstance(error, BaseException) else "Connection failed"
+    return message
 
 
 class _MultipartJPEG:
     def __init__(self, content_type, max_frame_bytes):
         if content_type.split(";", 1)[0].strip().lower() != "multipart/x-mixed-replace":
             raise _MJPEGError("Expected multipart/x-mixed-replace")
-        self.limit = max_frame_bytes
+        self.max_frame_bytes = max_frame_bytes
         self.buffer = bytearray()
         self.boundary = None
-        self.state = "boundary"
-        self.length = None
-        self.header_bytes = 0
+        self.parse_state = "boundary"
+        self.content_length_bytes = None
+        self.header_byte_count = 0
 
     def feed(self, chunk):
         self.buffer.extend(chunk)
         while True:
-            if self.state in ("boundary", "headers"):
-                end = self.buffer.find(b"\n")
-                limit = 2048 if self.state == "boundary" else 16384 - self.header_bytes
-                if (len(self.buffer) if end < 0 else end + 1) > limit:
+            if self.parse_state in ("boundary", "headers"):
+                line_end_index = self.buffer.find(b"\n")
+                max_line_bytes = 2048 if self.parse_state == "boundary" else 16384 - self.header_byte_count
+                if (len(self.buffer) if line_end_index < 0 else line_end_index + 1) > max_line_bytes:
                     raise _MJPEGError("MJPEG boundary or headers too large")
-                if end < 0:
+                if line_end_index >= 0:
+                    header_line = bytes(self.buffer[:line_end_index]).rstrip(b"\r")
+                    del self.buffer[:line_end_index + 1]
+                    if self.parse_state == "boundary":
+                        if header_line:
+                            if self.boundary is None:
+                                if header_line.startswith(b"--"):
+                                    # Trust the wire, not the advertised boundary.
+                                    self.boundary = header_line.rstrip(b" \t")
+                            elif header_line == self.boundary + b"--":
+                                raise EOFError("Stream ended")
+                            elif header_line.rstrip(b" \t") != self.boundary:
+                                raise _MJPEGError("Invalid MJPEG boundary")
+                            if self.boundary is not None:
+                                self.parse_state = "headers"
+                                self.content_length_bytes = None
+                                self.header_byte_count = 0
+                    elif header_line:
+                        self.header_byte_count += line_end_index + 1
+                        header_name, separator, header_value = header_line.partition(b":")
+                        if not separator:
+                            raise _MJPEGError("Invalid MJPEG header")
+                        if header_name.strip().lower() == b"content-length":
+                            try:
+                                self.content_length_bytes = int(header_value)
+                            except ValueError:
+                                raise _MJPEGError("Invalid JPEG length") from None
+                            if not 0 < self.content_length_bytes <= self.max_frame_bytes:
+                                raise _MJPEGError("JPEG exceeds size limit")
+                    else:  # An empty header line starts the JPEG body.
+                        self.parse_state = "body"
+                else:  # Wait for the rest of the boundary or header line.
                     return
-                line = bytes(self.buffer[:end]).rstrip(b"\r")
-                del self.buffer[:end + 1]
-                if self.state == "boundary":
-                    if not line:
-                        continue
-                    if self.boundary is None:
-                        if not line.startswith(b"--"):
-                            continue
-                        self.boundary = line.rstrip(b" \t")  # Trust the wire, not the advertised boundary.
-                    elif line == self.boundary + b"--":
-                        raise EOFError("Stream ended")
-                    elif line.rstrip(b" \t") != self.boundary:
-                        raise _MJPEGError("Invalid MJPEG boundary")
-                    self.state, self.length, self.header_bytes = "headers", None, 0
-                elif line:
-                    self.header_bytes += end + 1
-                    key, separator, value = line.partition(b":")
-                    if not separator:
-                        raise _MJPEGError("Invalid MJPEG header")
-                    if key.strip().lower() == b"content-length":
-                        try:
-                            self.length = int(value)
-                        except ValueError:
-                            raise _MJPEGError("Invalid JPEG length") from None
-                        if not 0 < self.length <= self.limit:
-                            raise _MJPEGError("JPEG exceeds size limit")
-                else:
-                    self.state = "body"
-                continue
-            end = self.length if self.length is not None else self.buffer.find(b"\n" + self.boundary)
-            if end < 0 or len(self.buffer) < end:
-                if len(self.buffer) > self.limit + len(self.boundary) + 2:
-                    raise _MJPEGError("JPEG exceeds size limit")
-                return
-            size = end - int(self.length is None and end > 0 and self.buffer[end - 1] == 13)
-            if size > self.limit:
-                raise _MJPEGError("JPEG exceeds size limit")
-            jpeg = bytes(self.buffer[:size])
-            del self.buffer[:end]
-            self.state = "boundary"
-            yield jpeg
+            else:  # Read the JPEG body by its length or the next boundary.
+                frame_end_index = (self.content_length_bytes if self.content_length_bytes is not None
+                                   else self.buffer.find(b"\n" + self.boundary))
+                if frame_end_index >= 0 and len(self.buffer) >= frame_end_index:
+                    frame_size_bytes = frame_end_index - int(
+                        self.content_length_bytes is None and frame_end_index > 0
+                        and self.buffer[frame_end_index - 1] == 13)
+                    if frame_size_bytes > self.max_frame_bytes:
+                        raise _MJPEGError("JPEG exceeds size limit")
+                    jpeg = bytes(self.buffer[:frame_size_bytes])
+                    del self.buffer[:frame_end_index]
+                    self.parse_state = "boundary"
+                    yield jpeg
+                else:  # Wait for more body bytes, while enforcing the size limit.
+                    if len(self.buffer) > self.max_frame_bytes + len(self.boundary) + 2:
+                        raise _MJPEGError("JPEG exceeds size limit")
+                    return
 
 
 class IPhoneCamera:
@@ -176,9 +186,9 @@ class IPhoneCamera:
         with self._condition:
             self._pending = self._latest = None
             self._condition.notify_all()
-        deadline = time.monotonic() + IO_TIMEOUT + 1
+        shutdown_deadline_timestamp = time.monotonic() + IO_TIMEOUT_SECONDS + 1
         for worker in self._threads:
-            worker.join(max(0, deadline - time.monotonic()))
+            worker.join(max(0, shutdown_deadline_timestamp - time.monotonic()))
         if any(worker.is_alive() for worker in self._threads):
             LOG.error("Camera worker did not stop within the I/O timeout")
 
@@ -188,11 +198,15 @@ class IPhoneCamera:
         if not self._threads:
             raise RuntimeError("Call start() before reading camera frames")
         with self._condition:
-            sample = self._latest
-            if (sample is None or sample.sequence <= after_sequence
-                    or time.monotonic() - sample.received_timestamp > MAX_FRAME_AGE):
-                return None
-        return CameraFrame(sample.image.copy(), sample.sequence, sample.received_timestamp)
+            camera_frame = self._latest
+            frame_is_usable = (camera_frame is not None and camera_frame.sequence > after_sequence
+                               and time.monotonic() - camera_frame.received_timestamp <= MAX_FRAME_AGE_SECONDS)
+        if frame_is_usable:
+            # Copy outside the lock so receiving the next frame can proceed.
+            result = CameraFrame(camera_frame.image.copy(), camera_frame.sequence, camera_frame.received_timestamp)
+        else:  # There is no newer, recent decoded frame.
+            result = None
+        return result
 
     @property
     def last_error(self):
@@ -202,56 +216,57 @@ class IPhoneCamera:
     def _receive(self):
         while not self._stop.is_set():
             try:
-                with self._opener.open(self._request, timeout=IO_TIMEOUT) as response:
-                    parser = _MultipartJPEG(response.headers.get("Content-Type", ""), MAX_FRAME_BYTES)
+                with self._opener.open(self._request, timeout=IO_TIMEOUT_SECONDS) as response:
+                    jpeg_parser = _MultipartJPEG(response.headers.get("Content-Type", ""), MAX_FRAME_BYTES)
                     with self._condition:
-                        generation = self._generation
-                    last_frame = time.monotonic()
+                        connection_generation = self._generation
+                    last_frame_received_timestamp = time.monotonic()
                     while not self._stop.is_set():
                         chunk = response.read1(65536)  # Do not wait to fill a large read buffer.
                         if not chunk:
                             raise EOFError()
-                        for jpeg in parser.feed(chunk):
-                            last_frame = time.monotonic()
+                        for jpeg in jpeg_parser.feed(chunk):
+                            last_frame_received_timestamp = time.monotonic()
                             with self._condition:
                                 self._sequence += 1
-                                self._pending = (jpeg, self._sequence, last_frame, generation)
+                                self._pending = (jpeg, self._sequence, last_frame_received_timestamp, connection_generation)
                                 self._condition.notify()
-                        if time.monotonic() - last_frame > IO_TIMEOUT:
+                        if time.monotonic() - last_frame_received_timestamp > IO_TIMEOUT_SECONDS:
                             raise TimeoutError()
             except (OSError, EOFError, http.client.HTTPException, ValueError) as error:
-                reason = _connection_failure(error)
+                connection_error_message = _connection_failure(error)
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
                 with self._condition:
-                    if reason != self._last_error and not self._stop.is_set():
-                        LOG.warning("%s; reconnecting", reason)
-                    self._last_error = reason
+                    if connection_error_message != self._last_error and not self._stop.is_set():
+                        LOG.warning("%s; reconnecting", connection_error_message)
+                    self._last_error = connection_error_message
             finally:
                 with self._condition:
                     self._generation += 1
                     self._pending = self._latest = None
-            self._stop.wait(RECONNECT_DELAY)
+            self._stop.wait(RECONNECT_DELAY_SECONDS)
 
     def _decode(self):
         while not self._stop.is_set():
             with self._condition:
                 self._condition.wait_for(lambda: self._pending is not None or self._stop.is_set())
-                if self._stop.is_set():
+                if not self._stop.is_set():
+                    jpeg, sequence, received_timestamp, connection_generation = self._pending
+                    self._pending = None
+                else:  # Shutdown was requested.
                     return
-                jpeg, sequence, received_timestamp, generation = self._pending
-                self._pending = None
-            if time.monotonic() - received_timestamp > MAX_FRAME_AGE:
-                continue
-            try:
-                image = cv2.imdecode(numpy.frombuffer(jpeg, numpy.uint8), cv2.IMREAD_COLOR)
-            except cv2.error:
-                continue
-            with self._condition:
-                if (image is not None and generation == self._generation and not self._stop.is_set()
-                        and time.monotonic() - received_timestamp <= MAX_FRAME_AGE):
-                    self._latest = CameraFrame(image, sequence, received_timestamp)
-                    self._last_error = None
+            if time.monotonic() - received_timestamp <= MAX_FRAME_AGE_SECONDS:
+                try:
+                    decoded_frame = cv2.imdecode(numpy.frombuffer(jpeg, numpy.uint8), cv2.IMREAD_COLOR)
+                except cv2.error:
+                    continue
+                else:  # Decoding succeeded; publish only a recent frame from this connection.
+                    with self._condition:
+                        if (decoded_frame is not None and connection_generation == self._generation and not self._stop.is_set()
+                                and time.monotonic() - received_timestamp <= MAX_FRAME_AGE_SECONDS):
+                            self._latest = CameraFrame(decoded_frame, sequence, received_timestamp)
+                            self._last_error = None
 
 
 def _configure_preview_fonts():
@@ -274,9 +289,9 @@ class VideoSource:
         self.capture = self.writer = None
         self.recording_size = None
         self.sequence = 0
-        self.last_poll = None
-        self.next_frame_at = 0.0
-        self.deadline = 0.0
+        self.last_poll_timestamp = None
+        self.next_frame_timestamp = 0.0
+        self.startup_deadline_timestamp = 0.0
         self.fps = 30.0
         self.frame_index = -1
         self.frame_count = 0
@@ -284,71 +299,75 @@ class VideoSource:
     def start(self):
         if self.capture is not None:
             return self
-        try:
-            if self.play_from_recording:
-                self.capture = cv2.VideoCapture(self.recording_file)
-                if not self.capture.isOpened():
-                    raise RuntimeError(f"Cannot open recording: {self.recording_file}")
-                fps = self.capture.get(cv2.CAP_PROP_FPS)
-                self.fps = fps if math.isfinite(fps) and fps > 0 else 30.0
-                count = self.capture.get(cv2.CAP_PROP_FRAME_COUNT)
-                self.frame_count = int(count) if math.isfinite(count) and count > 0 else 0
-                self.frame_index = -1
-            else:
-                self.capture = IPhoneCamera(url=self.url)
-                self.capture.start()
-            self.deadline = time.monotonic() + STARTUP_TIMEOUT
-        except Exception:
-            self.close()
-            raise
-        return self
+        else:  # The source has not been opened yet.
+            try:
+                if self.play_from_recording:
+                    self.capture = cv2.VideoCapture(self.recording_file)
+                    if not self.capture.isOpened():
+                        raise RuntimeError(f"Cannot open recording: {self.recording_file}")
+                    fps = self.capture.get(cv2.CAP_PROP_FPS)
+                    self.fps = fps if math.isfinite(fps) and fps > 0 else 30.0
+                    recording_frame_count = self.capture.get(cv2.CAP_PROP_FRAME_COUNT)
+                    self.frame_count = int(recording_frame_count) if math.isfinite(recording_frame_count) and recording_frame_count > 0 else 0
+                    self.frame_index = -1
+                else:  # The source uses the live iPhone stream.
+                    self.capture = IPhoneCamera(url=self.url)
+                    self.capture.start()
+                self.startup_deadline_timestamp = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+            except Exception:
+                self.close()
+                raise
+            return self
 
     __enter__ = start
 
     def latest(self, *, after_sequence=0):
         self.start()
-        now = time.monotonic()
+        current_timestamp = time.monotonic()
         # Pausing before the first frame must not consume the startup timeout.
-        if self.last_poll is None or now - self.last_poll > IO_TIMEOUT:
-            self.deadline = now + STARTUP_TIMEOUT
-        self.last_poll = now
+        if self.last_poll_timestamp is None or current_timestamp - self.last_poll_timestamp > IO_TIMEOUT_SECONDS:
+            self.startup_deadline_timestamp = current_timestamp + STARTUP_TIMEOUT_SECONDS
+        self.last_poll_timestamp = current_timestamp
         if self.play_from_recording:
-            if now < self.next_frame_at:
-                return None
-            success, frame = self.capture.read()
-            if not success:
-                self.capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                self.frame_index = -1
+            if current_timestamp >= self.next_frame_timestamp:
                 success, frame = self.capture.read()
-            if not success:
-                raise RuntimeError(f"Cannot read recording: {self.recording_file}")
-            period = 1.0 / self.fps
-            if self.next_frame_at < now - period:
-                self.next_frame_at = now
-            self.next_frame_at += period
-            self.frame_index += 1
-            self.sequence = max(self.sequence, after_sequence) + 1
-            return CameraFrame(frame, self.sequence, now)
-        sample = self.capture.latest(after_sequence=max(self.sequence, after_sequence))
-        if sample is None:
-            error = self.capture.last_error
-            if error == "HTTP 401":
-                raise RuntimeError("HTTP 401: check camera credentials in preview_dialog.py")
-            if self.sequence == 0 and now >= self.deadline:
-                raise RuntimeError(f"No camera frame: {error or 'stream stalled'}")
-            return None
-        self.sequence = sample.sequence
-        if self.do_record:
-            size = sample.image.shape[1::-1]
-            if self.writer is None:
-                self.writer = cv2.VideoWriter(self.recording_file, cv2.VideoWriter_fourcc(*"mp4v"), self.fps, size)
-                if not self.writer.isOpened():
-                    raise RuntimeError(f"Cannot write recording: {self.recording_file}")
-                self.recording_size = size
-            if size != self.recording_size:
-                raise RuntimeError("Camera resolution changed while recording. Start a new recording.")
-            self.writer.write(sample.image)
-        return sample
+                if not success:
+                    self.capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    self.frame_index = -1
+                    success, frame = self.capture.read()
+                if not success:
+                    raise RuntimeError(f"Cannot read recording: {self.recording_file}")
+                frame_period_seconds = 1.0 / self.fps
+                if self.next_frame_timestamp < current_timestamp - frame_period_seconds:
+                    self.next_frame_timestamp = current_timestamp
+                self.next_frame_timestamp += frame_period_seconds
+                self.frame_index += 1
+                self.sequence = max(self.sequence, after_sequence) + 1
+                return CameraFrame(frame, self.sequence, current_timestamp)
+            else:  # Wait for the next recording playback timestamp.
+                return None
+        else:  # Read from the live camera instead of a recording.
+            camera_frame = self.capture.latest(after_sequence=max(self.sequence, after_sequence))
+            if camera_frame is not None:
+                self.sequence = camera_frame.sequence
+                if self.do_record:
+                    frame_size = camera_frame.image.shape[1::-1]
+                    if self.writer is None:
+                        self.writer = cv2.VideoWriter(self.recording_file, cv2.VideoWriter_fourcc(*"mp4v"), self.fps, frame_size)
+                        if not self.writer.isOpened():
+                            raise RuntimeError(f"Cannot write recording: {self.recording_file}")
+                        self.recording_size = frame_size
+                    if frame_size != self.recording_size:
+                        raise RuntimeError("Camera resolution changed while recording. Start a new recording.")
+                    self.writer.write(camera_frame.image)
+                return camera_frame
+            else:  # No decoded live frame is available yet.
+                error = self.capture.last_error
+                if error == "HTTP 401":
+                    raise RuntimeError("HTTP 401: check camera credentials in preview_dialog.py")
+                if self.sequence == 0 and current_timestamp >= self.startup_deadline_timestamp:
+                    raise RuntimeError(f"No camera frame: {error or 'stream stalled'}")
+                return None
 
     def step(self, direction, *, after_sequence=0):
         """Read an adjacent recording frame, clamping at the recording's ends."""
@@ -357,19 +376,19 @@ class VideoSource:
         if direction not in (-1, 1):
             raise ValueError("Frame direction must be -1 or 1.")
         self.start()
-        target = max(0, self.frame_index + direction)
+        target_frame_index = max(0, self.frame_index + direction)
         if self.frame_count:
-            target = min(target, self.frame_count - 1)
-        if not self.capture.set(cv2.CAP_PROP_POS_FRAMES, target):
-            raise RuntimeError(f"Cannot seek recording to frame {target + 1}: {self.recording_file}")
+            target_frame_index = min(target_frame_index, self.frame_count - 1)
+        if not self.capture.set(cv2.CAP_PROP_POS_FRAMES, target_frame_index):
+            raise RuntimeError(f"Cannot seek recording to frame {target_frame_index + 1}: {self.recording_file}")
         success, frame = self.capture.read()
         if not success:
-            raise RuntimeError(f"Cannot read recording frame {target + 1}: {self.recording_file}")
-        now = time.monotonic()
-        self.frame_index = target
-        self.next_frame_at = now + 1.0 / self.fps
+            raise RuntimeError(f"Cannot read recording frame {target_frame_index + 1}: {self.recording_file}")
+        current_timestamp = time.monotonic()
+        self.frame_index = target_frame_index
+        self.next_frame_timestamp = current_timestamp + 1.0 / self.fps
         self.sequence = max(self.sequence, after_sequence) + 1
-        return CameraFrame(frame, self.sequence, now)
+        return CameraFrame(frame, self.sequence, current_timestamp)
 
     def close(self):
         if self.writer is not None:
@@ -401,7 +420,7 @@ def create_application():
     finally:
         if plugin_path is None:
             os.environ.pop("QT_QPA_PLATFORM_PLUGIN_PATH", None)
-        else:
+        else:  # Restore the previously selected Qt plugin path.
             os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = plugin_path
 
 
@@ -439,7 +458,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         self.paused = False
         self.settings_path = pathlib.Path(settings_path)
         self.image_scale = 1.0
-        self.saved_scroll = [0, 0]
+        self.saved_scroll_position = [0, 0]
         self.saved_settings = {}
         self._preview_frame = None
         window_size = self.load_settings()
@@ -531,16 +550,14 @@ class PreviewWindow(QtWidgets.QMainWindow):
         return not getattr(self, "menu_open", False)
 
     def step_frame(self, direction):
-        if (not self.paused or self.source is None or not self.source.play_from_recording
-                or not self.can_step_frame()):
-            return
-        try:
-            sample = self.source.step(direction, after_sequence=self.sequence)
-            self.sequence, self.frame = sample.sequence, sample.image
-            self.frame_received_timestamp = sample.received_timestamp
-            self.on_frame_stepped()
-        except (OSError, ValueError, RuntimeError, cv2.error) as error:
-            self.statusBar().showMessage(str(error))
+        if self.paused and self.source is not None and self.source.play_from_recording and self.can_step_frame():
+            try:
+                camera_frame = self.source.step(direction, after_sequence=self.sequence)
+                self.sequence, self.frame = camera_frame.sequence, camera_frame.image
+                self.frame_received_timestamp = camera_frame.received_timestamp
+                self.on_frame_stepped()
+            except (OSError, ValueError, RuntimeError, cv2.error) as error:
+                self.statusBar().showMessage(str(error))
 
     def on_frame_stepped(self):
         self.show_frame(self.frame)
@@ -566,7 +583,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
             if len(saved_size) != 2 or min(saved_size) <= 0:
                 raise ValueError("Invalid window size")
             self.image_scale = image_scale
-            self.saved_scroll = scroll_position
+            self.saved_scroll_position = scroll_position
             self.saved_settings = settings
             window_size = saved_size
         except (OSError, ValueError, TypeError, AttributeError, OverflowError) as error:
@@ -576,7 +593,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
     def show_frame(self, frame):
         self._preview_frame = frame
         self.image.show_frame(self.draw_model(frame), self.image_scale)
-        if self.saved_scroll is not None:
+        if self.saved_scroll_position is not None:
             # The scroll ranges become available after Qt lays out the image.
             QtCore.QTimer.singleShot(0, self.restore_scroll)
 
@@ -599,22 +616,22 @@ class PreviewWindow(QtWidgets.QMainWindow):
             self.show_frame(self._preview_frame)
 
     def restore_scroll(self):
-        if self.saved_scroll is not None:
-            self.scroll.horizontalScrollBar().setValue(self.saved_scroll[0])
-            self.scroll.verticalScrollBar().setValue(self.saved_scroll[1])
-            self.saved_scroll = None
+        if self.saved_scroll_position is not None:
+            self.scroll.horizontalScrollBar().setValue(self.saved_scroll_position[0])
+            self.scroll.verticalScrollBar().setValue(self.saved_scroll_position[1])
+            self.saved_scroll_position = None
 
     def closeEvent(self, event):
         settings = {**self.saved_settings,
                     "image_scale": self.image_scale,
                     "window_size": [self.width(), self.height()],
                     "window_geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
-                    "scroll_position": self.saved_scroll if self.saved_scroll is not None else [
+                    "scroll_position": self.saved_scroll_position if self.saved_scroll_position is not None else [
                         self.scroll.horizontalScrollBar().value(), self.scroll.verticalScrollBar().value()]}
         try:
-            temporary = self.settings_path.with_suffix(".json.tmp")
-            temporary.write_text(json.dumps(settings, indent=2) + "\n")
-            temporary.replace(self.settings_path)
+            temporary_path = self.settings_path.with_suffix(".json.tmp")
+            temporary_path.write_text(json.dumps(settings, indent=2) + "\n")
+            temporary_path.replace(self.settings_path)
         except OSError as error:
             print(f"Cannot save {self.settings_path}: {error}", file=sys.stderr)
         super().closeEvent(event)
@@ -628,21 +645,21 @@ def main():
     window_open = False
     try:
         with VideoSource() as source:
-            size = None
+            frame_size = None
             while True:
-                sample = source.latest()
-                if sample is not None:
-                    frame = sample.image
+                camera_frame = source.latest()
+                if camera_frame is not None:
+                    frame = camera_frame.image
                     if not window_open:
                         cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_AUTOSIZE)
                         window_open = True
                     height, width = frame.shape[:2]
-                    if size != (width, height):
-                        size = width, height
+                    if frame_size != (width, height):
+                        frame_size = width, height
                         LOG.info("Stream resolution: %dx%d", width, height)
                         cv2.setWindowTitle(WINDOW_NAME, f"{WINDOW_NAME} | {width}x{height}")
                     cv2.imshow(WINDOW_NAME, frame)
-                else:
+                else:  # No new camera frame is available; briefly yield the polling loop.
                     time.sleep(0.01)
                 if (cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27)
                         or window_open and cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1):
