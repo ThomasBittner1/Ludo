@@ -169,7 +169,8 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
             lifted_position_m = pickup_position_m.copy()
             lifted_position_m[2] += board_helpers.LIFT_HEIGHT
             try:
-                lifted_tilt_degrees = self.sender.automatic_tilt_degrees(lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])
+                lifted_tilt_degrees = self.sender.automatic_tilt_degrees(
+                    lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1], preferred_tilt_degrees=gripper_tilt_degrees)
                 pieces = self.piece_snapshot(piece, gripper_tilt_degrees) if piece is not None else ()
             except ValueError as error:
                 self.statusBar().showMessage(f"Cannot move robot: {error}.")

@@ -219,14 +219,17 @@ class PieceSender:
         # Round up to the next sampled distance, tolerating floating-point noise at grid points.
         return next(row for row in tilt_rows_at_height if row.distance >= distance_from_shoulder_m - 1e-9)
 
-    def automatic_tilt_degrees(self, position, height_m):
-        """Use the same range-based selection for a single position."""
-        return self.common_tilt_degrees([(position, height_m)])
+    def automatic_tilt_degrees(self, position, height_m, *, preferred_tilt_degrees=0.0):
+        """Choose a reachable tilt nearest the preferred angle for one position."""
+        return self.common_tilt_degrees([(position, height_m)], preferred_tilt_degrees=preferred_tilt_degrees)
 
-    def common_tilt_degrees(self, positions_and_heights_m):
-        """Choose the tilt nearest zero, with a margin inside the shared reachable ranges."""
+    def common_tilt_degrees(self, positions_and_heights_m, *, preferred_tilt_degrees=0.0):
+        """Choose the tilt nearest the preference, with a margin inside the shared ranges."""
         if not positions_and_heights_m:
             raise ValueError("No positions supplied for a common tilt.")
+        if not numpy.isfinite(preferred_tilt_degrees):
+            raise ValueError("Preferred tilt must be a finite angle in degrees.")
+        preferred_tilt_radians = numpy.deg2rad(preferred_tilt_degrees)
         tilt_intervals_radians = [(-numpy.inf, numpy.inf)]
         for position, height_m in positions_and_heights_m:
             row = self.tilt_range_row(position, height_m)
@@ -241,8 +244,9 @@ class PieceSender:
         for low_tilt_radians, high_tilt_radians in tilt_intervals_radians:
             margin_radians = min(numpy.deg2rad(TILT_MARGIN_DEGREES), (high_tilt_radians - low_tilt_radians) / 2)
             candidate_tilts_radians.append(
-                numpy.clip(0.0, low_tilt_radians + margin_radians, high_tilt_radians - margin_radians))
-        return float(numpy.rad2deg(min(candidate_tilts_radians, key=abs)))
+                numpy.clip(preferred_tilt_radians, low_tilt_radians + margin_radians, high_tilt_radians - margin_radians))
+        return float(numpy.rad2deg(min(candidate_tilts_radians,
+                                      key=lambda tilt_radians: abs(tilt_radians - preferred_tilt_radians))))
 
     def tilt_range_text(self, position, height_m):
         try:

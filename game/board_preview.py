@@ -349,9 +349,11 @@ class BoardWindow(preview_dialog.PreviewWindow):
                 (destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[0]),
             ])
             lifted_tilt_degrees = self.sender.automatic_tilt_degrees(
-                lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])
+                lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1],
+                preferred_tilt_degrees=shared_grasp_tilt_degrees)
             lifted_destination_tilt_degrees = self.sender.automatic_tilt_degrees(
-                lifted_destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])
+                lifted_destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[1],
+                preferred_tilt_degrees=shared_grasp_tilt_degrees)
             destination_offsets_degrees = numpy.round(joint_offsets.interpolate(destination_position_m, self.offset_mapping), 3)
             snapshot = self.piece_snapshot(piece, shared_grasp_tilt_degrees, pieces=pieces)
             pickup_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
