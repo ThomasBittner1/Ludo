@@ -22,6 +22,13 @@
 - Name functions for their actual work: distinguish preparing move data, requesting planning, reporting completed plans, and executing movement. A reporting function should not sound as though it starts or changes the plan.
 - When renaming, update definitions, references, keyword arguments, dictionary keys, related callers, and documentation together. Avoid introducing aliases for old names or shadowing an existing local with a new name. Limit changes in related files to the references needed for the rename.
 
+# Control flow and messages
+
+- Prefer explicit `if`/`elif`/`else` branches and nested decisions over guard clauses that return or continue early. Show preparation, request submission, waiting, and result handling as clear phases. In event handlers, a waiting branch should reach the end of the function so the next timer tick can retry.
+- Return computed results at the end of a function or its explicit alternative branches. Keep exceptions for invalid inputs and failed operations; they do not need extra nesting just to avoid raising early. Extract a small, clearly named helper when a measurement loop or operation phase would otherwise make the main flow difficult to follow.
+- Put a short inline comment on every `else:` line, including `try`/`except`/`else`, describing the condition or action represented by that branch.
+- In `game/game.py`, use `show_status_message()` for the bottom status bar and `append_service_message()` for log-only messages. Let the shared formatter add the current state; do not write state prefixes at call sites. Preserve the single status-to-log signal path, duplicate suppression, timestamps, and player labels so a status update produces one log entry with one state prefix.
+
 # Board design scripts
 
 - Do not modify `game/setup/old_colors_design_board.py` unless explicitly instructed by the user.

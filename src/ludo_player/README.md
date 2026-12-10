@@ -62,6 +62,12 @@ branch is waiting, the handler reaches its end and Qt can process other events.
 Dice checking has two sequential phases: accepting a stable value can also
 select its ready piece plan during the same tick.
 
+`show_status_message()` prefixes the bottom status text with the current
+state, such as `[rolling_dice]`. Status changes are forwarded into the
+Service log once, alongside the timestamp and player label.
+`append_service_message()` adds a log-only entry with the same state format.
+Callers supply the message text without manually adding a state prefix.
+
 ## 3. What the important variables mean
 
 `state` identifies the current phase of the game. `current_player` holds a
@@ -187,6 +193,11 @@ The counter counts reported operation outcomes, including failures and local
 cancellations; background planning and tilt-table responses are handled
 separately. The counter check prevents an older result from being mistaken
 for the new operation's result.
+
+In `ros_scene.py`, `process_ros_events()` separates idle, completed, and
+timed-out operations. `process_completed_operation()` collects the service
+response and either starts execution after successful planning or publishes
+the operation's terminal result.
 
 Camera observations use sequence numbers and timestamps for a similar reason:
 the game must distinguish a new image from one it already checked, and avoid
