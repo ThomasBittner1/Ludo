@@ -85,6 +85,29 @@ bool is_piece(const std::string& collision_object_id)
     return collision_object_id.compare(0, 11, "ludo_piece_") == 0;
 }
 
+bool update_piece_collision_radius(moveit_msgs::msg::CollisionObject& piece, double radius_m)
+{
+    bool radius_changed = false;
+    if (is_piece(piece.id))
+    {
+        for (auto& primitive : piece.primitives)
+        {
+            if (primitive.type == shape_msgs::msg::SolidPrimitive::CYLINDER)
+            {
+                const auto radius_index = shape_msgs::msg::SolidPrimitive::CYLINDER_RADIUS;
+                if (primitive.dimensions.size() <= radius_index)
+                    throw std::invalid_argument("Piece collision cylinder has no radius.");
+                if (primitive.dimensions[radius_index] != radius_m)
+                {
+                    primitive.dimensions[radius_index] = radius_m;
+                    radius_changed = true;
+                }
+            }
+        }
+    }
+    return radius_changed;
+}
+
 std_msgs::msg::ColorRGBA piece_color(const std::string& piece_color_name)
 {
     std_msgs::msg::ColorRGBA color;
@@ -217,6 +240,27 @@ std::array<geometry_msgs::msg::Point, 4> circle_corners(const YAML::Node& circle
     return corner_positions_m;
 }
 }  // namespace
+
+void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, double radius_m)
+{
+    if (!std::isfinite(radius_m) || radius_m <= 0.0)
+        throw std::invalid_argument("Piece collision radius must be positive and finite.");
+    std::vector<moveit_msgs::msg::CollisionObject> world_pieces;
+    planning_scene.getCollisionObjectMsgs(world_pieces);
+    for (auto& piece : world_pieces)
+    {
+        if (update_piece_collision_radius(piece, radius_m) && !planning_scene.processCollisionObjectMsg(piece))
+            throw std::runtime_error("Could not resize world piece collision geometry: " + piece.id);
+    }
+    std::vector<moveit_msgs::msg::AttachedCollisionObject> attached_pieces;
+    planning_scene.getAttachedCollisionObjectMsgs(attached_pieces);
+    for (auto& piece : attached_pieces)
+    {
+        if (update_piece_collision_radius(piece.object, radius_m) &&
+            !planning_scene.processAttachedCollisionObjectMsg(piece))
+            throw std::runtime_error("Could not resize attached piece collision geometry: " + piece.object.id);
+    }
+}
 
 Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
 {
@@ -581,14 +625,27 @@ void Scene::allow_calibration_contact(bool include_bowl)
 
 void Scene::restore_collisions()
 {
-    if (!collision_matrix_before_contact_)
-        return;
-    moveit_msgs::msg::PlanningScene collision_restore_scene_diff;
-    collision_restore_scene_diff.is_diff = true;
-    collision_restore_scene_diff.allowed_collision_matrix = *collision_matrix_before_contact_;
-    if (!planning_scene_interface_.applyPlanningScene(collision_restore_scene_diff))
-        throw std::runtime_error("Could not restore collision permissions.");
-    collision_matrix_before_contact_.reset();
+    if (collision_matrix_before_contact_)
+    {
+        moveit_msgs::msg::PlanningScene collision_restore_scene_diff;
+        collision_restore_scene_diff.is_diff = true;
+        collision_restore_scene_diff.robot_state.is_diff = true;
+        collision_restore_scene_diff.allowed_collision_matrix = *collision_matrix_before_contact_;
+        // An interrupted transfer may leave either world or held pieces at reduced radius.
+        for (auto& [object_id, piece] : planning_scene_interface_.getObjects())
+        {
+            if (update_piece_collision_radius(piece, PIECE_COLLISION_RADIUS_M))
+                collision_restore_scene_diff.world.collision_objects.push_back(std::move(piece));
+        }
+        for (auto& [object_id, piece] : planning_scene_interface_.getAttachedObjects())
+        {
+            if (update_piece_collision_radius(piece.object, PIECE_COLLISION_RADIUS_M))
+                collision_restore_scene_diff.robot_state.attached_collision_objects.push_back(std::move(piece));
+        }
+        if (!planning_scene_interface_.applyPlanningScene(collision_restore_scene_diff))
+            throw std::runtime_error("Could not restore collision permissions and piece radii.");
+        collision_matrix_before_contact_.reset();
+    }
 }
 
 void Scene::publish_environment_markers()

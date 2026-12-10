@@ -2,7 +2,7 @@
   "hough": {
     "blur": 2,
     "distance": 8,
-    "edge": 100,
+    "edge": 255,
     "votes": 10,
     "min_radius": 4,
     "max_radius": 8,

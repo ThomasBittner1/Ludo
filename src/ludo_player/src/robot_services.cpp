@@ -39,6 +39,7 @@ constexpr std::array<std::pair<const char*, double>, 6> GRIPPER_POSE_GAPS_MM{{
 }};
 
 constexpr double DICE_RELEASE_HEIGHT_OFFSET_M = 0.15;
+constexpr double PIECE_TRANSFER_RADIUS_SCALE = 0.70;
 
 std::string describe_piece_pose(const std::string& stage_description, const geometry_msgs::msg::Point& position_m,
                                 double gripper_tilt_radians)
@@ -115,6 +116,15 @@ struct RobotMotion::MotionTask
         collision_update_stage->setCallback([collision_matrix](const auto& scene, const auto&)
                                             { scene->getAllowedCollisionMatrixNonConst() = collision_matrix; });
         task.add(std::move(collision_update_stage));
+    }
+
+    void add_piece_radius_propagator(const std::string& stage_name, double radius_m)
+    {
+        auto radius_update_stage = std::make_unique<mtc::stages::ModifyPlanningScene>(stage_name);
+        radius_update_stage->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
+        radius_update_stage->setCallback([radius_m](const auto& scene, const auto&)
+                                        { set_piece_collision_radius(*scene, radius_m); });
+        task.add(std::move(radius_update_stage));
     }
 };
 
@@ -534,6 +544,8 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         motion->add_collision_propagator("Allow gripper contact", piece_move_collisions);
     motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.3, 0.3);
     motion->add_arm_propagator(task_container, "Approach pickup", lifted_joint_radians, 0.5, 0.1);
+    motion->add_piece_radius_propagator("Reduce piece radii to 70%",
+                                       PIECE_COLLISION_RADIUS_M * PIECE_TRANSFER_RADIUS_SCALE);
     motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01);
     if (!request.move_to_pickup_only)
     {
@@ -541,19 +553,12 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         auto attach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Attach piece");
         attach_propagator->attachObject("ludo_piece_0", "piece_grasp_frame");
         motion->task.add(std::move(attach_propagator));
-        auto transfer_fallbacks = std::make_unique<mtc::Fallbacks>("Transfer piece");
-        auto short_path_container = std::make_unique<mtc::SerialContainer>("Short transfer");
-        motion->add_arm_propagator(*short_path_container, "Lift 30%", transfer_lift_joint_radians, 0.025, 0.025);
-        motion->add_arm_propagator(*short_path_container, "Move to destination", release_joint_radians,
-                                     0.1, 0.1);
-        transfer_fallbacks->insert(std::move(short_path_container));
-        auto high_path_container = std::make_unique<mtc::SerialContainer>("High transfer");
-        motion->add_arm_propagator(*high_path_container, "Lift from pickup", lifted_joint_radians, 0.10, 0.10);
-        motion->add_arm_propagator(*high_path_container, "Move above destination", destination_lift_joint_radians, 0.10,
-                                   0.10);
-        motion->add_arm_propagator(*high_path_container, "Lower to destination", release_joint_radians, 0.025, 0.025);
-        transfer_fallbacks->insert(std::move(high_path_container));
-        motion->task.add(std::move(transfer_fallbacks));
+        motion->add_arm_propagator(task_container, "Lift 30%", transfer_lift_joint_radians, 0.025, 0.025);
+    }
+    motion->add_piece_radius_propagator("Restore full piece radii", PIECE_COLLISION_RADIUS_M);
+    if (!request.move_to_pickup_only)
+    {
+        motion->add_arm_propagator(task_container, "Move to destination", release_joint_radians, 0.1, 0.1);
         motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05, 0.05);
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
         detach_propagator->detachObject("ludo_piece_0", "piece_grasp_frame");
@@ -779,7 +784,7 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
     motion.add_arm_propagator(task_container, "Approach dice", approach_joint_radians, 0.25, 0.5);
     motion.add_collision_propagator("Allow bowl contact", pickup_collisions);
 
-    motion.add_arm_propagator(task_container, "Lower to dice", pickup_joint_radians, 0.01, 0.01);
+    motion.add_arm_propagator(task_container, "Lower to dice", pickup_joint_radians, 0.2, 0.2);
     mtc::stages::MoveTo* lift_propagator = nullptr;
     mtc::stages::MoveTo* transfer_propagator = nullptr;
     if (!request.move_to_pickup_only)
@@ -791,11 +796,11 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
         motion.add_gripper_propagator("Close gripper", gripper_joint_target("close_dice"), 0.3, 0.3);
         lift_propagator =
-            motion.add_arm_propagator(task_container, "Lift dice 3 cm", approach_joint_radians, 0.025, 0.025);
+            motion.add_arm_propagator(task_container, "Lift dice 3 cm", approach_joint_radians, 0.2, 0.2);
         motion.add_collision_propagator("Check tall extension against pads", dice_carry_collisions);
 
         transfer_propagator = motion.add_arm_propagator(task_container, "Dice transfer above release point",
-                                                        release_joint_radians, 0.10, 0.10);
+                                                        release_joint_radians, 0.3, 0.3);
         motion.add_gripper_propagator("Release dice", gripper_joint_target("open_dice"), 0.3, 0.3);
         motion.add_collision_propagator("Restore bowl collisions", collision_matrix_before_motion);
         motion.add_home(home_joint_radians_, gripper_joint_target("home"));

@@ -64,7 +64,7 @@
       "v_min": 0,
       "v_max": 212,
       "l_min": 0,
-      "l_max": 255,
+      "l_max": 176,
       "a_min": 35,
       "a_max": 120,
       "b_min": 106,
@@ -106,7 +106,7 @@
       "axis_offset_percent": 15,
       "axis_profile_weight": 0.98,
       "axis_min_symmetry": 0.16,
-      "axis_min_confidence": 0.42,
+      "axis_min_confidence": 0.09,
       "base_offset_percent": 44
     }
   }
