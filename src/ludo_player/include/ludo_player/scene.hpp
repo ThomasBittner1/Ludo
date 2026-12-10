@@ -17,10 +17,10 @@
 
 namespace ludo_player
 {
-inline constexpr double PIECE_HEIGHT = 0.024;
+inline constexpr double PIECE_HEIGHT_M = 0.024;
 // Collision footprint only; grasp positions and gripper openings are configured separately.
-inline constexpr double PIECE_COLLISION_RADIUS = 0.0065;  // 13 mm diameter.
-inline constexpr double PIECE_CENTER_HEIGHT = PIECE_HEIGHT / 2;
+inline constexpr double PIECE_COLLISION_RADIUS_M = 0.0065; // 13 mm diameter.
+inline constexpr double PIECE_CENTER_HEIGHT_M = PIECE_HEIGHT_M / 2;
 // Zero-based bowl corner labels shared by the release position and the tall guide.
 inline constexpr std::array<std::size_t, 2> DICE_RELEASE_CORNERS = {1, 2};
 // Scale bowl_tip about its centre for the release curve: 1.0 is the rim, smaller is inward.
@@ -40,21 +40,21 @@ public:
     void update_bowl();
     void clear_pieces();
     // Private planning worlds never read another task's mutable execution scene.
-    planning_scene::PlanningScenePtr environment_scene(const moveit::core::RobotModelConstPtr& model) const;
-    planning_scene::PlanningScenePtr dice_scene(const moveit::core::RobotModelConstPtr& model,
-                                               geometry_msgs::msg::Point& release_position) const;
-    void require_dice_geometry(const planning_scene::PlanningScene& expected) const;
+    planning_scene::PlanningScenePtr environment_scene(const moveit::core::RobotModelConstPtr& robot_model) const;
+    planning_scene::PlanningScenePtr dice_scene(const moveit::core::RobotModelConstPtr& robot_model,
+                                                geometry_msgs::msg::Point& release_position_m) const;
+    void require_dice_geometry(const planning_scene::PlanningScene& planned_scene) const;
     // Build detected-piece geometry with collisions allowed; piece tasks enable their checks.
-    planning_scene::PlanningScenePtr piece_scene(
-        const moveit::core::RobotModelConstPtr& model,
-        const std::vector<msg::DetectedPiece>& detections,
-        const std::vector<geometry_msgs::msg::Pose>& corrected_centers,
-        const std::optional<Eigen::Isometry3d>& piece_transfer,
-        const planning_scene::PlanningSceneConstPtr& baseline = nullptr) const;
-    void apply_task_scene(const moveit_msgs::msg::PlanningScene& update);
+    planning_scene::PlanningScenePtr
+    piece_scene(const moveit::core::RobotModelConstPtr& robot_model,
+                const std::vector<msg::DetectedPiece>& piece_snapshots,
+                const std::vector<geometry_msgs::msg::Pose>& corrected_piece_poses,
+                const std::optional<Eigen::Isometry3d>& piece_transfer_transform,
+                const planning_scene::PlanningSceneConstPtr& planning_scene_before_move = nullptr) const;
+    void apply_task_scene(const moveit_msgs::msg::PlanningScene& task_scene_message);
     // Save permissions before applying a task's temporary collision changes.
-    void apply_task_scene(const moveit_msgs::msg::PlanningScene& update,
-                          const moveit_msgs::msg::AllowedCollisionMatrix& collision_restore);
+    void apply_task_scene(const moveit_msgs::msg::PlanningScene& task_scene_message,
+                          const moveit_msgs::msg::AllowedCollisionMatrix& collision_matrix_to_restore);
     // Temporarily ignore board objects and, optionally, the bowl during calibration.
     void allow_calibration_contact(bool include_bowl);
     void restore_collisions();
@@ -63,15 +63,15 @@ private:
     void publish_environment_markers();
 
     rclcpp::Node::SharedPtr node_;
-    rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_publisher_;
-    rclcpp::Client<moveit_msgs::srv::GetPlanningScene>::SharedPtr scene_client_;
-    moveit::planning_interface::PlanningSceneInterface interface_;
-    std::string bowl_yaml_;
-    std::string bowl_geometry_;
-    std::vector<geometry_msgs::msg::Point> bowl_tip_outline_;
-    std::vector<geometry_msgs::msg::Point> short_extension_marker_points_;
-    std::set<std::string> piece_ids_;
+    rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr environment_marker_publisher_;
+    rclcpp::Client<moveit_msgs::srv::GetPlanningScene>::SharedPtr planning_scene_client_;
+    moveit::planning_interface::PlanningSceneInterface planning_scene_interface_;
+    std::string bowl_yaml_path_;
+    std::string cached_bowl_geometry_yaml_;
+    std::vector<geometry_msgs::msg::Point> bowl_rim_outline_m_;
+    std::vector<geometry_msgs::msg::Point> short_extension_marker_vertices_m_;
+    std::set<std::string> known_piece_ids_;
     std::optional<std::string> attached_piece_id_;
-    std::optional<moveit_msgs::msg::AllowedCollisionMatrix> saved_collision_matrix_;
+    std::optional<moveit_msgs::msg::AllowedCollisionMatrix> collision_matrix_before_contact_;
 };
 }  // namespace ludo_player

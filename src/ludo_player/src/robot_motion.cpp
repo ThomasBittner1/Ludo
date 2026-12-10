@@ -16,18 +16,19 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene)
 {
     if (node->has_parameter("default_joint_positions"))
     {
-        const auto positions = node->get_parameter("default_joint_positions").as_double_array();
-        if (positions.size() != 4 ||
-            !std::all_of(positions.begin(), positions.end(), [](double value) { return std::isfinite(value); }))
+        const auto home_joint_radians = node->get_parameter("default_joint_positions").as_double_array();
+        if (home_joint_radians.size() != 4 ||
+            !std::all_of(home_joint_radians.begin(), home_joint_radians.end(),
+                         [](double joint_radians) { return std::isfinite(joint_radians); }))
             throw std::invalid_argument("The startup pose must contain four finite joint angles in radians.");
-        for (std::size_t index = 0; index < positions.size(); ++index)
-            default_joints_["joint" + std::to_string(index + 1)] = positions[index];
+        for (std::size_t index = 0; index < home_joint_radians.size(); ++index)
+            home_joint_radians_["joint" + std::to_string(index + 1)] = home_joint_radians[index];
     }
-    auto arm_controller = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
+    auto arm_controller_client = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
         node, "arm_controller/follow_joint_trajectory");
     gripper_controller_ = rclcpp_action::create_client<control_msgs::action::GripperCommand>(
         node, "gripper_controller/gripper_cmd");
-    if (!arm_controller->wait_for_action_server(std::chrono::seconds(10)) ||
+    if (!arm_controller_client->wait_for_action_server(std::chrono::seconds(10)) ||
         !gripper_controller_->wait_for_action_server(std::chrono::seconds(10)))
         throw std::runtime_error("Arm or gripper controller is unavailable.");
     arm_interface_.setEndEffectorLink("piece_grasp_frame");
@@ -43,58 +44,64 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene)
     initialize_gripper_poses();
 }
 
-void RobotMotion::move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
-                          double motion_scaling)
+void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_radians,
+                           const std::string& stage_name, double motion_scaling)
 {
     RCLCPP_INFO(node_->get_logger(), "Planning %s (arm scaling %.3f).", stage_name.c_str(), motion_scaling);
     arm_interface_.setMaxVelocityScalingFactor(motion_scaling);
     arm_interface_.setMaxAccelerationScalingFactor(motion_scaling);
     arm_interface_.setStartStateToCurrentState();
-    if (!arm_interface_.setJointValueTarget(target))
+    if (!arm_interface_.setJointValueTarget(target_joint_radians))
         throw std::runtime_error(stage_name + ": invalid joint target.");
-    moveit::planning_interface::MoveGroupInterface::Plan plan;
-    const auto planned = arm_interface_.plan(plan);
-    if (planned != moveit::core::MoveItErrorCode::SUCCESS)
+    moveit::planning_interface::MoveGroupInterface::Plan arm_motion_plan;
+    const auto planning_result = arm_interface_.plan(arm_motion_plan);
+    if (planning_result != moveit::core::MoveItErrorCode::SUCCESS)
     {
-        auto message = stage_name + ": planning failed (MoveIt code " + std::to_string(planned.val) + ")";
-        if (!planned.source.empty())
-            message += " [" + planned.source + "]";
-        if (!planned.message.empty())
-            message += ": " + planned.message;
-        throw std::runtime_error(message);
+        auto planning_error_message =
+            stage_name + ": planning failed (MoveIt code " + std::to_string(planning_result.val) + ")";
+        if (!planning_result.source.empty())
+            planning_error_message += " [" + planning_result.source + "]";
+        if (!planning_result.message.empty())
+            planning_error_message += ": " + planning_result.message;
+        throw std::runtime_error(planning_error_message);
     }
     RCLCPP_INFO(node_->get_logger(), "Executing %s.", stage_name.c_str());
-    const auto executed = arm_interface_.execute(plan);
-    if (executed != moveit::core::MoveItErrorCode::SUCCESS)
-        throw std::runtime_error(stage_name + ": execution failed (" + std::to_string(executed.val) + ").");
+    const auto execution_result = arm_interface_.execute(arm_motion_plan);
+    if (execution_result != moveit::core::MoveItErrorCode::SUCCESS)
+        throw std::runtime_error(stage_name + ": execution failed (" + std::to_string(execution_result.val) + ").");
 }
 
-void RobotMotion::move_gripper_gradually(double start, double target, double motion_scaling)
+void RobotMotion::move_gripper_gradually(double start_joint_position_m, double target_joint_position_m,
+                                         double motion_scaling)
 {
     // GripperCommand ignores trajectory timing. Limit finger speed by sending small
     // position steps every 50 ms; full scaling corresponds to 20 mm/s per finger.
-    const double duration = std::abs(target - start) / (0.02 * motion_scaling);
-    const int steps = std::max(1, static_cast<int>(std::ceil(duration / 0.05)));
-    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Gradual gripper motion: %.2f seconds.", duration);
-    rclcpp_action::ClientGoalHandle<control_msgs::action::GripperCommand>::SharedPtr last_goal;
+    const double motion_duration_seconds =
+        std::abs(target_joint_position_m - start_joint_position_m) / (0.02 * motion_scaling);
+    const int position_step_count = std::max(1, static_cast<int>(std::ceil(motion_duration_seconds / 0.05)));
+    RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Gradual gripper motion: %.2f seconds.", motion_duration_seconds);
+    rclcpp_action::ClientGoalHandle<control_msgs::action::GripperCommand>::SharedPtr last_gripper_goal_handle;
     try
     {
-        for (int step = 1; step <= steps; ++step)
+        for (int position_step_index = 1; position_step_index <= position_step_count; ++position_step_index)
         {
             if (!rclcpp::sleep_for(std::chrono::milliseconds(50)))
                 throw std::runtime_error("Gradual gripper motion interrupted.");
-            control_msgs::action::GripperCommand::Goal goal;
-            goal.command.position = start + (target - start) * step / steps;
-            auto accepted = gripper_controller_->async_send_goal(goal);
-            if (accepted.wait_for(std::chrono::seconds(2)) != std::future_status::ready ||
-                !(last_goal = accepted.get()))
+            control_msgs::action::GripperCommand::Goal gripper_goal;
+            gripper_goal.command.position =
+                start_joint_position_m +
+                (target_joint_position_m - start_joint_position_m) * position_step_index / position_step_count;
+            auto gripper_goal_future = gripper_controller_->async_send_goal(gripper_goal);
+            if (gripper_goal_future.wait_for(std::chrono::seconds(2)) != std::future_status::ready ||
+                !(last_gripper_goal_handle = gripper_goal_future.get()))
                 throw std::runtime_error("Gripper controller did not accept the position step.");
         }
-        auto completed = gripper_controller_->async_get_result(last_goal);
-        if (completed.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
+        auto gripper_result_future = gripper_controller_->async_get_result(last_gripper_goal_handle);
+        if (gripper_result_future.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
             throw std::runtime_error("Gradual gripper motion timed out.");
-        const auto result = completed.get();
-        if (result.code != rclcpp_action::ResultCode::SUCCEEDED || !result.result->reached_goal)
+        const auto gripper_action_result = gripper_result_future.get();
+        if (gripper_action_result.code != rclcpp_action::ResultCode::SUCCEEDED ||
+            !gripper_action_result.result->reached_goal)
             throw std::runtime_error("Gripper did not reach the requested position.");
     }
     catch (...)

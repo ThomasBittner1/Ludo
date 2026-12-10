@@ -18,21 +18,21 @@ import xacro
 import yaml
 
 
-def robot_descriptions(config, robot_config):
+def robot_descriptions(ludo_config_directory, robot_config_directory):
     """Prepare the URDF and SRDF descriptions for the Ludo robot."""
     robot_xml = xml.etree.ElementTree.fromstring(
-        xacro.process_file(str(config / "ludo_robot.urdf.xacro")).toxml())
+        xacro.process_file(str(ludo_config_directory / "ludo_robot.urdf.xacro")).toxml())
     for side in ("left", "right"):
         for mesh in robot_xml.findall(f"link[@name='gripper_{side}_link']/*/geometry/mesh"):
             mesh.set("filename", f"package://ludo_player/config/meshes/gripper_{side}_palm_no_pads.stl")
 
-    semantic_xml = xml.etree.ElementTree.parse(robot_config / "open_manipulator_x.srdf").getroot()
+    semantic_xml = xml.etree.ElementTree.parse(robot_config_directory / "open_manipulator_x.srdf").getroot()
     for end_effector in semantic_xml.findall("end_effector"):
         semantic_xml.remove(end_effector)
     for posture in semantic_xml.findall("group_state[@group='gripper']"):
         semantic_xml.remove(posture)
     gripper_semantic_xml = xml.etree.ElementTree.fromstring(
-        xacro.process_file(str(config / "gripper.srdf.xacro")).toxml())
+        xacro.process_file(str(ludo_config_directory / "gripper.srdf.xacro")).toxml())
     for element in gripper_semantic_xml:
         for existing in semantic_xml.findall(element.tag):
             if element.get("name") is not None and existing.get("name") == element.get("name"):
@@ -52,7 +52,7 @@ def launch_robot(context):
     bringup_config_directory = pathlib.Path(
         ament_index_python.packages.get_package_share_directory("open_manipulator_bringup")
     ) / "config" / "open_manipulator_x"
-    use_mock_hardware = launch.substitutions.LaunchConfiguration(
+    mock_hardware_setting = launch.substitutions.LaunchConfiguration(
         "use_mock_hardware", default="true").perform(context)
 
     robot_description_parameters = {
@@ -102,10 +102,10 @@ def launch_robot(context):
         }],
     )
     initial_joint_positions_config = yaml.safe_load((ludo_config_directory / "initial_positions.yaml").read_text())
-    home_joint_positions = initial_joint_positions_config["joint_trajectory_executor"]["ros__parameters"]["home"]
+    home_joint_radians = initial_joint_positions_config["joint_trajectory_executor"]["ros__parameters"]["home"]
     game_player_node = launch_ros.actions.Node(
         package="ludo_player", executable="ludo_player_node", output="screen",
-        parameters=[moveit_parameters, {"default_joint_positions": home_joint_positions,
+        parameters=[moveit_parameters, {"default_joint_positions": home_joint_radians,
                                     "bowl_yaml": launch_ros.parameter_descriptions.ParameterValue(
                                         launch.substitutions.LaunchConfiguration("bowl_yaml"), value_type=str)}],
     )
@@ -115,7 +115,7 @@ def launch_robot(context):
         condition=launch.conditions.IfCondition(launch.substitutions.LaunchConfiguration("rviz")),
     )
 
-    if use_mock_hardware == "false":
+    if mock_hardware_setting == "false":
         # The vendor launch owns hardware, controllers and the startup pose.
         # Keep its stock model/TF separate from our padded gripper model.
         hardware_bringup_action = launch.actions.GroupAction([
@@ -139,8 +139,8 @@ def launch_robot(context):
         return [hardware_bringup_action, state_publisher_node, move_group_node, game_player_node, rviz_node]
     else:  # Simulation starts its controllers before MoveIt and the game.
 
-        def controllers_ready(event, context):
-            if not event.returncode != 0:
+        def controllers_ready(controller_exit_event, context):
+            if controller_exit_event.returncode == 0:
                 return [move_group_node, game_player_node, rviz_node]
             else:  # Controller startup failed; stop the launch.
                 return [launch.actions.EmitEvent(event=launch.events.Shutdown(reason="Robot controllers failed"))]

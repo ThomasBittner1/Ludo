@@ -47,59 +47,60 @@ public:
 
 private:
     struct MotionTask;
-    void set_planning_start(planning_scene::PlanningScene& scene, bool from_home);
-    // These helpers require prepared_mutex_.
-    void require_plan_active(const std::string& id) const;
-    void plan_task(const std::shared_ptr<MotionTask>& motion, const std::string& id);
-    std::shared_ptr<MotionTask> prepare_piece_task(
-        const msg::PieceMove& request,
-        const planning_scene::PlanningSceneConstPtr& baseline);
-    std::shared_ptr<MotionTask> prepare_dice_task(
-        const srv::RollDicePlan::Request& request,
-        const planning_scene::PlanningSceneConstPtr& baseline,
-        const geometry_msgs::msg::Point& release_position, const std::string& id);
+    void set_planning_start(planning_scene::PlanningScene& planning_scene, bool start_from_home);
+    // These helpers require plan_state_mutex_.
+    void require_plan_active(const std::string& plan_id) const;
+    void plan_task(const std::shared_ptr<MotionTask>& motion_task, const std::string& plan_id);
+    std::shared_ptr<MotionTask>
+    prepare_piece_task(const msg::PieceMove& request,
+                       const planning_scene::PlanningSceneConstPtr& planning_scene_before_move);
+    std::shared_ptr<MotionTask>
+    prepare_dice_task(const srv::RollDicePlan::Request& request,
+                      const planning_scene::PlanningSceneConstPtr& planning_scene_before_move,
+                      const geometry_msgs::msg::Point& release_position_m, const std::string& plan_id);
     void execute_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& motion);
     static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry
     {
-        Eigen::Vector3d shoulder;
-        double upper;
-        double lower;
-        double tool;
-        double upper_angle;
+        Eigen::Vector3d shoulder_position_m;
+        double upper_arm_length_m;
+        double forearm_length_m;
+        double wrist_to_grasp_length_m;
+        double upper_arm_zero_radians;
     };
     void initialize_arm_geometry();
     void initialize_gripper_poses();
-    double gripper_joint_target(const std::string& pose) const;
+    double gripper_joint_target(const std::string& pose_name) const;
     geometry_msgs::msg::Pose corrected_piece_pose(const msg::DetectedPiece& piece) const;
-    std::map<std::string, double> nominal_arm_target(
-        const geometry_msgs::msg::Point& point, double gripper_tilt_radians, moveit::core::RobotState& state) const;
-    msg::TiltRange get_tilt_intervals(
-        const geometry_msgs::msg::Point& point, double min_tilt_radians, double max_tilt_radians,
-        moveit::core::RobotState& state, const std::array<double, 4>* joint_offsets = nullptr) const;
+    std::map<std::string, double> nominal_arm_target(const geometry_msgs::msg::Point& target_position_m,
+                                                     double gripper_tilt_radians,
+                                                     moveit::core::RobotState& candidate_robot_state) const;
+    msg::TiltRange get_tilt_intervals(const geometry_msgs::msg::Point& target_position_m, double min_tilt_radians,
+                                      double max_tilt_radians, moveit::core::RobotState& tilt_search_robot_state,
+                                      const std::array<double, 4>* joint_offsets_radians = nullptr) const;
     // Tilt from vertically down, in radians; negative values tilt forward.
-    std::map<std::string, double> get_arm_target_radians(
-        const geometry_msgs::msg::Point& point, const std::array<double, 4>& joint_offsets,
-        double gripper_tilt_radians) const;
-    void move_arm(const std::map<std::string, double>& target, const std::string& stage_name,
+    std::map<std::string, double> get_arm_target_radians(const geometry_msgs::msg::Point& target_position_m,
+                                                         const std::array<double, 4>& joint_offsets_radians,
+                                                         double gripper_tilt_radians) const;
+    void move_arm(const std::map<std::string, double>& target_joint_radians, const std::string& stage_name,
                   double motion_scaling);
-    void move_gripper_gradually(double start, double target, double motion_scaling);
+    void move_gripper_gradually(double start_joint_position_m, double target_joint_position_m, double motion_scaling);
 
-    std::map<std::string, double> default_joints_;
-    std::map<std::string, double> gripper_joint_positions_;
+    std::map<std::string, double> home_joint_radians_;
+    std::map<std::string, double> gripper_joint_position_m_by_pose_name_;
     rclcpp::Node::SharedPtr node_;
-    std::map<std::string, std::vector<std::shared_ptr<MotionTask>>> prepared_pieces_;
-    std::map<std::string, std::vector<std::shared_ptr<MotionTask>>> prepared_dice_;
+    std::map<std::string, std::vector<std::shared_ptr<MotionTask>>> piece_motion_tasks_by_plan_id_;
+    std::map<std::string, std::vector<std::shared_ptr<MotionTask>>> dice_motion_tasks_by_plan_id_;
     // Short-lived cancellation markers also cover requests still queued in ROS.
-    std::map<std::string, std::chrono::steady_clock::time_point> discarded_plans_;
+    std::map<std::string, std::chrono::steady_clock::time_point> plan_discard_timestamp_by_id_;
     std::string active_plan_id_;
     std::weak_ptr<MotionTask> active_planning_task_;
-    std::mutex prepared_mutex_;
+    std::mutex plan_state_mutex_;
     Scene& scene_;
     // MoveIt interfaces for planning and executing arm and gripper motions.
     moveit::planning_interface::MoveGroupInterface arm_interface_;
     moveit::planning_interface::MoveGroupInterface gripper_interface_;
     rclcpp_action::Client<control_msgs::action::GripperCommand>::SharedPtr gripper_controller_;
-    ArmGeometry geometry_;
+    ArmGeometry arm_geometry_;
 };
 }  // namespace ludo_player
