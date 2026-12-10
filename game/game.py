@@ -480,8 +480,8 @@ class BoardWindow(board_preview.BoardWindow):
         return dice_plan["plan_response"]
 
     def handle_rolling_dice(self):
-        if has_value(self.operation_result_counter_before_roll):
-            self.update_piece_plans()
+        if has_value(self.operation_result_counter_before_roll):  # Dice-roll execution has been requested.
+            self.report_completed_piece_plans()
             if has_value(self.sender.pending) or self.sender.operation_result_counter <= self.operation_result_counter_before_roll:
                 self.statusBar().showMessage("rolling_dice: waiting for the robot to finish.")
                 return
@@ -556,7 +556,7 @@ class BoardWindow(board_preview.BoardWindow):
             if not self.prepare_piece_moves(dice_values=(self.dice_value,)):
                 return
             self.start_piece_plan(self.dice_value)
-        self.update_piece_plans(required_value=self.dice_value)
+        self.report_completed_piece_plans(required_value=self.dice_value)
         piece_plan = self.piece_plans_by_dice_value[self.dice_value]
         plan_future = piece_plan["plan_future"]
         if not plan_future.done():
@@ -678,7 +678,7 @@ class BoardWindow(board_preview.BoardWindow):
         piece_plan["plan_future"] = self.sender.submit_piece_plan(move_messages)
         piece_plan["deadline_timestamp"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
 
-    def update_piece_plans(self, required_value=None):
+    def report_completed_piece_plans(self, required_value=None):
         """Log completed piece-planning results."""
         for value, piece_plan in self.piece_plans_by_dice_value.items():
             if has_value(required_value) and value != required_value:
