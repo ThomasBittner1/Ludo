@@ -190,10 +190,10 @@ class JointOffsetControls(QtWidgets.QWidget):
         return values if numpy.isfinite(values).all() else None
 
     def update_offsets(self):
-        if self.last_move_position is not self.sender.last_move_position:
-            self.last_move_position = self.sender.last_move_position
+        if self.last_move_position is not self.sender.last_successful_calibration_target_m:
+            self.last_move_position = self.sender.last_successful_calibration_target_m
             self.timer.stop()
-            values = self.sender.joint_offsets
+            values = self.sender.confirmed_joint_offsets_degrees
             for index, edit in enumerate(self.edits):
                 edit.blockSignals(True)
                 edit.setText("0" if values is None else f"{values[index]:.3f}")
@@ -205,7 +205,7 @@ class JointOffsetControls(QtWidgets.QWidget):
                 text = f"Last move to position (mm): X={x:.2f} Y={y:.2f} Z={z:.2f}"
             self.position_label.setText(text)
         offsets = self.values()
-        confirmed = self.sender.joint_offsets
+        confirmed = self.sender.confirmed_joint_offsets_degrees
         self.save_button.setEnabled(
             self.sender.pending_operation_future is None and not self.timer.isActive()
             and offsets is not None and confirmed is not None
@@ -213,17 +213,17 @@ class JointOffsetControls(QtWidgets.QWidget):
 
     def apply_offsets(self):
         offsets = self.values()
-        if offsets is None or self.last_move_position is not self.sender.last_move_position:
+        if offsets is None or self.last_move_position is not self.sender.last_successful_calibration_target_m:
             return
         if self.sender.pending_operation_future is not None or self.is_menu_open():
             self.timer.start()
             return
-        if self.sender.joint_offsets is not None and numpy.allclose(
-                offsets, self.sender.joint_offsets, rtol=0, atol=1e-9):
+        if self.sender.confirmed_joint_offsets_degrees is not None and numpy.allclose(
+                offsets, self.sender.confirmed_joint_offsets_degrees, rtol=0, atol=1e-9):
             return
         gripper_tilt_degrees = self.tilt_degrees_for_position(self.last_move_position)
         if gripper_tilt_degrees is None:
             return
         self.message.emit(self.sender.adjust(
-            self.last_move_position, gripper_tilt_degrees=gripper_tilt_degrees, joint_offsets=offsets))
+            self.last_move_position, gripper_tilt_degrees=gripper_tilt_degrees, joint_offsets_degrees=offsets))
         self.update_offsets()

@@ -181,7 +181,7 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
         offsets = numpy.round(joint_offsets.interpolate(target, self.offset_mapping), 3)
         previous = self.sender.pending_operation_future
         message = self.sender.plan(target, lifted, pickup_tilt_degrees=gripper_tilt_degrees,
-                                   lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets=offsets,
+                                   lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets_degrees=offsets,
                                    move_to_pickup_only=True,
                                    pieces=pieces, grasp_height=board_helpers.PICKUP_HEIGHT)
         self.statusBar().showMessage(message)
@@ -204,7 +204,7 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
             self.statusBar().showMessage("Wait for the requested offset position to be reached before saving.")
             return
         measured = self.offset_controls.last_move_position[:2].copy()
-        offsets = self.sender.joint_offsets.copy()
+        offsets = self.sender.confirmed_joint_offsets_degrees.copy()
         try:
             distances = numpy.linalg.norm(board_helpers.FIELD_POSITIONS[:, :2] - measured, axis=1)
             field_id = int(numpy.argmin(distances))
@@ -299,9 +299,9 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
         self.offset_controls.update_offsets()
 
     def draw_robot_overlay(self, preview, projection):
-        radius = self.sender.zero_tilt_distances.get(board_helpers.TILT_TABLE_HEIGHTS[0])
+        radius = self.sender.zero_tilt_radius_m_by_height.get(board_helpers.TILT_TABLE_HEIGHTS[0])
         if radius is not None:
-            draw_tilt_circle(preview, projection, self.sender.tilt_ranges.shoulder, radius)
+            draw_tilt_circle(preview, projection, self.sender.tilt_range_tables.shoulder, radius)
 
     def closeEvent(self, event):
         self.timer.stop()

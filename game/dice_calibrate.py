@@ -211,7 +211,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
                 if distances[nearest] <= OFFSET_MATCH_DISTANCE:
                     existing = nearest
             record = {"position": numpy.round(position, 5).tolist(),
-                      "joint_offsets_deg": dict(zip(joint_offsets.ARM_JOINTS, self.sender.joint_offsets.tolist()))}
+                      "joint_offsets_deg": dict(zip(joint_offsets.ARM_JOINTS, self.sender.confirmed_joint_offsets_degrees.tolist()))}
             if existing is not None:
                 answer = QtWidgets.QMessageBox.question(
                     self, "Overwrite offsets?", "Overwrite the saved offsets within 1 cm of this position?",
@@ -249,11 +249,11 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         if self.startup_state != "waiting":
             return
         if self.sender.node is None:
-            self.robot_message = self.sender.error
+            self.robot_message = self.sender.ros_initialization_error
             return
         if self.sender.pending_operation_future is not None:
             return
-        if not self.sender.client_moveArmHome.service_is_ready():
+        if not self.sender.move_arm_home_client.service_is_ready():
             self.robot_message = "Waiting for /move_arm_home to move the robot to its initial position…"
             return
         self.go_home()
@@ -291,7 +291,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
             self.robot_message = "Dice position unavailable: " + self.position_status
         else:
             offsets = numpy.round(joint_offsets.interpolate(position, self.offset_mapping), 3)
-            self.robot_message = self.sender.roll_dice(position, joint_offsets=offsets, move_to_pickup_only=move_to_pickup_only)
+            self.robot_message = self.sender.roll_dice(position, joint_offsets_degrees=offsets, move_to_pickup_only=move_to_pickup_only)
             self.hough_preview.reset_tracking()
             self.offset_controls.update_offsets()
         self.statusBar().showMessage(self.robot_message)

@@ -347,19 +347,19 @@ class BoardWindow(preview_dialog.PreviewWindow):
         except ValueError as error:
             raise ValueError(f"Cannot move piece: {error}.") from error
         return {
-            "pickup_position": pickup,
-            "lifted_position": lifted,
+            "pickup_position_m": pickup,
+            "lifted_position_m": lifted,
             "pickup_tilt_degrees": pickup_tilt_degrees,
             "lifted_tilt_degrees": lifted_tilt_degrees,
-            "joint_offsets": offsets,
+            "joint_offsets_degrees": offsets,
             "pieces": snapshot,
             "grasp_height": board_helpers.PICKUP_HEIGHT,
-            "destination_position": destination,
-            "lifted_destination_position": lifted_destination,
+            "destination_position_m": destination,
+            "lifted_destination_position_m": lifted_destination,
             "destination_tilt_degrees": pickup_tilt_degrees,
             "lifted_destination_tilt_degrees": lifted_tilt_degrees,
-            "destination_joint_offsets": destination_offsets,
-            "description": f"Move {self.piece_name(piece)} to field {field_id}",
+            "destination_joint_offsets_degrees": destination_offsets,
+            "operation_description": f"Move {self.piece_name(piece)} to field {field_id}",
         }
 
     def move_piece(self, piece, *, field_id):
@@ -382,9 +382,9 @@ class BoardWindow(preview_dialog.PreviewWindow):
 
     def tick(self):
         try:
-            previous_ranges = self.sender.tilt_ranges
+            previous_ranges = self.sender.tilt_range_tables
             message = self.sender.process_ros_events()
-            if self.sender.tilt_ranges is not previous_ranges:
+            if self.sender.tilt_range_tables is not previous_ranges:
                 self.preview_dirty = True
             if message:
                 self.statusBar().showMessage(message)
