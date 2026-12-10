@@ -8,6 +8,20 @@
 - Don't change commands.txt
 - Don't create unittests unless specifically told to
 
+# Naming
+
+- Use descriptive `snake_case` names that explain the object's meaning and role. Prefer domain names such as `dice_value`, `selected_piece_plan_id`, and `motor_current_update_timer` over ambiguous names such as `value`, `prepared_plan_id`, and `current_timer` when the context could be confused.
+- Distinguish board field indices from measured coordinates: use `field_indices` for field numbers and names such as `observed_piece_positions` for coordinates. Name mappings by their contents and keys, such as `piece_fields_by_color` and `piece_plans_by_dice_value`.
+- Include units in coordinate, angle, distance, and duration names where relevant: `_px`, `_m`, `_mm`, `_degrees`, `_radians`, and `_seconds`. Use an axis suffix such as `_xy` when only those coordinates are stored.
+- Use `_timestamp` for a point in time and `_cutoff_timestamp` for a boundary used to reject older observations. Make the subject explicit, such as `board_observation_cutoff_timestamp` or `candidate_dice_value_first_seen_timestamp`.
+- Name Boolean flags for the exact condition they represent. For example, `awaiting_piece_move_result` stays true until the result is handled, while `initial_homing_complete` records completed initialization; it does not track the robot's current position. Use names such as `use_existing_dice_value` for Boolean choices.
+- Distinguish observed values, unconfirmed candidates, selected actions, and saved snapshots. Use names such as `candidate_dice_value`, `selected_game_moves`, `piece_positions_at_planning`, and `model_at_planning`.
+- Use `_counter` for an incrementing event count and `_counter_before_<action>` for a saved snapshot, such as `operation_result_counter_before_roll`. Keep sequence numbers for ordered camera frames or observations, and use `last_checked_..._sequence` for the last one handled or deliberately skipped.
+- Name asynchronous handles with `_future`, outcomes with `_result`, and plan identifiers with `_plan_id`. Include the operation or subject, such as `pending_operation_future`, `last_operation_result`, and `tilt_range_tables_future`. Distinguish a submitted request, a completed future, and a successful result.
+- Apply the same naming rules to dictionary keys and parameters. For example, use `planning_deadline_timestamp`, `planning_result_processed`, `last_reported_plan_future`, and `required_dice_value`. A processed or reported result can be a failure; its name must not imply success.
+- Name functions for their actual work: distinguish preparing move data, requesting planning, reporting completed plans, and executing movement. A reporting function should not sound as though it starts or changes the plan.
+- When renaming, update definitions, references, keyword arguments, dictionary keys, related callers, and documentation together. Avoid introducing aliases for old names or shadowing an existing local with a new name. Limit changes in related files to the references needed for the rename.
+
 # Board design scripts
 
 - Do not modify `game/setup/old_colors_design_board.py` unless explicitly instructed by the user.

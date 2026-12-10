@@ -23,14 +23,14 @@ class PieceSender:
     def __init__(self):
         self.node = None
         self.context = None
-        self.pending = None
+        self.pending_operation_future = None
         self.client_rollDice = None
         self.client_rollDicePlan = None
         self.pending_client = None
         self.pending_kind = "Request"
         self.pending_description = ""
         self.operation_result_counter = 0
-        self.last_result = None
+        self.last_operation_result = None
         self.planning_futures = []
         self.dice_planning_futures = []
         self.discard_futures = []
@@ -42,7 +42,7 @@ class PieceSender:
         self.joint_offsets = None
         self.tilt_ranges = None
         self.zero_tilt_distances = {}
-        self.future_getTiltRangeTables = None
+        self.tilt_range_tables_future = None
         self.tilt_request_heights = None
         self.tilt_error = "not requested"
         self.error = ""
@@ -101,7 +101,7 @@ class PieceSender:
         self.operation_result_counter += 1
         if self.pending_description:
             message = f"{self.pending_description}: {message}"
-        self.last_result = types.SimpleNamespace(success=success, message=message, completed_moves=completed_moves)
+        self.last_operation_result = types.SimpleNamespace(success=success, message=message, completed_moves=completed_moves)
 
     def submit_move(self, request, kind, *, client, description=""):
         import ludo_player.srv
@@ -114,9 +114,9 @@ class PieceSender:
         if not direct_move and not gripper_move:
             self.last_move_position = self.joint_offsets = None
         try:
-            self.pending = client.call_async(request)
+            self.pending_operation_future = client.call_async(request)
             if client in (self.client_movePiecePlan, self.client_rollDicePlan):
-                self.pending = self.track_plan_future(self.pending, request.plan_id)
+                self.pending_operation_future = self.track_plan_future(self.pending_operation_future, request.plan_id)
         except Exception as error:
             message = f"{kind} failed: {error}"
             self.finish_request(False, message)
@@ -130,7 +130,7 @@ class PieceSender:
         """Request tilt tables, queuing the heights until ROS discovers the service."""
         if self.node is None:
             return self.error
-        if self.future_getTiltRangeTables is not None or self.tilt_request_heights is not None:
+        if self.tilt_range_tables_future is not None or self.tilt_request_heights is not None:
             return "Tilt range calculation already in progress."
         self.tilt_ranges = None
         self.zero_tilt_distances = {}
@@ -144,7 +144,7 @@ class PieceSender:
         request.pickup_height, request.lifted_height = heights
         print(f"sending service /get_tilt_range_tables: pickup_height={request.pickup_height}, lifted_height={request.lifted_height} (world m)", flush=True)
         try:
-            self.future_getTiltRangeTables = self.client_getTiltRangeTables.call_async(request)
+            self.tilt_range_tables_future = self.client_getTiltRangeTables.call_async(request)
         except Exception as error:
             self.tilt_error = f"unavailable: {error}"
             return "Tilt range request failed: " + str(error)
@@ -159,10 +159,10 @@ class PieceSender:
                 return None
             heights, self.tilt_request_heights = self.tilt_request_heights, None
             return self.request_tilt_ranges(heights) or "Calculating tilt ranges…"
-        if self.future_getTiltRangeTables is None:
+        if self.tilt_range_tables_future is None:
             return None
-        if self.future_getTiltRangeTables.done():
-            future, self.future_getTiltRangeTables = self.future_getTiltRangeTables, None
+        if self.tilt_range_tables_future.done():
+            future, self.tilt_range_tables_future = self.tilt_range_tables_future, None
             try:
                 response = future.result()
                 if not response.success:
@@ -177,9 +177,9 @@ class PieceSender:
                 self.tilt_error = f"unavailable: {error}"
                 return "Tilt range calculation failed: " + str(error)
         if time.monotonic() >= self.tilt_deadline:
-            self.client_getTiltRangeTables.remove_pending_request(self.future_getTiltRangeTables)
-            self.future_getTiltRangeTables.cancel()
-            self.future_getTiltRangeTables = None
+            self.client_getTiltRangeTables.remove_pending_request(self.tilt_range_tables_future)
+            self.tilt_range_tables_future.cancel()
+            self.tilt_range_tables_future = None
             self.tilt_error = "calculation timed out"
             return "Tilt range calculation timed out."
         return None
@@ -245,7 +245,7 @@ class PieceSender:
                            for low_tilt_radians, high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians))
 
     def request_error(self, client):
-        if self.pending is not None:
+        if self.pending_operation_future is not None:
             return "Waiting for the previous scene request."
         if not client.service_is_ready():
             return "Scene unavailable. Start the ludo_player simulation.launch.py or real_robot.launch.py launch."
@@ -344,7 +344,7 @@ class PieceSender:
               f"destination={move_arguments.get('destination_position')}, pieces={len(move_message.pieces)}", flush=True)
         error = self.submit_move(plan_request, "Move robot" if move_message.move_to_pickup_only else "Move piece",
                                  client=self.client_movePiecePlan, description=description)
-        return self.last_result.message if error else (description + ": planning…" if description else "Planning complete robot movement…")
+        return self.last_operation_result.message if error else (description + ": planning…" if description else "Planning complete robot movement…")
 
     def submit_piece_plan(self, move_messages):
         """Send one or two already-built PieceMove messages; return the planning future."""
@@ -510,7 +510,7 @@ class PieceSender:
         error = self.request_error(self.client_rollDice)
         if error:
             self.finish_request(False, error)
-            return self.last_result.message
+            return self.last_operation_result.message
         request = ludo_player.srv.RollDice.Request()
         request.plan_id = plan_id
         print(f"sending service /roll_dice: plan_id={plan_id}", flush=True)
@@ -575,11 +575,11 @@ class PieceSender:
 
     def cancel_pending(self, message="Request cancelled locally; robot outcome unknown."):
         if self.pending_client in (self.client_movePiecePlan, self.client_rollDicePlan):
-            self.discard_plan(self.pending)
+            self.discard_plan(self.pending_operation_future)
         else:
-            self.pending.cancel()
-            self.pending_client.remove_pending_request(self.pending)
-        self.pending = None
+            self.pending_operation_future.cancel()
+            self.pending_client.remove_pending_request(self.pending_operation_future)
+        self.pending_operation_future = None
         self.finish_request(None, message)
 
     def plan_finished(self, plan_response):
@@ -593,12 +593,12 @@ class PieceSender:
             return self.error
         if not plan_id:
             raise RuntimeError("Planning succeeded without a plan ID.")
-        if self.pending is None:
+        if self.pending_operation_future is None:
             self.pending_description = description
         error = self.request_error(self.client_movePieceExecute)
         if error:
             self.finish_request(False, error)
-            return self.last_result.message
+            return self.last_operation_result.message
         import ludo_player.srv
 
         request = ludo_player.srv.MovePieceExecute.Request()
@@ -607,7 +607,7 @@ class PieceSender:
         error = self.submit_move(request, kind, client=self.client_movePieceExecute, description=description)
         if error is None:
             self.owned_plan_ids.discard(plan_id)
-        return self.last_result.message if error else (description + ": executing…" if description else "Executing prepared robot movement…")
+        return self.last_operation_result.message if error else (description + ": executing…" if description else "Executing prepared robot movement…")
 
     def process_ros_events(self):
         if self.node is None:
@@ -617,11 +617,11 @@ class PieceSender:
         self.dice_planning_futures = [service_future for service_future in self.dice_planning_futures if not service_future.done()]
         self.discard_futures = [service_future for service_future in self.discard_futures if not service_future.done()]
         tilt_message = self.refresh_tilt_ranges()
-        if self.pending is None:
+        if self.pending_operation_future is None:
             message, self.discard_error = self.discard_error, None
             return message or tilt_message
-        if self.pending.done():
-            service_future, self.pending = self.pending, None
+        if self.pending_operation_future.done():
+            service_future, self.pending_operation_future = self.pending_operation_future, None
             try:
                 service_response = service_future.result()
                 if service_response.success and self.pending_client in (self.client_movePiecePlan, self.client_rollDicePlan):
@@ -635,11 +635,11 @@ class PieceSender:
                     self.last_move_position = self.joint_offsets = None
                 message = service_response.message if service_response.success else self.pending_kind + " failed: " + service_response.message
                 self.finish_request(service_response.success, message, getattr(service_response, "completed_moves", 0))
-                return self.last_result.message
+                return self.last_operation_result.message
             except Exception as error:
                 message = f"{self.pending_kind} failed: {error}"
                 self.finish_request(False, message)
-                return self.last_result.message
+                return self.last_operation_result.message
         if time.monotonic() >= self.deadline:
             if self.pending_client == self.client_rollDice:
                 self.deadline = time.monotonic() + 180.0
@@ -655,7 +655,7 @@ class PieceSender:
                 self.cancel_piece_plan(future)
             for future in tuple(self.dice_planning_futures):
                 self.cancel_dice_plan(future)
-            if self.pending is not None:
+            if self.pending_operation_future is not None:
                 self.cancel_pending()
             try:
                 self.discard_plans(plan_ids=self.owned_plan_ids)
@@ -669,9 +669,9 @@ class PieceSender:
                     self.dice_planning_futures = [future for future in self.dice_planning_futures if not future.done()]
             except RuntimeError as error:
                 self.discard_error = str(error)
-            if self.future_getTiltRangeTables is not None:
-                self.client_getTiltRangeTables.remove_pending_request(self.future_getTiltRangeTables)
-                self.future_getTiltRangeTables.cancel()
+            if self.tilt_range_tables_future is not None:
+                self.client_getTiltRangeTables.remove_pending_request(self.tilt_range_tables_future)
+                self.tilt_range_tables_future.cancel()
             self.executor.shutdown()
             self.node.destroy_node()
             self.context.try_shutdown()

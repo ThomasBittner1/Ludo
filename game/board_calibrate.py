@@ -179,13 +179,13 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
             return
         # Match the three decimals displayed by the degree controls.
         offsets = numpy.round(joint_offsets.interpolate(target, self.offset_mapping), 3)
-        previous = self.sender.pending
+        previous = self.sender.pending_operation_future
         message = self.sender.plan(target, lifted, pickup_tilt_degrees=gripper_tilt_degrees,
                                    lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets=offsets,
                                    move_to_pickup_only=True,
                                    pieces=pieces, grasp_height=board_helpers.PICKUP_HEIGHT)
         self.statusBar().showMessage(message)
-        if self.sender.pending is not previous:
+        if self.sender.pending_operation_future is not previous:
             self.offset_controls.update_offsets()
             for edit, value in zip(self.offset_controls.edits, offsets):
                 edit.blockSignals(True)

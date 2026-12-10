@@ -163,7 +163,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         self.undo_action.setEnabled(self.image.drawing_mode)
         center = self.hough_preview.center
         self.roll_action.setEnabled(
-            not self.preview_only and self.startup_state == "ready" and self.sender.pending is None
+            not self.preview_only and self.startup_state == "ready" and self.sender.pending_operation_future is None
             and not self.image.drawing_mode and center is not None and self.dice_position(center) is not None)
 
     def on_drawing_mode_changed(self, enabled):
@@ -251,7 +251,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         if self.sender.node is None:
             self.robot_message = self.sender.error
             return
-        if self.sender.pending is not None:
+        if self.sender.pending_operation_future is not None:
             return
         if not self.sender.client_moveArmHome.service_is_ready():
             self.robot_message = "Waiting for /move_arm_home to move the robot to its initial position…"
@@ -262,12 +262,12 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         if self.preview_only:
             self.statusBar().showMessage(self.robot_message)
             return
-        if self.sender.pending is not None:
+        if self.sender.pending_operation_future is not None:
             self.statusBar().showMessage("Waiting for the previous robot request.")
             return
         try:
             self.robot_message = self.sender.move_arm_home()
-            self.startup_future = self.sender.pending
+            self.startup_future = self.sender.pending_operation_future
             self.startup_state = "moving" if self.startup_future is not None else "failed"
         except Exception as error:
             self.startup_state = "failed"
@@ -307,7 +307,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
             action = menu.addAction("roll dice")
             move = menu.addAction("move to dice")
             position = self.dice_position(image_position)
-            can_move = position is not None and self.startup_state == "ready" and self.sender.pending is None
+            can_move = position is not None and self.startup_state == "ready" and self.sender.pending_operation_future is None
             action.setEnabled(can_move)
             move.setEnabled(can_move)
             if self.startup_state != "ready":

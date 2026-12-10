@@ -207,7 +207,7 @@ class JointOffsetControls(QtWidgets.QWidget):
         offsets = self.values()
         confirmed = self.sender.joint_offsets
         self.save_button.setEnabled(
-            self.sender.pending is None and not self.timer.isActive()
+            self.sender.pending_operation_future is None and not self.timer.isActive()
             and offsets is not None and confirmed is not None
             and numpy.allclose(offsets, confirmed, rtol=0, atol=1e-9))
 
@@ -215,7 +215,7 @@ class JointOffsetControls(QtWidgets.QWidget):
         offsets = self.values()
         if offsets is None or self.last_move_position is not self.sender.last_move_position:
             return
-        if self.sender.pending is not None or self.is_menu_open():
+        if self.sender.pending_operation_future is not None or self.is_menu_open():
             self.timer.start()
             return
         if self.sender.joint_offsets is not None and numpy.allclose(

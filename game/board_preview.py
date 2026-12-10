@@ -368,11 +368,11 @@ class BoardWindow(preview_dialog.PreviewWindow):
         except ValueError as error:
             self.statusBar().showMessage(f"Move {self.piece_name(piece)} to field {field_id}: {error}")
             return False
-        previous = self.sender.pending
+        previous = self.sender.pending_operation_future
         message = self.sender.plan(**parameters)
         self.statusBar().showMessage(message)
         self.update_robot_controls()
-        return self.sender.pending is not None and self.sender.pending is not previous
+        return self.sender.pending_operation_future is not None and self.sender.pending_operation_future is not previous
 
     def update_robot_controls(self):
         """Allow calibration windows to update manual robot controls."""

@@ -37,7 +37,7 @@ and goes directly from setup to `checking_dice`.
 
 ## 2. A tick is one small step
 
-The `state_timer` requests a call to `tick_state_machine()` every 100 ms.
+The `state_machine_timer` requests a call to `tick_state_machine()` every 100 ms.
 That function checks `self.state` and calls the corresponding handler.
 
 A handler usually checks whether something is ready, does whatever work is
@@ -56,7 +56,7 @@ tick dispatches to that handler.
 
 Within one state, variables remember which smaller step has been reached.
 For example, `moving_piece` covers both submitting a movement and waiting for
-its completion. `move_in_progress` distinguishes those two phases.
+its completion. `awaiting_piece_move_result` distinguishes those two phases.
 
 ## 3. What the important variables mean
 
@@ -64,10 +64,10 @@ its completion. `move_in_progress` distinguishes those two phases.
 color name. `dice_value` is `None` until a roll has been accepted, then an
 integer from 1 to 6.
 
-`model` records the expected board field of each piece. For example,
-`model["blue"][0] == 5` means Blue's first piece belongs on field 5. A value
-of `-1` means its field is unknown. The four list positions provide piece
-identities; they are separate from board field numbers.
+`piece_fields_by_color` records the expected board field of each piece. For
+example, `piece_fields_by_color["blue"][0] == 5` means Blue's first piece belongs
+on field 5. A value of `-1` means its field is unknown. The four list positions
+provide piece identities; they are separate from board field numbers.
 
 The model and the camera observations serve different purposes. The model
 records expected placements; observations contain measured positions.
@@ -75,7 +75,7 @@ Initialization builds the model from observations. During play, the game
 checks observations against it and updates it when robot results report
 completed moves.
 
-`game_moves` describes the selected changes to board fields. Each entry is:
+`selected_game_moves` describes the selected changes to board fields. Each entry is:
 
 ```text
 (color, piece_index, source_field, destination_field)
@@ -86,7 +86,7 @@ field 8. A capture has two entries: return the opponent's piece home, then
 move the current player's piece onto the vacated field.
 
 `piece_plans_by_dice_value` stores a candidate move sequence and its robot
-planning information for each possible dice result. `prepared_plan_id`
+planning information for each possible dice result. `selected_piece_plan_id`
 identifies the selected robot plan once planning has succeeded.
 
 ## 4. Setup: establish a board the robot can use
@@ -131,27 +131,28 @@ remain consistent for at least 0.2 seconds before becoming `dice_value`.
 
 For our example, it accepts three and waits for the plan stored under
 `piece_plans_by_dice_value[3]`. Once that plan succeeds, it cancels unused
-candidates, copies the chosen board moves into `game_moves`, stores the
-`prepared_plan_id`, and enters `moving_piece`.
+candidates, copies the chosen board moves into `selected_game_moves`, stores the
+`selected_piece_plan_id`, and enters `moving_piece`.
 
 If the user chose to read the existing dice at startup, this handler prepares
 only the accepted value's piece plan after reading it.
 
 ### Moving: verify, execute, and finish the turn
 
-When `move_in_progress` is false, `handle_moving_piece()` waits for a fresh
-board observation and checks that the board still matches the planning
-inputs. A piece displaced more than 3 mm from its planning position causes
-an error. A valid observation allows it to execute the selected plan and
-set `move_in_progress = True`.
+When `awaiting_piece_move_result` is false, `handle_moving_piece()` waits for
+a fresh board observation and checks that the board still matches the
+planning inputs. A piece displaced more than 3 mm from its planning position
+causes an error. A valid observation allows it to execute the selected plan
+and set `awaiting_piece_move_result = True`.
 
 On following ticks, the handler takes its completion branch and waits for the
 robot result. While waiting, it can prepare the next dice roll. That plan
 will be checked again against the dice position and calibration before use.
 
-When the piece result arrives, the handler updates `model` for the moves
-reported as completed. This also preserves any completed move in a sequence
-that later fails. A successful turn requires every selected move to finish.
+When the piece result arrives, the handler updates `piece_fields_by_color`
+for the moves reported as completed. This also preserves any completed move
+in a sequence that later fails. A successful turn requires every selected
+move to finish.
 
 The game then checks for a winner. Otherwise, a six gives the same player
 another roll; any other value advances to the next player. Blue's three
@@ -171,12 +172,15 @@ later. `plan_future.done()` checks whether it has arrived. Once it is done,
 `plan_future.result()` retrieves the response, which must report success and
 contain a plan ID before the plan can be executed.
 
-**Robot execution is tracked through the sender.** `sender.pending` indicates
-an outstanding execution request. Before submitting one, the handler saves
-the current `sender.operation_result_counter`. It then waits for the request to finish
-and the counter to increase before inspecting `sender.last_result`.
-The counter check prevents an older result from being mistaken for the new
-request's result.
+**Robot execution is tracked through the sender.**
+`sender.pending_operation_future` indicates an outstanding operation request.
+Before submitting one, the handler saves the current
+`sender.operation_result_counter`. It then waits for the request to finish
+and the counter to increase before inspecting `sender.last_operation_result`.
+The counter counts reported operation outcomes, including failures and local
+cancellations; background planning and tilt-table responses are handled
+separately. The counter check prevents an older result from being mistaken
+for the new operation's result.
 
 Camera observations use sequence numbers and timestamps for a similar reason:
 the game must distinguish a new image from one it already checked, and avoid

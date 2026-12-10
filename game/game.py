@@ -78,7 +78,7 @@ class State(enum.Enum):
 
 class BoardWindow(board_preview.BoardWindow):
     def __init__(self, *args, dice_window, **kwargs):
-        self.model = {
+        self.piece_fields_by_color = {
             "yellow": [-1, -1, -1, -1],
             "blue": [-1, -1, -1, -1],
             "green": [-1, -1, -1, -1],
@@ -89,27 +89,27 @@ class BoardWindow(board_preview.BoardWindow):
         self.current_player = None
         self.dice_window = dice_window
         self.dice_value = None
-        self.read_existing_dice = False
+        self.use_existing_dice_value = False
         self.winner = None
-        self.game_moves = None
+        self.selected_game_moves = None
         # Each roll keeps board tuples, ROS move messages and its planning future separate.
         self.piece_plans_by_dice_value = {}
-        self.planning_positions = {}
-        self.planning_model = None
-        self.prepared_plan_id = None
-        self.next_dice_plan = None
+        self.piece_positions_at_planning = {}
+        self.model_at_planning = None
+        self.selected_piece_plan_id = None
+        self.dice_roll_plan = None
         self.operation_result_counter_before_roll = None
         self.last_checked_dice_sequence = -1
-        self.dice_observe_after_timestamp = 0.0
-        self.dice_candidate = None
-        self.dice_candidate_start_timestamp = 0.0
-        self.fixing_active = False
+        self.dice_observation_cutoff_timestamp = 0.0
+        self.candidate_dice_value = None
+        self.candidate_dice_value_first_seen_timestamp = 0.0
+        self.piece_correction_active = False
         self.initial_homing_complete = False
         self.operation_result_counter_before_homing = None
-        self.move_in_progress = False
+        self.awaiting_piece_move_result = False
         self.operation_result_counter_before_move = None
         self.last_checked_observation_sequence = -1
-        self.observe_after_timestamp = 0.0
+        self.board_observation_cutoff_timestamp = 0.0
         super().__init__(*args, **kwargs)
         self.service_log_window = QtWidgets.QDialog(self)
         self.service_log_window.setWindowTitle("Service log")
@@ -119,7 +119,7 @@ class BoardWindow(board_preview.BoardWindow):
         self.service_log_text.setReadOnly(True)
         log_layout = QtWidgets.QVBoxLayout(self.service_log_window)
         log_layout.addWidget(self.service_log_text)
-        self.last_service_message = None
+        self.last_service_log_entry = None
         self.statusBar().messageChanged.connect(self.append_service_message)
         self.append_service_message(self.statusBar().currentMessage())
         self.lcd_rows = ("Current player", "Waiting to start")
@@ -135,14 +135,14 @@ class BoardWindow(board_preview.BoardWindow):
             current_layout.addWidget(label)
             self.motor_current_labels[joint] = label
         self.controls_layout.addWidget(current_panel)
-        self.current_timer = QtCore.QTimer(self)
-        self.current_timer.setInterval(100)
-        self.current_timer.timeout.connect(self.update_motor_currents)
-        self.current_timer.start()
-        self.state_timer = QtCore.QTimer(self)
-        self.state_timer.setInterval(100)
-        self.state_timer.timeout.connect(self.tick_state_machine)
-        self.state_timer.start()
+        self.motor_current_update_timer = QtCore.QTimer(self)
+        self.motor_current_update_timer.setInterval(100)
+        self.motor_current_update_timer.timeout.connect(self.update_motor_currents)
+        self.motor_current_update_timer.start()
+        self.state_machine_timer = QtCore.QTimer(self)
+        self.state_machine_timer.setInterval(100)
+        self.state_machine_timer.timeout.connect(self.tick_state_machine)
+        self.state_machine_timer.start()
 
     def update_motor_currents(self):
         readings = self.sender.motor_current_values()
@@ -168,9 +168,9 @@ class BoardWindow(board_preview.BoardWindow):
         player = self.current_player if has_no_value(player) else player
         label = f"{player.capitalize()} turn" if player else "Setup"
         entry = (label, message)
-        if not message or entry == self.last_service_message:
+        if not message or entry == self.last_service_log_entry:
             return
-        self.last_service_message = entry
+        self.last_service_log_entry = entry
         scrollbar = self.service_log_text.verticalScrollBar()
         position = scrollbar.value()
         at_bottom = position == scrollbar.maximum()
@@ -215,8 +215,9 @@ class BoardWindow(board_preview.BoardWindow):
 
     def update_model_from_observation(self):
         """Replace the model using piece centers in the currently displayed snapshot."""
-        if self.fixing_active or (self.state in (State.rolling_dice, State.checking_dice, State.moving_piece)
-                                  and self.state_timer.isActive()):
+        if self.piece_correction_active or (
+                self.state in (State.rolling_dice, State.checking_dice, State.moving_piece)
+                and self.state_machine_timer.isActive()):
             self.statusBar().showMessage("Model targets stay fixed while a game turn is running.")
             return False
         if not self.piece_detection_enabled:
@@ -227,35 +228,35 @@ class BoardWindow(board_preview.BoardWindow):
             self.statusBar().showMessage("Model unchanged: no mapped board observation is available.")
             return False
         pieces = [piece for piece in self.image.pieces
-                  if piece.color in self.model and numpy.isfinite(piece.center).all()]
-        for color in self.model:
+                  if piece.color in self.piece_fields_by_color and numpy.isfinite(piece.center).all()]
+        for color in self.piece_fields_by_color:
             if sum(piece.color == color for piece in pieces) > PIECES_PER_COLOR:
                 self.statusBar().showMessage(f"Model unchanged: more than four {color} pieces observed.")
                 return False
         if len(pieces) > len(fields):
             self.statusBar().showMessage("Model unchanged: more pieces than available fields.")
             return False
-        observed = {color: [] for color in self.model}
+        observed = {color: [] for color in self.piece_fields_by_color}
         if pieces:
             centers = numpy.asarray([piece.center for piece in pieces], dtype=float)
             distances = numpy.linalg.norm(centers[:, None, :] - fields[None, :, :], axis=2)
-            piece_indices, field_indices = scipy.optimize.linear_sum_assignment(distances)
-            for piece_index, field_index in zip(piece_indices, field_indices):
+            piece_indices, assigned_field_indices = scipy.optimize.linear_sum_assignment(distances)
+            for piece_index, field_index in zip(piece_indices, assigned_field_indices):
                 observed[pieces[piece_index].color].append(int(field_index))
-        for color, positions in observed.items():
-            positions.sort()
-            self.model[color] = positions + [-1] * (PIECES_PER_COLOR - len(positions))
+        for color, field_indices in observed.items():
+            field_indices.sort()
+            self.piece_fields_by_color[color] = field_indices + [-1] * (PIECES_PER_COLOR - len(field_indices))
         if has_value(self._preview_frame):
             self.show_frame(self._preview_frame)
-        count = sum(len(positions) for positions in observed.values())
-        total = len(self.model) * PIECES_PER_COLOR
+        count = sum(len(field_indices) for field_indices in observed.values())
+        total = len(self.piece_fields_by_color) * PIECES_PER_COLOR
         self.statusBar().showMessage(f"Model updated from observation: {count}/{total} pieces assigned to fields.")
         return True
 
     def initialize(self):
-        if self.fixing_active or self.move_in_progress:
+        if self.piece_correction_active or self.awaiting_piece_move_result:
             return
-        if self.state in (State.rolling_dice, State.checking_dice, State.moving_piece) and self.state_timer.isActive():
+        if self.state in (State.rolling_dice, State.checking_dice, State.moving_piece) and self.state_machine_timer.isActive():
             self.statusBar().showMessage("Wait for the current turn to finish before initializing.")
             return
         if self.paused:
@@ -266,39 +267,39 @@ class BoardWindow(board_preview.BoardWindow):
             return
         if not self.update_model_from_observation():
             return
-        if not any(field >= 0 for positions in self.model.values() for field in positions):
+        if not any(field >= 0 for field_indices in self.piece_fields_by_color.values() for field in field_indices):
             self.statusBar().showMessage("Initialization needs at least one observed piece.")
             return
-        if has_value(self.sender.pending):
+        if has_value(self.sender.pending_operation_future):
             self.statusBar().showMessage("Wait for the current robot request before initializing.")
             return
-        if has_no_value(self.sender.tilt_ranges) and has_no_value(self.sender.future_getTiltRangeTables):
+        if has_no_value(self.sender.tilt_ranges) and has_no_value(self.sender.tilt_range_tables_future):
             self.statusBar().showMessage(self.sender.error or self.sender.tilt_error)
             return
         self.set_current_player(None)
         self.dice_value = None
-        self.read_existing_dice = False
+        self.use_existing_dice_value = False
         self.winner = None
-        self.game_moves = None
+        self.selected_game_moves = None
         self.discard_piece_plans()
         self.discard_next_dice_plan()
         self.operation_result_counter_before_roll = None
         self.set_state(State.fixing_pieces)
-        self.fixing_active = True
+        self.piece_correction_active = True
         self.initial_homing_complete = False
         self.operation_result_counter_before_homing = None
         self.last_checked_observation_sequence = self.observation_sequence
-        self.observe_after_timestamp = time.monotonic()
+        self.board_observation_cutoff_timestamp = time.monotonic()
         self.initialize_action.setEnabled(False)
         self.update_model_action.setEnabled(False)
-        self.state_timer.start()
+        self.state_machine_timer.start()
         self.statusBar().showMessage("fixing_pieces: waiting for a fresh board observation.")
 
     def restore_idle_controls(self, message):
         self.discard_piece_plans()
         self.discard_next_dice_plan()
-        self.fixing_active = False
-        self.move_in_progress = False
+        self.piece_correction_active = False
+        self.awaiting_piece_move_result = False
         self.initialize_action.setEnabled(True)
         self.update_model_action.setEnabled(True)
         self.statusBar().showMessage(message)
@@ -310,7 +311,7 @@ class BoardWindow(board_preview.BoardWindow):
         dialog.setIcon(QtWidgets.QMessageBox.Question)
         dialog.setText("Which player should go first?")
         players = {dialog.addButton(color.capitalize(), QtWidgets.QMessageBox.AcceptRole): color
-                   for color in self.model}
+                   for color in self.piece_fields_by_color}
         dialog.addButton(QtWidgets.QMessageBox.Cancel)
         dialog.exec_()
         self.set_current_player(players.get(dialog.clickedButton()))
@@ -327,14 +328,14 @@ class BoardWindow(board_preview.BoardWindow):
                 self.set_current_player(None)
                 self.statusBar().showMessage("Game start cancelled.")
                 return
-            self.read_existing_dice = dice_dialog.clickedButton() is read_button
+            self.use_existing_dice_value = dice_dialog.clickedButton() is read_button
             self.dice_value = None
             self.operation_result_counter_before_roll = None
             self.initialize_action.setEnabled(False)
             self.update_model_action.setEnabled(False)
-            if self.read_existing_dice:
-                self.dice_candidate = None
-                self.dice_observe_after_timestamp = time.monotonic()
+            if self.use_existing_dice_value:
+                self.candidate_dice_value = None
+                self.dice_observation_cutoff_timestamp = time.monotonic()
                 self.last_checked_dice_sequence = -1
                 self.dice_window.hough_preview.reset_tracking()
                 self.set_state(State.checking_dice)
@@ -345,7 +346,7 @@ class BoardWindow(board_preview.BoardWindow):
 
     def tick_state_machine(self):
         if not self.timer.isActive():
-            self.state_timer.stop()
+            self.state_machine_timer.stop()
             self.restore_idle_controls(self.statusBar().currentMessage())
             return
         try:
@@ -354,7 +355,7 @@ class BoardWindow(board_preview.BoardWindow):
                         and has_value(self.board_observation_received_timestamp)
                         and time.monotonic() - self.board_observation_received_timestamp <= preview_dialog.MAX_FRAME_AGE):
                     self.initialize()
-            elif self.state is State.fixing_pieces and self.fixing_active:
+            elif self.state is State.fixing_pieces and self.piece_correction_active:
                 self.handle_fixing_pieces()
             elif self.state is State.rolling_dice:
                 self.handle_rolling_dice()
@@ -363,22 +364,22 @@ class BoardWindow(board_preview.BoardWindow):
             elif self.state is State.moving_piece:
                 self.handle_moving_piece()
         except (OSError, ValueError, RuntimeError) as error:
-            self.state_timer.stop()
+            self.state_machine_timer.stop()
             self.restore_idle_controls(f"{self.state.value} stopped: {error}")
 
     def fresh_dice_frame(self):
-        view = self.dice_window
-        return (not self.paused and view.timer.isActive() and not view.paused
-                and has_value(view.frame) and view.hough_preview.frame is view.frame
-                and has_value(view.frame_received_timestamp)
-                and time.monotonic() - view.frame_received_timestamp <= preview_dialog.MAX_FRAME_AGE)
+        dice_window = self.dice_window
+        return (not self.paused and dice_window.timer.isActive() and not dice_window.paused
+                and has_value(dice_window.frame) and dice_window.hough_preview.frame is dice_window.frame
+                and has_value(dice_window.frame_received_timestamp)
+                and time.monotonic() - dice_window.frame_received_timestamp <= preview_dialog.MAX_FRAME_AGE)
 
     def discard_piece_plans(self):
         try:
-            self.sender.discard_plans(plan_ids=(self.prepared_plan_id,))
+            self.sender.discard_plans(plan_ids=(self.selected_piece_plan_id,))
         except Exception as error:
             self.append_service_message(f"Discarding the selected piece plan failed: {error}")
-        self.prepared_plan_id = None
+        self.selected_piece_plan_id = None
         for piece_plan in self.piece_plans_by_dice_value.values():
             plan_future = piece_plan.get("plan_future")
             if has_value(plan_future):
@@ -389,9 +390,9 @@ class BoardWindow(board_preview.BoardWindow):
         self.piece_plans_by_dice_value.clear()
 
     def discard_next_dice_plan(self, reason=None):
-        if has_no_value(self.next_dice_plan):
+        if has_no_value(self.dice_roll_plan):
             return
-        dice_plan, self.next_dice_plan = self.next_dice_plan, None
+        dice_plan, self.dice_roll_plan = self.dice_roll_plan, None
         plan_future = dice_plan.get("plan_future")
         if has_value(plan_future):
             try:
@@ -402,46 +403,56 @@ class BoardWindow(board_preview.BoardWindow):
             self.append_service_message("Next dice roll: " + reason + "; planning again when rolling.",
                                         player=dice_plan.get("player"))
 
-    def request_dice_plan(self, position, offsets, *, speculative=False, player=None):
-        plan_future = self.sender.submit_dice_plan(position, joint_offsets=offsets)
-        self.next_dice_plan = {"plan_future": plan_future, "speculative": speculative,
-                               "position": numpy.asarray(position, dtype=float).copy(),
-                               "offsets": offsets.copy(), "deadline_timestamp": time.monotonic() + DICE_PLAN_TIMEOUT_SECONDS,
-                               "reported": False, "player": player}
+    def request_dice_plan(self, dice_position_m, joint_offsets_degrees, *, planned_in_advance=False, player=None):
+        plan_future = self.sender.submit_dice_plan(dice_position_m, joint_offsets=joint_offsets_degrees)
+        self.dice_roll_plan = {
+            "plan_future": plan_future,
+            "planned_in_advance": planned_in_advance,
+            "dice_position_m": numpy.asarray(dice_position_m, dtype=float).copy(),
+            "joint_offsets_degrees": joint_offsets_degrees.copy(),
+            "planning_deadline_timestamp": time.monotonic() + DICE_PLAN_TIMEOUT_SECONDS,
+            "planning_result_processed": False,
+            "player": player,
+        }
 
     def prepare_next_dice_roll(self):
-        if has_value(self.next_dice_plan):
+        if has_value(self.dice_roll_plan):
             self.update_dice_plan_status()
             return
-        if not self.prepared_plan_id:
+        if not self.selected_piece_plan_id:
             return
         player = (self.current_player if self.dice_value == 6 else
                   PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)])
         try:
             if not self.fresh_dice_frame():
                 return
-            view = self.dice_window
-            center = view.hough_preview.center
-            position = None if has_no_value(center) else view.dice_position(center)
-            if has_no_value(position):
+            dice_window = self.dice_window
+            dice_center_px = dice_window.hough_preview.center
+            dice_position_m = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
+            if has_no_value(dice_position_m):
                 return
-            offsets = numpy.round(joint_offsets.interpolate(position, view.offset_mapping), 3)
-            self.request_dice_plan(position, offsets, speculative=True, player=player)
+            joint_offsets_degrees = numpy.round(joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
+            self.request_dice_plan(dice_position_m, joint_offsets_degrees, planned_in_advance=True, player=player)
         except Exception as error:
-            self.next_dice_plan = {"plan_future": None, "reported": True, "speculative": True,
-                                   "error": str(error), "player": player}
+            self.dice_roll_plan = {
+                "plan_future": None,
+                "planning_result_processed": True,
+                "planned_in_advance": True,
+                "error": str(error),
+                "player": player,
+            }
             self.append_service_message(f"Planning next dice roll failed: {error}. Will plan when rolling.", player=player)
             return
         self.append_service_message("Planning next dice roll while moving the piece.", player=player)
 
     def update_dice_plan_status(self):
-        dice_plan = self.next_dice_plan
-        if has_no_value(dice_plan) or dice_plan["reported"]:
+        dice_plan = self.dice_roll_plan
+        if has_no_value(dice_plan) or dice_plan["planning_result_processed"]:
             return
         plan_future = dice_plan["plan_future"]
         try:
             if not plan_future.done():
-                if time.monotonic() < dice_plan["deadline_timestamp"]:
+                if time.monotonic() < dice_plan["planning_deadline_timestamp"]:
                     return
                 self.sender.cancel_dice_plan(plan_future)
                 raise TimeoutError("Dice planning timed out.")
@@ -452,29 +463,30 @@ class BoardWindow(board_preview.BoardWindow):
         except Exception as error:
             dice_plan["error"] = str(error)
             self.append_service_message(f"Planning dice roll failed: {error}.", player=dice_plan.get("player"))
-        dice_plan["reported"] = True
+        dice_plan["planning_result_processed"] = True
         if "plan_response" in dice_plan:
             self.append_service_message("Planning dice roll: complete dice task planned.", player=dice_plan.get("player"))
 
-    def get_dice_roll_plan(self, position, offsets):
+    def get_dice_roll_plan(self, dice_position_m, joint_offsets_degrees):
         """Return a validated planning response, or None while planning."""
         self.update_dice_plan_status()
-        dice_plan = self.next_dice_plan
-        if has_value(dice_plan) and "position" in dice_plan and (
-                numpy.linalg.norm(numpy.asarray(position) - dice_plan["position"]) * 1000 > PREPLAN_POSITION_TOLERANCE_MM
-                or not numpy.allclose(offsets, dice_plan["offsets"], rtol=0.0,
+        dice_plan = self.dice_roll_plan
+        if has_value(dice_plan) and "dice_position_m" in dice_plan and (
+                numpy.linalg.norm(numpy.asarray(dice_position_m) - dice_plan["dice_position_m"]) * 1000
+                > PREPLAN_POSITION_TOLERANCE_MM
+                or not numpy.allclose(joint_offsets_degrees, dice_plan["joint_offsets_degrees"], rtol=0.0,
                                       atol=DICE_PLAN_OFFSET_TOLERANCE_DEGREES)):
             self.discard_next_dice_plan("dice position or calibration changed after planning")
             dice_plan = None
-        if has_value(dice_plan) and dice_plan["reported"] and "plan_response" not in dice_plan:
-            if not dice_plan["speculative"]:
+        if has_value(dice_plan) and dice_plan["planning_result_processed"] and "plan_response" not in dice_plan:
+            if not dice_plan["planned_in_advance"]:
                 raise RuntimeError(dice_plan.get("error", "Dice planning failed."))
             self.discard_next_dice_plan()
             dice_plan = None
         if has_no_value(dice_plan):
-            self.request_dice_plan(position, offsets, player=self.current_player)
+            self.request_dice_plan(dice_position_m, joint_offsets_degrees, player=self.current_player)
             return None
-        if not dice_plan["reported"]:
+        if not dice_plan["planning_result_processed"]:
             self.statusBar().showMessage("rolling_dice: waiting for the prepared dice plan.")
             return None
         return dice_plan["plan_response"]
@@ -482,16 +494,17 @@ class BoardWindow(board_preview.BoardWindow):
     def handle_rolling_dice(self):
         if has_value(self.operation_result_counter_before_roll):  # Dice-roll execution has been requested.
             self.report_completed_piece_plans()
-            if has_value(self.sender.pending) or self.sender.operation_result_counter <= self.operation_result_counter_before_roll:
+            if (has_value(self.sender.pending_operation_future)
+                    or self.sender.operation_result_counter <= self.operation_result_counter_before_roll):
                 self.statusBar().showMessage("rolling_dice: waiting for the robot to finish.")
                 return
-            result = self.sender.last_result
+            result = self.sender.last_operation_result
             if has_no_value(result) or result.success is not True:
                 raise RuntimeError(result.message if has_value(result) else "No dice-roll result received.")
             self.dice_window.hough_preview.reset_tracking()
-            self.dice_observe_after_timestamp = time.monotonic()
+            self.dice_observation_cutoff_timestamp = time.monotonic()
             self.last_checked_dice_sequence = self.dice_window.sequence
-            self.dice_candidate = None
+            self.candidate_dice_value = None
             self.set_state(State.checking_dice)
             self.statusBar().showMessage("checking_dice: waiting for a stable dice value.")
             return
@@ -499,68 +512,68 @@ class BoardWindow(board_preview.BoardWindow):
         if has_value(winner):
             self.declare_winner(winner)
             return
-        if has_value(self.sender.pending):
+        if has_value(self.sender.pending_operation_future):
             self.statusBar().showMessage("rolling_dice: waiting for the current robot request.")
             return
         if not self.fresh_dice_frame():
             self.statusBar().showMessage("rolling_dice: waiting for a live, unpaused dice view.")
             return
-        view = self.dice_window
-        center = view.hough_preview.center
-        position = None if has_no_value(center) else view.dice_position(center)
-        if has_no_value(position):
+        dice_window = self.dice_window
+        dice_center_px = dice_window.hough_preview.center
+        dice_position_m = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
+        if has_no_value(dice_position_m):
             self.statusBar().showMessage("rolling_dice: waiting to locate the dice inside the bowl.")
             return
-        offsets = numpy.round(joint_offsets.interpolate(position, view.offset_mapping), 3)
-        plan_response = self.get_dice_roll_plan(position, offsets)
+        joint_offsets_degrees = numpy.round(joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
+        plan_response = self.get_dice_roll_plan(dice_position_m, joint_offsets_degrees)
         if has_no_value(plan_response) or not self.prepare_piece_moves():
             return
         operation_result_counter = self.sender.operation_result_counter
         message = self.sender.execute_dice_plan(plan_response.plan_id)
-        if has_no_value(self.sender.pending):
+        if has_no_value(self.sender.pending_operation_future):
             raise RuntimeError(message)
         # Every candidate starts from the same home state and board observation.
         # Only the game waits for roll success before executing the chosen plan.
-        self.next_dice_plan = None
+        self.dice_roll_plan = None
         self.operation_result_counter_before_roll = operation_result_counter
-        for value in self.piece_plans_by_dice_value:
-            self.start_piece_plan(value)
-        view.hough_preview.reset_tracking()
+        for dice_value in self.piece_plans_by_dice_value:
+            self.start_piece_plan(dice_value)
+        dice_window.hough_preview.reset_tracking()
         self.statusBar().showMessage("rolling_dice: " + message)
 
     def handle_checking_dice(self):
         if has_no_value(self.dice_value):
-            view = self.dice_window
-            if not self.fresh_dice_frame() or view.frame_received_timestamp <= self.dice_observe_after_timestamp:
-                self.dice_candidate = None
+            dice_window = self.dice_window
+            if not self.fresh_dice_frame() or dice_window.frame_received_timestamp <= self.dice_observation_cutoff_timestamp:
+                self.candidate_dice_value = None
                 self.statusBar().showMessage("checking_dice: waiting for a fresh dice observation.")
                 return
-            if view.sequence <= self.last_checked_dice_sequence:
+            if dice_window.sequence <= self.last_checked_dice_sequence:
                 return
-            self.last_checked_dice_sequence = view.sequence
-            tracks = view.hough_preview.dot_tracks
+            self.last_checked_dice_sequence = dice_window.sequence
+            tracks = dice_window.hough_preview.dot_tracks
             dice_value = len(tracks)
             if not 1 <= dice_value <= 6 or any(not track.visible or not track.confirmed for track in tracks):
-                self.dice_candidate = None
+                self.candidate_dice_value = None
                 self.statusBar().showMessage("checking_dice: waiting for all dice pips to stabilize.")
                 return
-            if dice_value != self.dice_candidate:
-                self.dice_candidate = dice_value
-                self.dice_candidate_start_timestamp = view.frame_received_timestamp
+            if dice_value != self.candidate_dice_value:
+                self.candidate_dice_value = dice_value
+                self.candidate_dice_value_first_seen_timestamp = dice_window.frame_received_timestamp
                 return
-            if view.frame_received_timestamp - self.dice_candidate_start_timestamp < DICE_READ_STABLE_SECONDS:
+            if dice_window.frame_received_timestamp - self.candidate_dice_value_first_seen_timestamp < DICE_READ_STABLE_SECONDS:
                 return
             self.dice_value = dice_value
             self.update_lcd_display(dice_value)
-        if self.read_existing_dice and not self.piece_plans_by_dice_value:
+        if self.use_existing_dice_value and not self.piece_plans_by_dice_value:
             if not self.prepare_piece_moves(dice_values=(self.dice_value,)):
                 return
             self.start_piece_plan(self.dice_value)
-        self.report_completed_piece_plans(required_value=self.dice_value)
+        self.report_completed_piece_plans(required_dice_value=self.dice_value)
         piece_plan = self.piece_plans_by_dice_value[self.dice_value]
         plan_future = piece_plan["plan_future"]
         if not plan_future.done():
-            if time.monotonic() >= piece_plan["deadline_timestamp"]:
+            if time.monotonic() >= piece_plan["planning_deadline_timestamp"]:
                 raise RuntimeError(f"{piece_plan['description']}: planning timed out for roll {self.dice_value}.")
             self.statusBar().showMessage(f"checking_dice: rolled {self.dice_value}; waiting for its prepared plan.")
             return
@@ -572,15 +585,15 @@ class BoardWindow(board_preview.BoardWindow):
             raise RuntimeError(f"{piece_plan['description']}: no plan was returned for roll {self.dice_value}.")
         if not plan_response.success or not plan_response.plan_id:
             raise RuntimeError(f"{piece_plan['description']}: planning failed for roll {self.dice_value}: {plan_response.message}")
-        for value, unused_piece_plan in self.piece_plans_by_dice_value.items():
-            if value != self.dice_value and has_value(unused_piece_plan.get("plan_future")):
+        for planned_dice_value, unused_piece_plan in self.piece_plans_by_dice_value.items():
+            if planned_dice_value != self.dice_value and has_value(unused_piece_plan.get("plan_future")):
                 self.sender.cancel_piece_plan(unused_piece_plan["plan_future"])
         piece_plan["plan_future"] = None
         self.piece_plans_by_dice_value = {self.dice_value: piece_plan}
-        self.read_existing_dice = False
-        self.game_moves = list(piece_plan["game_moves"])
-        self.prepared_plan_id = plan_response.plan_id
-        self.observe_after_timestamp = time.monotonic()
+        self.use_existing_dice_value = False
+        self.selected_game_moves = list(piece_plan["game_moves"])
+        self.selected_piece_plan_id = plan_response.plan_id
+        self.board_observation_cutoff_timestamp = time.monotonic()
         self.last_checked_observation_sequence = self.observation_sequence
         self.set_state(State.moving_piece)
         message = f"moving_piece: {self.current_player.capitalize()} rolled {self.dice_value}."
@@ -588,13 +601,13 @@ class BoardWindow(board_preview.BoardWindow):
         logging.info("%s", message)
 
     def winning_player(self):
-        return next((color for color, positions in self.model.items()
-                     if len(positions) == PIECES_PER_COLOR
-                     and all(field in FINISH_FIELDS[color] for field in positions)), None)
+        return next((color for color, field_indices in self.piece_fields_by_color.items()
+                     if len(field_indices) == PIECES_PER_COLOR
+                     and all(field in FINISH_FIELDS[color] for field in field_indices)), None)
 
     def declare_winner(self, color):
         self.winner = color
-        self.state_timer.stop()
+        self.state_machine_timer.stop()
         self.restore_idle_controls(f"{color.capitalize()} has won!")
         self.set_state(State.game_over)
         QtWidgets.QMessageBox.information(self, "Game over", f"{color.capitalize()} has won!")
@@ -602,17 +615,20 @@ class BoardWindow(board_preview.BoardWindow):
     def choose_game_moves(self, dice_value):
         """Choose an unblocked move, preferring entry into a finish field."""
         color = self.current_player
-        if color not in self.model or dice_value not in range(1, 7):
+        if color not in self.piece_fields_by_color or dice_value not in range(1, 7):
             raise ValueError("Moving a piece needs a current player and a dice value from 1 to 6.")
-        candidates = [(index, field) for index, field in enumerate(self.model[color])
+        candidates = [(index, field) for index, field in enumerate(self.piece_fields_by_color[color])
                       if field >= 0 and field not in FINISH_FIELDS[color]]
-        if START_FIELDS[color] in self.model[color]:
+        if START_FIELDS[color] in self.piece_fields_by_color[color]:
             candidates = [(index, field) for index, field in candidates if field not in HOME_FIELDS[color]]
         if not candidates:
             raise RuntimeError(f"No unfinished {color} piece has a known field. Update the model and initialize again.")
-        occupied = {field: (owner, piece_index) for owner, positions in self.model.items()
-                    for piece_index, field in enumerate(positions) if field >= 0}
-        own_fields = set(self.model[color])
+        piece_by_occupied_field = {
+            field: (owner, piece_index)
+            for owner, field_indices in self.piece_fields_by_color.items()
+            for piece_index, field in enumerate(field_indices) if field >= 0
+        }
+        own_fields = set(self.piece_fields_by_color[color])
         legal_moves = []
         for index, source in candidates:
             if source in HOME_FIELDS[color]:
@@ -620,7 +636,8 @@ class BoardWindow(board_preview.BoardWindow):
             elif source in MAIN_PATH_FIELDS:
                 progress = (source - START_FIELDS[color]) % len(MAIN_PATH_FIELDS)
                 if progress + dice_value >= len(MAIN_PATH_FIELDS):
-                    destination = next((field for field in FINISH_FIELDS[color] if field not in occupied), None)
+                    destination = next(
+                        (field for field in FINISH_FIELDS[color] if field not in piece_by_occupied_field), None)
                     if has_no_value(destination):
                         raise RuntimeError(f"No free finish field for {color}.")
                 else:
@@ -631,15 +648,16 @@ class BoardWindow(board_preview.BoardWindow):
                 legal_moves.append((index, source, destination))
         if not legal_moves:
             raise RuntimeError(f"No legal move for {color}: every destination is occupied by its own pieces.")
-        finishing = [move for move in legal_moves if move[2] in FINISH_FIELDS[color]]
-        index, source, destination = random.choice(finishing or legal_moves)
+        moves_into_finish_fields = [move for move in legal_moves if move[2] in FINISH_FIELDS[color]]
+        index, source, destination = random.choice(moves_into_finish_fields or legal_moves)
         game_moves = []
-        if destination in occupied:
-            owner, occupant_index = occupied[destination]
-            home = next((field for field in HOME_FIELDS[owner] if field not in occupied), None)
-            if has_no_value(home):
+        if destination in piece_by_occupied_field:
+            owner, occupant_index = piece_by_occupied_field[destination]
+            captured_piece_home_field = next(
+                (field for field in HOME_FIELDS[owner] if field not in piece_by_occupied_field), None)
+            if has_no_value(captured_piece_home_field):
                 raise RuntimeError(f"No free home field for the captured {owner} piece.")
-            game_moves.append((owner, occupant_index, destination, home))
+            game_moves.append((owner, occupant_index, destination, captured_piece_home_field))
         game_moves.append((color, index, source, destination))
         return game_moves
 
@@ -669,24 +687,25 @@ class BoardWindow(board_preview.BoardWindow):
         return {"game_moves": game_moves, "move_messages": move_messages,
                 "description": "; then ".join(move_descriptions)}
 
-    def start_piece_plan(self, value):
-        piece_plan = self.piece_plans_by_dice_value[value]
+    def start_piece_plan(self, dice_value):
+        piece_plan = self.piece_plans_by_dice_value[dice_value]
         move_messages = piece_plan["move_messages"]
         self.append_service_message(
-            f"Planning Roll {value}: {piece_plan['description']}.")
+            f"Planning Roll {dice_value}: {piece_plan['description']}.")
         # Submission returns a future; its successful response contains the plan ID.
         piece_plan["plan_future"] = self.sender.submit_piece_plan(move_messages)
-        piece_plan["deadline_timestamp"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
+        piece_plan["planning_deadline_timestamp"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
 
-    def report_completed_piece_plans(self, required_value=None):
+    def report_completed_piece_plans(self, required_dice_value=None):
         """Log completed piece-planning results."""
-        for value, piece_plan in self.piece_plans_by_dice_value.items():
-            if has_value(required_value) and value != required_value:
+        for dice_value, piece_plan in self.piece_plans_by_dice_value.items():
+            if has_value(required_dice_value) and dice_value != required_dice_value:
                 continue
             plan_future = piece_plan.get("plan_future")
-            if has_no_value(plan_future) or not plan_future.done() or piece_plan.get("reported_plan_future") is plan_future:
+            if (has_no_value(plan_future) or not plan_future.done()
+                    or piece_plan.get("last_reported_plan_future") is plan_future):
                 continue
-            piece_plan["reported_plan_future"] = plan_future
+            piece_plan["last_reported_plan_future"] = plan_future
             try:
                 plan_response = plan_future.result()
             except Exception as error:
@@ -698,7 +717,7 @@ class BoardWindow(board_preview.BoardWindow):
             if success:
                 message = "Complete piece task planned"
             self.append_service_message(
-                f"Planning Roll {value}: {piece_plan['description']}: {message}")
+                f"Planning Roll {dice_value}: {piece_plan['description']}: {message}")
 
     def prepare_piece_moves(self, dice_values=range(1, 7)):
         board_observation_received_timestamp = self.board_observation_received_timestamp
@@ -707,8 +726,8 @@ class BoardWindow(board_preview.BoardWindow):
             self.statusBar().showMessage("rolling_dice: waiting for a fresh board observation to prepare moves.")
             return False
         observed_pieces = {}
-        for color, positions in self.model.items():
-            for index, field in enumerate(positions):
+        for color, field_indices in self.piece_fields_by_color.items():
+            for index, field in enumerate(field_indices):
                 if field < 0:
                     continue
                 piece = self.observed_piece(color, index)
@@ -716,32 +735,38 @@ class BoardWindow(board_preview.BoardWindow):
                     self.statusBar().showMessage(f"rolling_dice: waiting to observe {color} at field {field}.")
                     return False
                 observed_pieces[color, index] = piece
-        roll_outcomes = {}
-        for value in dice_values:
-            game_moves = self.choose_game_moves(value)
-            roll_outcomes[value] = self.build_piece_plan_option(game_moves, observed_pieces)
-        self.piece_plans_by_dice_value = roll_outcomes
-        self.planning_positions = {key: piece.board_position.copy() for key, piece in observed_pieces.items()}
-        self.planning_model = {color: list(positions) for color, positions in self.model.items()}
+        piece_plan_options_by_dice_value = {}
+        for dice_value in dice_values:
+            game_moves = self.choose_game_moves(dice_value)
+            piece_plan_options_by_dice_value[dice_value] = self.build_piece_plan_option(game_moves, observed_pieces)
+        self.piece_plans_by_dice_value = piece_plan_options_by_dice_value
+        self.piece_positions_at_planning = {key: piece.board_position.copy() for key, piece in observed_pieces.items()}
+        self.model_at_planning = {color: list(field_indices) for color, field_indices in self.piece_fields_by_color.items()}
         return True
 
     def piece_ids(self):
         identities = super().piece_ids()
-        for color, positions in self.model.items():
+        for color, field_indices in self.piece_fields_by_color.items():
             pieces = [piece for piece in self.image.pieces if piece.color == color]
-            known = [index for index, field in enumerate(positions)
-                     if 0 <= field < len(board_helpers.FIELD_POSITIONS)]
-            located = [(piece, numpy.asarray(piece.board_position, dtype=float)) for piece in pieces
-                       if has_value(piece.board_position)]
-            located = [(piece, position) for piece, position in located
-                       if position.shape == (3,) and numpy.isfinite(position).all()]
-            if not known or not located:
+            known_piece_indices = [index for index, field in enumerate(field_indices)
+                                   if 0 <= field < len(board_helpers.FIELD_POSITIONS)]
+            pieces_with_valid_positions = [
+                (piece, numpy.asarray(piece.board_position, dtype=float)) for piece in pieces
+                if has_value(piece.board_position)
+            ]
+            pieces_with_valid_positions = [
+                (piece, position) for piece, position in pieces_with_valid_positions
+                if position.shape == (3,) and numpy.isfinite(position).all()
+            ]
+            if not known_piece_indices or not pieces_with_valid_positions:
                 continue
-            measured = numpy.asarray([position[:2] for _piece, position in located])
-            targets = board_helpers.FIELD_POSITIONS[[positions[index] for index in known], :2]
-            distances = numpy.linalg.norm(measured[:, None, :] - targets[None, :, :], axis=2)
+            observed_piece_positions = numpy.asarray([position[:2] for _piece, position in pieces_with_valid_positions])
+            target_field_positions_xy = board_helpers.FIELD_POSITIONS[
+                [field_indices[index] for index in known_piece_indices], :2]
+            distances = numpy.linalg.norm(
+                observed_piece_positions[:, None, :] - target_field_positions_xy[None, :, :], axis=2)
             piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
-            matched = {id(located[piece_index][0]): known[target_index] + 1
+            matched = {id(pieces_with_valid_positions[piece_index][0]): known_piece_indices[target_index] + 1
                        for piece_index, target_index in zip(piece_indices, target_indices)}
             used = set(matched.values())
             identities.update(matched)
@@ -750,48 +775,51 @@ class BoardWindow(board_preview.BoardWindow):
                     continue
                 identity = identities.get(id(piece), 1)
                 if identity in used:
-                    identity = next(value for value in range(1, len(pieces) + len(known) + 1)
+                    identity = next(value for value in range(1, len(pieces) + len(known_piece_indices) + 1)
                                     if value not in used)
                 identities[id(piece)] = identity
                 used.add(identity)
         return identities
 
     def observed_piece(self, color, index):
-        known = [piece_index for piece_index, field in enumerate(self.model[color]) if field >= 0]
+        known_piece_indices = [piece_index for piece_index, field in enumerate(self.piece_fields_by_color[color]) if field >= 0]
         pieces = [piece for piece in self.image.pieces if piece.color == color]
-        if len(pieces) != len(known) or any(has_no_value(piece.board_position) for piece in pieces):
+        if len(pieces) != len(known_piece_indices) or any(has_no_value(piece.board_position) for piece in pieces):
             return None
-        measured = numpy.asarray([piece.board_position for piece in pieces], dtype=float)
-        if measured.shape != (len(pieces), 3) or not numpy.isfinite(measured).all():
+        observed_piece_positions = numpy.asarray([piece.board_position for piece in pieces], dtype=float)
+        if observed_piece_positions.shape != (len(pieces), 3) or not numpy.isfinite(observed_piece_positions).all():
             return None
-        targets = board_helpers.FIELD_POSITIONS[[self.model[color][piece_index] for piece_index in known], :2]
-        distances = numpy.linalg.norm(measured[:, None, :2] - targets[None, :, :], axis=2)
+        target_field_positions_xy = board_helpers.FIELD_POSITIONS[
+            [self.piece_fields_by_color[color][piece_index] for piece_index in known_piece_indices], :2]
+        distances = numpy.linalg.norm(
+            observed_piece_positions[:, None, :2] - target_field_positions_xy[None, :, :], axis=2)
         piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
         for piece_index, target_index in zip(piece_indices, target_indices):
-            if known[target_index] == index and distances[piece_index, target_index] * 1000 <= FIX_PIECE_THRESHOLD_MM:
+            if known_piece_indices[target_index] == index and distances[piece_index, target_index] * 1000 <= FIX_PIECE_THRESHOLD_MM:
                 return pieces[piece_index]
         return None
 
     def handle_moving_piece(self):
-        if self.move_in_progress:
+        if self.awaiting_piece_move_result:
             self.prepare_next_dice_roll()
-            if has_value(self.sender.pending) or self.sender.operation_result_counter <= self.operation_result_counter_before_move:
+            if (has_value(self.sender.pending_operation_future)
+                    or self.sender.operation_result_counter <= self.operation_result_counter_before_move):
                 return
-            result = self.sender.last_result
+            result = self.sender.last_operation_result
             if has_no_value(result):
                 raise RuntimeError("No piece-move result received.")
-            completed = result.completed_moves
-            if not 0 <= completed <= len(self.game_moves):
+            completed_move_count = result.completed_moves
+            if not 0 <= completed_move_count <= len(self.selected_game_moves):
                 raise RuntimeError("The robot returned an invalid completed-move count.")
             # These are board-field tuples, not ROS messages or world positions.
-            for color, index, source, destination in self.game_moves[:completed]:
-                self.model[color][index] = destination
-            self.move_in_progress = False
+            for color, index, source, destination in self.selected_game_moves[:completed_move_count]:
+                self.piece_fields_by_color[color][index] = destination
+            self.awaiting_piece_move_result = False
             if has_value(self._preview_frame):
                 self.show_frame(self._preview_frame)
             if result.success is not True:
                 raise RuntimeError(result.message)
-            if completed != len(self.game_moves):
+            if completed_move_count != len(self.selected_game_moves):
                 raise RuntimeError("The robot did not complete all prepared moves.")
             winner = self.winning_player()
             if has_value(winner):
@@ -805,7 +833,7 @@ class BoardWindow(board_preview.BoardWindow):
             self.dice_value = None
             self.update_lcd_display()
             self.operation_result_counter_before_roll = None
-            self.game_moves = None
+            self.selected_game_moves = None
             self.discard_piece_plans()
             self.set_state(State.rolling_dice)
             self.statusBar().showMessage("rolling_dice: " + message)
@@ -819,30 +847,30 @@ class BoardWindow(board_preview.BoardWindow):
             return
         board_observation_received_timestamp = self.board_observation_received_timestamp
         if (has_no_value(board_observation_received_timestamp)
-                or board_observation_received_timestamp <= self.observe_after_timestamp
+                or board_observation_received_timestamp <= self.board_observation_cutoff_timestamp
                 or time.monotonic() - board_observation_received_timestamp > preview_dialog.MAX_FRAME_AGE
                 or self.observation_sequence <= self.last_checked_observation_sequence):
             return
-        if has_value(self.sender.pending):
+        if has_value(self.sender.pending_operation_future):
             return
         self.last_checked_observation_sequence = self.observation_sequence
-        if self.model != self.planning_model:
+        if self.piece_fields_by_color != self.model_at_planning:
             raise RuntimeError("The board model changed after planning. Initialize again.")
-        for (color, index), position in self.planning_positions.items():
+        for (color, index), position in self.piece_positions_at_planning.items():
             piece = self.observed_piece(color, index)
             if has_no_value(piece):
                 self.statusBar().showMessage(f"moving_piece: waiting to verify the {color} pieces.")
                 return
             if numpy.linalg.norm(piece.board_position - position) * 1000 > PREPLAN_POSITION_TOLERANCE_MM:
                 raise RuntimeError("A board piece moved after planning. Initialize again.")
-        if not self.prepared_plan_id or not self.game_moves:
+        if not self.selected_piece_plan_id or not self.selected_game_moves:
             raise RuntimeError("No prepared move is available for this dice value.")
         self.operation_result_counter_before_move = self.sender.operation_result_counter
         message = self.sender.execute_piece_plan(
-            self.prepared_plan_id, description=self.piece_plans_by_dice_value[self.dice_value]["description"])
-        if has_no_value(self.sender.pending):
+            self.selected_piece_plan_id, description=self.piece_plans_by_dice_value[self.dice_value]["description"])
+        if has_no_value(self.sender.pending_operation_future):
             raise RuntimeError(message)
-        self.move_in_progress = True
+        self.awaiting_piece_move_result = True
         self.discard_next_dice_plan()
         self.prepare_next_dice_roll()
         self.statusBar().showMessage("moving_piece: " + message)
@@ -850,34 +878,36 @@ class BoardWindow(board_preview.BoardWindow):
     def handle_fixing_pieces(self):
         if not self.initial_homing_complete:
             if has_no_value(self.operation_result_counter_before_homing):
-                if has_value(self.sender.pending):
+                if has_value(self.sender.pending_operation_future):
                     return
                 operation_result_counter = self.sender.operation_result_counter
                 message = self.sender.move_arm_home()
-                if has_no_value(self.sender.pending):
+                if has_no_value(self.sender.pending_operation_future):
                     raise RuntimeError(message)
                 self.operation_result_counter_before_homing = operation_result_counter
                 self.statusBar().showMessage("fixing_pieces: returning arm and gripper home.")
                 return
-            if has_value(self.sender.pending) or self.sender.operation_result_counter <= self.operation_result_counter_before_homing:
+            if (has_value(self.sender.pending_operation_future)
+                    or self.sender.operation_result_counter <= self.operation_result_counter_before_homing):
                 return
-            result = self.sender.last_result
+            result = self.sender.last_operation_result
             if has_no_value(result) or result.success is not True:
                 raise RuntimeError(result.message if has_value(result) else "No Home result received.")
             self.initial_homing_complete = True
-            self.observe_after_timestamp = time.monotonic()
+            self.board_observation_cutoff_timestamp = time.monotonic()
             self.last_checked_observation_sequence = self.observation_sequence
             return
-        if self.move_in_progress:
-            if has_value(self.sender.pending) or self.sender.operation_result_counter <= self.operation_result_counter_before_move:
+        if self.awaiting_piece_move_result:
+            if (has_value(self.sender.pending_operation_future)
+                    or self.sender.operation_result_counter <= self.operation_result_counter_before_move):
                 return
-            result = self.sender.last_result
+            result = self.sender.last_operation_result
             if result.success is not True:
                 self.restore_idle_controls(f"Piece correction stopped: {result.message}")
                 return
-            self.move_in_progress = False
+            self.awaiting_piece_move_result = False
             self.last_checked_observation_sequence = self.observation_sequence
-            self.observe_after_timestamp = time.monotonic()
+            self.board_observation_cutoff_timestamp = time.monotonic()
             self.statusBar().showMessage("Move finished; waiting for a fresh board observation.")
             return
         if self.paused or not self.piece_detection_enabled:
@@ -885,16 +915,16 @@ class BoardWindow(board_preview.BoardWindow):
             return
         board_observation_received_timestamp = self.board_observation_received_timestamp
         if (has_no_value(board_observation_received_timestamp)
-                or board_observation_received_timestamp <= self.observe_after_timestamp
+                or board_observation_received_timestamp <= self.board_observation_cutoff_timestamp
                 or time.monotonic() - board_observation_received_timestamp > preview_dialog.MAX_FRAME_AGE
                 or self.observation_sequence <= self.last_checked_observation_sequence):
             return
         self.last_checked_observation_sequence = self.observation_sequence
         corrections = []
-        for color, positions in self.model.items():
-            field_indices = [field for field in positions if field >= 0]
+        for color, field_indices in self.piece_fields_by_color.items():
+            known_field_indices = [field for field in field_indices if field >= 0]
             pieces = [piece for piece in self.image.pieces if piece.color == color]
-            if len(pieces) != len(field_indices):
+            if len(pieces) != len(known_field_indices):
                 self.statusBar().showMessage(f"Waiting to observe all modeled {color} pieces.")
                 return
             if not pieces:
@@ -902,16 +932,17 @@ class BoardWindow(board_preview.BoardWindow):
             if any(has_no_value(piece.board_position) for piece in pieces):
                 self.statusBar().showMessage("Waiting for measured piece positions in robot coordinates.")
                 return
-            measured = numpy.asarray([piece.board_position for piece in pieces], dtype=float)
-            if measured.shape != (len(pieces), 3) or not numpy.isfinite(measured).all():
+            observed_piece_positions = numpy.asarray([piece.board_position for piece in pieces], dtype=float)
+            if observed_piece_positions.shape != (len(pieces), 3) or not numpy.isfinite(observed_piece_positions).all():
                 self.statusBar().showMessage("Waiting for valid measured piece positions.")
                 return
-            targets = board_helpers.FIELD_POSITIONS[field_indices, :2]
-            distances = numpy.linalg.norm(measured[:, None, :2] - targets[None, :, :], axis=2)
+            target_field_positions_xy = board_helpers.FIELD_POSITIONS[known_field_indices, :2]
+            distances = numpy.linalg.norm(
+                observed_piece_positions[:, None, :2] - target_field_positions_xy[None, :, :], axis=2)
             piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
             for piece_index, target_index in zip(piece_indices, target_indices):
                 corrections.append((float(distances[piece_index, target_index]) * 1000,
-                                    pieces[piece_index], field_indices[target_index]))
+                                    pieces[piece_index], known_field_indices[target_index]))
         if not corrections:
             self.statusBar().showMessage("Waiting for modeled pieces to be observed.")
             return
@@ -923,10 +954,10 @@ class BoardWindow(board_preview.BoardWindow):
         if has_no_value(self.sender.node):
             self.restore_idle_controls(f"Cannot fix pieces: {self.sender.error}")
             return
-        if has_value(self.sender.pending):
+        if has_value(self.sender.pending_operation_future):
             return
         if has_no_value(self.sender.tilt_ranges):
-            if has_no_value(self.sender.future_getTiltRangeTables):
+            if has_no_value(self.sender.tilt_range_tables_future):
                 self.restore_idle_controls(f"Cannot fix pieces: {self.sender.tilt_error}")
             else:
                 self.statusBar().showMessage("Waiting for robot tilt ranges before fixing pieces.")
@@ -935,7 +966,7 @@ class BoardWindow(board_preview.BoardWindow):
         if not self.move_piece(piece, field_id=field_index):
             self.restore_idle_controls(self.statusBar().currentMessage())
             return
-        self.move_in_progress = True
+        self.awaiting_piece_move_result = True
         self.statusBar().showMessage(
             f"fixing_pieces: moving {self.piece_name(piece)} to field {field_index} ({distance_mm:.1f} mm off center).")
 
@@ -945,8 +976,8 @@ class BoardWindow(board_preview.BoardWindow):
         if not self.show_model or len(fields) < 2:
             return frame
         result = frame.copy()
-        for color, positions in self.model.items():
-            for field_index in positions:
+        for color, field_indices in self.piece_fields_by_color.items():
+            for field_index in field_indices:
                 if 0 <= field_index < len(fields):
                     point = tuple(numpy.rint(fields[field_index]).astype(int))
                     cv2.circle(result, point, MODEL_CIRCLE_RADIUS_PX,
@@ -954,8 +985,8 @@ class BoardWindow(board_preview.BoardWindow):
         return result
 
     def closeEvent(self, event):
-        self.current_timer.stop()
-        self.state_timer.stop()
+        self.motor_current_update_timer.stop()
+        self.state_machine_timer.stop()
         self.discard_piece_plans()
         self.discard_next_dice_plan()
         self.lcd_display.requestInterruption()
