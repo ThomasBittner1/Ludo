@@ -533,7 +533,7 @@ class BoardWindow(board_preview.BoardWindow):
         self.dice_roll_plan = None
         self.operation_result_counter_before_roll = operation_result_counter
         for dice_value in self.piece_plans_by_dice_value:
-            self.start_piece_plan(dice_value)
+            self.request_piece_move_plan(dice_value)
         dice_window.hough_preview.reset_tracking()
         self.statusBar().showMessage("rolling_dice: " + message)
 
@@ -564,7 +564,7 @@ class BoardWindow(board_preview.BoardWindow):
         if self.use_existing_dice_value and not self.piece_plans_by_dice_value:
             if not self.prepare_piece_moves(dice_values=(self.dice_value,)):
                 return
-            self.start_piece_plan(self.dice_value)
+            self.request_piece_move_plan(self.dice_value)
         self.report_completed_piece_plans(required_dice_value=self.dice_value)
         piece_plan = self.piece_plans_by_dice_value[self.dice_value]
         plan_future = piece_plan["plan_future"]
@@ -683,11 +683,11 @@ class BoardWindow(board_preview.BoardWindow):
         return {"game_moves": game_moves, "move_messages": move_messages,
                 "description": "; then ".join(move_descriptions)}
 
-    def start_piece_plan(self, dice_value):
+    def request_piece_move_plan(self, dice_value):
         piece_plan = self.piece_plans_by_dice_value[dice_value]
         move_messages = piece_plan["move_messages"]
         self.append_service_message(
-            f"Planning Roll {dice_value}: {piece_plan['description']}.")
+            f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}.")
         # Submission returns a future; its successful response contains the plan ID.
         piece_plan["plan_future"] = self.sender.submit_piece_plan(move_messages)
         piece_plan["planning_deadline_timestamp"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
@@ -713,7 +713,7 @@ class BoardWindow(board_preview.BoardWindow):
             if success:
                 message = "Complete piece task planned"
             self.append_service_message(
-                f"Planning Roll {dice_value}: {piece_plan['description']}: {message}")
+                f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}: {message}")
 
     def prepare_piece_moves(self, dice_values=range(1, 7)):
         board_observation_received_timestamp = self.board_observation_received_timestamp

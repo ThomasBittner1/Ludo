@@ -209,7 +209,7 @@ in which those branches run during a turn.
 
 After that, follow the helper chain: `choose_game_moves()` chooses board
 moves, `build_piece_plan_option()` converts them into robot messages,
-`start_piece_plan()` submits planning, and the checking and moving handlers
+`request_piece_move_plan()` submits planning, and the checking and moving handlers
 select and execute the result. `choose_game_moves()` is also where to study
 the implemented movement rules and preferences.
 
