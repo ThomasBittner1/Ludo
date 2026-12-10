@@ -85,8 +85,10 @@ bool is_piece(const std::string& collision_object_id)
     return collision_object_id.compare(0, 11, "ludo_piece_") == 0;
 }
 
-bool update_piece_collision_radius(moveit_msgs::msg::CollisionObject& piece, double radius_m)
+bool set_piece_radius(moveit_msgs::msg::CollisionObject& piece, double radius_m)
 {
+    if (!std::isfinite(radius_m) || radius_m <= 0.0)
+        throw std::invalid_argument("Piece collision radius must be positive and finite.");
     bool radius_changed = false;
     if (is_piece(piece.id))
     {
@@ -145,8 +147,8 @@ moveit_msgs::msg::CollisionObject piece_object(std::size_t piece_index, const ge
     piece_collision_object.pose = piece_pose;
     piece_collision_object.primitives.resize(1);
     piece_collision_object.primitives[0].type = shape_msgs::msg::SolidPrimitive::CYLINDER;
-    piece_collision_object.primitives[0].dimensions = {PIECE_HEIGHT_M + PIECE_COLLISION_EXTRA_HEIGHT_M,
-                                                       PIECE_COLLISION_RADIUS_M};
+    piece_collision_object.primitives[0].dimensions = {PIECE_HEIGHT_M + PIECE_COLLISION_EXTRA_HEIGHT_M, 0.0};
+    set_piece_radius(piece_collision_object, PIECE_COLLISION_RADIUS_M);
     // Extend only the top, retaining the physical piece frame and base for grasping.
     piece_collision_object.primitive_poses.resize(1);
     piece_collision_object.primitive_poses[0].position.z = PIECE_COLLISION_EXTRA_HEIGHT_M / 2;
@@ -243,22 +245,12 @@ std::array<geometry_msgs::msg::Point, 4> circle_corners(const YAML::Node& circle
 
 void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, double radius_m)
 {
-    if (!std::isfinite(radius_m) || radius_m <= 0.0)
-        throw std::invalid_argument("Piece collision radius must be positive and finite.");
     std::vector<moveit_msgs::msg::CollisionObject> world_pieces;
     planning_scene.getCollisionObjectMsgs(world_pieces);
     for (auto& piece : world_pieces)
     {
-        if (update_piece_collision_radius(piece, radius_m) && !planning_scene.processCollisionObjectMsg(piece))
+        if (set_piece_radius(piece, radius_m) && !planning_scene.processCollisionObjectMsg(piece))
             throw std::runtime_error("Could not resize world piece collision geometry: " + piece.id);
-    }
-    std::vector<moveit_msgs::msg::AttachedCollisionObject> attached_pieces;
-    planning_scene.getAttachedCollisionObjectMsgs(attached_pieces);
-    for (auto& piece : attached_pieces)
-    {
-        if (update_piece_collision_radius(piece.object, radius_m) &&
-            !planning_scene.processAttachedCollisionObjectMsg(piece))
-            throw std::runtime_error("Could not resize attached piece collision geometry: " + piece.object.id);
     }
 }
 
@@ -631,16 +623,11 @@ void Scene::restore_collisions()
         collision_restore_scene_diff.is_diff = true;
         collision_restore_scene_diff.robot_state.is_diff = true;
         collision_restore_scene_diff.allowed_collision_matrix = *collision_matrix_before_contact_;
-        // An interrupted transfer may leave either world or held pieces at reduced radius.
+        // An interrupted pickup may leave board pieces at reduced radius.
         for (auto& [object_id, piece] : planning_scene_interface_.getObjects())
         {
-            if (update_piece_collision_radius(piece, PIECE_COLLISION_RADIUS_M))
+            if (set_piece_radius(piece, PIECE_COLLISION_RADIUS_M))
                 collision_restore_scene_diff.world.collision_objects.push_back(std::move(piece));
-        }
-        for (auto& [object_id, piece] : planning_scene_interface_.getAttachedObjects())
-        {
-            if (update_piece_collision_radius(piece.object, PIECE_COLLISION_RADIUS_M))
-                collision_restore_scene_diff.robot_state.attached_collision_objects.push_back(std::move(piece));
         }
         if (!planning_scene_interface_.applyPlanningScene(collision_restore_scene_diff))
             throw std::runtime_error("Could not restore collision permissions and piece radii.");

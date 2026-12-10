@@ -32,7 +32,7 @@ static_assert(DICE_RELEASE_CORNERS[0] < 4 && DICE_RELEASE_CORNERS[1] < 4 &&
                (DICE_RELEASE_CORNERS[1] + 1) % 4 == DICE_RELEASE_CORNERS[0]),
               "Dice release corners must form a bowl edge.");
 
-// Set cylinder radii for world and attached pieces without changing their poses or heights.
+// Set cylinder radii for board pieces, leaving attached pieces, poses and heights unchanged.
 void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, double radius_m);
 
 class Scene
@@ -60,7 +60,7 @@ public:
                           const moveit_msgs::msg::AllowedCollisionMatrix& collision_matrix_to_restore);
     // Temporarily ignore board objects and, optionally, the bowl during calibration.
     void allow_calibration_contact(bool include_bowl);
-    // Restore saved permissions and full piece radii after temporary task changes.
+    // Restore saved permissions and full board-piece radii after temporary task changes.
     void restore_collisions();
 
 private:

@@ -563,6 +563,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
         detach_propagator->detachObject("ludo_piece_0", "piece_grasp_frame");
         motion->task.add(std::move(detach_propagator));
+        motion->add_piece_radius_propagator("Restore placed piece radius", PIECE_COLLISION_RADIUS_M);
         // motion->add_gripper_propagator("Open gripper after placement", gripper_joint_target("open_piece"), 0.3, 0.3);
 
         motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
