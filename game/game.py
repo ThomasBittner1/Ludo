@@ -898,15 +898,31 @@ class BoardWindow(board_preview.BoardWindow):
                 self.show_status_message("Resume the board preview and turn on Pieces to move.")
 
     def verify_piece_positions_before_move(self):
-        """Verify planning inputs; return False while an expected piece cannot be observed."""
+        """Verify planning inputs; return False while waiting or stopped by a changed position."""
         if self.piece_fields_by_color != self.model_at_planning:
             raise RuntimeError("The board model changed after planning. Initialize again.")
         positions_verified = True
         for (color, index), position in self.piece_positions_at_planning.items():
             piece = self.observed_piece(color, index)
             if has_value(piece):
-                if numpy.linalg.norm(piece.board_position - position) * 1000 > PREPLAN_POSITION_TOLERANCE_MM:
-                    raise RuntimeError("A board piece moved after planning. Initialize again.")
+                position_change_mm = (piece.board_position - position) * 1000
+                distance_mm = numpy.linalg.norm(position_change_mm)
+                if distance_mm > PREPLAN_POSITION_TOLERANCE_MM:
+                    field = self.model_at_planning[color][index]
+                    message = (
+                        f"{color.capitalize()} #{index + 1} (field {field}) changed position by {distance_mm:.1f} mm "
+                        f"since planning (limit {PREPLAN_POSITION_TOLERANCE_MM:g} mm). "
+                        f"Change: X {position_change_mm[0]:+.1f}, Y {position_change_mm[1]:+.1f}, "
+                        f"Z {position_change_mm[2]:+.1f} mm.")
+                    self.state_machine_timer.stop()
+                    self.restore_idle_controls(f"Stopped: {message}")
+                    positions_verified = False
+                    answer = QtWidgets.QMessageBox.question(
+                        self, "Board piece position changed", f"{message}\n\nInitialize again?",
+                        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+                    if answer == QtWidgets.QMessageBox.Yes:
+                        self.initialize()
+                    break
             else:  # The expected piece cannot be observed yet.
                 self.show_status_message(f"Waiting to verify the {color} pieces.")
                 positions_verified = False
