@@ -73,7 +73,7 @@ COLOR_RANGE_GROUPS = {
     )),
 }
 LAB_DEFAULTS = {"l_min": 0, "l_max": 255, "a_min": 0, "a_max": 255, "b_min": 0, "b_max": 255}
-SLIDER_GROUPS = (
+SHARED_SLIDER_GROUPS = (
     ("Mask cleanup (radius 0 disables opening/closing)", (
         SliderSpec("opening_radius", "Opening radius (px)", 0, 10),
         SliderSpec("closing_radius", "Closing radius (px)", 0, 10),
@@ -109,15 +109,6 @@ SLIDER_GROUPS = (
             "Prefer a width profile with a broad base, a narrower neck, and a rounded head.\n"
             "Helps distinguish competing mirror axes. Set to 0 to use symmetry alone."
         )),
-        SliderSpec("axis_min_symmetry", "Minimum mirror overlap", 0, 100, scale=100, tooltip=(
-            "Required intersection-over-union between the silhouette and its reflection.\n"
-            "1 means a perfect mirror match. Lower to tolerate imperfect segmentation."
-        )),
-        SliderSpec("axis_min_confidence", "Minimum direction confidence", 0, 100, scale=100, tooltip=(
-            "Require the best direction to score better than substantially different directions.\n"
-            "Suppresses arbitrary axes on nearly circular silhouettes. This is a heuristic score,\n"
-            "not a probability. Set to 0 to display the best line even when ambiguous."
-        )),
     )),
     ("Base center", (
         SliderSpec("base_offset_percent", "Offset at ratio 1.75 (%)", 0, 100, tooltip=(
@@ -128,7 +119,8 @@ SLIDER_GROUPS = (
         )),
     )),
 )
-SPECS = {spec.key: spec for _, group in (*COLOR_RANGE_GROUPS.values(), *SLIDER_GROUPS) for spec in group}
+SPECS = {spec.key: spec for _, group in (*COLOR_RANGE_GROUPS.values(), *SHARED_SLIDER_GROUPS)
+         for spec in group}
 
 
 def default_settings():
@@ -148,7 +140,6 @@ def default_settings():
             opening_radius=1, closing_radius=1, blur_kernel=5,
             min_area=75, max_area=3000, min_circularity=0,
             axis_angle_step=5, axis_offset_percent=8, axis_profile_weight=0.25,
-            axis_min_symmetry=0.7, axis_min_confidence=0.15,
             base_offset_percent=50,
         )
     return settings
@@ -217,6 +208,11 @@ def validate_settings(settings):
             if values[lower] > values[upper]:
                 raise ValueError(f"{color}.{lower} must not exceed {upper}.")
         colors[color] = {"color_space": color_space, **{key: values[key] for key in SPECS}}
+    # Older files have independent algorithm settings; start the shared controls from yellow.
+    shared_values = {spec.key: colors[COLORS[0]][spec.key]
+                     for _title, group in SHARED_SLIDER_GROUPS for spec in group}
+    for values in colors.values():
+        values.update(shared_values)
     # Older files also stored display preferences; only calibration belongs here.
     return {"version": 1, "colors": colors}
 
@@ -224,7 +220,7 @@ def validate_settings(settings):
 def load_settings(path):
     with pathlib.Path(path).open("r", encoding="utf-8") as settings_file:
         settings = json.load(settings_file)
-    # Existing saves predate the base-center slider; retain all their tuned values.
+    # Existing saves predate the base-center slider; supply its missing value.
     if isinstance(settings, dict) and isinstance(settings.get("colors"), dict):
         for values in settings["colors"].values():
             if isinstance(values, dict):
@@ -302,7 +298,7 @@ def fit_symmetry_axis(contour, values):
     """Search the silhouette in C++, preserving the calibrated settings."""
     result = cpp._piece_symmetry.fit_symmetry_axis(
         contour, values["axis_angle_step"], values["axis_offset_percent"],
-        values["axis_profile_weight"], values["axis_min_symmetry"], values["axis_min_confidence"],
+        values["axis_profile_weight"], 0.0, 0.0,  # Overlap and confidence rejection are disabled.
         exact_nearest=_EXACT_NEAREST,
     )
     return SymmetryAxis(*result) if result is not None else None
@@ -571,6 +567,7 @@ class ControlsDialog(QtWidgets.QWidget):
     def __init__(self, settings, settings_path, *, parent=None, display_settings=None):
         super().__init__(parent)
         self.rows = {}
+        self.shared_rows = {}
         self.enabled_checkboxes = {}
         self.mask_blends = {}
         self.mask_blend_values = {}
@@ -584,7 +581,7 @@ class ControlsDialog(QtWidgets.QWidget):
             "Green: contours | Cyan: mirror axis | Yellow: bounds\n"
             "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
             "White dot: estimated base center\n"
-            "Ambiguous axes are hidden; lower Minimum direction confidence to show them."
+            "Mask cleanup, contour filters, mirror axis and base center settings apply to all four colors."
         )
         instructions.setWordWrap(True)
         layout.addWidget(instructions)
@@ -599,8 +596,10 @@ class ControlsDialog(QtWidgets.QWidget):
             checkboxes.addWidget(checkbox, index // 2, index % 2)
         self.display_layout.addLayout(checkboxes)
         layout.addWidget(display_group)
+        settings_tabs = QtWidgets.QTabWidget()
+        layout.addWidget(settings_tabs, 1)
         self.tabs = QtWidgets.QTabWidget()
-        layout.addWidget(self.tabs)
+        settings_tabs.addTab(self.tabs, "Colors")
         for color in COLORS:
             tab = QtWidgets.QWidget()
             tab_layout = QtWidgets.QVBoxLayout(tab)
@@ -633,14 +632,22 @@ class ControlsDialog(QtWidgets.QWidget):
                 self.color_range_groups[color][key] = group
                 tab_layout.addWidget(group)
             combo.currentIndexChanged.connect(lambda _index, c=color: self._color_space_changed(c))
-            for title, specs in SLIDER_GROUPS:
-                tab_layout.addWidget(self.create_slider_group(color, title, specs))
             tab_layout.addStretch()
             scroll = QtWidgets.QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setWidget(tab)
             self.tabs.addTab(scroll, color.title())
         self.tabs.currentChanged.connect(lambda _: self.settings_changed.emit())
+
+        shared_controls = QtWidgets.QGroupBox("All piece colors")
+        shared_layout = QtWidgets.QVBoxLayout(shared_controls)
+        for title, specs in SHARED_SLIDER_GROUPS:
+            shared_layout.addWidget(self.create_slider_group(None, title, specs))
+        shared_layout.addStretch()
+        shared_scroll = QtWidgets.QScrollArea()
+        shared_scroll.setWidgetResizable(True)
+        shared_scroll.setWidget(shared_controls)
+        settings_tabs.addTab(shared_scroll, "All piece colors")
 
         buttons = QtWidgets.QHBoxLayout()
         for label, signal in (("Save (S)", self.save_requested), ("Reload (R)", self.reload_requested)):
@@ -661,10 +668,11 @@ class ControlsDialog(QtWidgets.QWidget):
     def create_slider_group(self, color, title, specs):
         box = QtWidgets.QGroupBox(title)
         group_layout = QtWidgets.QVBoxLayout(box)
+        rows = self.shared_rows if color is None else self.rows[color]
         for spec in specs:
             slider_row = SliderRow(spec)
             slider_row.changed.connect(lambda c=color, k=spec.key: self._value_changed(c, k))
-            self.rows[color][spec.key] = slider_row
+            rows[spec.key] = slider_row
             group_layout.addWidget(slider_row)
         return box
 
@@ -685,7 +693,7 @@ class ControlsDialog(QtWidgets.QWidget):
         # Keep ordinary min/max pairs ordered; hue intentionally allows wrapping.
         pairs = (("s_min", "s_max"), ("v_min", "v_max"), ("min_area", "max_area"),
                  ("l_min", "l_max"), ("a_min", "a_max"), ("b_min", "b_max"))
-        rows = self.rows[color]
+        rows = self.shared_rows if color is None else self.rows[color]
         for lower, upper in pairs:
             if key in (lower, upper) and rows[lower].value() > rows[upper].value():
                 other = upper if key == lower else lower
@@ -697,7 +705,8 @@ class ControlsDialog(QtWidgets.QWidget):
             "version": 1,
             "colors": {
                 color: {"color_space": self.color_space_combos[color].currentData(),
-                        **{key: row.value() for key, row in rows.items()}}
+                        **{key: row.value() for key, row in rows.items()},
+                        **{key: row.value() for key, row in self.shared_rows.items()}}
                 for color, rows in self.rows.items()
             },
         }
@@ -744,4 +753,8 @@ class ControlsDialog(QtWidgets.QWidget):
                 row.blockSignals(True)
                 row.set_value(settings["colors"][color][key])
                 row.blockSignals(False)
+        for key, row in self.shared_rows.items():
+            row.blockSignals(True)
+            row.set_value(settings["colors"][COLORS[0]][key])
+            row.blockSignals(False)
         self.settings_changed.emit()

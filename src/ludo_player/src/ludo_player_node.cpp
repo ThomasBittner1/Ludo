@@ -1,7 +1,9 @@
 #include <chrono>
 #include <exception>
+#include <iomanip>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <string>
 
 #include <rclcpp/rclcpp.hpp>
@@ -51,6 +53,7 @@ int main(int argc, char** argv)
                 std::unique_lock<std::mutex> motion_lock(motion_mutex, std::defer_lock);
                 if (!request->start_from_home)
                     motion_lock.lock();
+                const auto planning_start_timestamp = std::chrono::steady_clock::now();
                 try
                 {
                     if (!request->start_from_home)
@@ -62,6 +65,12 @@ int main(int argc, char** argv)
                     response->success = false;
                     response->message = error.what();
                 }
+                std::ostringstream planning_message;
+                planning_message << response->message << " Planning took " << std::fixed << std::setprecision(2)
+                                 << std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                                                  planning_start_timestamp).count()
+                                 << " s.";
+                response->message = planning_message.str();
             },
             rclcpp::ServicesQoS(), planning_callback_group);
         auto plan_discard_service = node->create_service<ludo_player::srv::DiscardPlans>(
@@ -106,6 +115,7 @@ int main(int argc, char** argv)
                 std::unique_lock<std::mutex> motion_lock(motion_mutex, std::defer_lock);
                 if (!request->start_from_home)
                     motion_lock.lock();
+                const auto planning_start_timestamp = std::chrono::steady_clock::now();
                 try
                 {
                     *response = robot_motion.roll_dice_plan(*request);
@@ -115,6 +125,12 @@ int main(int argc, char** argv)
                     response->success = false;
                     response->message = error.what();
                 }
+                std::ostringstream planning_message;
+                planning_message << response->message << " Planning took " << std::fixed << std::setprecision(2)
+                                 << std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                                                  planning_start_timestamp).count()
+                                 << " s.";
+                response->message = planning_message.str();
             },
             rclcpp::ServicesQoS(), planning_callback_group);
         auto dice_execute_service = node->create_service<ludo_player::srv::RollDice>(

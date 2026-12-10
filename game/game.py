@@ -482,13 +482,13 @@ class BoardWindow(board_preview.BoardWindow):
                     raise TimeoutError("Dice planning timed out.")
             except Exception as error:
                 dice_plan["error"] = str(error)
-                self.append_service_message(f"Planning dice roll failed: {error}.", player=dice_plan.get("player"))
+                self.append_service_message(f"Planning dice roll failed: {error}", player=dice_plan.get("player"))
                 planning_finished = True
             if planning_finished:
                 dice_plan["planning_result_processed"] = True
                 if "plan_response" in dice_plan:
                     self.append_service_message(
-                        "Planning dice roll: complete dice task planned.", player=dice_plan.get("player"))
+                        f"Planning dice roll: {dice_plan['plan_response'].message}", player=dice_plan.get("player"))
 
     def get_dice_roll_plan(self, dice_position_m, joint_offsets_degrees):
         """Return a validated planning response, or None while planning."""
@@ -741,9 +741,6 @@ class BoardWindow(board_preview.BoardWindow):
                         message = str(error)
                     else:  # The planning future returned without an exception.
                         message = plan_response.message if has_value(plan_response) else "No planning response received."
-                    success = has_value(plan_response) and plan_response.success and plan_response.plan_id
-                    if success:
-                        message = "Complete piece task planned"
                     self.append_service_message(
                         f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}: {message}")
 

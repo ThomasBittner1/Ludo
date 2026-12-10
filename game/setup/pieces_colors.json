@@ -24,9 +24,7 @@
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "axis_min_symmetry": 0.7,
-      "axis_min_confidence": 0.15,
-      "base_offset_percent": 100
+      "base_offset_percent": 33
     },
     "blue": {
       "color_space": "hsv*lab",
@@ -45,15 +43,13 @@
       "opening_radius": 1,
       "closing_radius": 1,
       "blur_kernel": 5,
-      "min_area": 331,
-      "max_area": 20000,
+      "min_area": 359,
+      "max_area": 3000,
       "min_circularity": 0.0,
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "axis_min_symmetry": 0.7,
-      "axis_min_confidence": 0.15,
-      "base_offset_percent": 100
+      "base_offset_percent": 33
     },
     "green": {
       "color_space": "hsv*lab",
@@ -72,15 +68,13 @@
       "opening_radius": 1,
       "closing_radius": 1,
       "blur_kernel": 5,
-      "min_area": 303,
+      "min_area": 359,
       "max_area": 3000,
       "min_circularity": 0.0,
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "axis_min_symmetry": 0.7,
-      "axis_min_confidence": 0.15,
-      "base_offset_percent": 100
+      "base_offset_percent": 33
     },
     "red": {
       "color_space": "hsv",
@@ -103,11 +97,9 @@
       "max_area": 3000,
       "min_circularity": 0.0,
       "axis_angle_step": 5,
-      "axis_offset_percent": 15,
-      "axis_profile_weight": 0.98,
-      "axis_min_symmetry": 0.0,
-      "axis_min_confidence": 0.0,
-      "base_offset_percent": 100
+      "axis_offset_percent": 8,
+      "axis_profile_weight": 0.25,
+      "base_offset_percent": 33
     }
   }
 }
