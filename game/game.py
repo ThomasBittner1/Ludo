@@ -508,10 +508,6 @@ class BoardWindow(board_preview.BoardWindow):
             self.set_state(State.checking_dice)
             self.statusBar().showMessage("checking_dice: waiting for a stable dice value.")
             return
-        winner = self.winning_player()
-        if has_value(winner):
-            self.declare_winner(winner)
-            return
         if has_value(self.sender.pending_operation_future):
             self.statusBar().showMessage("rolling_dice: waiting for the current robot request.")
             return
@@ -838,10 +834,6 @@ class BoardWindow(board_preview.BoardWindow):
             self.set_state(State.rolling_dice)
             self.statusBar().showMessage("rolling_dice: " + message)
             return
-        winner = self.winning_player()
-        if has_value(winner):
-            self.declare_winner(winner)
-            return
         if self.paused or not self.piece_detection_enabled:
             self.statusBar().showMessage("Resume the board preview and turn on Pieces to move.")
             return
@@ -948,6 +940,10 @@ class BoardWindow(board_preview.BoardWindow):
             return
         distance_mm, piece, field_index = max(corrections, key=lambda correction: correction[0])
         if distance_mm <= FIX_PIECE_THRESHOLD_MM:
+            winner = self.winning_player()
+            if has_value(winner):
+                self.declare_winner(winner)
+                return
             self.restore_idle_controls("Pieces are centered. Choose the first player.")
             self.select_first_player()
             return

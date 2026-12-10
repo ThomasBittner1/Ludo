@@ -8,7 +8,7 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 
 import yaml_helpers
-import board_mapping
+import camera_mapping
 import preview_dialog
 
 
@@ -94,7 +94,7 @@ class CirclePreview(preview_dialog.ImagePreview):
         if not points:
             return []
         world = [[*point, self.heights[name]] for point in points]
-        pixels = board_mapping.project_points(world, self.pose, self.camera_matrix, self.distortion)
+        pixels = camera_mapping.project_points(world, self.pose, self.camera_matrix, self.distortion)
         return [] if pixels is None else pixels.tolist()
 
     def set_pose(self, pose, camera_matrix, distortion, image_size):
@@ -118,7 +118,7 @@ class CirclePreview(preview_dialog.ImagePreview):
                              self.reference_size[0] - 1.0)),
                  max(0.0, min((position.y() + 0.5) / self.display_scale[1] - 0.5,
                              self.reference_size[1] - 1.0))]
-        point = board_mapping.position_on_plane(pixel, self.pose, self.camera_matrix,
+        point = camera_mapping.position_on_plane(pixel, self.pose, self.camera_matrix,
                                                 self.distortion, self.heights[self.active_circle])
         return None if point is None else point[:2].tolist()
 

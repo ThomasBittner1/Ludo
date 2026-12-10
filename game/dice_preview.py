@@ -10,7 +10,7 @@ import numpy
 from PyQt5 import QtCore
 
 import board_helpers
-import board_mapping
+import camera_mapping
 import camera_calibration
 import circle_preview
 import hough_preview
@@ -206,7 +206,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if self.pose is None:
             return None
         # Calibration anchors mark contact positions on the ArUco plane.
-        pixels = board_mapping.project_points(
+        pixels = camera_mapping.project_points(
             [[position[0], position[1], self.marker_height]], self.pose, *self.camera_model)
         if pixels is None:
             return None
@@ -252,7 +252,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         height, width = self.frame.shape[:2]
         if not (0 <= pixel[0] < width and 0 <= pixel[1] < height):
             return None
-        point = board_mapping.position_on_plane(pixel, self.pose, *self.camera_model, self.marker_height)
+        point = camera_mapping.position_on_plane(pixel, self.pose, *self.camera_model, self.marker_height)
         if point is not None:
             point[2] = self.grasp_height
         return point
@@ -326,7 +326,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                                         f"{self.pose[2]:.1f} px error | "
                                         f"{self.calibration.description}")
                 if self.show_robot_base:
-                    board_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)
+                    camera_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)
                 if self.robot_message.startswith("Dice position unavailable:"):
                     self.robot_message = ""
             self.camera_preview = preview

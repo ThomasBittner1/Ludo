@@ -102,8 +102,10 @@ centers. If a piece is more than 8 mm away, it corrects the most displaced
 piece, waits for completion, and asks for a fresh observation. It repeats
 until all modeled pieces are within the threshold.
 
-Then `select_first_player()` asks who starts and whether to roll or read the
-existing dice. The regular turn loop can now begin.
+Once the pieces are centered, setup checks whether the board already has a
+winner and ends the game if so. Otherwise, `select_first_player()` asks who
+starts and whether to roll or read the existing dice. The regular turn loop
+can now begin.
 
 ## 5. Follow one complete turn
 

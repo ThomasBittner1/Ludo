@@ -1,4 +1,4 @@
-"""Map saved board geometry onto an original, unmirrored camera frame."""
+"""Map board and bowl geometry between world coordinates and unmirrored camera frames."""
 
 import cv2
 import numpy

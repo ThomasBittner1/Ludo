@@ -6,7 +6,7 @@ import pathlib
 import cv2
 import numpy
 
-import board_mapping
+import camera_mapping
 import joint_offsets
 import yaml_helpers
 
@@ -75,7 +75,7 @@ def estimate_pose(matches, camera_matrix, distortion):
 
 def position_on_board(center, pose, camera_matrix, distortion):
     """Intersect an original-frame pixel ray with the marker plane, in ROS world metres."""
-    return board_mapping.position_on_plane(center, pose, camera_matrix, distortion, BOARD_HEIGHT)
+    return camera_mapping.position_on_plane(center, pose, camera_matrix, distortion, BOARD_HEIGHT)
 
 
 def load_detectors(path=BOARD_YAML):

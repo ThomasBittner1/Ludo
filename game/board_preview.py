@@ -8,7 +8,7 @@ import numpy
 from PyQt5 import QtCore
 
 import board_helpers
-import board_mapping
+import camera_mapping
 import camera_calibration
 import joint_offsets
 import preview_dialog
@@ -52,7 +52,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
                 blend_percents=piece_settings.get("blend_percents"))
             annotated[region != 0] = detection[region != 0]
     if pose is not None:
-        board_mapping.draw_pose_overlay(annotated, board_helpers.BASE_CORNERS, pose, camera_matrix, distortion)
+        camera_mapping.draw_pose_overlay(annotated, board_helpers.BASE_CORNERS, pose, camera_matrix, distortion)
     # Keep the camera orientation for both recognition and display.
     preview = annotated
     if show_arucos:
@@ -97,7 +97,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
     mapping_status = "Board mapped" if mapping is not None else "Board mapping unavailable"
     title = f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
     if mask_enabled:
-        preview = board_mapping.mask_rectangle(preview, rectangle)
+        preview = camera_mapping.mask_rectangle(preview, rectangle)
     if piece_views is not None:
         piece_views[:] = [
             board_helpers.PieceView(
@@ -182,7 +182,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
         self.sender = sender
         tilt_error = self.sender.request_tilt_ranges(board_helpers.TILT_TABLE_HEIGHTS)
         self.detectors = board_helpers.load_detectors()
-        self.mapper = board_mapping.BoardMapping(board_helpers.BOARD_YAML)
+        self.mapper = camera_mapping.BoardMapping(board_helpers.BOARD_YAML)
         self.set_saved_offsets(board_helpers.load_joint_offsets())
         self.camera_model = None
         self.camera_size = None
