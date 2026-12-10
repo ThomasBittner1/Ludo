@@ -173,9 +173,9 @@ contain a plan ID before the plan can be executed.
 
 **Robot execution is tracked through the sender.** `sender.pending` indicates
 an outstanding execution request. Before submitting one, the handler saves
-the current `sender.result_sequence`. It then waits for the request to finish
-and the sequence number to increase before inspecting `sender.last_result`.
-The sequence check prevents an older result from being mistaken for the new
+the current `sender.operation_result_counter`. It then waits for the request to finish
+and the counter to increase before inspecting `sender.last_result`.
+The counter check prevents an older result from being mistaken for the new
 request's result.
 
 Camera observations use sequence numbers and timestamps for a similar reason:

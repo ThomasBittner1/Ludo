@@ -29,7 +29,7 @@ class PieceSender:
         self.pending_client = None
         self.pending_kind = "Request"
         self.pending_description = ""
-        self.result_sequence = 0
+        self.operation_result_counter = 0
         self.last_result = None
         self.planning_futures = []
         self.dice_planning_futures = []
@@ -98,7 +98,7 @@ class PieceSender:
 
     def finish_request(self, success, message, completed_moves=0):
         """Publish a terminal request result for controllers without interpreting status text."""
-        self.result_sequence += 1
+        self.operation_result_counter += 1
         if self.pending_description:
             message = f"{self.pending_description}: {message}"
         self.last_result = types.SimpleNamespace(success=success, message=message, completed_moves=completed_moves)

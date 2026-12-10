@@ -27,6 +27,7 @@ PLAYER_COLORS = ("#168bd2", "#d74440", "#e0ad15", "#24965b")
 FIELD_OUTLINE_COLOR = "#858585"
 PLAYER_OUTLINE_COLOR = "#555555"
 FIELD_DIAMETER_MM = 15.0
+HOME_FIELD_EXTRA_SPACING_MM = 4.0
 START_ARROW_GAP_MM = 4.0
 START_ARROW_LENGTH_MM = 12.0
 ROBOT_FRONT_MM = 23.25
@@ -47,6 +48,7 @@ class BoardLayout:
         destination = numpy.array([[1, 1], [1, 0], [0, 0], [0, 1]], dtype=numpy.float32) * BOARD_SIZE_MM
         self.transform = cv2.getPerspectiveTransform(rectangle.astype(numpy.float32), destination)
         self.fields = self.project(data["field_points"])
+        self.spread_home_fields()
         self.marker_corners = {}
         for marker in data["aruco_markers"]:
             key = (marker["dictionary"], marker["id"])
@@ -55,6 +57,17 @@ class BoardLayout:
             self.marker_corners[key] = self.square_marker(self.project(marker["corners"]))
         self.symmetrize_markers()
         self.validate()
+
+    def spread_home_fields(self):
+        """Add spacing between neighboring home fields, keeping each group centered."""
+        for player in range(len(PLAYER_COLORS)):
+            home = self.fields[40 + player * 4:44 + player * 4]
+            if len(home) != 4:
+                continue
+            center = home.mean(axis=0)
+            # The four annotated home fields follow the perimeter of their square.
+            spacing = numpy.linalg.norm(home - numpy.roll(home, 1, axis=0), axis=1).mean()
+            home[:] = center + (home - center) * (1 + HOME_FIELD_EXTRA_SPACING_MM / spacing)
 
     def symmetrize_markers(self):
         if not self.marker_corners:
