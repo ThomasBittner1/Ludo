@@ -57,6 +57,10 @@ tick dispatches to that handler.
 Within one state, variables remember which smaller step has been reached.
 For example, `moving_piece` covers both submitting a movement and waiting for
 its completion. `awaiting_piece_move_result` distinguishes those two phases.
+The handlers express those phases with `if`/`elif`/`else` branches. When a
+branch is waiting, the handler reaches its end and Qt can process other events.
+Dice checking has two sequential phases: accepting a stable value can also
+select its ready piece plan during the same tick.
 
 ## 3. What the important variables mean
 
@@ -188,7 +192,7 @@ Camera observations use sequence numbers and timestamps for a similar reason:
 the game must distinguish a new image from one it already checked, and avoid
 using an image captured before a movement finished.
 
-Waiting usually just returns from the handler. Certain errors instead raise
+Waiting lets the handler reach its end. Certain errors instead raise
 an exception caught by `tick_state_machine()`, which stops the state timer,
 cleans up plans, and restores the controls with an explanatory status message.
 There is no separate error state, so the state name alone does not tell you
@@ -203,9 +207,14 @@ the next begins. Continue with the rest of that handler, followed by
 regular turn loop makes sense.
 
 For every handler, ask: **What is it waiting for? What does it remember for
-the next tick? What lets it change state?** Some handlers put their completion
-branch before their submission branch, so source order differs from the order
-in which those branches run during a turn.
+the next tick? What lets it change state?** Follow preparation and request
+branches first, then the branches that handle the operation's result.
+
+`verify_piece_positions_before_move()` checks that the board still matches
+the planning inputs. During setup, `measure_piece_corrections()` matches
+observed pieces to their assigned fields, and `finish_setup_or_correct_piece()`
+either finishes setup or requests the largest correction. These helpers keep
+the measurement loops separate from the handlers' phase decisions.
 
 After that, follow the helper chain: `choose_game_moves()` chooses board
 moves, `build_piece_plan_option()` converts them into robot messages,
