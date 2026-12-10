@@ -492,50 +492,49 @@ class BoardWindow(board_preview.BoardWindow):
         return dice_plan["plan_response"]
 
     def handle_rolling_dice(self):
-        if has_value(self.operation_result_counter_before_roll):  # Dice-roll execution has been requested.
+        if has_no_value(self.operation_result_counter_before_roll):  # Prepare and request the dice roll.
+            if has_value(self.sender.pending_operation_future):
+                self.statusBar().showMessage("rolling_dice: waiting for the current robot request.")
+            elif not self.fresh_dice_frame():
+                self.statusBar().showMessage("rolling_dice: waiting for a live, unpaused dice view.")
+            else:
+                dice_window = self.dice_window
+                dice_center_px = dice_window.hough_preview.center
+                dice_position_m = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
+                if has_no_value(dice_position_m):
+                    self.statusBar().showMessage("rolling_dice: waiting to locate the dice inside the bowl.")
+                else:
+                    joint_offsets_degrees = numpy.round(
+                        joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
+                    plan_response = self.get_dice_roll_plan(dice_position_m, joint_offsets_degrees)
+                    if has_value(plan_response) and self.prepare_piece_moves():
+                        operation_result_counter = self.sender.operation_result_counter
+                        message = self.sender.execute_dice_plan(plan_response.plan_id)
+                        if has_no_value(self.sender.pending_operation_future):
+                            raise RuntimeError(message)
+                        # Every candidate starts from the same home state and board observation.
+                        # Only the game waits for roll success before executing the chosen plan.
+                        self.dice_roll_plan = None
+                        self.operation_result_counter_before_roll = operation_result_counter
+                        for dice_value in self.piece_plans_by_dice_value:
+                            self.request_piece_move_plan(dice_value)
+                        dice_window.hough_preview.reset_tracking()
+                        self.statusBar().showMessage("rolling_dice: " + message)
+        else:  # Dice-roll execution has been requested; wait for its result.
             self.report_completed_piece_plans()
             if (has_value(self.sender.pending_operation_future)
                     or self.sender.operation_result_counter <= self.operation_result_counter_before_roll):
                 self.statusBar().showMessage("rolling_dice: waiting for the robot to finish.")
-                return
-            result = self.sender.last_operation_result
-            if has_no_value(result) or result.success is not True:
-                raise RuntimeError(result.message if has_value(result) else "No dice-roll result received.")
-            self.dice_window.hough_preview.reset_tracking()
-            self.dice_observation_cutoff_timestamp = time.monotonic()
-            self.last_checked_dice_sequence = self.dice_window.sequence
-            self.candidate_dice_value = None
-            self.set_state(State.checking_dice)
-            self.statusBar().showMessage("checking_dice: waiting for a stable dice value.")
-            return
-        if has_value(self.sender.pending_operation_future):
-            self.statusBar().showMessage("rolling_dice: waiting for the current robot request.")
-            return
-        if not self.fresh_dice_frame():
-            self.statusBar().showMessage("rolling_dice: waiting for a live, unpaused dice view.")
-            return
-        dice_window = self.dice_window
-        dice_center_px = dice_window.hough_preview.center
-        dice_position_m = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
-        if has_no_value(dice_position_m):
-            self.statusBar().showMessage("rolling_dice: waiting to locate the dice inside the bowl.")
-            return
-        joint_offsets_degrees = numpy.round(joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
-        plan_response = self.get_dice_roll_plan(dice_position_m, joint_offsets_degrees)
-        if has_no_value(plan_response) or not self.prepare_piece_moves():
-            return
-        operation_result_counter = self.sender.operation_result_counter
-        message = self.sender.execute_dice_plan(plan_response.plan_id)
-        if has_no_value(self.sender.pending_operation_future):
-            raise RuntimeError(message)
-        # Every candidate starts from the same home state and board observation.
-        # Only the game waits for roll success before executing the chosen plan.
-        self.dice_roll_plan = None
-        self.operation_result_counter_before_roll = operation_result_counter
-        for dice_value in self.piece_plans_by_dice_value:
-            self.request_piece_move_plan(dice_value)
-        dice_window.hough_preview.reset_tracking()
-        self.statusBar().showMessage("rolling_dice: " + message)
+            else:
+                result = self.sender.last_operation_result
+                if has_no_value(result) or result.success is not True:
+                    raise RuntimeError(result.message if has_value(result) else "No dice-roll result received.")
+                self.dice_window.hough_preview.reset_tracking()
+                self.dice_observation_cutoff_timestamp = time.monotonic()
+                self.last_checked_dice_sequence = self.dice_window.sequence
+                self.candidate_dice_value = None
+                self.set_state(State.checking_dice)
+                self.statusBar().showMessage("checking_dice: waiting for a stable dice value.")
 
     def handle_checking_dice(self):
         if has_no_value(self.dice_value):
