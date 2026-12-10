@@ -344,30 +344,30 @@ class BoardWindow(preview_dialog.PreviewWindow):
             destination_position_m[2] += board_helpers.PICKUP_HEIGHT
             lifted_destination_position_m = destination_position_m.copy()
             lifted_destination_position_m[2] += board_helpers.LIFT_HEIGHT
-            pickup_tilt_degrees = self.sender.automatic_tilt_degrees(
-                pickup_position_m, board_helpers.TILT_TABLE_HEIGHTS[0])
+            shared_grasp_tilt_degrees = self.sender.common_tilt_degrees([
+                (pickup_position_m, board_helpers.TILT_TABLE_HEIGHTS[0]),
+                (destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[0]),
+            ])
             lifted_tilt_degrees = self.sender.automatic_tilt_degrees(
                 lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])
-            destination_tilt_degrees = self.sender.automatic_tilt_degrees(
-                destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[0])
             lifted_destination_tilt_degrees = self.sender.automatic_tilt_degrees(
                 lifted_destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])
             destination_offsets_degrees = numpy.round(joint_offsets.interpolate(destination_position_m, self.offset_mapping), 3)
-            snapshot = self.piece_snapshot(piece, pickup_tilt_degrees, pieces=pieces)
+            snapshot = self.piece_snapshot(piece, shared_grasp_tilt_degrees, pieces=pieces)
             pickup_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
         except ValueError as error:
             raise ValueError(f"Cannot move piece: {error}.") from error
         return {
             "pickup_position_m": pickup_position_m,
             "lifted_position_m": lifted_position_m,
-            "pickup_tilt_degrees": pickup_tilt_degrees,
+            "pickup_tilt_degrees": shared_grasp_tilt_degrees,
             "lifted_tilt_degrees": lifted_tilt_degrees,
             "joint_offsets_degrees": pickup_offsets_degrees,
             "pieces": snapshot,
             "grasp_height": board_helpers.PICKUP_HEIGHT,
             "destination_position_m": destination_position_m,
             "lifted_destination_position_m": lifted_destination_position_m,
-            "destination_tilt_degrees": destination_tilt_degrees,
+            "destination_tilt_degrees": shared_grasp_tilt_degrees,
             "lifted_destination_tilt_degrees": lifted_destination_tilt_degrees,
             "destination_joint_offsets_degrees": destination_offsets_degrees,
             "operation_description": f"Move {self.piece_name(piece)} to field {field_id}",

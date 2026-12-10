@@ -220,22 +220,11 @@ class PieceSender:
         return next(row for row in tilt_rows_at_height if row.distance >= distance_from_shoulder_m - 1e-9)
 
     def automatic_tilt_degrees(self, position, height_m):
-        row = self.tilt_range_row(position, height_m)
-        if self.robot_distance(position) <= self.zero_tilt_radius_m_by_height.get(height_m, 0.0) + 1e-9:
-            tilt_degrees = 0.0
-        elif row.min_tilts_radians:
-            candidate_tilts_radians = []
-            for low_tilt_radians, high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians):
-                margin_radians = min(numpy.deg2rad(TILT_MARGIN_DEGREES), (high_tilt_radians - low_tilt_radians) / 2)
-                candidate_tilts_radians.append(
-                    numpy.clip(0.0, low_tilt_radians + margin_radians, high_tilt_radians - margin_radians))
-            tilt_degrees = float(numpy.rad2deg(min(candidate_tilts_radians, key=abs)))
-        else:  # No reachable tilt interval exists for this position.
-            raise ValueError("position is unreachable")
-        return tilt_degrees
+        """Use the same range-based selection for a single position."""
+        return self.common_tilt_degrees([(position, height_m)])
 
     def common_tilt_degrees(self, positions_and_heights_m):
-        """Choose the tilt nearest zero in the intersection of all requested ranges."""
+        """Choose the tilt nearest zero, with a margin inside the shared reachable ranges."""
         if not positions_and_heights_m:
             raise ValueError("No positions supplied for a common tilt.")
         tilt_intervals_radians = [(-numpy.inf, numpy.inf)]
@@ -248,9 +237,12 @@ class PieceSender:
                 if max(low_tilt_radians, other_low_tilt_radians) <= min(high_tilt_radians, other_high_tilt_radians)]
             if not tilt_intervals_radians:
                 raise ValueError("No common tilt is reachable at these positions.")
-        return float(numpy.rad2deg(min(
-            (numpy.clip(0.0, low_tilt_radians, high_tilt_radians)
-             for low_tilt_radians, high_tilt_radians in tilt_intervals_radians), key=abs)))
+        candidate_tilts_radians = []
+        for low_tilt_radians, high_tilt_radians in tilt_intervals_radians:
+            margin_radians = min(numpy.deg2rad(TILT_MARGIN_DEGREES), (high_tilt_radians - low_tilt_radians) / 2)
+            candidate_tilts_radians.append(
+                numpy.clip(0.0, low_tilt_radians + margin_radians, high_tilt_radians - margin_radians))
+        return float(numpy.rad2deg(min(candidate_tilts_radians, key=abs)))
 
     def tilt_range_text(self, position, height_m):
         try:
