@@ -281,7 +281,7 @@ class PieceSender:
             joint_offsets_degrees, pieces, grasp_height, move_to_pickup_only=False,
             destination_position_m=None, lifted_destination_position_m=None,
             destination_tilt_degrees=None, lifted_destination_tilt_degrees=None,
-            destination_joint_offsets_degrees=None, operation_description="", automatic_tilts=False):
+            destination_joint_offsets_degrees=None, operation_description=""):
         """Build one ROS PieceMove: world positions in metres, angles in radians."""
         import ludo_player.msg
 
@@ -320,7 +320,6 @@ class PieceSender:
                 move_message.pieces.append(piece_message)
         # Positions stay in metres; outgoing angle fields are converted to radians.
         move_message.move_to_pickup_only = move_to_pickup_only
-        move_message.automatic_tilts = automatic_tilts
         move_message.pickup_tilt_radians = float(numpy.deg2rad(pickup_tilt_degrees))
         move_message.lifted_tilt_radians = float(numpy.deg2rad(lifted_tilt_degrees))
         move_message.joint_offsets = numpy.deg2rad(offsets_degrees).tolist()

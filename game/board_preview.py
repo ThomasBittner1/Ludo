@@ -281,7 +281,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
         else:  # Piece labels are disabled or there are no observed pieces.
             return frame
 
-    def piece_snapshot(self, selected, pickup_tilt_degrees, *, pieces=None, automatic_tilts=False):
+    def piece_snapshot(self, selected, pickup_tilt_degrees, *, pieces=None):
         """Use the supplied or displayed detections, with the selected object first."""
         pieces = self.image.pieces if pieces is None else pieces
         if not any(piece is selected for piece in pieces):
@@ -295,11 +295,9 @@ class BoardWindow(preview_dialog.PreviewWindow):
                     raise ValueError("Detected pieces need finite world positions.")
                 pickup_position_m = piece_position_m.copy()
                 pickup_position_m[2] += board_helpers.PICKUP_HEIGHT
-                if automatic_tilts:
-                    piece_tilt_degrees = 0.0
-                elif piece is selected:
+                if piece is selected:
                     piece_tilt_degrees = pickup_tilt_degrees
-                else:  # Manual calibration uses the table tilt for surrounding pieces.
+                else:  # Surrounding pieces use their own table tilt.
                     piece_tilt_degrees = self.sender.automatic_tilt_degrees(
                         pickup_position_m, board_helpers.TILT_TABLE_HEIGHTS[0])
                 joint_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
@@ -346,25 +344,31 @@ class BoardWindow(preview_dialog.PreviewWindow):
             destination_position_m[2] += board_helpers.PICKUP_HEIGHT
             lifted_destination_position_m = destination_position_m.copy()
             lifted_destination_position_m[2] += board_helpers.LIFT_HEIGHT
+            pickup_tilt_degrees = self.sender.automatic_tilt_degrees(
+                pickup_position_m, board_helpers.TILT_TABLE_HEIGHTS[0])
+            lifted_tilt_degrees = self.sender.automatic_tilt_degrees(
+                lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])
+            destination_tilt_degrees = self.sender.automatic_tilt_degrees(
+                destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[0])
+            lifted_destination_tilt_degrees = self.sender.automatic_tilt_degrees(
+                lifted_destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])
             destination_offsets_degrees = numpy.round(joint_offsets.interpolate(destination_position_m, self.offset_mapping), 3)
-            snapshot = self.piece_snapshot(piece, 0.0, pieces=pieces, automatic_tilts=True)
+            snapshot = self.piece_snapshot(piece, pickup_tilt_degrees, pieces=pieces)
             pickup_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
         except ValueError as error:
             raise ValueError(f"Cannot move piece: {error}.") from error
         return {
             "pickup_position_m": pickup_position_m,
             "lifted_position_m": lifted_position_m,
-            # The service chooses independent tilts at the exact positions, preferring zero.
-            "automatic_tilts": True,
-            "pickup_tilt_degrees": 0.0,
-            "lifted_tilt_degrees": 0.0,
+            "pickup_tilt_degrees": pickup_tilt_degrees,
+            "lifted_tilt_degrees": lifted_tilt_degrees,
             "joint_offsets_degrees": pickup_offsets_degrees,
             "pieces": snapshot,
             "grasp_height": board_helpers.PICKUP_HEIGHT,
             "destination_position_m": destination_position_m,
             "lifted_destination_position_m": lifted_destination_position_m,
-            "destination_tilt_degrees": 0.0,
-            "lifted_destination_tilt_degrees": 0.0,
+            "destination_tilt_degrees": destination_tilt_degrees,
+            "lifted_destination_tilt_degrees": lifted_destination_tilt_degrees,
             "destination_joint_offsets_degrees": destination_offsets_degrees,
             "operation_description": f"Move {self.piece_name(piece)} to field {field_id}",
         }
