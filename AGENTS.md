@@ -3,8 +3,10 @@
 - Use simple module imports, such as `import pathlib` and `import iphone_camera`.
 - Access classes, functions, and constants through their module, such as `pathlib.Path` and `iphone_camera.IPhoneCamera`.
 - Do not import individual names, use wildcard imports, or alias modules.
-- The only exception is PyQt5: import its modules using `from PyQt5 import QtCore`, `from PyQt5 import QtGui`, and `from PyQt5 import QtWidgets`.
+- PyQt5 exception: import its modules using `from PyQt5 import QtCore`, `from PyQt5 import QtGui`, and `from PyQt5 import QtWidgets`.
+- Shared presence-check exception: import `has_value` directly using `from helpers import has_value` and call it as `has_value(value)`.
 - Qualify PyQt5 members too: use `QtCore.Qt`, `QtGui.QPainter`, and `QtWidgets.QWidget` instead of importing those names directly.
+- Import the other shared checks with `import helpers` and call them as `helpers.has_no_value()`, `helpers.is_finite_vector()`, `helpers.is_timestamp_recent()`, and `helpers.has_timed_out()`. Keep board geometry, ROS operations, and UI formatting in their domain modules.
 - Don't change commands.txt
 - Don't create unittests unless specifically told to
 

@@ -68,6 +68,12 @@ Service log once, alongside the timestamp and player label.
 `append_service_message()` adds a log-only entry with the same state format.
 Callers supply the message text without manually adding a state prefix.
 
+`game/helpers.py` contains shared presence, finite-vector, freshness, and
+timeout checks. The game and ROS adapter import `has_value` directly and
+call the other checks through the `helpers` module. Freshness and timeout
+checks use the monotonic clock, matching the timestamps and deadlines
+recorded by the camera and request code.
+
 ## 3. What the important variables mean
 
 `state` identifies the current phase of the game. `current_player` holds a

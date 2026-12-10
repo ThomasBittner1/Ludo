@@ -6,6 +6,9 @@ import uuid
 
 import numpy
 
+import helpers
+from helpers import has_value
+
 TILT_MARGIN_DEGREES = 0.1
 GRIPPER_POSE_NAMES = ("open_piece", "open_dice", "close_piece", "close_dice", "release_piece")
 MOTOR_CURRENT_LABELS = (("joint1", "Joint 1"), ("joint2", "Joint 2"),
@@ -81,7 +84,7 @@ class PieceSender:
         currents = {}
         for name, interfaces in zip(message.joint_names, message.interface_values):
             joint = MOTOR_CURRENT_INTERFACES.get(name)
-            if joint is not None:
+            if has_value(joint):
                 for interface, value in zip(interfaces.interface_names, interfaces.values):
                     if interface == "Present Current" and numpy.isfinite(value):
                         currents[joint] = float(value) * MOTOR_CURRENT_MA_PER_COUNT
@@ -91,8 +94,7 @@ class PieceSender:
 
     def motor_current_values(self):
         """Return signed milliamps; missing or stale feedback remains unavailable."""
-        fresh = (self.motor_current_received_at is not None
-                 and time.monotonic() - self.motor_current_received_at <= MOTOR_CURRENT_TIMEOUT_SECONDS)
+        fresh = helpers.is_timestamp_recent(self.motor_current_received_at, MOTOR_CURRENT_TIMEOUT_SECONDS)
         return {joint: self.motor_currents.get(joint) if fresh else None
                 for joint, _label in MOTOR_CURRENT_LABELS}
 
@@ -129,8 +131,8 @@ class PieceSender:
 
     def request_tilt_ranges(self, heights):
         """Request tilt tables, queuing the heights until ROS discovers the service."""
-        if self.node is not None:
-            if self.tilt_range_tables_future is None and self.tilt_request_heights is None:
+        if has_value(self.node):
+            if helpers.has_no_value(self.tilt_range_tables_future) and helpers.has_no_value(self.tilt_request_heights):
                 self.tilt_ranges = None
                 self.zero_tilt_distances = {}
                 if self.client_getTiltRangeTables.service_is_ready():
@@ -162,11 +164,11 @@ class PieceSender:
     def refresh_tilt_ranges(self):
         """Send a queued request after discovery, then collect its result or timeout."""
         message = None
-        if self.tilt_request_heights is not None:
+        if has_value(self.tilt_request_heights):
             if self.client_getTiltRangeTables.service_is_ready():
                 heights, self.tilt_request_heights = self.tilt_request_heights, None
                 message = self.request_tilt_ranges(heights) or "Calculating tilt ranges…"
-        elif self.tilt_range_tables_future is not None:
+        elif has_value(self.tilt_range_tables_future):
             if self.tilt_range_tables_future.done():
                 future, self.tilt_range_tables_future = self.tilt_range_tables_future, None
                 try:
@@ -184,7 +186,7 @@ class PieceSender:
                 except Exception as error:
                     self.tilt_error = f"unavailable: {error}"
                     message = "Tilt range calculation failed: " + str(error)
-            elif time.monotonic() >= self.tilt_deadline:
+            elif helpers.has_timed_out(self.tilt_deadline):
                 self.client_getTiltRangeTables.remove_pending_request(self.tilt_range_tables_future)
                 self.tilt_range_tables_future.cancel()
                 self.tilt_range_tables_future = None
@@ -194,16 +196,16 @@ class PieceSender:
 
     def robot_distance(self, position):
         distance = None
-        if position is not None and self.tilt_ranges is not None:
+        if has_value(position) and has_value(self.tilt_ranges):
             shoulder = self.tilt_ranges.shoulder
             distance = float(numpy.hypot(position[0] - shoulder.x, position[1] - shoulder.y))
         return distance
 
     def tilt_range_row(self, position, height):
-        if position is None:
+        if helpers.has_no_value(position):
             raise ValueError("position unavailable")
-        if self.tilt_ranges is None:
-            raise ValueError(self.tilt_error if self.node is not None else self.error)
+        if helpers.has_no_value(self.tilt_ranges):
+            raise ValueError(self.tilt_error if has_value(self.node) else self.error)
         distance = self.robot_distance(position)
         rows = [row for row in self.tilt_ranges.ranges if abs(row.height - height) < 1e-9]
         if not rows:
@@ -261,7 +263,7 @@ class PieceSender:
         return message
 
     def request_error(self, client):
-        if self.pending_operation_future is None:
+        if helpers.has_no_value(self.pending_operation_future):
             if client.service_is_ready():
                 message = None
             else:  # The requested service is unavailable.
@@ -282,25 +284,25 @@ class PieceSender:
         # UI arguments use world metres and degree angles/offsets.
         pickup = numpy.asarray(pickup_position, dtype=numpy.float64)
         lifted = numpy.asarray(lifted_position, dtype=numpy.float64)
-        if any(position.shape != (3,) or not numpy.isfinite(position).all() for position in (pickup, lifted)):
+        if any(not helpers.is_finite_vector(position, 3) for position in (pickup, lifted)):
             raise ValueError("Pickup and lifted positions must contain three finite world coordinates.")
         if not numpy.isfinite([pickup_tilt_degrees, lifted_tilt_degrees]).all():
             raise ValueError("Supply finite pickup and lifted tilt angles in degrees.")
         offsets = numpy.asarray(joint_offsets, dtype=float)
-        if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
+        if not helpers.is_finite_vector(offsets, 4):
             raise ValueError("Supply four finite joint offsets in degrees (joint1 through joint4).")
         move_message = ludo_player.msg.PieceMove()
         if not move_to_pickup_only and not pieces:
             raise ValueError("Pickup requires a camera snapshot with the selected piece first.")
         if pieces:
-            if grasp_height is None or not numpy.isfinite(grasp_height) or grasp_height <= 0:
+            if helpers.has_no_value(grasp_height) or not numpy.isfinite(grasp_height) or grasp_height <= 0:
                 raise ValueError("Grasp height must be a positive finite distance in metres.")
             for piece, piece_offsets, piece_tilt_degrees in pieces:
                 position = numpy.asarray(piece.board_position, dtype=float)
                 piece_offsets = numpy.asarray(piece_offsets, dtype=float)
-                if position.shape != (3,) or not numpy.isfinite(position).all():
+                if not helpers.is_finite_vector(position, 3):
                     raise ValueError("Every piece needs three finite measured world coordinates.")
-                if (piece_offsets.shape != (4,) or not numpy.isfinite(piece_offsets).all()
+                if (not helpers.is_finite_vector(piece_offsets, 4)
                         or not numpy.isfinite(piece_tilt_degrees)):
                     raise ValueError("Every piece needs four finite joint offsets and a finite tilt in degrees.")
                 piece_message = ludo_player.msg.DetectedPiece()
@@ -323,13 +325,12 @@ class PieceSender:
             destination = numpy.asarray(destination_position, dtype=float)
             lifted_destination = numpy.asarray(lifted_destination_position, dtype=float)
             destination_offsets = numpy.asarray(destination_joint_offsets, dtype=float)
-            if any(point.shape != (3,) or not numpy.isfinite(point).all()
-                   for point in (destination, lifted_destination)):
+            if any(not helpers.is_finite_vector(point, 3) for point in (destination, lifted_destination)):
                 raise ValueError("Destination and lifted destination must contain three finite world coordinates.")
-            if (destination_tilt_degrees is None or lifted_destination_tilt_degrees is None
+            if (helpers.has_no_value(destination_tilt_degrees) or helpers.has_no_value(lifted_destination_tilt_degrees)
                     or not numpy.isfinite([destination_tilt_degrees, lifted_destination_tilt_degrees]).all()):
                 raise ValueError("Supply finite destination tilt angles in degrees.")
-            if destination_offsets.shape != (4,) or not numpy.isfinite(destination_offsets).all():
+            if not helpers.is_finite_vector(destination_offsets, 4):
                 raise ValueError("Supply four finite destination joint offsets in degrees.")
             move_message.destination_position.x, move_message.destination_position.y, move_message.destination_position.z = map(float, destination)
             move_message.lifted_destination_position.x, move_message.lifted_destination_position.y, move_message.lifted_destination_position.z = map(float, lifted_destination)
@@ -341,7 +342,7 @@ class PieceSender:
     def plan(self, pickup_position, lifted_position, **move_arguments):
         """Manual control: build one move, plan it, then execute on success."""
         description = move_arguments.get("description", "")
-        if self.node is not None:
+        if has_value(self.node):
             error = self.request_error(self.client_movePiecePlan)
             if not error:
                 try:
@@ -374,7 +375,7 @@ class PieceSender:
 
     def submit_piece_plan(self, move_messages):
         """Send one or two already-built PieceMove messages; return the planning future."""
-        if self.node is None:
+        if helpers.has_no_value(self.node):
             raise RuntimeError(self.error)
         if not self.client_movePiecePlan.service_is_ready():
             raise RuntimeError("The piece planning service is unavailable.")
@@ -407,7 +408,7 @@ class PieceSender:
             if not completed_plan_future.cancelled():
                 try:
                     plan_response = completed_plan_future.result()
-                    if plan_response is None or not plan_response.success:
+                    if helpers.has_no_value(plan_response) or not plan_response.success:
                         self.owned_plan_ids.discard(plan_id)
                 except Exception as error:
                     self.owned_plan_ids.discard(plan_id)
@@ -425,7 +426,7 @@ class PieceSender:
         """Discard ready or pending plans chosen by the game."""
         plans = set(filter(None, plan_ids)) & self.owned_plan_ids
         if plans:
-            if self.node is None or not self.client_discardPlans.service_is_ready():
+            if helpers.has_no_value(self.node) or not self.client_discardPlans.service_is_ready():
                 raise RuntimeError("The plan-discard service is unavailable.")
             import ludo_player.srv
 
@@ -437,8 +438,8 @@ class PieceSender:
             def discarded(completed):
                 try:
                     response = completed.result()
-                    if response is None or not response.success:
-                        raise RuntimeError(response.message if response is not None else "No plan-discard response.")
+                    if helpers.has_no_value(response) or not response.success:
+                        raise RuntimeError(response.message if has_value(response) else "No plan-discard response.")
                 except Exception as error:
                     self.owned_plan_ids.update(plans)
                     self.discard_error = f"Discarding plans failed: {error}"
@@ -449,10 +450,10 @@ class PieceSender:
     def discard_plan(self, plan_future):
         if plan_future not in self.discarded_planning_futures:
             plan_id = self.pending_plan_ids.get(plan_future)
-            if plan_id is None and plan_future.done() and not plan_future.cancelled():
+            if helpers.has_no_value(plan_id) and plan_future.done() and not plan_future.cancelled():
                 try:
                     plan_response = plan_future.result()
-                    if plan_response is not None and plan_response.success:
+                    if has_value(plan_response) and plan_response.success:
                         plan_id = plan_response.plan_id
                 except Exception:
                     pass
@@ -470,9 +471,9 @@ class PieceSender:
 
         position = numpy.asarray(pickup_position, dtype=float)
         offsets = numpy.asarray(joint_offsets, dtype=float)
-        if position.shape != (3,) or not numpy.isfinite(position).all():
+        if not helpers.is_finite_vector(position, 3):
             raise ValueError("Dice pickup must contain three finite world coordinates.")
-        if offsets.shape != (4,) or not numpy.isfinite(offsets).all():
+        if not helpers.is_finite_vector(offsets, 4):
             raise ValueError("Supply four finite dice joint offsets in degrees.")
         plan_request = ludo_player.srv.RollDicePlan.Request()
         plan_request.plan_id = uuid.uuid4().hex
@@ -485,7 +486,7 @@ class PieceSender:
 
     def submit_dice_plan(self, pickup_position, *, joint_offsets):
         """Plan a dice motion from home without executing it."""
-        if self.node is None:
+        if helpers.has_no_value(self.node):
             raise RuntimeError(self.error)
         if not self.client_rollDicePlan.service_is_ready():
             raise RuntimeError("The dice planning service is unavailable.")
@@ -504,7 +505,7 @@ class PieceSender:
 
     def roll_dice(self, pickup_position, *, joint_offsets, move_to_pickup_only):
         """Manual calibration convenience: plan this motion, then execute it."""
-        if self.node is not None:
+        if has_value(self.node):
             error = self.request_error(self.client_rollDicePlan)
             if not error:
                 try:
@@ -527,12 +528,12 @@ class PieceSender:
 
     def execute_dice_plan(self, plan_id, *, kind="Roll dice", description=""):
         """Execute a cached dice task without making another planning request."""
-        if self.node is not None:
+        if has_value(self.node):
             if not plan_id:
                 raise RuntimeError("Planning succeeded without a plan ID.")
             import ludo_player.srv
 
-            if self.client_rollDice is None:
+            if helpers.has_no_value(self.client_rollDice):
                 self.client_rollDice = self.node.create_client(ludo_player.srv.RollDice, "/roll_dice")
             error = self.request_error(self.client_rollDice)
             if not error:
@@ -540,7 +541,7 @@ class PieceSender:
                 request.plan_id = plan_id
                 print(f"sending service /roll_dice: plan_id={plan_id}", flush=True)
                 error = self.submit_move(request, kind, client=self.client_rollDice, description=description)
-                if error is None:
+                if helpers.has_no_value(error):
                     self.owned_plan_ids.discard(plan_id)
                 message = error or "Executing prepared dice movement…"
             else:  # Execution cannot start; publish the failed operation result.
@@ -551,16 +552,16 @@ class PieceSender:
         return message
 
     def adjust(self, target, *, gripper_tilt_degrees, joint_offsets):
-        if self.node is not None:
+        if has_value(self.node):
             error = self.request_error(self.client_moveArmSimple)
             if not error:
                 import ludo_player.srv
 
                 position = numpy.asarray(target, dtype=numpy.float64)
-                if position.shape == (3,) and numpy.isfinite(position).all():
+                if helpers.is_finite_vector(position, 3):
                     if numpy.isfinite(gripper_tilt_degrees):
                         offsets = numpy.asarray(joint_offsets, dtype=float)
-                        if offsets.shape == (4,) and numpy.isfinite(offsets).all():
+                        if helpers.is_finite_vector(offsets, 4):
                             request = ludo_player.srv.MoveArmSimple.Request()
                             request.gripper_tilt_radians = float(numpy.deg2rad(gripper_tilt_degrees))
                             request.joint_offsets = numpy.deg2rad(offsets).tolist()
@@ -585,7 +586,7 @@ class PieceSender:
         return message
 
     def move_arm_home(self):
-        if self.node is not None:
+        if has_value(self.node):
             error = self.request_error(self.client_moveArmHome)
             if not error:
                 import ludo_player.srv
@@ -601,7 +602,7 @@ class PieceSender:
         return message
 
     def gripper(self, pose_name):
-        if self.node is not None:
+        if has_value(self.node):
             error = self.request_error(self.client_moveGripper)
             if not error:
                 import ludo_player.srv
@@ -633,10 +634,10 @@ class PieceSender:
 
     def execute_piece_plan(self, plan_id, *, kind="Move piece", description=""):
         """Execute a cached task without making another planning request."""
-        if self.node is not None:
+        if has_value(self.node):
             if not plan_id:
                 raise RuntimeError("Planning succeeded without a plan ID.")
-            if self.pending_operation_future is None:
+            if helpers.has_no_value(self.pending_operation_future):
                 self.pending_description = description
             error = self.request_error(self.client_movePieceExecute)
             if not error:
@@ -646,7 +647,7 @@ class PieceSender:
                 request.plan_id = plan_id
                 print(f"sending service /move_piece_execute: plan_id={plan_id}", flush=True)
                 error = self.submit_move(request, kind, client=self.client_movePieceExecute, description=description)
-                if error is None:
+                if helpers.has_no_value(error):
                     self.owned_plan_ids.discard(plan_id)
                 message = (self.last_operation_result.message if error else
                            (description + ": executing…" if description else "Executing prepared robot movement…"))
@@ -659,16 +660,16 @@ class PieceSender:
 
     def process_ros_events(self):
         message = None
-        if self.node is not None:
+        if has_value(self.node):
             self.executor.spin_once(timeout_sec=0.0)
             self.planning_futures = [future for future in self.planning_futures if not future.done()]
             self.dice_planning_futures = [future for future in self.dice_planning_futures if not future.done()]
             self.discard_futures = [future for future in self.discard_futures if not future.done()]
             tilt_message = self.refresh_tilt_ranges()
-            if self.pending_operation_future is not None:
+            if has_value(self.pending_operation_future):
                 if self.pending_operation_future.done():
                     message = self.process_completed_operation()
-                elif time.monotonic() >= self.deadline:
+                elif helpers.has_timed_out(self.deadline):
                     if self.pending_client == self.client_rollDice:
                         self.deadline = time.monotonic() + 180.0
                         message = "Still waiting for the dice-roll result; another roll is blocked until it finishes."
@@ -706,26 +707,26 @@ class PieceSender:
         return message
 
     def close(self):
-        if self.node is not None:
+        if has_value(self.node):
             for future in tuple(self.planning_futures):
                 self.cancel_piece_plan(future)
             for future in tuple(self.dice_planning_futures):
                 self.cancel_dice_plan(future)
-            if self.pending_operation_future is not None:
+            if has_value(self.pending_operation_future):
                 self.cancel_pending()
             try:
                 self.discard_plans(plan_ids=self.owned_plan_ids)
                 # Give plan cancellation and pending responses a short chance
                 # to finish before tearing down the ROS transport.
                 until = time.monotonic() + 12.0
-                while time.monotonic() < until and (self.discard_futures or self.discarded_planning_futures):
+                while not helpers.has_timed_out(until) and (self.discard_futures or self.discarded_planning_futures):
                     self.executor.spin_once(timeout_sec=0.05)
                     self.discard_futures = [future for future in self.discard_futures if not future.done()]
                     self.planning_futures = [future for future in self.planning_futures if not future.done()]
                     self.dice_planning_futures = [future for future in self.dice_planning_futures if not future.done()]
             except RuntimeError as error:
                 self.discard_error = str(error)
-            if self.tilt_range_tables_future is not None:
+            if has_value(self.tilt_range_tables_future):
                 self.client_getTiltRangeTables.remove_pending_request(self.tilt_range_tables_future)
                 self.tilt_range_tables_future.cancel()
             self.executor.shutdown()
