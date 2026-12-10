@@ -31,7 +31,7 @@ std::map<std::string, double> RobotMotion::nominal_arm_target(const geometry_msg
 {
     // The vendor's position-only IK does not constrain the grasp-frame orientation.
     const auto& [shoulder_position_m, upper_arm_length_m, forearm_length_m, wrist_to_grasp_length_m,
-                 upper_arm_zero_radians] = arm_geometry_;
+                 upper_arm_zero_angle_radians] = arm_geometry_;
     const double wrist_radial_distance_m =
         std::hypot(target_position_m.x - shoulder_position_m.x(), target_position_m.y - shoulder_position_m.y()) +
         wrist_to_grasp_length_m * std::sin(gripper_tilt_radians);
@@ -43,29 +43,29 @@ std::map<std::string, double> RobotMotion::nominal_arm_target(const geometry_msg
                                       (2 * upper_arm_length_m * forearm_length_m);
     if (std::abs(elbow_angle_cosine) > 1.0 + 1e-9)
         throw std::invalid_argument("That position is outside the robot's reach.");
-    for (const double elbow_radians :
+    for (const double elbow_angle_radians :
          {-std::acos(std::clamp(elbow_angle_cosine, -1.0, 1.0)), std::acos(std::clamp(elbow_angle_cosine, -1.0, 1.0))})
     {
-        const double shoulder_radians =
+        const double shoulder_angle_radians =
             std::atan2(wrist_height_above_shoulder_m, wrist_radial_distance_m) -
-            std::atan2(forearm_length_m * std::sin(elbow_radians),
-                       upper_arm_length_m + forearm_length_m * std::cos(elbow_radians));
-        const double joint2_radians = upper_arm_zero_radians - shoulder_radians;
-        const double joint3_radians = -elbow_radians - upper_arm_zero_radians;
-        std::map<std::string, double> target_joint_radians = {
+            std::atan2(forearm_length_m * std::sin(elbow_angle_radians),
+                       upper_arm_length_m + forearm_length_m * std::cos(elbow_angle_radians));
+        const double joint2_position_radians = upper_arm_zero_angle_radians - shoulder_angle_radians;
+        const double joint3_position_radians = -elbow_angle_radians - upper_arm_zero_angle_radians;
+        std::map<std::string, double> target_joint_positions_radians = {
             {"joint1",
              std::atan2(target_position_m.y - shoulder_position_m.y(), target_position_m.x - shoulder_position_m.x())},
-            {"joint2", joint2_radians},
-            {"joint3", joint3_radians},
-            {"joint4", std::acos(-1.0) / 2 + gripper_tilt_radians - joint2_radians - joint3_radians}};
-        candidate_robot_state.setVariablePositions(target_joint_radians);
+            {"joint2", joint2_position_radians},
+            {"joint3", joint3_position_radians},
+            {"joint4", std::acos(-1.0) / 2 + gripper_tilt_radians - joint2_position_radians - joint3_position_radians}};
+        candidate_robot_state.setVariablePositions(target_joint_positions_radians);
         candidate_robot_state.update();
         const Eigen::Vector3d expected_grasp_position_m(target_position_m.x, target_position_m.y, target_position_m.z);
         if (candidate_robot_state.satisfiesBounds(candidate_robot_state.getJointModelGroup("arm")) &&
             (candidate_robot_state.getGlobalLinkTransform("piece_grasp_frame").translation() -
              expected_grasp_position_m)
                     .norm() < 1e-6)
-            return target_joint_radians;
+            return target_joint_positions_radians;
     }
     throw std::invalid_argument("The robot cannot reach that position with the requested gripper tilt.");
 }
@@ -81,16 +81,16 @@ std::map<std::string, double> RobotMotion::get_arm_target_radians(const geometry
         throw std::invalid_argument("Joint offsets must contain four finite angles in radians.");
     moveit::core::RobotState calibrated_robot_state(arm_interface_.getRobotModel());
     calibrated_robot_state.setToDefaultValues();
-    auto target_joint_radians =
+    auto target_joint_positions_radians =
         nominal_arm_target(target_position_m, gripper_tilt_radians, calibrated_robot_state);
     for (std::size_t index = 0; index < joint_offsets_radians.size(); ++index)
-        target_joint_radians.at("joint" + std::to_string(index + 1)) += joint_offsets_radians[index];
-    calibrated_robot_state.setVariablePositions(target_joint_radians);
+        target_joint_positions_radians.at("joint" + std::to_string(index + 1)) += joint_offsets_radians[index];
+    calibrated_robot_state.setVariablePositions(target_joint_positions_radians);
     // Saturate the calibrated joint positions using the loaded robot model's limits.
     calibrated_robot_state.enforceBounds(calibrated_robot_state.getJointModelGroup("arm"));
-    for (auto& [joint_name, joint_radians] : target_joint_radians)
-        joint_radians = calibrated_robot_state.getVariablePosition(joint_name);
-    return target_joint_radians;
+    for (auto& [joint_name, joint_position_radians] : target_joint_positions_radians)
+        joint_position_radians = calibrated_robot_state.getVariablePosition(joint_name);
+    return target_joint_positions_radians;
 }
 
 geometry_msgs::msg::Pose RobotMotion::corrected_piece_pose(const msg::DetectedPiece& piece) const
@@ -103,7 +103,7 @@ geometry_msgs::msg::Pose RobotMotion::corrected_piece_pose(const msg::DetectedPi
         throw std::invalid_argument("Piece grasp height must be a positive finite distance above its base.");
     auto pickup_position_m = piece_base_position_m;
     pickup_position_m.z += piece.grasp_height;
-    const auto corrected_joint_radians =
+    const auto corrected_joint_positions_radians =
         get_arm_target_radians(pickup_position_m, piece.joint_offsets, piece.gripper_tilt_radians);
 
     moveit::core::RobotState calibration_robot_state(arm_interface_.getRobotModel());
@@ -111,7 +111,7 @@ geometry_msgs::msg::Pose RobotMotion::corrected_piece_pose(const msg::DetectedPi
     nominal_arm_target(pickup_position_m, piece.gripper_tilt_radians, calibration_robot_state);
     const Eigen::Isometry3d nominal_grasp_transform =
         calibration_robot_state.getGlobalLinkTransform("piece_grasp_frame");
-    calibration_robot_state.setVariablePositions(corrected_joint_radians);
+    calibration_robot_state.setVariablePositions(corrected_joint_positions_radians);
     calibration_robot_state.update();
     const Eigen::Isometry3d corrected_grasp_transform =
         calibration_robot_state.getGlobalLinkTransform("piece_grasp_frame");
@@ -150,14 +150,14 @@ msg::TiltRange RobotMotion::get_tilt_intervals(const geometry_msgs::msg::Point& 
             min_tilt_radians + (max_tilt_radians - min_tilt_radians) * index / tilt_sample_count;
         try
         {
-            auto target_joint_radians =
+            auto target_joint_positions_radians =
                 nominal_arm_target(target_position_m, gripper_tilt_radians, tilt_search_robot_state);
             if (joint_offsets_radians)
             {
                 for (std::size_t joint_index = 0; joint_index < joint_offsets_radians->size(); ++joint_index)
-                    target_joint_radians.at("joint" + std::to_string(joint_index + 1)) +=
+                    target_joint_positions_radians.at("joint" + std::to_string(joint_index + 1)) +=
                         (*joint_offsets_radians)[joint_index];
-                tilt_search_robot_state.setVariablePositions(target_joint_radians);
+                tilt_search_robot_state.setVariablePositions(target_joint_positions_radians);
                 if (!tilt_search_robot_state.satisfiesBounds(tilt_search_robot_state.getJointModelGroup("arm")))
                     throw std::invalid_argument("Calibrated arm target exceeds joint limits.");
             }

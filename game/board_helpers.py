@@ -23,7 +23,7 @@ BOARD_HEIGHT = BOARD_DATA["robot_coordinates"]["board_height_mm"] / 1000
 FIELD_POSITIONS = numpy.asarray(BOARD_DATA["robot_coordinates"]["field_positions"], dtype=float).copy()
 FIELD_POSITIONS[:, 1] += BOARD_Y_OFFSET
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
-LIFT_HEIGHT = 0.030  # Vertical lift in metres.
+LIFT_HEIGHT = 0.025  # Vertical lift in metres.
 TILT_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
                      BOARD_HEIGHT + PICKUP_HEIGHT + LIFT_HEIGHT)
 

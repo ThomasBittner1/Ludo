@@ -445,12 +445,43 @@ class ImagePreview(QtWidgets.QLabel):
         self.resize(width, height)
 
 
+class SelectableStatusBar(QtWidgets.QStatusBar):
+    """Display status messages as selectable plain text."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.message_label = QtWidgets.QLabel()
+        self.message_label.setTextFormat(QtCore.Qt.PlainText)
+        self.message_label.setTextInteractionFlags(
+            QtCore.Qt.TextSelectableByMouse | QtCore.Qt.TextSelectableByKeyboard)
+        self.message_label.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.addWidget(self.message_label, 1)
+        self.message_timer = QtCore.QTimer(self)
+        self.message_timer.setSingleShot(True)
+        self.message_timer.timeout.connect(self.clearMessage)
+
+    def showMessage(self, message, timeout=0):
+        self.message_timer.stop()
+        if timeout > 0:
+            self.message_timer.start(timeout)
+        if message != self.currentMessage():
+            self.message_label.setText(message)
+            self.messageChanged.emit(message)
+
+    def currentMessage(self):
+        return self.message_label.text()
+
+    def clearMessage(self):
+        self.showMessage("")
+
+
 class PreviewWindow(QtWidgets.QMainWindow):
     pause_changed = QtCore.pyqtSignal(bool)
     closed = QtCore.pyqtSignal()
 
     def __init__(self, title, settings_path, *, image=None, source=None):
         super().__init__()
+        self.setStatusBar(SelectableStatusBar(self))
         self.source = source
         self.sequence = 0
         self.frame = None
