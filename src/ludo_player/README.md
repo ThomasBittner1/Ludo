@@ -259,8 +259,8 @@ robot joint positions instead. Execution checks arm and gripper positions
 against the plan's expected start before moving.
 
 Arm movements use 5-degree start and completion tolerances by default,
-including home, approach, lift and transfer movements. Piece pickup and
-placement, dice pickup and release, and manual calibration moves require
+including home, lift and transfer movements. Approaches above pieces and dice,
+piece pickup and placement, dice pickup and release, and manual calibration moves require
 1-degree completion through a per-goal controller override. Set
 `require_precise_goal=true` when adding an arm stage that needs that accuracy.
 The gripper's 1 mm start tolerance, stopped-velocity checks and goal grace
