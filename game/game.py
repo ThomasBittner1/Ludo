@@ -758,8 +758,13 @@ class BoardWindow(board_preview.BoardWindow):
                 legal_moves.append((index, source, destination))
         game_moves = []
         if legal_moves:
-            moves_into_finish_fields = [move for move in legal_moves if move[2] in FINISH_FIELDS[color]]
-            index, source, destination = random.choice(moves_into_finish_fields or legal_moves)
+            preferred_moves = [move for move in legal_moves if move[2] in FINISH_FIELDS[color]]
+            if dice_value == 6 and not preferred_moves:
+                if START_FIELDS[color] in own_fields:
+                    preferred_moves = [move for move in legal_moves if move[1] == START_FIELDS[color]]
+                else:  # A free start field or an opponent allows a piece to leave home.
+                    preferred_moves = [move for move in legal_moves if move[1] in HOME_FIELDS[color]]
+            index, source, destination = random.choice(preferred_moves or legal_moves)
             if destination in piece_by_occupied_field:
                 owner, occupant_index = piece_by_occupied_field[destination]
                 captured_piece_home_field = next(

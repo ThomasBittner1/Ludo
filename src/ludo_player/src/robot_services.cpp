@@ -566,6 +566,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     if (!request.move_to_pickup_only)
     {
         motion->add_arm_propagator(task_container, "Move to destination", release_joint_radians, 0.1, 0.1, true);
+        motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05, 0.05);
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
         detach_propagator->detachObject("ludo_piece_0", "piece_grasp_frame");
@@ -573,7 +574,6 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         motion->add_piece_radius_propagator("Restore placed piece radius", PIECE_COLLISION_RADIUS_M);
         // motion->add_gripper_propagator("Open gripper after placement", gripper_joint_target("open_piece"), 0.3, 0.3);
 
-        motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         motion->add_arm_propagator(task_container, "Lift after release", destination_lift_joint_radians, 0.10, 0.10);
 
         motion->add_collision_propagator("Restore collisions after release lift", piece_move_collisions);
@@ -637,7 +637,7 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                 const auto& stage_name = subtrajectory_solution->creator()->name();
                 // Allow settling during opening, then require the precise approach pose before lowering.
                 const auto& arm_joints = trajectory->getGroup()->getActiveJointModels();
-                const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
                 while (true)
                 {
                     const auto actual_state = arm_interface_.getCurrentState(0.1);
@@ -649,7 +649,7 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                         }))
                         break;
                     if (std::chrono::steady_clock::now() >= settling_deadline_timestamp)
-                        throw std::runtime_error(stage_name + ": arm did not settle within 1 degree of the approach target within 2 seconds.");
+                        throw std::runtime_error(stage_name + ": arm did not settle within 1 degree of the approach target within 10 seconds.");
                     if (!rclcpp::sleep_for(std::chrono::milliseconds(20)))
                         throw std::runtime_error(stage_name + ": interrupted while waiting for the arm to settle.");
                 }

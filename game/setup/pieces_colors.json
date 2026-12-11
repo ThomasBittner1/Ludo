@@ -5,7 +5,7 @@
       "color_space": "hsv",
       "h_min": 12,
       "h_max": 40,
-      "s_min": 113,
+      "s_min": 78,
       "s_max": 255,
       "v_min": 70,
       "v_max": 255,
@@ -15,16 +15,17 @@
       "a_max": 150,
       "b_min": 155,
       "b_max": 235,
-      "opening_radius": 1,
-      "closing_radius": 1,
+      "opening_radius": 2,
+      "closing_radius": 2,
       "blur_kernel": 5,
-      "min_area": 359,
+      "min_area": 1022,
       "max_area": 3000,
       "min_circularity": 0.0,
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "base_offset_percent": 33
+      "base_offset_percent": 33,
+      "tracking_disappear_time_ms": 250
     },
     "blue": {
       "color_space": "hsv*lab",
@@ -40,16 +41,17 @@
       "a_max": 225,
       "b_min": 15,
       "b_max": 122,
-      "opening_radius": 1,
-      "closing_radius": 1,
+      "opening_radius": 2,
+      "closing_radius": 2,
       "blur_kernel": 5,
-      "min_area": 359,
+      "min_area": 1022,
       "max_area": 3000,
       "min_circularity": 0.0,
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "base_offset_percent": 33
+      "base_offset_percent": 33,
+      "tracking_disappear_time_ms": 250
     },
     "green": {
       "color_space": "hsv*lab",
@@ -65,16 +67,17 @@
       "a_max": 124,
       "b_min": 106,
       "b_max": 168,
-      "opening_radius": 1,
-      "closing_radius": 1,
+      "opening_radius": 2,
+      "closing_radius": 2,
       "blur_kernel": 5,
-      "min_area": 359,
+      "min_area": 1022,
       "max_area": 3000,
       "min_circularity": 0.0,
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "base_offset_percent": 33
+      "base_offset_percent": 33,
+      "tracking_disappear_time_ms": 250
     },
     "red": {
       "color_space": "hsv",
@@ -90,16 +93,17 @@
       "a_max": 230,
       "b_min": 128,
       "b_max": 215,
-      "opening_radius": 1,
-      "closing_radius": 1,
+      "opening_radius": 2,
+      "closing_radius": 2,
       "blur_kernel": 5,
-      "min_area": 359,
+      "min_area": 1022,
       "max_area": 3000,
       "min_circularity": 0.0,
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "base_offset_percent": 33
+      "base_offset_percent": 33,
+      "tracking_disappear_time_ms": 250
     }
   }
 }

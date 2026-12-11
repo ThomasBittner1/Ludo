@@ -77,7 +77,7 @@ COLOR_RANGE_GROUPS = {
     )),
 }
 LAB_DEFAULTS = {"l_min": 0, "l_max": 255, "a_min": 0, "a_max": 255, "b_min": 0, "b_max": 255}
-SHARED_SLIDER_GROUPS = (
+COLOR_SLIDER_GROUPS = (
     ("Mask cleanup (radius 0 disables opening/closing)", (
         SliderSpec("opening_radius", "Opening radius (px)", 0, 10),
         SliderSpec("closing_radius", "Closing radius (px)", 0, 10),
@@ -99,6 +99,8 @@ SHARED_SLIDER_GROUPS = (
             "Set to 0 to disable this filter."
         )),
     )),
+)
+SHARED_SLIDER_GROUPS = (
     ("Mirror axis", (
         SliderSpec("axis_angle_step", "Angle search step (degrees)", 1, 15, tooltip=(
             "Search possible mirror-line directions at this spacing, then refine the best to 1 degree.\n"
@@ -130,7 +132,7 @@ SHARED_SLIDER_GROUPS = (
         )),
     )),
 )
-SPECS = {spec.key: spec for _, group in (*COLOR_RANGE_GROUPS.values(), *SHARED_SLIDER_GROUPS)
+SPECS = {spec.key: spec for _, group in (*COLOR_RANGE_GROUPS.values(), *COLOR_SLIDER_GROUPS, *SHARED_SLIDER_GROUPS)
          for spec in group}
 
 
@@ -222,7 +224,7 @@ def validate_settings(settings):
             if values[lower] > values[upper]:
                 raise ValueError(f"{color}.{lower} must not exceed {upper}.")
         colors[color] = {"color_space": color_space, **{key: values[key] for key in SPECS}}
-    # Older files have independent algorithm settings; start the shared controls from yellow.
+    # Only shared geometry and tracking settings use yellow's values for all colors.
     shared_values = {spec.key: colors[COLORS[0]][spec.key]
                      for _title, group in SHARED_SLIDER_GROUPS for spec in group}
     for values in colors.values():
@@ -623,7 +625,8 @@ class ControlsDialog(QtWidgets.QWidget):
             "Green: contours | Cyan: mirror axis | Yellow: bounds\n"
             "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
             "White dot: detected base center | Larger colored ring: tracked base center\n"
-            "Mask cleanup, contour filters, mirror axis, base center and tracking settings apply to all four colors."
+            "Mask cleanup and contour filters are independent for each color.\n"
+            "Mirror axis, base center and tracking settings apply to all four colors."
         )
         instructions.setWordWrap(True)
         layout.addWidget(instructions)
@@ -673,6 +676,8 @@ class ControlsDialog(QtWidgets.QWidget):
                 group = self.create_slider_group(color, title, specs)
                 self.color_range_groups[color][key] = group
                 tab_layout.addWidget(group)
+            for title, specs in COLOR_SLIDER_GROUPS:
+                tab_layout.addWidget(self.create_slider_group(color, title, specs))
             combo.currentIndexChanged.connect(lambda _index, c=color: self._color_space_changed(c))
             tab_layout.addStretch()
             scroll = QtWidgets.QScrollArea()

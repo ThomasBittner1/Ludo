@@ -20,6 +20,10 @@ zero removes missing pieces immediately. Both overlays can be toggled
 independently without changing game input. Tracking uses the latest detected
 position without smoothing, prediction or a matching-distance cutoff.
 
+Each color's calibration tab has its own **Mask cleanup** and **Contour filters**.
+Changing or saving blue's filters leaves the other colors' filters unchanged.
+Mirror axis, base center, and tracking controls remain under **All piece colors**.
+
 If a colored contour exceeds **Maximum area**, each mapped field center
 inside that contour and its colored mask becomes a detected base center of
 that color. Mask holes and excluded marker regions do not produce centers.
@@ -275,6 +279,11 @@ Pieces already on the path can move on other rolls. If a roll has no legal move
 (including rolls 1–5 with all pieces at home), the game sends no piece-planning or
 execution request, cancels unused prepared outcomes, and finishes the turn.
 The existing extra-roll rule for a six still applies.
+On a six, a move into the finish area takes priority. Otherwise, an own piece on
+the start field is moved first when legal, freeing the start; if that move is blocked,
+another legal board move is chosen. When the start is free or occupied by an opponent,
+a piece leaves home if available, capturing the opponent when necessary. With no
+home piece available, another legal board move is chosen.
 
 # Independent motion planning
 
@@ -309,7 +318,7 @@ Dice and piece pickup approaches use the loose 5-degree completion tolerance so 
 continue settling while the gripper gradually opens. Opening uses 0.2 scaling
 (about 2 seconds for a 14-to-30 mm gap change, or the reverse). Before lowering to a pickup, execution
 checks every arm joint against the planned approach pose within 1 degree, polling
-for up to 2 seconds and stopping if it does not settle. Lowering still requires
+for up to 10 seconds and stopping if it does not settle. Lowering still requires
 1-degree completion for both dice and pieces.
 
 `MovePiecePlan.moves` contains one or two `PieceMove` entries. A capture puts

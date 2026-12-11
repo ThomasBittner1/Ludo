@@ -17,19 +17,19 @@
     "show_joint_offsets": false,
     "show_fps": true,
     "display_elements": {
-      "contours": true,
+      "contours": false,
       "lines": false,
       "labels": false,
-      "detected_base_centers": true,
+      "detected_base_centers": false,
       "tracked_base_centers": true
     },
     "blend_percents": {
-      "yellow": 0,
+      "yellow": 34,
       "blue": 0,
       "green": 0,
       "red": 0
     },
-    "active_color": "green",
+    "active_color": "yellow",
     "enabled_colors": {
       "yellow": true,
       "blue": true,
@@ -37,5 +37,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAFsAAAAgwAACBMAAAf/AAABbAAAAM0AAAgTAAAH/wAAAAAAAAAADwAAAAFsAAAAzQAACBMAAAf/"
+  "window_geometry": "AdnQywADAAAAAAQ5AAAAhgAACuAAAAgCAAAEOQAAANAAAArgAAAIAgAAAAAAAAAADwAAAAQ5AAAA0AAACuAAAAgC"
 }
