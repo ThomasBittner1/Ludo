@@ -11,6 +11,16 @@ bool discardCommand = false;
 bool lcdReady = false;
 bool lightOn = true;
 
+// Custom character slots 1–6 match Python's BORDER_CHARACTERS mapping.
+const uint8_t BORDER_GLYPHS[6][8] PROGMEM = {
+  {0b00000, 0b00000, 0b00000, 0b00111, 0b00100, 0b00100, 0b00100, 0b00100}, // top left
+  {0b00000, 0b00000, 0b00000, 0b11100, 0b00100, 0b00100, 0b00100, 0b00100}, // top right
+  {0b00100, 0b00100, 0b00100, 0b00111, 0b00000, 0b00000, 0b00000, 0b00000}, // bottom left
+  {0b00100, 0b00100, 0b00100, 0b11100, 0b00000, 0b00000, 0b00000, 0b00000}, // bottom right
+  {0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000, 0b00000}, // horizontal
+  {0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100}, // vertical
+};
+
 void emptyRows() {
   for (uint8_t row = 0; row < LCD_ROWS; ++row) {
     memset(rows[row], ' ', LCD_COLUMNS);
@@ -26,12 +36,20 @@ void printReady() {
       Serial.println(status);
       return;
     }
+    for (uint8_t glyph_index = 0; glyph_index < 6; ++glyph_index) {
+      const int glyph_status = lcd.createChar(glyph_index + 1, BORDER_GLYPHS[glyph_index]);
+      if (glyph_status != 0) {
+        Serial.print(F("ERR LCD_GLYPH_INIT "));
+        Serial.println(glyph_status);
+        return;
+      }
+    }
     lcdReady = true;
     lcd.backlight();
     lightOn = true;
     emptyRows();
   }
-  Serial.print(F("READY LCD_SERIAL_1 "));
+  Serial.print(F("READY LCD_SERIAL_2 "));
   Serial.print(LCD_COLUMNS);
   Serial.print(' ');
   Serial.print(LCD_ROWS);
@@ -80,7 +98,7 @@ void handleCommand() {
       const int high = hexDigit(command[5 + index * 2]);
       const int low = hexDigit(command[6 + index * 2]);
       const int value = high * 16 + low;
-      if (high < 0 || low < 0 || value < 32 || value > 126) {
+      if (high < 0 || low < 0 || !((value >= 32 && value <= 126) || (value >= 1 && value <= 6))) {
         Serial.println(F("ERR TEXT_ASCII"));
         return;
       }

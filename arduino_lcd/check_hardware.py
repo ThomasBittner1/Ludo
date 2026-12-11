@@ -18,6 +18,12 @@ def check(port):
         lcd_connection.verify()
         assert lcd_connection.status()["rows"] == full_rows
         passed_checks.append("All four 20-character rows written and LCD RAM read back")
+        border_rows = ["┌" + "─" * 18 + "┐", "│" + "Custom border".center(18) + "│",
+                       "│" + "Centered text".center(18) + "│", "└" + "─" * 18 + "┘"]
+        lcd_connection.write_rows(*border_rows)
+        lcd_connection.verify()
+        assert lcd_connection.status()["rows"] == border_rows
+        passed_checks.append("All six custom border characters written and LCD RAM read back")
         lcd_connection.write_rows("Short", "Row 2")
         lcd_connection.verify()
         assert lcd_connection.status()["rows"] == ["Short".ljust(20), "Row 2".ljust(20), " " * 20, " " * 20]

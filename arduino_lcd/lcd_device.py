@@ -9,10 +9,21 @@ import serial.tools.list_ports
 
 
 ROOT = pathlib.Path(__file__).resolve().parent
-PROTOCOL = "LCD_SERIAL_1"
+PROTOCOL = "LCD_SERIAL_2"
 LCD_COLUMNS = 20
 LCD_ROWS = 4
+BORDER_CHARACTERS = {character: index for index, character in enumerate("┌┐└┘─│", start=1)}
 UNO_USB_IDS = {(0x2341, 0x0043), (0x2A03, 0x0043), (0x2341, 0x0001)}
+
+
+def format_display_rows(display_rows, *, columns=LCD_COLUMNS, row_count=LCD_ROWS):
+    """Validate text and pad it to fill the requested display area."""
+    if len(display_rows) > row_count:
+        raise ValueError(f"The display area supports at most {row_count} rows.")
+    for row in display_rows:
+        if len(row) > columns or any(not (32 <= ord(char) <= 126 or char in BORDER_CHARACTERS) for char in row):
+            raise ValueError(f"Each row supports at most {columns} printable ASCII or border characters.")
+    return tuple(row.ljust(columns) for row in display_rows) + (" " * columns,) * (row_count - len(display_rows))
 
 
 def arduino_ports():
@@ -56,7 +67,7 @@ class LcdConnection:
             handshake_parts = response.split()
             if (len(handshake_parts) != 5 or handshake_parts[1] != PROTOCOL
                     or handshake_parts[2:4] != [str(LCD_COLUMNS), str(LCD_ROWS)]):
-                raise ConnectionError("This port is not running the 20x4 LCD control firmware. Upload it with program.py.")
+                raise ConnectionError("This port is not running the current 20x4 LCD firmware. Upload it with program.py.")
             self.address = handshake_parts[4]
         except Exception:
             self.close()
@@ -93,13 +104,8 @@ class LcdConnection:
 
     def write_rows(self, *display_rows):
         """Write up to four rows, clearing any omitted rows."""
-        if len(display_rows) > LCD_ROWS:
-            raise ValueError(f"The LCD supports at most {LCD_ROWS} rows.")
-        display_rows = display_rows + ("",) * (LCD_ROWS - len(display_rows))
-        for row in display_rows:
-            if len(row) > LCD_COLUMNS or any(ord(char) < 32 or ord(char) > 126 for char in row):
-                raise ValueError(f"Each row supports at most {LCD_COLUMNS} printable ASCII characters.")
-        row_payload_hex = "".join(row.ljust(LCD_COLUMNS) for row in display_rows).encode("ascii").hex().upper()
+        display_text = "".join(format_display_rows(display_rows))
+        row_payload_hex = bytes(BORDER_CHARACTERS.get(char, ord(char)) for char in display_text).hex().upper()
         self.request("TEXT " + row_payload_hex, "OK TEXT")
 
     def clear(self):
@@ -116,7 +122,9 @@ class LcdConnection:
         response = self.request("STATUS", "STATE ").split()
         if len(response) != 3 or response[1] not in ("0", "1") or len(response[2]) != LCD_COLUMNS * LCD_ROWS * 2:
             raise ConnectionError("Arduino sent an invalid display status.")
-        display_text = bytes.fromhex(response[2]).decode("ascii")
+        border_characters_by_code = {code: char for char, code in BORDER_CHARACTERS.items()}
+        display_text = "".join(border_characters_by_code.get(code, chr(code))
+                               for code in bytes.fromhex(response[2]))
         return {"backlight": response[1] == "1",
                 "rows": [display_text[start:start + LCD_COLUMNS]
                          for start in range(0, len(display_text), LCD_COLUMNS)],

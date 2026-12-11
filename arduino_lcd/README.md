@@ -57,12 +57,38 @@ From the workspace root:
 Or run `./run.sh` from this folder. The script uses `.venv` automatically; no manual
 activation or internet connection is needed after setup.
 
-Edit any of the four rows and press **Send text** or Enter. **Clear display** clears all four rows.
-The **Backlight** checkbox turns the light on or off. Each row allows 20 printable
-ASCII characters; shorter rows are padded with spaces to erase previous text.
+Edit either of the two text lines and press **Send text** or Enter. Each line allows
+18 printable ASCII characters, centered within the frame. Six custom LCD characters
+form the corners and straight lines around the outside of the 20×4 display:
+
+```text
+┌──────────────────┐
+│ Hello, Arduino!  │
+│    LCD ready     │
+└──────────────────┘
+```
+
+The seven **Border** buttons select **lines** (the custom frame above) or **1**–**6**.
+A digit fills every outside cell, including the corners, with that digit. Selecting
+a border blinks only the border three times, keeping the centered text visible.
+The selected border is also restored after reconnection.
+
+**Clear display** empties the two inner lines while preserving the border.
+The **Backlight** checkbox turns the light on or off. Shorter lines are padded with
+spaces to erase previous text. Every Send replays the slide and blink, even when
+the submitted text is unchanged.
+New text slides in from the right over 18 character steps while the previous text
+slides out to the left, with the border stationary. The **Slide speed** slider adjusts the pause between frames
+from 100 milliseconds (**Slow**) to zero (**Fast**), with a default of 40 milliseconds,
+in addition to USB/LCD write time. It also adjusts a slide already in progress.
+Press **Ctrl+Q** to close the test window and stop its worker.
+After each completed slide, the inner text blinks three times: visible for 0.2 seconds,
+hidden for 0.1 seconds, then restored. The border and backlight setting are preserved.
+Queued updates wait for the slide and blinks to finish. Clear is immediate, and reconnecting restores
+the latest text immediately without replaying animations.
 The game currently uses the first two rows; omitted rows are cleared automatically.
-After updating from the old 16×2 configuration, reprogram the UNO using the steps
-below so its firmware matches the Python application.
+After updating from the old 16×2 configuration or ASCII-only firmware, reprogram
+the UNO using the steps below so its firmware matches the Python application.
 
 The connection status shows the port and LCD address. Port discovery runs in a
 background thread, so the GUI remains responsive during connection failures.
@@ -149,7 +175,7 @@ trimmer. If an I²C scan finds no devices, check the four connections above.
 
 ## Files and serial protocol
 
-- `app.py`: standalone four-row GUI.
+- `app.py`: standalone GUI for two centered 18-character lines inside a custom LCD border.
 - `lcd_worker.py`: shared reconnecting Qt worker used by the GUI and game.
 - `lcd_device.py`: USB discovery, serial transport, and LCD commands.
 - `program.py`: scanner upload, address selection, firmware upload, and checks.
@@ -161,7 +187,7 @@ The firmware uses 115200 baud, 8N1, with newline-terminated ASCII commands:
 
 | Command | Response / behavior |
 | --- | --- |
-| `HELLO` | `READY LCD_SERIAL_1 20 4 0x27` |
+| `HELLO` | `READY LCD_SERIAL_2 20 4 0x27` |
 | `TEXT <160 hexadecimal characters>` | Writes 80 bytes: 20 padded characters per row; responds `OK TEXT` |
 | `CLEAR` | Clears all four rows; responds `OK CLEAR` |
 | `LIGHT 0` / `LIGHT 1` | Backlight off / on; responds `OK LIGHT` |
@@ -171,6 +197,9 @@ The firmware uses 115200 baud, 8N1, with newline-terminated ASCII commands:
 
 Errors start with `ERR`. The firmware uses fixed-size buffers and rejects invalid
 or oversized commands. The GUI verifies display RAM after each text or clear command.
+Python maps `┌ ┐ └ ┘ ─ │` to LCD character codes 1–6, respectively; printable ASCII
+retains its normal byte values. The firmware initializes those six 5×8 glyphs at startup.
+Serial commands remain ASCII because character bytes are carried as hexadecimal.
 
 References: [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation),
 [hd44780 library](https://github.com/duinoWitchery/hd44780),

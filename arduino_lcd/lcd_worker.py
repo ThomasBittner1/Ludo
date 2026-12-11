@@ -8,19 +8,87 @@ from PyQt5 import QtCore
 import lcd_device
 
 
+BORDER_STYLES = ("lines", "1", "2", "3", "4", "5", "6")
+
+
 class LcdWorker(QtCore.QThread):
     connection_changed = QtCore.pyqtSignal(bool, str)
     message = QtCore.pyqtSignal(str)
     state_received = QtCore.pyqtSignal(dict)
 
-    def __init__(self, parent=None, *, rows=("Hello, Arduino!", "LCD ready", "", "")):
+    def __init__(self, parent=None, *, rows=("Hello, Arduino!", "LCD ready"), use_border=False):
         super().__init__(parent)
         self.command_queue = queue.Queue()
         self.desired_rows = rows
         self.desired_backlight_enabled = True
+        self.slide_frame_delay_ms = 40
+        self.use_border = use_border
+        self.border_style = "lines"
 
     def submit(self, command, value=None):
+        if command == "border" and value not in BORDER_STYLES:
+            raise ValueError("Unknown border style: " + str(value))
         self.command_queue.put((command, value))
+
+    def format_text_rows(self, text_rows, *, center_text=True):
+        if self.use_border:
+            content_rows = lcd_device.format_display_rows(
+                text_rows, columns=lcd_device.LCD_COLUMNS - 2, row_count=lcd_device.LCD_ROWS - 2)
+            if center_text:
+                content_rows = tuple(row.strip().center(lcd_device.LCD_COLUMNS - 2) for row in content_rows)
+            if self.border_style == "lines":
+                horizontal_border = "─" * (lcd_device.LCD_COLUMNS - 2)
+                display_rows = ("┌" + horizontal_border + "┐",
+                                *("│" + row + "│" for row in content_rows),
+                                "└" + horizontal_border + "┘")
+            else:  # The selected digit fills every cell of the border.
+                border_row = self.border_style * lcd_device.LCD_COLUMNS
+                display_rows = (border_row,
+                                *(self.border_style + row + self.border_style for row in content_rows),
+                                border_row)
+        else:  # The caller uses the full LCD without a border.
+            display_rows = lcd_device.format_display_rows(text_rows)
+        return display_rows
+
+    def slide_text(self, lcd_connection):
+        """Slide in every submitted message, then blink its text."""
+        new_rows = self.format_text_rows(self.desired_rows)
+        current_rows = tuple(lcd_connection.status()["rows"])
+        if self.use_border:
+            current_text_rows = tuple(row[1:-1] for row in current_rows[1:-1])
+            new_text_rows = tuple(row[1:-1] for row in new_rows[1:-1])
+        else:  # All four rows participate in the slide.
+            current_text_rows = current_rows
+            new_text_rows = new_rows
+        text_columns = len(new_text_rows[0])
+        combined_rows = [old_row + new_row for old_row, new_row in zip(current_text_rows, new_text_rows)]
+        for offset in range(1, text_columns + 1):
+            if not self.isInterruptionRequested():
+                frame_rows = [row[offset:offset + text_columns] for row in combined_rows]
+                lcd_connection.write_rows(*self.format_text_rows(frame_rows, center_text=False))
+                if offset < text_columns:
+                    self.msleep(self.slide_frame_delay_ms)
+            else:  # The worker is closing; stop before sending another frame.
+                break
+        if not self.isInterruptionRequested():
+            self.blink_display(lcd_connection, new_rows)
+        return not self.isInterruptionRequested()
+
+    def blink_display(self, lcd_connection, display_rows, *, blink_border=False):
+        if blink_border:
+            blank_row = " " * lcd_device.LCD_COLUMNS
+            hidden_rows = (blank_row, *(" " + row[1:-1] + " " for row in display_rows[1:-1]), blank_row)
+        else:  # Only the text blinks; the selected border stays visible.
+            hidden_rows = self.format_text_rows(())
+        for _blink in range(3):
+            self.msleep(200)
+            if not self.isInterruptionRequested():
+                lcd_connection.write_rows(*hidden_rows)
+                self.msleep(100)
+                # Restore the display even if shutdown was requested while hidden.
+                lcd_connection.write_rows(*display_rows)
+            else:  # The worker is closing; leave the display visible.
+                break
 
     def collect_pending_state(self):
         # While disconnected, keep the latest desired display rather than replaying
@@ -34,9 +102,11 @@ class LcdWorker(QtCore.QThread):
                 if command == "text":
                     self.desired_rows = value
                 elif command == "clear":
-                    self.desired_rows = ("",) * lcd_device.LCD_ROWS
+                    self.desired_rows = ()
                 elif command == "light":
                     self.desired_backlight_enabled = value
+                elif command == "border":
+                    self.border_style = value
 
     def run(self):
         lcd_connection = None
@@ -55,18 +125,25 @@ class LcdWorker(QtCore.QThread):
                         else:  # A queued command can now be sent to the LCD.
                             if command == "text":
                                 self.desired_rows = value
-                                lcd_connection.write_rows(*self.desired_rows)
-                                lcd_connection.verify()
-                                self.message.emit("Text sent; LCD readback verified.")
+                                if self.slide_text(lcd_connection):
+                                    lcd_connection.verify()
+                                    self.message.emit("Text sent; LCD readback verified.")
                             elif command == "clear":
-                                self.desired_rows = ("",) * lcd_device.LCD_ROWS
-                                lcd_connection.clear()
+                                self.desired_rows = ()
+                                lcd_connection.write_rows(*self.format_text_rows(self.desired_rows))
                                 lcd_connection.verify()
                                 self.message.emit("Display cleared; LCD readback verified.")
                             elif command == "light":
                                 self.desired_backlight_enabled = value
                                 lcd_connection.backlight(self.desired_backlight_enabled)
                                 self.message.emit("Backlight " + ("on." if self.desired_backlight_enabled else "off."))
+                            elif command == "border":
+                                self.border_style = value
+                                display_rows = self.format_text_rows(self.desired_rows)
+                                lcd_connection.write_rows(*display_rows)
+                                self.blink_display(lcd_connection, display_rows, blink_border=True)
+                                lcd_connection.verify()
+                                self.message.emit(f"Border {value} selected; LCD readback verified.")
                             elif command != "status":
                                 raise ValueError("Unknown GUI command: " + command)
                             self.state_received.emit(lcd_connection.status())
@@ -89,7 +166,7 @@ class LcdWorker(QtCore.QThread):
                             candidate_connection.open()
                             self.collect_pending_state()
                             candidate_connection.backlight(self.desired_backlight_enabled)
-                            candidate_connection.write_rows(*self.desired_rows)
+                            candidate_connection.write_rows(*self.format_text_rows(self.desired_rows))
                             candidate_connection.verify()
                             initial_display_state = candidate_connection.status()
                         except (OSError, ValueError) as error:
