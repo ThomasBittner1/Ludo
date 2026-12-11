@@ -116,8 +116,7 @@ class BoardWindow(board_preview.BoardWindow):
         self.last_service_log_entry = None
         self.statusBar().messageChanged.connect(self.on_status_message_changed)
         self.show_status_message(self.statusBar().currentMessage())
-        self.lcd_rows = ("Current player", "Waiting to start")
-        self.lcd_display = lcd_worker.LcdWorker(self, rows=self.lcd_rows)
+        self.lcd_display = lcd_worker.LcdWorker(self, rows=("", "Waiting to start"), use_border=True)
         self.lcd_display.message.connect(lambda message: logging.info("LCD: %s", message))
         self.lcd_display.start()
         self.winner_announcement_timer = QtCore.QTimer(self)
@@ -152,17 +151,12 @@ class BoardWindow(board_preview.BoardWindow):
 
     def set_current_player(self, color):
         self.current_player = color
-        self.update_lcd_display()
-
-    def update_lcd_display(self, dice_value=None):
-        if not self.winner_announcement_timer.isActive():
-            player = self.current_player.capitalize() if self.current_player else "Waiting to start"
-            if self.current_player and has_value(dice_value):
-                player += f" rolled {dice_value}"
-            rows = ("Current player", player)
-            if rows != self.lcd_rows:
-                self.lcd_rows = rows
-                self.lcd_display.submit("text", rows)
+        if has_value(color):
+            self.lcd_display.submit("row_text", (0, color.upper(), "slide_blink"))
+        else:  # No player is selected; restore the waiting display.
+            self.lcd_display.submit("border", "lines")
+            self.lcd_display.submit("row_text", (0, "", "swap"))
+            self.lcd_display.submit("row_text", (1, "Waiting to start", "swap"))
 
     def format_state_message(self, message):
         """Apply the current state once, including when a displayed message is reused."""
@@ -210,6 +204,13 @@ class BoardWindow(board_preview.BoardWindow):
         self.state = state
         self.set_game_state(state.value)
         self.dice_window.set_game_state(state.value)
+        if state is State.rolling_dice:
+            self.lcd_display.submit("border", "lines")
+            self.lcd_display.submit("row_text", (1, "rolling dice..", "swap"))
+        elif state is State.checking_dice:
+            self.lcd_display.submit("row_text", (1, "reading dice..", "swap"))
+        elif state is State.moving_piece:
+            self.lcd_display.submit("row_text", (1, "moving piece..", "swap"))
 
     def create_menus(self):
         value = self.saved_settings.get("show_model", True)
@@ -598,7 +599,7 @@ class BoardWindow(board_preview.BoardWindow):
                             if (dice_window.frame_received_timestamp - self.candidate_dice_value_first_seen_timestamp
                                   >= DICE_READ_STABLE_SECONDS):
                                 self.dice_value = dice_value
-                                self.update_lcd_display(dice_value)
+                                self.lcd_display.submit("border", str(dice_value))
                         else:  # A different dice value has appeared; restart its stability timer.
                             self.candidate_dice_value = dice_value
                             self.candidate_dice_value_first_seen_timestamp = dice_window.frame_received_timestamp
@@ -664,8 +665,7 @@ class BoardWindow(board_preview.BoardWindow):
         self.update_model_action.setEnabled(False)
         self.show_status_message(f"{color.capitalize()} has won!")
         self.winner_announcement_timer.start()
-        self.lcd_rows = (f"{color.capitalize()} has won!", "")
-        self.lcd_display.submit("text", self.lcd_rows)
+        self.lcd_display.submit("slide_both_backlight", ("NEW WINNER", color.upper()))
 
     def finish_winner_announcement(self):
         winner = self.winning_player()
@@ -677,8 +677,7 @@ class BoardWindow(board_preview.BoardWindow):
             if len(self.finished_player_colors) == len(PLAYER_ORDER):
                 self.set_state(State.game_over)
                 self.restore_idle_controls("All players have finished.")
-                self.lcd_rows = ("Game over", "All finished")
-                self.lcd_display.submit("text", self.lcd_rows)
+                self.lcd_display.submit("text", ("Game over", "All finished"))
             elif has_no_value(self.current_player):
                 self.restore_idle_controls("Pieces are centered. Choose the first player.")
                 self.select_first_player()
@@ -688,6 +687,8 @@ class BoardWindow(board_preview.BoardWindow):
                 self.finish_turn()
                 self.state_machine_timer.start()
             else:  # Board recovery keeps an unfinished player's current dice value.
+                self.set_current_player(self.current_player)
+                self.lcd_display.submit("border", str(self.dice_value) if has_value(self.dice_value) else "lines")
                 self.resume_current_turn()
 
     def next_player(self):
@@ -705,7 +706,6 @@ class BoardWindow(board_preview.BoardWindow):
             self.set_current_player(self.next_player())
             message = f"{self.current_player.capitalize()}'s turn."
         self.dice_value = None
-        self.update_lcd_display()
         self.operation_result_counter_before_roll = None
         self.selected_game_moves = None
         self.discard_piece_plans()

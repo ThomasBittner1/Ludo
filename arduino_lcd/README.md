@@ -21,23 +21,26 @@ Installed and verified on this laptop on 2026-12-08:
 
 ## Use with the game
 
-`game/game.py` starts the shared background LCD worker automatically. The screen
-shows:
+`game/game.py` starts the shared background LCD worker with the centered border layout.
+For example, during a roll the two inner rows show:
 
 ```text
-Current player
-Blue
+BLUE
+rolling dice..
 ```
 
-The second row follows the selected first player and subsequent turns. A six keeps
-the same player displayed. Before a player is selected, it says `Waiting to start`.
-After selecting the first player, choose **Roll dice** or **Use current dice**.
-The latter reads the current value and plans its piece move without rolling first.
-Once the dice reading is stable, the second row shows the result, for example
-`Blue rolled 6`, including while the game waits for its prepared move plan.
-The result stays visible during the move and clears when the next roll starts.
+Changing player slides and blinks the uppercase color on row 1. Row 2 then swaps
+to `rolling dice..`, `reading dice..`, or `moving piece..` as the game changes phase.
+Each new roll restores line corners. A confirmed dice value replaces the four corners:
+1–5 blink the corners, while 6 blinks the backlight. A six keeps the same player.
+When a player finishes, both rows slide to `NEW WINNER` / the uppercase color,
+followed by the backlight blink.
+
+All display actions use one queue: the next action waits for the previous slide,
+blink, and verification to finish. Game processing remains responsive while the LCD
+worker handles these updates. Before selecting a player, row 2 says `Waiting to start`.
 The game continues if the Arduino is unplugged; the worker reconnects and restores
-the latest player and dice result when it returns.
+the latest requested text and corner style when it returns, without replaying old animations.
 
 The game's virtual environment already has pyserial installed. For a fresh game
 environment, install `game/requirements.txt` as usual. Start the game using its
@@ -103,7 +106,7 @@ With **Slide + blink row**, the selected row blinks three times: visible for 0.2
 hidden for 0.1 seconds, then restored. The border and backlight setting are preserved.
 Queued updates wait for the slide and blinks to finish. Clear is immediate, and reconnecting restores
 the latest text immediately without replaying animations.
-The game currently uses the first two rows; omitted rows are cleared automatically.
+The game uses the same two centered inner rows and border layout as the test app.
 After updating from the old 16×2 configuration or ASCII-only firmware, reprogram
 the UNO using the steps below so its firmware matches the Python application.
 
