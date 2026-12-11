@@ -100,12 +100,13 @@ def main():
         "#pragma once\n\n"
         "// Set by program.py after running the I2C scanner on the connected UNO.\n"
         f"constexpr uint8_t LCD_I2C_ADDRESS = 0x{address:02X};\n"
-        "constexpr uint8_t LCD_COLUMNS = 16;\n"
-        "constexpr uint8_t LCD_ROWS = 2;\n")
+        f"constexpr uint8_t LCD_COLUMNS = {lcd_device.LCD_COLUMNS};\n"
+        f"constexpr uint8_t LCD_ROWS = {lcd_device.LCD_ROWS};\n")
     compile_and_upload("lcd_serial", board.device)
     device_information = {"os": platform.platform(), "port": board.device, "vid": board.vid, "pid": board.pid,
             "serial_number": board.serial_number, "board": "arduino:avr:uno", "i2c_address": hex(address),
-            "columns": 16, "rows": 2, "scanned_addresses": [hex(value) for value in addresses],
+            "columns": lcd_device.LCD_COLUMNS, "rows": lcd_device.LCD_ROWS,
+            "scanned_addresses": [hex(value) for value in addresses],
             "programmed_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
     (ROOT / "device_info.json").write_text(json.dumps(device_information, indent=2) + "\n")
     print(json.dumps(check_hardware.check(board.device), indent=2), flush=True)

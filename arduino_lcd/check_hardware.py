@@ -12,14 +12,16 @@ def check(port):
     with lcd_device.LcdConnection(port) as lcd_connection:
         passed_checks.append("USB firmware handshake")
         lcd_connection.ping()
-        lcd_connection.write_rows("0123456789ABCDEF", "fedcba9876543210")
+        full_rows = ["0123456789ABCDEFGHIJ", "jihgfedcba9876543210",
+                     "Row 3: ABCDEFGHIJKLM", "Row 4: nopqrstuvwxyz"]
+        lcd_connection.write_rows(*full_rows)
         lcd_connection.verify()
-        assert lcd_connection.status()["rows"] == ["0123456789ABCDEF", "fedcba9876543210"]
-        passed_checks.append("Both 16-character rows written and LCD RAM read back")
+        assert lcd_connection.status()["rows"] == full_rows
+        passed_checks.append("All four 20-character rows written and LCD RAM read back")
         lcd_connection.write_rows("Short", "Row 2")
         lcd_connection.verify()
-        assert lcd_connection.status()["rows"] == ["Short".ljust(16), "Row 2".ljust(16)]
-        passed_checks.append("Shorter text replaces and pads previous content")
+        assert lcd_connection.status()["rows"] == ["Short".ljust(20), "Row 2".ljust(20), " " * 20, " " * 20]
+        passed_checks.append("Shorter text replaces previous content and omitted rows are cleared")
         lcd_connection.backlight(False)
         assert not lcd_connection.status()["backlight"]
         lcd_connection.backlight(True)
@@ -27,9 +29,9 @@ def check(port):
         passed_checks.append("Backlight off/on commands acknowledged")
         lcd_connection.clear()
         lcd_connection.verify()
-        assert lcd_connection.status()["rows"] == [" " * 16, " " * 16]
+        assert lcd_connection.status()["rows"] == [" " * 20] * 4
         passed_checks.append("Clear verified in LCD RAM")
-        for invalid in ("TEXT BAD", "TEXT " + "GG" * 32, "TEXT " + "00" * 32, "X" * 120):
+        for invalid in ("TEXT BAD", "TEXT " + "GG" * 80, "TEXT " + "00" * 80, "X" * 180):
             try:
                 lcd_connection.request(invalid)
             except ConnectionError as error:

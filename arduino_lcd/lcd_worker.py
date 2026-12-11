@@ -13,7 +13,7 @@ class LcdWorker(QtCore.QThread):
     message = QtCore.pyqtSignal(str)
     state_received = QtCore.pyqtSignal(dict)
 
-    def __init__(self, parent=None, *, rows=("Hello, Arduino!", "LCD ready")):
+    def __init__(self, parent=None, *, rows=("Hello, Arduino!", "LCD ready", "", "")):
         super().__init__(parent)
         self.command_queue = queue.Queue()
         self.desired_rows = rows
@@ -34,7 +34,7 @@ class LcdWorker(QtCore.QThread):
                 if command == "text":
                     self.desired_rows = value
                 elif command == "clear":
-                    self.desired_rows = ("", "")
+                    self.desired_rows = ("",) * lcd_device.LCD_ROWS
                 elif command == "light":
                     self.desired_backlight_enabled = value
 
@@ -59,7 +59,7 @@ class LcdWorker(QtCore.QThread):
                                 lcd_connection.verify()
                                 self.message.emit("Text sent; LCD readback verified.")
                             elif command == "clear":
-                                self.desired_rows = ("", "")
+                                self.desired_rows = ("",) * lcd_device.LCD_ROWS
                                 lcd_connection.clear()
                                 lcd_connection.verify()
                                 self.message.emit("Display cleared; LCD readback verified.")
@@ -100,7 +100,7 @@ class LcdWorker(QtCore.QThread):
                             lcd_connection = candidate_connection
                             last_ping_timestamp = time.monotonic()
                             self.connection_changed.emit(True, "Connected · " + port.device +
-                                                         " · LCD 16×2 · I²C " + lcd_connection.address)
+                                                         " · LCD 20×4 · I²C " + lcd_connection.address)
                             self.message.emit("Display connected; text readback verified.")
                             self.state_received.emit(initial_display_state)
                             break

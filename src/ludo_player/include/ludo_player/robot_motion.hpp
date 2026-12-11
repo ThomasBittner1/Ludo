@@ -85,7 +85,8 @@ private:
                                                          const std::array<double, 4>& joint_offsets_radians,
                                                          double gripper_tilt_radians) const;
     void move_arm(const std::map<std::string, double>& target_joint_radians, const std::string& stage_name,
-                  double motion_scaling, bool require_precise_goal = false);
+                  double velocity_scaling, double acceleration_scaling, bool require_precise_goal = false);
+    void move_gripper_to_joint_position(double gripper_joint_position_m, bool require_reached_goal = true);
     void execute_precise_arm_trajectory(const trajectory_msgs::msg::JointTrajectory& arm_trajectory,
                                         const std::string& stage_name);
     void move_gripper_gradually(double start_joint_position_m, double target_joint_position_m, double motion_scaling);

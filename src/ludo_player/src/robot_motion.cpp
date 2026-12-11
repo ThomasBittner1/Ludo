@@ -46,11 +46,13 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene)
 }
 
 void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_radians,
-                           const std::string& stage_name, double motion_scaling, bool require_precise_goal)
+                           const std::string& stage_name, double velocity_scaling, double acceleration_scaling,
+                           bool require_precise_goal)
 {
-    RCLCPP_INFO(node_->get_logger(), "Planning %s (arm scaling %.3f).", stage_name.c_str(), motion_scaling);
-    arm_interface_.setMaxVelocityScalingFactor(motion_scaling);
-    arm_interface_.setMaxAccelerationScalingFactor(motion_scaling);
+    RCLCPP_INFO(node_->get_logger(), "Planning %s (velocity %.3f, acceleration %.3f).", stage_name.c_str(),
+                velocity_scaling, acceleration_scaling);
+    arm_interface_.setMaxVelocityScalingFactor(velocity_scaling);
+    arm_interface_.setMaxAccelerationScalingFactor(acceleration_scaling);
     arm_interface_.setStartStateToCurrentState();
     if (!arm_interface_.setJointValueTarget(target_joint_radians))
         throw std::runtime_error(stage_name + ": invalid joint target.");

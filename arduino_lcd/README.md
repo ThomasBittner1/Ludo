@@ -12,7 +12,7 @@ Installed and verified on this laptop on 2026-12-08:
 | USB serial port | `/dev/ttyACM0`, discovered automatically |
 | Linux driver | Built-in `cdc_acm`; no extra driver needed |
 | LCD address | `0x27`, measured with the uploaded I²C scanner |
-| Display configuration | 16 columns × 2 rows |
+| Display configuration | 20 columns × 4 rows (confirmed by the user) |
 | Arduino CLI | 1.6.0, installed in `.tools/bin` |
 | Board definitions | `arduino:avr` 1.8.8 |
 | LCD library | `hd44780` 1.3.2, `hd44780_I2Cexp` backpack driver |
@@ -57,9 +57,12 @@ From the workspace root:
 Or run `./run.sh` from this folder. The script uses `.venv` automatically; no manual
 activation or internet connection is needed after setup.
 
-Edit either row and press **Send text** or Enter. **Clear display** clears both rows.
-The **Backlight** checkbox turns the light on or off. Each row allows 16 printable
+Edit any of the four rows and press **Send text** or Enter. **Clear display** clears all four rows.
+The **Backlight** checkbox turns the light on or off. Each row allows 20 printable
 ASCII characters; shorter rows are padded with spaces to erase previous text.
+The game currently uses the first two rows; omitted rows are cleared automatically.
+After updating from the old 16×2 configuration, reprogram the UNO using the steps
+below so its firmware matches the Python application.
 
 The connection status shows the port and LCD address. Port discovery runs in a
 background thread, so the GUI remains responsive during connection failures.
@@ -116,8 +119,8 @@ With the game and standalone GUI closed, run:
 .venv/bin/python check_hardware.py
 ```
 
-This writes both complete rows, verifies the LCD controller's actual display RAM,
-checks replacement by shorter text, exercises backlight commands, verifies clearing,
+This writes all four complete rows, verifies the LCD controller's actual display RAM,
+checks replacement by shorter text and clearing omitted rows, exercises backlight commands, verifies clearing,
 and checks that malformed serial commands are rejected without breaking subsequent
 commands. It leaves `Laptop connected` / `LCD ready` on the display.
 
@@ -146,7 +149,7 @@ trimmer. If an I²C scan finds no devices, check the four connections above.
 
 ## Files and serial protocol
 
-- `app.py`: standalone two-row GUI.
+- `app.py`: standalone four-row GUI.
 - `lcd_worker.py`: shared reconnecting Qt worker used by the GUI and game.
 - `lcd_device.py`: USB discovery, serial transport, and LCD commands.
 - `program.py`: scanner upload, address selection, firmware upload, and checks.
@@ -158,11 +161,11 @@ The firmware uses 115200 baud, 8N1, with newline-terminated ASCII commands:
 
 | Command | Response / behavior |
 | --- | --- |
-| `HELLO` | `READY LCD_SERIAL_1 16 2 0x27` |
-| `TEXT <64 hexadecimal characters>` | Writes 32 bytes: 16 padded characters per row; responds `OK TEXT` |
-| `CLEAR` | Clears both rows; responds `OK CLEAR` |
+| `HELLO` | `READY LCD_SERIAL_1 20 4 0x27` |
+| `TEXT <160 hexadecimal characters>` | Writes 80 bytes: 20 padded characters per row; responds `OK TEXT` |
+| `CLEAR` | Clears all four rows; responds `OK CLEAR` |
 | `LIGHT 0` / `LIGHT 1` | Backlight off / on; responds `OK LIGHT` |
-| `STATUS` | `STATE <0-or-1> <64-hex-characters>` describing cached text and light setting |
+| `STATUS` | `STATE <0-or-1> <160-hex-characters>` describing cached text and light setting |
 | `VERIFY` | Reads LCD display RAM and compares it with cached text; responds `OK VERIFY` |
 | `PING` | `OK PING` |
 

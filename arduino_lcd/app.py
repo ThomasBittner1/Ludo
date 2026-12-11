@@ -1,4 +1,4 @@
-"""Two-row LCD controller with USB discovery and automatic reconnection."""
+"""20×4 LCD controller with USB discovery and automatic reconnection."""
 
 import logging
 import pathlib
@@ -9,6 +9,7 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 import lcd_worker
+import lcd_device
 
 
 class LcdWindow(QtWidgets.QWidget):
@@ -24,7 +25,7 @@ class LcdWindow(QtWidgets.QWidget):
         heading = QtWidgets.QLabel("Arduino LCD")
         heading.setStyleSheet("font-size: 24px; font-weight: 600;")
         layout.addWidget(heading)
-        hint = QtWidgets.QLabel("16 characters per row · printable ASCII characters")
+        hint = QtWidgets.QLabel(f"{lcd_device.LCD_COLUMNS} characters per row · printable ASCII characters")
         hint.setStyleSheet("color: #62676f;")
         layout.addWidget(hint)
 
@@ -34,17 +35,17 @@ class LcdWindow(QtWidgets.QWidget):
             row.addWidget(QtWidgets.QLabel("Row " + str(index + 1)))
             field = QtWidgets.QLineEdit(initial)
             field.setObjectName("row" + str(index + 1))
-            field.setMaxLength(16)
+            field.setMaxLength(lcd_device.LCD_COLUMNS)
             field.setValidator(QtGui.QRegularExpressionValidator(
-                QtCore.QRegularExpression("[ -~]{0,16}"), field))
+                QtCore.QRegularExpression(f"[ -~]{{0,{lcd_device.LCD_COLUMNS}}}"), field))
             field.setFont(QtGui.QFont("DejaVu Sans Mono", 17))
             field.setStyleSheet("QLineEdit { background: #ddecab; color: #233319; "
                                "padding: 12px; border: 1px solid #aebd8a; border-radius: 5px; }")
             field.returnPressed.connect(self.send_text)
             row.addWidget(field, 1)
-            count = QtWidgets.QLabel(str(len(initial)) + "/16")
+            count = QtWidgets.QLabel(f"{len(initial)}/{lcd_device.LCD_COLUMNS}")
             count.setMinimumWidth(42)
-            field.textChanged.connect(lambda text, label=count: label.setText(str(len(text)) + "/16"))
+            field.textChanged.connect(lambda text, label=count: label.setText(f"{len(text)}/{lcd_device.LCD_COLUMNS}"))
             row.addWidget(count)
             layout.addLayout(row)
             self.row_fields.append(field)

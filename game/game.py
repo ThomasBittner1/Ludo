@@ -1076,7 +1076,7 @@ class BoardWindow(board_preview.BoardWindow):
                     if has_no_value(self.sender.pending_operation_future):
                         raise RuntimeError(message)
                     self.operation_result_counter_before_homing = operation_result_counter
-                    self.show_status_message("Returning arm and gripper home.")
+                    self.show_status_message("Returning arm home.")
 
     def measure_piece_corrections(self):
         """Return measured corrections, or None while modeled pieces cannot be matched."""

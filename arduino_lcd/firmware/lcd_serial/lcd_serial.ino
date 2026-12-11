@@ -5,7 +5,7 @@
 
 hd44780_I2Cexp lcd(LCD_I2C_ADDRESS);
 char rows[LCD_ROWS][LCD_COLUMNS + 1];
-char command[96];
+char command[5 + LCD_ROWS * LCD_COLUMNS * 2 + 1];
 uint8_t commandLength = 0;
 bool discardCommand = false;
 bool lcdReady = false;
@@ -31,7 +31,11 @@ void printReady() {
     lightOn = true;
     emptyRows();
   }
-  Serial.print(F("READY LCD_SERIAL_1 16 2 0x"));
+  Serial.print(F("READY LCD_SERIAL_1 "));
+  Serial.print(LCD_COLUMNS);
+  Serial.print(' ');
+  Serial.print(LCD_ROWS);
+  Serial.print(F(" 0x"));
   Serial.println(LCD_I2C_ADDRESS, HEX);
 }
 
@@ -67,12 +71,12 @@ void handleCommand() {
     return;
   }
   if (strncmp(command, "TEXT ", 5) == 0) {
-    if (strlen(command + 5) != 64) {
+    if (strlen(command + 5) != LCD_ROWS * LCD_COLUMNS * 2) {
       Serial.println(F("ERR TEXT_LENGTH"));
       return;
     }
     char next[LCD_ROWS][LCD_COLUMNS];
-    for (uint8_t index = 0; index < 32; ++index) {
+    for (uint8_t index = 0; index < LCD_ROWS * LCD_COLUMNS; ++index) {
       const int high = hexDigit(command[5 + index * 2]);
       const int low = hexDigit(command[6 + index * 2]);
       const int value = high * 16 + low;

@@ -133,7 +133,7 @@ board observation, then attempts `initialize()`. Initialization also needs
 a board pose and detected pieces. It assigns observed pieces to board fields,
 clears previous turn data, and enters `fixing_pieces`.
 
-`handle_fixing_pieces()` first sends the arm and gripper home and waits for
+`handle_fixing_pieces()` first sends the arm home and waits for
 success. It then compares measured piece positions with their assigned field
 centers. If a piece is more than 8 mm away, it corrects the most displaced
 piece, waits for completion, and asks for a fresh observation. It repeats
@@ -272,29 +272,31 @@ the implemented movement rules and preferences.
 
 # Independent motion planning
 
-Complete dice rolls and piece-move sequences return to the same home state:
-the configured `default_joint_positions` for the arm and the `home` gripper gap
-in `GRIPPER_POSE_GAPS_MM`. The explicit Home
-command also returns both the arm and gripper. Pickup-only calibration moves
+Complete dice rolls and piece-move sequences return the arm to the configured
+`default_joint_positions`, leaving the gripper at its last release opening.
+The explicit Home command also moves only the arm. Pickup-only calibration moves
 stop at the requested pickup pose.
 
 Game planning uses `start_from_home=true`. Every outcome starts from that fixed
 state and the same board observation. Manual calibration helpers use the live
-robot joint positions instead. Execution checks arm and gripper positions
-against the plan's expected start before moving.
+robot joint positions instead. Execution checks the arm against the plan's
+expected start. If the gripper opening differs from the preplanned approach,
+that approach alone is replanned with the actual opening and original motion
+scalings. The gripper receives its opening command only after the approach.
 
 Arm movements use 5-degree start and completion tolerances by default,
 including home, lift and transfer movements. Approaches above pieces and dice,
 piece pickup and placement, dice pickup and release, and manual calibration moves require
 1-degree completion through a per-goal controller override. Set
 `require_precise_goal=true` when adding an arm stage that needs that accuracy.
-The gripper's 1 mm start tolerance, stopped-velocity checks and goal grace
-period are unchanged.
+Stopped-velocity checks and the goal grace period are unchanged. Gripper
+stages command their target opening independently of the preplanned start;
+slow release starts from the measured gripper position.
 
 `MovePiecePlan.moves` contains one or two `PieceMove` entries. A capture puts
 the opponent's return move first and the player's move second. Each move starts
 from the preceding move's end state; only the last complete move returns the
-arm and gripper home. Pickup-only calibration is a single-entry request.
+arm home. Pickup-only calibration is a single-entry request.
 
 Each planner builds a private scene directly from its own inputs:
 
