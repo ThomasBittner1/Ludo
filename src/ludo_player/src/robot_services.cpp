@@ -631,6 +631,27 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
         }
         else if (trajectory && !trajectory->empty())
         {
+            if (subtrajectory_solution->creator()->name() == "Lower to dice")
+            {
+                // Allow settling during opening, then require the precise approach pose before lowering.
+                const auto& arm_joints = trajectory->getGroup()->getActiveJointModels();
+                const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                while (true)
+                {
+                    const auto actual_state = arm_interface_.getCurrentState(0.1);
+                    if (actual_state && std::all_of(arm_joints.begin(), arm_joints.end(), [&](const auto* joint)
+                        {
+                            return joint->distance(actual_state->getJointPositions(joint),
+                                                   trajectory->getFirstWayPoint().getJointPositions(joint))
+                                   <= angles::from_degrees(1.0);
+                        }))
+                        break;
+                    if (std::chrono::steady_clock::now() >= settling_deadline_timestamp)
+                        throw std::runtime_error("Lower to dice: arm did not settle within 1 degree of the approach target within 2 seconds.");
+                    if (!rclcpp::sleep_for(std::chrono::milliseconds(20)))
+                        throw std::runtime_error("Lower to dice: interrupted while waiting for the arm to settle.");
+                }
+            }
             const auto approach_scaling_entry = motion.approach_motion_scaling_by_stage.find(subtrajectory_solution->creator());
             bool replan_approach = false;
             if (approach_scaling_entry != motion.approach_motion_scaling_by_stage.end())
@@ -835,8 +856,8 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
     motion.task.add(std::move(starting_scene_generator));
     auto& task_container = *motion.task.stages();
 
-    motion.add_arm_propagator(task_container, "Approach dice", approach_joint_radians, 0.25, 0.5, true);
-    motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3, 0.3);
+    motion.add_arm_propagator(task_container, "Approach dice", approach_joint_radians, 0.25, 0.5);
+    motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.2, 0.2);
     motion.add_collision_propagator("Allow bowl contact", pickup_collisions);
 
     motion.add_arm_propagator(task_container, "Lower to dice", pickup_joint_radians, 0.2, 0.2, true);
