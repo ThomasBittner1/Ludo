@@ -11,6 +11,20 @@ and waits for the robot to finish. Most of this happens inside `BoardWindow`.
 `sender`, a `ros_scene.PieceSender`, to communicate with the robot services.
 `main()` creates these objects and starts the Qt application event loop.
 
+Piece detection produces raw **Detected base centers**. The shared board
+preview matches them across frames with same-color Hungarian matching and
+passes **Tracked base centers** to the game and calibration selection. A
+missing piece keeps its last position for 250 ms by default. Change
+**Disappear time (ms)** under **All piece colors > Base center tracking**;
+zero removes missing pieces immediately. Both overlays can be toggled
+independently without changing game input. Tracking uses the latest detected
+position without smoothing, prediction or a matching-distance cutoff.
+
+Only new camera observations advance tracking. Display redraws do not renew
+the last-seen timestamps; paused previews keep their snapshot. Seeking,
+resolution changes and detection-calibration changes reset tracking, while
+disabling a color clears its tracks immediately.
+
 The normal flow is:
 
 ```text

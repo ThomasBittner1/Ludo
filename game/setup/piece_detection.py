@@ -31,6 +31,7 @@ _EXACT_NEAREST = bool(cv2.warpAffine(
 
 
 SETTINGS_FILE = pathlib.Path(__file__).resolve().with_name("pieces_colors.json")
+DEFAULT_TRACKING_DISAPPEAR_TIME_MS = 250
 COLORS = ("yellow", "blue", "green", "red")
 COLOR_BGR = {"yellow": (0, 255, 255), "blue": (255, 0, 0),
              "green": (0, 255, 0), "red": (0, 0, 255)}
@@ -38,7 +39,8 @@ DISPLAY_ELEMENTS = (
     ("contours", "Contours"),
     ("lines", "lines"),
     ("labels", "labels"),
-    ("base_centers", "Base centers"),
+    ("detected_base_centers", "Detected base centers"),
+    ("tracked_base_centers", "Tracked base centers"),
 )
 
 
@@ -118,6 +120,13 @@ SHARED_SLIDER_GROUPS = (
             "and stays at this value for higher ratios."
         )),
     )),
+    ("Base center tracking", (
+        SliderSpec("tracking_disappear_time_ms", "Disappear time (ms)", 0, 2000, step=10, tooltip=(
+            "Keep a tracked piece at its last detected base center for this long after it disappears.\n"
+            "The game continues to receive that tracked position during this interval.\n"
+            "Set to 0 to remove missing pieces immediately. Default: 250 ms."
+        )),
+    )),
 )
 SPECS = {spec.key: spec for _, group in (*COLOR_RANGE_GROUPS.values(), *SHARED_SLIDER_GROUPS)
          for spec in group}
@@ -141,6 +150,7 @@ def default_settings():
             min_area=75, max_area=3000, min_circularity=0,
             axis_angle_step=5, axis_offset_percent=8, axis_profile_weight=0.25,
             base_offset_percent=50,
+            tracking_disappear_time_ms=DEFAULT_TRACKING_DISAPPEAR_TIME_MS,
         )
     return settings
 
@@ -152,6 +162,7 @@ def normalize_display_settings(settings):
     display = dict(display) if isinstance(display, dict) else {}
     display.setdefault("lines", any(display.get(key, True) for key in ("axes", "bounds", "base_edges")))
     display.setdefault("labels", display.get("dimensions", True))
+    display.setdefault("detected_base_centers", display.pop("base_centers", True))
     enabled_colors = settings.get("enabled_colors", {})
     enabled_colors = enabled_colors if isinstance(enabled_colors, dict) else {}
     blend_percents = settings.get("blend_percents", {})
@@ -185,7 +196,8 @@ def validate_settings(settings):
         if not isinstance(values, dict):
             raise ValueError(f"Missing {color} settings.")
         # Existing HSV calibrations retain their ranges and gain independent Lab ranges.
-        values = {"color_space": "hsv", **LAB_DEFAULTS, **values}
+        values = {"color_space": "hsv", **LAB_DEFAULTS,
+                  "tracking_disappear_time_ms": DEFAULT_TRACKING_DISAPPEAR_TIME_MS, **values}
         color_space = values["color_space"]
         if not isinstance(color_space, str) or color_space not in COLOR_SPACES:
             raise ValueError(f"{color}.color_space must be hsv, lab or hsv*lab.")
@@ -414,7 +426,7 @@ class DetectedContour:
 
 def detection_preview(frame, colors, *, region=None, display_elements=None,
                       enabled_colors=None, blend_percents=None):
-    """Check enabled colors and draw their selected diagnostics and base centers."""
+    """Check enabled colors and draw diagnostics and detected base centers."""
     display = {key: True for key, _label in DISPLAY_ELEMENTS}
     if display_elements is not None:
         display.update(display_elements)
@@ -469,7 +481,7 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
     pieces = []
     for detection in detections:
         if detection.center is not None:
-            if display["base_centers"]:
+            if display["detected_base_centers"]:
                 point = tuple(int(round(coordinate)) for coordinate in detection.center)
                 cv2.circle(annotated_frame, point, 6, (0, 0, 0), -1, cv2.LINE_AA)
                 cv2.circle(annotated_frame, point, 4, (255, 255, 255), -1, cv2.LINE_AA)
@@ -580,8 +592,8 @@ class ControlsDialog(QtWidgets.QWidget):
             "Enabled: detect this color and display its selected overlays.\n"
             "Green: contours | Cyan: mirror axis | Yellow: bounds\n"
             "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
-            "White dot: estimated base center\n"
-            "Mask cleanup, contour filters, mirror axis and base center settings apply to all four colors."
+            "White dot: detected base center | Larger colored ring: tracked base center\n"
+            "Mask cleanup, contour filters, mirror axis, base center and tracking settings apply to all four colors."
         )
         instructions.setWordWrap(True)
         layout.addWidget(instructions)

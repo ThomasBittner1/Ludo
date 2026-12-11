@@ -11,6 +11,7 @@ import board_helpers
 import camera_mapping
 import camera_calibration
 import joint_offsets
+import piece_tracking
 import preview_dialog
 import setup.piece_detection
 
@@ -29,7 +30,7 @@ DISPLAY_DEFAULTS = {
 
 def make_preview(frame, matches, camera_matrix, distortion,
                  *, pose, mapping, mask_enabled=False, show_fields=True, show_arucos=True,
-                 piece_detection_enabled=True, piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
+                 piece_detection_enabled=True, detected_piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
                  field_points=None, camera_label="Approximate camera", piece_settings=None,
                  show_joint_offsets=True):
     annotated_frame = frame.copy()
@@ -98,8 +99,8 @@ def make_preview(frame, matches, camera_matrix, distortion,
     title = f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
     if mask_enabled:
         preview = camera_mapping.mask_rectangle(preview, rectangle)
-    if piece_views is not None:
-        piece_views[:] = [
+    if detected_piece_views is not None:
+        detected_piece_views[:] = [
             board_helpers.PieceView(
                 color, numpy.asarray(contour, dtype=numpy.float32).reshape(-1, 2).copy(),
                 numpy.asarray(center, dtype=numpy.float32).reshape(2).copy(), position)
@@ -181,6 +182,8 @@ class BoardWindow(preview_dialog.PreviewWindow):
         super().__init__(title, settings_path, image=BoardImagePreview(), source=source)
         self.observation_sequence = 0
         self.board_observation_received_timestamp = None
+        self.piece_tracker = piece_tracking.PieceTracker()
+        self.piece_detection_settings_at_tracking = None
         self.window_title = title
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender
@@ -316,6 +319,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
         # Recalculate camera geometry for the selected frame after seeking.
         self.last_four_marker_pose = None
         self.last_four_marker_mapping = None
+        self.piece_tracker.reset()
         self.preview_dirty = True
         self.tick()
 
@@ -328,6 +332,24 @@ class BoardWindow(preview_dialog.PreviewWindow):
         self.offset_mapping = joint_offsets.OffsetMap(records, board_helpers.FIELD_POSITIONS)
         self.saved_offsets = records
         self.preview_dirty = True
+
+    def track_piece_observations(self, detected_piece_views, piece_settings):
+        detection_settings = {
+            color: {key: value for key, value in values.items() if key != "tracking_disappear_time_ms"}
+            for color, values in piece_settings["colors"].items()
+        }
+        if detection_settings != self.piece_detection_settings_at_tracking:
+            self.piece_tracker.reset()
+            self.piece_detection_settings_at_tracking = detection_settings
+        enabled_colors = tuple(color for color in piece_settings["colors"]
+                               if self.piece_detection_enabled and piece_settings["enabled_colors"].get(color, True))
+        disappear_time_seconds = (
+            piece_settings["colors"][setup.piece_detection.COLORS[0]]["tracking_disappear_time_ms"] / 1000.0)
+        tracked_piece_views = self.piece_tracker.update(
+            detected_piece_views, observation_sequence=self.sequence,
+            observation_timestamp=self.frame_received_timestamp,
+            disappear_time_seconds=disappear_time_seconds, enabled_colors=enabled_colors)
+        return tracked_piece_views
 
     def piece_move_parameters(self, piece, *, field_id, pieces=None):
         """Build a complete piece-plan request without starting a robot request."""
@@ -419,10 +441,11 @@ class BoardWindow(preview_dialog.PreviewWindow):
                     if self.camera_size != frame_size:
                         self.last_four_marker_pose = None
                         self.last_four_marker_mapping = None
+                        self.piece_tracker.reset()
                         self.camera_model = self.calibration.for_size(frame_size)
                         self.camera_size = frame_size
                         print(f"{self.calibration.description} for {frame_size[0]}x{frame_size[1]} frames.")
-                    views = []
+                    detected_piece_views = []
                     markers = []
                     field_centers_px = []
                     matches = board_helpers.detect_markers(self.frame, self.detectors)
@@ -446,17 +469,24 @@ class BoardWindow(preview_dialog.PreviewWindow):
                             self.last_four_marker_mapping = mapping
                     self.tracking_status = (f"Pose: {pose_source} | Board: {mapping_source} | "
                                             f"Markers: {marker_count}/4")
+                    piece_settings = self.piece_settings()
                     preview, title, projection = make_preview(
                         self.frame, matches, *self.camera_model, pose=pose, mapping=mapping,
                         mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                         show_arucos=self.show_arucos, piece_detection_enabled=self.piece_detection_enabled,
-                        piece_views=views, saved_offsets=self.saved_offsets, offset_markers=markers,
+                        detected_piece_views=detected_piece_views, saved_offsets=self.saved_offsets, offset_markers=markers,
                         offset_mapping=self.offset_mapping, field_points=field_centers_px, camera_label=self.calibration.description,
-                        piece_settings=self.piece_settings(), show_joint_offsets=self.show_joint_offsets)
+                        piece_settings=piece_settings, show_joint_offsets=self.show_joint_offsets)
+                    tracked_piece_views = self.track_piece_observations(detected_piece_views, piece_settings)
+                    if piece_settings["display_elements"]["tracked_base_centers"]:
+                        for piece in tracked_piece_views:
+                            center_px = tuple(int(round(coordinate)) for coordinate in piece.center)
+                            cv2.circle(preview, center_px, 9, (0, 0, 0), 4, cv2.LINE_AA)
+                            cv2.circle(preview, center_px, 9, setup.piece_detection.COLOR_BGR[piece.color], 2, cv2.LINE_AA)
                     self.draw_robot_overlay(preview, projection)
                     if self.show_fps:
                         preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
-                    self.image.set_targets(views, projection, markers, field_centers_px)
+                    self.image.set_targets(tracked_piece_views, projection, markers, field_centers_px)
                     self.show_frame(preview)
                     self.observation_sequence = self.sequence
                     self.board_observation_received_timestamp = self.frame_received_timestamp

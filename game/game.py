@@ -226,7 +226,7 @@ class BoardWindow(board_preview.BoardWindow):
         settings = super().piece_settings()
         return {**settings,
                 "display_elements": {"contours": False, "lines": False,
-                                     "labels": False, "base_centers": True},
+                                     "labels": False, "detected_base_centers": False, "tracked_base_centers": True},
                 "blend_percents": {color: 0 for color in settings["colors"]}}
 
     def update_model_from_observation(self):
