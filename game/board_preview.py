@@ -15,7 +15,7 @@ import preview_dialog
 import setup.piece_detection
 
 
-CAMERA_URL = "http://192.168.178.106:8080/mjpeg"  # Board iPhone's MJPEG address.
+CAMERA_URL = "http://192.168.178.104:8080/mjpeg"  # Board iPhone's MJPEG address.
 DISPLAY_DEFAULTS = {
     "mask_enabled": False,
     "show_fields": True,

@@ -1,5 +1,5 @@
 {
-  "image_scale": 1.1000000000000016,
+  "image_scale": 1.3310000000000022,
   "window_size": [
     2724,
     1843
@@ -10,7 +10,7 @@
   ],
   "display_state": {
     "mask_enabled": false,
-    "show_fields": true,
+    "show_fields": false,
     "show_arucos": true,
     "piece_detection_enabled": true,
     "show_piece_labels": false,
@@ -18,7 +18,7 @@
     "show_fps": true,
     "display_elements": {
       "contours": true,
-      "lines": true,
+      "lines": false,
       "labels": false,
       "base_centers": true
     },
@@ -28,7 +28,7 @@
       "green": 0,
       "red": 0
     },
-    "active_color": "red",
+    "active_color": "green",
     "enabled_colors": {
       "yellow": true,
       "blue": true,
@@ -36,5 +36,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAQrAAAAlwAADs4AAAgTAAAEKwAAAOEAAA7OAAAIEwAAAAAAAAAADwAAAAQrAAAA4QAADs4AAAgT"
+  "window_geometry": "AdnQywADAAAAAAH9AAAAQAAADKAAAAe8AAAB/QAAAIoAAAygAAAHvAAAAAAAAAAADwAAAAH9AAAAigAADKAAAAe8"
 }

@@ -159,9 +159,12 @@ only the accepted value's piece plan after reading it.
 
 When `awaiting_piece_move_result` is false, `handle_moving_piece()` waits for
 a fresh board observation and checks that the board still matches the
-planning inputs. A piece displaced more than 3 mm from its planning position
-causes an error. A valid observation allows it to execute the selected plan
-and set `awaiting_piece_move_result = True`.
+modeled fields. Changed field assignments offer robot correction, adoption
+of the current board, or cancellation. Both recovery choices keep the current
+player and confirmed dice value. Movement within the same field keeps the
+prepared move and its plan, which uses the measured pickup coordinates from
+submission. A valid observation allows it to execute the selected plan and set
+`awaiting_piece_move_result = True`.
 
 On following ticks, the handler takes its completion branch and waits for the
 robot result. While waiting, it can prepare the next dice roll. That plan
@@ -227,8 +230,8 @@ For every handler, ask: **What is it waiting for? What does it remember for
 the next tick? What lets it change state?** Follow preparation and request
 branches first, then the branches that handle the operation's result.
 
-`verify_piece_positions_before_move()` checks that the board still matches
-the planning inputs. During setup, `measure_piece_corrections()` matches
+`verify_piece_fields_before_move()` checks field assignments without restarting
+planning for movement within the same field. During setup, `measure_piece_corrections()` matches
 observed pieces to their assigned fields, and `finish_setup_or_correct_piece()`
 either finishes setup or requests the largest correction. These helpers keep
 the measurement loops separate from the handlers' phase decisions.

@@ -89,8 +89,6 @@ class BoardWindow(board_preview.BoardWindow):
         self.selected_game_moves = None
         # Each roll keeps board tuples, ROS move messages and its planning future separate.
         self.piece_plans_by_dice_value = {}
-        self.piece_positions_at_planning = {}
-        self.model_at_planning = None
         self.selected_piece_plan_id = None
         self.dice_roll_plan = None
         self.operation_result_counter_before_roll = None
@@ -232,49 +230,49 @@ class BoardWindow(board_preview.BoardWindow):
                 "blend_percents": {color: 0 for color in settings["colors"]}}
 
     def update_model_from_observation(self):
-        """Replace the model using piece centers in the currently displayed snapshot."""
+        """Replace the model using field assignments in the currently displayed snapshot."""
         model_updated = False
         if (not self.piece_correction_active
                 and (self.state not in (State.rolling_dice, State.checking_dice, State.moving_piece)
                      or not self.state_machine_timer.isActive())):
-            if self.piece_detection_enabled:
-                fields = numpy.asarray(self.image.field_points, dtype=float).reshape(-1, 2)
-                if has_value(self.frame) and len(fields) >= 2:
-                    pieces = [piece for piece in self.image.pieces
-                              if piece.color in self.piece_fields_by_color and numpy.isfinite(piece.center).all()]
-                    piece_counts_valid = True
-                    for color in self.piece_fields_by_color:
-                        if sum(piece.color == color for piece in pieces) > PIECES_PER_COLOR:
-                            self.show_status_message(f"Model unchanged: more than four {color} pieces observed.")
-                            piece_counts_valid = False
-                            break
-                    if piece_counts_valid:
-                        if len(pieces) <= len(fields):
-                            observed = {color: [] for color in self.piece_fields_by_color}
-                            if pieces:
-                                centers = numpy.asarray([piece.center for piece in pieces], dtype=float)
-                                distances = numpy.linalg.norm(centers[:, None, :] - fields[None, :, :], axis=2)
-                                piece_indices, assigned_field_indices = scipy.optimize.linear_sum_assignment(distances)
-                                for piece_index, field_index in zip(piece_indices, assigned_field_indices):
-                                    observed[pieces[piece_index].color].append(int(field_index))
-                            for color, field_indices in observed.items():
-                                field_indices.sort()
-                                self.piece_fields_by_color[color] = field_indices + [-1] * (PIECES_PER_COLOR - len(field_indices))
-                            if has_value(self._preview_frame):
-                                self.show_frame(self._preview_frame)
-                            count = sum(len(field_indices) for field_indices in observed.values())
-                            total = len(self.piece_fields_by_color) * PIECES_PER_COLOR
-                            self.show_status_message(f"Model updated from observation: {count}/{total} pieces assigned to fields.")
-                            model_updated = True
-                        else:  # There are more observed pieces than available fields.
-                            self.show_status_message("Model unchanged: more pieces than available fields.")
-                else:  # The current frame does not contain a usable board mapping.
-                    self.show_status_message("Model unchanged: no mapped board observation is available.")
-            else:  # Piece detection must be enabled before updating the model.
-                self.show_status_message("Turn on View > Pieces before updating the model.")
+            observed_fields_by_color = self.assign_observed_pieces_to_fields()
+            if has_value(observed_fields_by_color):
+                self.piece_fields_by_color = observed_fields_by_color
+                if has_value(self._preview_frame):
+                    self.show_frame(self._preview_frame)
+                count = sum(field >= 0 for field_indices in observed_fields_by_color.values() for field in field_indices)
+                total = len(self.piece_fields_by_color) * PIECES_PER_COLOR
+                self.show_status_message(f"Model updated from observation: {count}/{total} pieces assigned to fields.")
+                model_updated = True
         else:  # Model updates are blocked while a correction or turn is active.
             self.show_status_message("Model targets stay fixed while a game turn is running.")
         return model_updated
+
+    def assign_observed_pieces_to_fields(self):
+        """Return a candidate field model without changing the current model."""
+        observed_fields_by_color = None
+        if self.piece_detection_enabled and has_value(self.frame):
+            pieces = [piece for piece in self.image.pieces if piece.color in self.piece_fields_by_color]
+            if all(sum(piece.color == color for piece in pieces) <= PIECES_PER_COLOR
+                   for color in self.piece_fields_by_color):
+                if all(helpers.is_finite_vector(piece.board_position, 3) for piece in pieces):
+                    observed_fields_by_color = {color: [] for color in self.piece_fields_by_color}
+                    if pieces:
+                        observed_piece_positions_xy = numpy.asarray([piece.board_position[:2] for piece in pieces])
+                        field_distances_m = numpy.linalg.norm(
+                            observed_piece_positions_xy[:, None, :] - board_helpers.FIELD_POSITIONS[None, :, :2], axis=2)
+                        piece_indices, assigned_field_indices = scipy.optimize.linear_sum_assignment(field_distances_m)
+                        for piece_index, field_index in zip(piece_indices, assigned_field_indices):
+                            observed_fields_by_color[pieces[piece_index].color].append(int(field_index))
+                    for color, field_indices in observed_fields_by_color.items():
+                        observed_fields_by_color[color] = sorted(field_indices) + [-1] * (PIECES_PER_COLOR - len(field_indices))
+                else:  # Field assignment needs measured board coordinates for every observed piece.
+                    self.show_status_message("Waiting for measured piece positions. Keep the ArUco markers visible.")
+            else:  # An extra detection makes the candidate model unreliable.
+                self.show_status_message("Waiting to observe at most four pieces of each color.")
+        else:  # A displayed frame and piece detection are needed for assignment.
+            self.show_status_message("Waiting for a board observation with Pieces enabled.")
+        return observed_fields_by_color
 
     def initialize(self):
         if not self.piece_correction_active and not self.awaiting_piece_move_result:
@@ -290,20 +288,8 @@ class BoardWindow(board_preview.BoardWindow):
                                         self.dice_value = None
                                         self.use_existing_dice_value = False
                                         self.winner = None
-                                        self.selected_game_moves = None
-                                        self.discard_piece_plans()
-                                        self.discard_next_dice_plan()
                                         self.operation_result_counter_before_roll = None
-                                        self.set_state(State.fixing_pieces)
-                                        self.piece_correction_active = True
-                                        self.initial_homing_complete = False
-                                        self.operation_result_counter_before_homing = None
-                                        self.last_checked_observation_sequence = self.observation_sequence
-                                        self.board_observation_cutoff_timestamp = time.monotonic()
-                                        self.initialize_action.setEnabled(False)
-                                        self.update_model_action.setEnabled(False)
-                                        self.state_machine_timer.start()
-                                        self.show_status_message("Waiting for a fresh board observation.")
+                                        self.start_piece_correction()
                                     else:  # No tilt tables or pending tilt-table request are available.
                                         self.show_status_message(self.sender.ros_initialization_error or self.sender.tilt_table_status_message)
                                 else:  # Wait for the current robot request before initializing.
@@ -316,6 +302,33 @@ class BoardWindow(board_preview.BoardWindow):
                     self.show_status_message("Resume the board preview before initializing.")
             else:  # Wait for the active turn to finish before initializing.
                 self.show_status_message("Wait for the current turn to finish before initializing.")
+
+    def start_piece_correction(self):
+        self.selected_game_moves = None
+        self.discard_piece_plans()
+        self.discard_next_dice_plan()
+        self.set_state(State.fixing_pieces)
+        self.piece_correction_active = True
+        self.initial_homing_complete = False
+        self.operation_result_counter_before_homing = None
+        self.last_checked_observation_sequence = self.observation_sequence
+        self.board_observation_cutoff_timestamp = time.monotonic()
+        self.initialize_action.setEnabled(False)
+        self.update_model_action.setEnabled(False)
+        self.state_machine_timer.start()
+        self.show_status_message("Waiting for a fresh board observation.")
+
+    def resume_current_turn(self):
+        self.selected_game_moves = None
+        self.discard_piece_plans()
+        self.discard_next_dice_plan()
+        self.piece_correction_active = False
+        self.awaiting_piece_move_result = False
+        self.initialize_action.setEnabled(False)
+        self.update_model_action.setEnabled(False)
+        self.set_state(State.checking_dice)
+        self.state_machine_timer.start()
+        self.show_status_message(f"Continuing {self.current_player.capitalize()}'s turn with dice value {self.dice_value}.")
 
     def restore_idle_controls(self, message):
         self.discard_piece_plans()
@@ -588,7 +601,7 @@ class BoardWindow(board_preview.BoardWindow):
                 self.candidate_dice_value = None
                 self.show_status_message("Waiting for a fresh dice observation.")
 
-        if has_value(self.dice_value):  # Wait for the matching piece plan and select it.
+        if has_value(self.dice_value) and self.verify_piece_fields_before_move():  # Verify fields, then select the plan.
             if self.piece_plans_by_dice_value:
                 piece_moves_prepared = True
             else:  # Prepare the selected move if no plans were ready during rolling.
@@ -747,8 +760,13 @@ class BoardWindow(board_preview.BoardWindow):
     def prepare_piece_moves(self, dice_values=range(1, 7)):
         board_observation_received_timestamp = self.board_observation_received_timestamp
         moves_prepared = False
+        observed_fields_by_color = None
         if (self.piece_detection_enabled
                 and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)):
+            observed_fields_by_color = self.assign_observed_pieces_to_fields()
+        if (has_value(observed_fields_by_color) and all(
+                set(observed_fields_by_color[color]) == set(field_indices)
+                for color, field_indices in self.piece_fields_by_color.items())):
             observed_pieces = {}
             all_pieces_observed = True
             for color, field_indices in self.piece_fields_by_color.items():
@@ -769,12 +787,9 @@ class BoardWindow(board_preview.BoardWindow):
                     game_moves = self.choose_turn_moves(dice_value)
                     piece_plan_options_by_dice_value[dice_value] = self.build_piece_plan_option(game_moves, observed_pieces)
                 self.piece_plans_by_dice_value = piece_plan_options_by_dice_value
-                self.piece_positions_at_planning = {key: piece.board_position.copy() for key, piece in observed_pieces.items()}
-                self.model_at_planning = {
-                    color: list(field_indices) for color, field_indices in self.piece_fields_by_color.items()}
                 moves_prepared = True
-        else:  # Wait for piece detection and a fresh board observation.
-            self.show_status_message("Waiting for a fresh board observation to prepare moves.")
+        else:  # During rolling, defer changed-field recovery until the dice value is confirmed.
+            self.show_status_message("Waiting for a fresh board observation matching the modeled fields to prepare moves.")
         return moves_prepared
 
     def piece_ids(self):
@@ -812,7 +827,7 @@ class BoardWindow(board_preview.BoardWindow):
                         used.add(identity)
         return identities
 
-    def observed_piece(self, color, index, *, allow_displaced=False):
+    def observed_piece(self, color, index):
         known_piece_indices = [piece_index for piece_index, field in enumerate(self.piece_fields_by_color[color]) if field >= 0]
         pieces = [piece for piece in self.image.pieces if piece.color == color]
         matched_piece = None
@@ -825,9 +840,7 @@ class BoardWindow(board_preview.BoardWindow):
                     observed_piece_positions[:, None, :2] - target_field_positions_xy[None, :, :], axis=2)
                 piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
                 for piece_index, target_index in zip(piece_indices, target_indices):
-                    if (known_piece_indices[target_index] == index
-                            and (allow_displaced
-                                 or distances[piece_index, target_index] * 1000 <= FIX_PIECE_THRESHOLD_MM)):
+                    if known_piece_indices[target_index] == index:
                         matched_piece = pieces[piece_index]
                         break
         return matched_piece
@@ -879,7 +892,7 @@ class BoardWindow(board_preview.BoardWindow):
                         and self.observation_sequence > self.last_checked_observation_sequence
                         and has_no_value(self.sender.pending_operation_future)):
                     self.last_checked_observation_sequence = self.observation_sequence
-                    if self.verify_piece_positions_before_move():
+                    if self.verify_piece_fields_before_move():
                         if not self.selected_piece_plan_id or not self.selected_game_moves:
                             raise RuntimeError("No prepared move is available for this dice value.")
                         self.operation_result_counter_before_move = self.sender.operation_result_counter
@@ -895,44 +908,60 @@ class BoardWindow(board_preview.BoardWindow):
             else:  # Resume the preview and enable piece detection before moving.
                 self.show_status_message("Resume the board preview and turn on Pieces to move.")
 
-    def verify_piece_positions_before_move(self):
-        """Verify planning inputs; return False while waiting or stopped by a changed position."""
-        if self.piece_fields_by_color != self.model_at_planning:
-            raise RuntimeError("The board model changed after planning. Initialize again.")
-        positions_verified = True
-        for (color, index), position in self.piece_positions_at_planning.items():
-            piece = self.observed_piece(color, index, allow_displaced=True)
-            if has_value(piece):
-                position_change_mm = (piece.board_position - position) * 1000
-                distance_mm = numpy.linalg.norm(position_change_mm)
-                if distance_mm > PREPLAN_POSITION_TOLERANCE_MM:
-                    previous_field = self.model_at_planning[color][index]
-                    observed_field = int(numpy.argmin(numpy.linalg.norm(
-                        board_helpers.FIELD_POSITIONS[:, :2] - piece.board_position[:2], axis=1)))
-                    message = (
-                        f"{color.capitalize()} #{index + 1}: before field {previous_field}; "
-                        f"now nearest field {observed_field}. Position changed by {distance_mm:.1f} mm "
-                        f"since planning (limit {PREPLAN_POSITION_TOLERANCE_MM:g} mm). "
-                        f"Change: X {position_change_mm[0]:+.1f}, Y {position_change_mm[1]:+.1f}, "
-                        f"Z {position_change_mm[2]:+.1f} mm.")
-                    self.state_machine_timer.stop()
-                    self.restore_idle_controls(f"Stopped: {message}")
-                    positions_verified = False
-                    # No parent: the dialog can move independently of the preview window.
-                    dialog = QtWidgets.QMessageBox(
-                        QtWidgets.QMessageBox.Question, "Board piece position changed",
-                        f"{message}\n\nInitialize again?", QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No)
-                    dialog.setWindowModality(QtCore.Qt.ApplicationModal)
-                    dialog.setDefaultButton(QtWidgets.QMessageBox.No)
-                    dialog.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse | QtCore.Qt.TextSelectableByKeyboard)
-                    if dialog.exec_() == QtWidgets.QMessageBox.Yes:
-                        self.initialize()
-                    break
-            else:  # The expected piece cannot be observed yet.
-                self.show_status_message(f"Waiting to verify the {color} pieces.")
-                positions_verified = False
-                break
-        return positions_verified
+    def verify_piece_fields_before_move(self):
+        """Verify field assignments without restarting plans for coordinate changes."""
+        fields_verified = False
+        if (not self.paused and self.piece_detection_enabled
+                and helpers.is_timestamp_recent(
+                    self.board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)
+                and has_no_value(self.sender.pending_operation_future)):
+            observed_fields_by_color = self.assign_observed_pieces_to_fields()
+            if has_value(observed_fields_by_color):
+                if all(sum(field >= 0 for field in observed_fields_by_color[color])
+                       == sum(field >= 0 for field in field_indices)
+                       for color, field_indices in self.piece_fields_by_color.items()):
+                    field_changes = []
+                    for color, field_indices in self.piece_fields_by_color.items():
+                        previous_fields = {field for field in field_indices if field >= 0}
+                        observed_fields = {field for field in observed_fields_by_color[color] if field >= 0}
+                        if previous_fields != observed_fields:
+                            previous_field_text = ", ".join(str(field) for field in sorted(previous_fields - observed_fields))
+                            observed_field_text = ", ".join(str(field) for field in sorted(observed_fields - previous_fields))
+                            field_changes.append(f"{color.capitalize()}: fields {previous_field_text} → {observed_field_text}.")
+                    if field_changes:
+                        message = "\n".join(field_changes)
+                        self.state_machine_timer.stop()
+                        self.restore_idle_controls(f"Board fields changed: {message}")
+                        # No parent: the dialog can move independently of the preview window.
+                        dialog = QtWidgets.QMessageBox(
+                            QtWidgets.QMessageBox.Question, "Board fields changed",
+                            f"{message}\n\nRestore the previous fields with the robot, or use the current board?"
+                            "\nYour current player and dice value will be kept.")
+                        fix_button = dialog.addButton("Robot fix", QtWidgets.QMessageBox.ActionRole)
+                        use_current_button = dialog.addButton("Use current board", QtWidgets.QMessageBox.AcceptRole)
+                        cancel_button = dialog.addButton(QtWidgets.QMessageBox.Cancel)
+                        dialog.setWindowModality(QtCore.Qt.ApplicationModal)
+                        dialog.setDefaultButton(cancel_button)
+                        dialog.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse | QtCore.Qt.TextSelectableByKeyboard)
+                        dialog.exec_()
+                        if dialog.clickedButton() is fix_button:
+                            self.start_piece_correction()
+                        elif dialog.clickedButton() is use_current_button:
+                            self.piece_fields_by_color = observed_fields_by_color
+                            if has_value(self._preview_frame):
+                                self.show_frame(self._preview_frame)
+                            winner = self.winning_player()
+                            if has_value(winner):
+                                self.declare_winner(winner)
+                            else:  # Continue the current turn using the newly observed fields.
+                                self.resume_current_turn()
+                    else:  # Field occupancy is unchanged, regardless of same-color piece numbering.
+                        fields_verified = True
+                else:  # A missing or extra detection cannot establish a changed board assignment.
+                    self.show_status_message("Waiting to observe all modeled pieces before checking their fields.")
+        else:  # Wait for a live board observation and an idle robot before checking assignments.
+            self.show_status_message("Waiting for a fresh board observation and an idle robot to verify fields.")
+        return fields_verified
 
     def handle_fixing_pieces(self):
         if self.initial_homing_complete:  # Initial homing is complete; correct the piece positions.
@@ -1023,6 +1052,8 @@ class BoardWindow(board_preview.BoardWindow):
             winner = self.winning_player()
             if has_value(winner):
                 self.declare_winner(winner)
+            elif has_value(self.current_player):
+                self.resume_current_turn()
             else:  # No existing winner; choose the first player.
                 self.restore_idle_controls("Pieces are centered. Choose the first player.")
                 self.select_first_player()
