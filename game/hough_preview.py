@@ -1,6 +1,5 @@
-"""Detect dice pips in the selected bowl region, with optional calibration controls."""
+"""Find a stable yellow die, then detect black pips inside its filled outline."""
 
-import dataclasses
 import time
 
 import cv2
@@ -12,16 +11,6 @@ from PyQt5 import QtWidgets
 
 # A camera stall must not count toward continuous visibility.
 MAX_FRAME_GAP_SECONDS = 0.5
-
-
-@dataclasses.dataclass
-class _DotTrack:
-    circle: numpy.ndarray
-    image_center: numpy.ndarray
-    first_seen_timestamp: float
-    last_seen_timestamp: float
-    confirmed: bool = False
-    visible: bool = True
 
 
 class _PreviewImage(QtWidgets.QLabel):
@@ -84,7 +73,7 @@ class _PreviewWindow(QtWidgets.QWidget):
         self.image.show_image(image)
 
 
-def crop_rectangle(frame, points, reference_size, mask_points=None):
+def crop_rectangle(frame, points, reference_size, mask_points=None, *, output_size=None):
     """Return a masked color crop, its mask, and the frame-to-crop transform."""
     result = None
     if len(points) == 4:
@@ -96,6 +85,8 @@ def crop_rectangle(frame, points, reference_size, mask_points=None):
                                       numpy.linalg.norm(corners_px[2] - corners_px[3]))) + 1
             crop_height_px = round(max(numpy.linalg.norm(corners_px[3] - corners_px[0]),
                                        numpy.linalg.norm(corners_px[2] - corners_px[1]))) + 1
+            if output_size is not None:
+                crop_width_px, crop_height_px = output_size
             if min(crop_width_px, crop_height_px) >= 2:
                 target_corners_px = numpy.array([[0, 0], [crop_width_px - 1, 0],
                                                 [crop_width_px - 1, crop_height_px - 1], [0, crop_height_px - 1]],
@@ -141,6 +132,37 @@ def detect_circles(crop, blur, distance, edge, votes, min_radius, max_radius, ma
     return grayscale_crop, numpy.empty((0, 3), dtype=float) if circles is None else circles[0]
 
 
+def detect_yellow_blob(crop, region_mask, settings):
+    """Fill the largest yellow outer contour so black pip holes belong to the die."""
+    hsv_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    yellow_mask = cv2.inRange(hsv_crop,
+        (settings["yellow_min_h"], settings["yellow_min_s"], settings["yellow_min_v"]),
+        (settings["yellow_max_h"], settings["yellow_max_s"], settings["yellow_max_v"]))
+    yellow_mask = cv2.bitwise_and(yellow_mask, region_mask)
+    contours, _ = cv2.findContours(yellow_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    contours = [contour for contour in contours
+                if cv2.contourArea(contour) >= max(1, settings["yellow_min_area_px2"])]
+    blob_mask = numpy.zeros_like(region_mask)
+    if contours:
+        cv2.drawContours(blob_mask, [max(contours, key=cv2.contourArea)], -1, 255, cv2.FILLED)
+        blob_mask = cv2.bitwise_and(blob_mask, region_mask)
+    return yellow_mask, blob_mask
+
+
+def filter_circles_inside_mask(circles, mask):
+    """Reject dark mask boundaries and circles extending outside the die."""
+    bordered_mask = cv2.copyMakeBorder(mask, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+    clearance_px = cv2.distanceTransform(bordered_mask, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
+    accepted_circles = []
+    for circle in circles:
+        if numpy.isfinite(circle).all() and circle[2] > 0:
+            center_x_px, center_y_px = numpy.rint(circle[:2]).astype(int)
+            if (0 <= center_y_px < mask.shape[0] and 0 <= center_x_px < mask.shape[1]
+                    and clearance_px[center_y_px, center_x_px] >= circle[2]):
+                accepted_circles.append(circle)
+    return numpy.asarray(accepted_circles, dtype=float).reshape(-1, 3)
+
+
 def filter_circles_hsv(crop, circles, min_h, max_h, min_s, max_s, min_v, max_v,
                        circle_average=False):
     """Keep candidates whose center or filled-circle mean HSV is within the bounds."""
@@ -177,18 +199,25 @@ def filter_circles_hsv(crop, circles, min_h, max_h, min_s, max_s, min_v, max_v,
 
 
 class HoughPreview:
+    YELLOW_WINDOW = "Dice - Yellow blob"
     GRAY_WINDOW = "Dice - Hough grayscale"
     CIRCLE_WINDOW = "Dice - Hough circles"
     SLIDER_CONTROLS = (
+        (YELLOW_WINDOW, "Yellow min H (0-179)", "yellow_min_h", 179),
+        (YELLOW_WINDOW, "Yellow max H (0-179)", "yellow_max_h", 179),
+        (YELLOW_WINDOW, "Yellow min S (0-255)", "yellow_min_s", 255),
+        (YELLOW_WINDOW, "Yellow max S (0-255)", "yellow_max_s", 255),
+        (YELLOW_WINDOW, "Yellow min V (0-255)", "yellow_min_v", 255),
+        (YELLOW_WINDOW, "Yellow max V (0-255)", "yellow_max_v", 255),
+        (YELLOW_WINDOW, "Minimum yellow area (px squared)", "yellow_min_area_px2", 20000),
+        (YELLOW_WINDOW, "Blob unchanged time (ms)", "blob_stable_time_ms", 5000),
+        (YELLOW_WINDOW, "Allowed blob change (%)", "blob_max_change_percent", 100),
         (GRAY_WINDOW, "Blur radius (0=off)", "blur", 10),
         (CIRCLE_WINDOW, "Min center distance (px)", "distance", 100),
         (CIRCLE_WINDOW, "Canny high threshold", "edge", 500),
         (CIRCLE_WINDOW, "Circle votes (lower=more)", "votes", 100),
         (CIRCLE_WINDOW, "Min radius (px)", "min_radius", 100),
         (CIRCLE_WINDOW, "Max radius (px)", "max_radius", 100),
-        (CIRCLE_WINDOW, "Appear time (ms)", "appear_time_ms", 5000),
-        (CIRCLE_WINDOW, "Disappear time (ms)", "disappear_time_ms", 2000),
-        (CIRCLE_WINDOW, "Match distance (image px)", "match_distance_px", 50),
         (CIRCLE_WINDOW, "Min H (0-179)", "min_h", 179),
         (CIRCLE_WINDOW, "Max H (0-179)", "max_h", 179),
         (CIRCLE_WINDOW, "Min S (0-255)", "min_s", 255),
@@ -201,8 +230,12 @@ class HoughPreview:
         self.settings = {"blur": 1, "distance": 8, "edge": 100, "votes": 8,
                          "min_radius": 2, "max_radius": 15,
                          "min_h": 0, "max_h": 179, "min_s": 0, "max_s": 255,
-                         "min_v": 0, "max_v": 255, "circle_average": False,
-                         "appear_time_ms": 400, "disappear_time_ms": 150, "match_distance_px": 4}
+                         "min_v": 0, "max_v": 100, "circle_average": False,
+                         "yellow_min_h": 20, "yellow_max_h": 40,
+                         "yellow_min_s": 80, "yellow_max_s": 255,
+                         "yellow_min_v": 70, "yellow_max_v": 255,
+                         "yellow_min_area_px2": 100, "blob_stable_time_ms": 10,
+                         "blob_max_change_percent": 5}
         self.sliders = {}
         self.checkboxes = {}
         self.windows = {}
@@ -215,11 +248,19 @@ class HoughPreview:
         self.center = None
         self.inverse_transform = None
         self.circle_contours = []
-        self.dot_tracks = []
+        self.blob_contours = []
+        self.crop_size = None
+        self.raw_circle_count = self.black_circle_count = self.inside_circle_count = 0
         self.last_frame_timestamp = None
+        self.yellow_mask = None
+        self.blob_mask = None
+        self.blob_reference_mask = None
+        self.blob_unchanged_since_timestamp = None
+        self.blob_unchanged_seconds = 0.0
+        self.blob_is_stable = False
         if create_controls:
             self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview)
-                            for name in (self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
+                            for name in (self.YELLOW_WINDOW, self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
             for window, label, key, maximum in self.SLIDER_CONTROLS:
                 self.sliders[key] = self.windows[window].add_slider(
                     label, self.settings[key], maximum,
@@ -230,12 +271,12 @@ class HoughPreview:
             checkbox.toggled.connect(lambda checked: self.set_setting("circle_average", checked))
             circle_window.controls.addRow("HSV sampling", checkbox)
             self.checkboxes = {"circle_average": checkbox}
-            self.sliders["appear_time_ms"].setToolTip(
-                "A new dot must be detected in every new frame for this long. Zero accepts it immediately.")
-            self.sliders["disappear_time_ms"].setToolTip(
-                "Keep a confirmed dot's outline this long after it disappears. Missing dots do not set the roll position.")
-            self.sliders["match_distance_px"].setToolTip(
-                "Maximum distance between the same dot's centers in consecutive camera images.")
+            self.sliders["blob_stable_time_ms"].setToolTip(
+                "Wait for the filled yellow outline to remain unchanged across new camera frames "
+                "before detecting black pips.")
+            self.sliders["blob_max_change_percent"].setToolTip(
+                "Maximum changed area relative to the union of the current blob and its fixed reference. "
+                "Zero requires identical outlines; a small allowance tolerates camera noise.")
             circle_window.resize(600, 850)
 
     def apply_settings(self, saved):
@@ -262,112 +303,129 @@ class HoughPreview:
         self.reset_tracking()
 
     def reset_tracking(self):
-        self.dot_tracks.clear()
         self.last_frame_timestamp = None
         self.circles = numpy.empty((0, 3), dtype=float)
         self.center = None
         self.circle_contours = []
+        self.blob_contours = []
+        self.crop_size = None
+        self.raw_circle_count = self.black_circle_count = self.inside_circle_count = 0
+        self.yellow_mask = None
+        self.blob_mask = None
+        self.blob_reference_mask = None
+        self.blob_unchanged_since_timestamp = None
+        self.blob_unchanged_seconds = 0.0
+        self.blob_is_stable = False
         self.dirty = True
 
-    def update_dot_tracks(self, circles, image_centers_px, observation_timestamp):
-        # Match one detection to one track, nearest first, in the original camera image.
-        candidate_track_matches = sorted((float(numpy.linalg.norm(track.image_center - center)), track_index, circle_index)
-                       for track_index, track in enumerate(self.dot_tracks)
-                       for circle_index, center in enumerate(image_centers_px))
-        matched_tracks, matched_circles = set(), set()
-        for track in self.dot_tracks:
-            track.visible = False
-        for center_distance_px, track_index, circle_index in candidate_track_matches:
-            if center_distance_px > self.settings["match_distance_px"]:
-                break
-            if track_index not in matched_tracks and circle_index not in matched_circles:
-                track = self.dot_tracks[track_index]
-                track.circle = circles[circle_index].copy()
-                track.image_center = image_centers_px[circle_index].copy()
-                track.last_seen_timestamp = observation_timestamp
-                track.visible = True
-                track.confirmed |= observation_timestamp - track.first_seen_timestamp >= self.settings["appear_time_ms"] / 1000
-                matched_tracks.add(track_index)
-                matched_circles.add(circle_index)
-        for index, circle in enumerate(circles):
-            if index not in matched_circles:
-                self.dot_tracks.append(_DotTrack(
-                    circle.copy(), image_centers_px[index].copy(), observation_timestamp, observation_timestamp,
-                    confirmed=self.settings["appear_time_ms"] == 0))
-        # An unconfirmed dot loses all progress on its first missed frame.
-        self.dot_tracks = [track for track in self.dot_tracks
-                           if track.visible or (track.confirmed and
-                               observation_timestamp - track.last_seen_timestamp < self.settings["disappear_time_ms"] / 1000)]
+    def update_blob_stability(self, blob_mask, observation_timestamp):
+        """Advance stability only when called for a new camera frame."""
+        if blob_mask.any():
+            matches_reference = False
+            if self.blob_reference_mask is not None:
+                intersection_area_px2 = cv2.countNonZero(cv2.bitwise_and(blob_mask, self.blob_reference_mask))
+                union_area_px2 = cv2.countNonZero(cv2.bitwise_or(blob_mask, self.blob_reference_mask))
+                changed_fraction = 1 - intersection_area_px2 / union_area_px2
+                matches_reference = changed_fraction <= self.settings["blob_max_change_percent"] / 100
+            if matches_reference:
+                self.blob_unchanged_seconds = observation_timestamp - self.blob_unchanged_since_timestamp
+                self.blob_is_stable = self.blob_unchanged_seconds >= self.settings["blob_stable_time_ms"] / 1000
+            else:  # A new or moved die starts a new stability interval.
+                self.blob_reference_mask = blob_mask.copy()
+                self.blob_unchanged_since_timestamp = observation_timestamp
+                self.blob_unchanged_seconds = 0.0
+                self.blob_is_stable = False
+        else:  # No yellow die is visible; discard the previous stability interval.
+            self.blob_reference_mask = None
+            self.blob_unchanged_since_timestamp = None
+            self.blob_unchanged_seconds = 0.0
+            self.blob_is_stable = False
 
-    def update(self, frame, points, reference_size, mask_points=None):
+    def update(self, frame, points, reference_size, mask_points=None, *, region_key=None):
         current_timestamp = time.monotonic()
         has_new_frame = frame is not self.frame
+        region_signature = ((tuple(tuple(point) for point in points), tuple(reference_size),
+                  None if mask_points is None else tuple(tuple(point) for point in mask_points))
+                  if region_key is None else (region_key, tuple(reference_size)))
+        if self.region is not None and region_signature != self.region:
+            self.reset_tracking()
         if self.last_frame_timestamp is not None and current_timestamp - self.last_frame_timestamp > MAX_FRAME_GAP_SECONDS:
             self.reset_tracking()
         if has_new_frame and frame is not None:
             if self.frame is not None and frame.shape != self.frame.shape:
                 self.reset_tracking()
             self.last_frame_timestamp = current_timestamp
-        # Expire missing confirmed dots even when the camera image has not changed.
-        previous_track_count = len(self.dot_tracks)
-        self.dot_tracks = [track for track in self.dot_tracks
-                           if track.visible or
-                           current_timestamp - track.last_seen_timestamp < self.settings["disappear_time_ms"] / 1000]
-        region_signature = (tuple(tuple(point) for point in points), tuple(reference_size),
-                  None if mask_points is None else tuple(tuple(point) for point in mask_points))
-        if not has_new_frame and region_signature == self.region and not self.dirty and len(self.dot_tracks) == previous_track_count:
+        if not has_new_frame and region_signature == self.region and not self.dirty:
             return False
-        else:  # The frame, region, settings, or tracked dots changed.
+        else:  # The frame, region, or settings changed.
             self.frame, self.region, self.dirty = frame, region_signature, False
             self.circles = numpy.empty((0, 3), dtype=float)
             self.center = None
             self.inverse_transform = None
             self.circle_contours = []
+            self.blob_contours = []
+            self.raw_circle_count = self.black_circle_count = self.inside_circle_count = 0
             region_crop = (None if frame is None else
-                           crop_rectangle(frame, points, reference_size, mask_points))
+                           crop_rectangle(frame, points, reference_size, mask_points, output_size=self.crop_size))
             if region_crop is not None:
                 crop, mask, image_to_crop_transform = region_crop
-                grayscale_crop, circles = detect_circles(
-                    crop, mask=mask, **{key: self.settings[key] for key in
-                             ("blur", "distance", "edge", "votes", "min_radius", "max_radius")})
-                circles = filter_circles_hsv(
-                    crop, circles, **{key: self.settings[key] for key in
-                                      ("min_h", "max_h", "min_s", "max_s", "min_v", "max_v", "circle_average")})
+                self.crop_size = mask.shape[1::-1]
+                self.yellow_mask, self.blob_mask = detect_yellow_blob(crop, mask, self.settings)
+                if has_new_frame:
+                    self.update_blob_stability(self.blob_mask, current_timestamp)
+                if self.blob_is_stable:
+                    grayscale_crop, circles = detect_circles(
+                        crop, mask=self.blob_mask, **{key: self.settings[key] for key in
+                                 ("blur", "distance", "edge", "votes", "min_radius", "max_radius")})
+                    self.raw_circle_count = len(circles)
+                    circles = filter_circles_hsv(
+                        crop, circles, **{key: self.settings[key] for key in
+                                          ("min_h", "max_h", "min_s", "max_s", "min_v", "max_v", "circle_average")})
+                    self.black_circle_count = len(circles)
+                    circles = filter_circles_inside_mask(circles, self.blob_mask)
+                    self.inside_circle_count = len(circles)
+                else:  # Moving or missing yellow dice cannot produce pip readings.
+                    grayscale_crop = cv2.bitwise_and(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), self.blob_mask)
+                    circles = numpy.empty((0, 3), dtype=float)
                 self.gray = grayscale_crop
                 self.inverse_transform = numpy.linalg.inv(image_to_crop_transform)
-                if has_new_frame:
-                    image_centers_px = cv2.perspectiveTransform(
-                        circles[:, :2].reshape(-1, 1, 2), self.inverse_transform).reshape(-1, 2) if len(circles) else []
-                    self.update_dot_tracks(circles, image_centers_px, current_timestamp)
-                confirmed_tracks = [track for track in self.dot_tracks if track.confirmed]
-                self.circles = numpy.asarray([track.circle for track in confirmed_tracks], dtype=float).reshape(-1, 3)
-                visible_circles = numpy.asarray(
-                    [track.circle for track in confirmed_tracks if track.visible], dtype=float).reshape(-1, 3)
-                if len(visible_circles):
-                    # Only currently observed, confirmed dots contribute to the roll position.
+                blob_contours, _ = cv2.findContours(self.blob_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                for contour in blob_contours:
+                    image_contour = cv2.perspectiveTransform(contour.astype(numpy.float32), self.inverse_transform)
+                    if numpy.isfinite(image_contour).all() and numpy.abs(image_contour).max() < 1e8:
+                        self.blob_contours.append(image_contour)
+                self.circles = circles
+                if len(circles):
+                    # Use only the dots detected in this frame for the roll position.
                     center = cv2.perspectiveTransform(
-                        visible_circles[:, :2].mean(axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
+                        circles[:, :2].mean(axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
                     if numpy.isfinite(center).all():
                         self.center = tuple(float(value) for value in center)
                 angles = numpy.linspace(0, 2 * numpy.pi, 64, endpoint=False)
                 unit_circle = numpy.column_stack((numpy.cos(angles), numpy.sin(angles)))
-                for x, y, radius in self.circles:
+                for x, y, radius in circles:
                     contour = cv2.perspectiveTransform(
                         (unit_circle * radius + [x, y]).reshape(-1, 1, 2), self.inverse_transform)
                     if numpy.isfinite(contour).all() and numpy.abs(contour).max() < 1e8:
                         self.circle_contours.append(contour)
                 if self.show_preview:
+                    yellow_preview = cv2.cvtColor(numpy.hstack((self.yellow_mask, self.blob_mask)), cv2.COLOR_GRAY2BGR)
+                    blob_state = "ready" if self.blob_is_stable else "waiting"
+                    blob_label = (f"Yellow HSV | Filled blob: {self.blob_unchanged_seconds:.3f} s / "
+                                  f"{self.settings['blob_stable_time_ms'] / 1000:.3f} s ({blob_state})")
+                    cv2.putText(yellow_preview, blob_label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.5, (0, 255, 0), 1, cv2.LINE_AA)
+                    self.windows[self.YELLOW_WINDOW].show_image(yellow_preview)
                     overlay = crop.copy()
-                    # Yellow shows raw candidates for tuning; green shows accepted dots.
-                    for x, y, radius in numpy.rint(circles).astype(int):
-                        cv2.circle(overlay, (x, y), radius, (0, 255, 255), 1, cv2.LINE_AA)
+                    # Green shows dots detected in this frame.
                     for index, (x, y, radius) in enumerate(numpy.rint(self.circles).astype(int), 1):
                         cv2.circle(overlay, (x, y), radius, (0, 255, 0), 1, cv2.LINE_AA)
                         cv2.circle(overlay, (x, y), 1, (0, 0, 255), -1, cv2.LINE_AA)
                         cv2.putText(overlay, str(index), (x + radius + 2, y),
                                     cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1, cv2.LINE_AA)
                     overlay = cv2.bitwise_and(overlay, overlay, mask=mask)
-                    label = f"Candidates: {len(circles)} | Confirmed dots: {len(self.circles)}"
+                    label = (f"Hough: {self.raw_circle_count} | Black: {self.black_circle_count} | "
+                             f"Inside: {self.inside_circle_count}")
                     (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
                     cv2.rectangle(overlay, (4, 22 - height - 4), (12 + width, 26 + baseline), (0, 0, 0), -1)
                     cv2.putText(overlay, label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,
@@ -383,15 +441,22 @@ class HoughPreview:
                     message = "Waiting for camera frame" if frame is None else "Draw circle > bowl_tip"
                     cv2.putText(grayscale_crop, message, (15, 100),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
+                    self.windows[self.YELLOW_WINDOW].show_image(grayscale_crop)
                     self.windows[self.GRAY_WINDOW].show_image(grayscale_crop)
                     self.windows[self.CIRCLE_WINDOW].show_image(cv2.cvtColor(grayscale_crop, cv2.COLOR_GRAY2BGR))
             return True
 
     def draw_circles(self, image):
-        """Draw accepted crop circles back onto their original camera positions."""
+        """Draw the currently detected pips in red."""
         for contour in self.circle_contours:
             cv2.polylines(image, [contour.round().astype(numpy.int32)], True,
-                          (0, 0, 255), 2, cv2.LINE_AA)
+                          (0, 0, 255), 1, cv2.LINE_AA)
+
+    def draw_blob(self, image):
+        """Draw the die silhouette even while it is waiting to become stable."""
+        for contour in self.blob_contours:
+            cv2.polylines(image, [contour.round().astype(numpy.int32)], True,
+                          (255, 255, 0), 1, cv2.LINE_AA)
 
     def close(self):
         for window in self.windows.values():

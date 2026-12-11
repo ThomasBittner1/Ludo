@@ -42,6 +42,8 @@ MODEL_CIRCLE_RADIUS_PX = 4.5
 DICE_READ_STABLE_SECONDS = 0.2
 PREPLAN_POSITION_TOLERANCE_MM = 3.0
 PREPLAN_TIMEOUT_SECONDS = 600.0
+PIECE_PLAN_MAX_RETRIES = 10
+PIECE_PLAN_RETRY_DELAY_SECONDS = 0.3
 DICE_PLAN_TIMEOUT_SECONDS = 120.0
 DICE_PLAN_OFFSET_TOLERANCE_DEGREES = 0.1
 
@@ -233,7 +235,8 @@ class BoardWindow(board_preview.BoardWindow):
     def piece_settings(self):
         settings = super().piece_settings()
         return {**settings,
-                "display_elements": {"contours": False, "lines": False,
+                "display_elements": {"contours": False, "axes": False, "bounds": False,
+                                     "base_edges": False, "midpoints": False,
                                      "labels": False, "detected_base_centers": False, "tracked_base_centers": True},
                 "blend_percents": {color: 0 for color in settings["colors"]}}
 
@@ -593,9 +596,8 @@ class BoardWindow(board_preview.BoardWindow):
                     and dice_window.frame_received_timestamp > self.dice_observation_cutoff_timestamp):
                 if dice_window.sequence > self.last_checked_dice_sequence:
                     self.last_checked_dice_sequence = dice_window.sequence
-                    tracks = dice_window.hough_preview.dot_tracks
-                    dice_value = len(tracks)
-                    if 1 <= dice_value <= 6 and all(track.visible and track.confirmed for track in tracks):
+                    dice_value = len(dice_window.hough_preview.circles)
+                    if 1 <= dice_value <= 6:
                         if dice_value == self.candidate_dice_value:
                             if (dice_window.frame_received_timestamp - self.candidate_dice_value_first_seen_timestamp
                                   >= DICE_READ_STABLE_SECONDS):
@@ -604,9 +606,9 @@ class BoardWindow(board_preview.BoardWindow):
                         else:  # A different dice value has appeared; restart its stability timer.
                             self.candidate_dice_value = dice_value
                             self.candidate_dice_value_first_seen_timestamp = dice_window.frame_received_timestamp
-                    else:  # The pip count is invalid or its tracks are not stable yet.
+                    else:  # The current frame does not contain a valid pip count.
                         self.candidate_dice_value = None
-                        self.show_status_message("Waiting for all dice pips to stabilize.")
+                        self.show_status_message("Waiting to detect 1 to 6 dice pips.")
             else:  # Wait for a dice observation newer than the cutoff.
                 self.candidate_dice_value = None
                 self.show_status_message("Waiting for a fresh dice observation.")
@@ -628,27 +630,27 @@ class BoardWindow(board_preview.BoardWindow):
                         try:
                             plan_response = plan_future.result()
                         except Exception as error:
-                            raise RuntimeError(
-                                f"{piece_plan['description']}: planning failed for roll {self.dice_value}: {error}") from error
-                        if has_no_value(plan_response):
-                            raise RuntimeError(f"{piece_plan['description']}: no plan was returned for roll {self.dice_value}.")
-                        if not plan_response.success or not plan_response.plan_id:
-                            raise RuntimeError(
-                                f"{piece_plan['description']}: planning failed for roll {self.dice_value}: {plan_response.message}")
-                        for planned_dice_value, unused_piece_plan in self.piece_plans_by_dice_value.items():
-                            if planned_dice_value != self.dice_value and has_value(unused_piece_plan.get("plan_future")):
-                                self.sender.cancel_piece_plan(unused_piece_plan["plan_future"])
-                        piece_plan["plan_future"] = None
-                        self.piece_plans_by_dice_value = {self.dice_value: piece_plan}
-                        self.use_existing_dice_value = False
-                        self.selected_game_moves = list(piece_plan["game_moves"])
-                        self.selected_piece_plan_id = plan_response.plan_id
-                        self.board_observation_cutoff_timestamp = time.monotonic()
-                        self.last_checked_observation_sequence = self.observation_sequence
-                        self.set_state(State.moving_piece)
-                        message = f"{self.current_player.capitalize()} rolled {self.dice_value}."
-                        self.show_status_message(message)
-                        logging.info("%s", message)
+                            plan_response = None
+                            planning_error = str(error)
+                        else:  # The planning future completed without raising an exception.
+                            planning_error = plan_response.message if has_value(plan_response) else "No planning response received."
+                        if has_value(plan_response) and plan_response.success and plan_response.plan_id:
+                            for planned_dice_value, unused_piece_plan in self.piece_plans_by_dice_value.items():
+                                if planned_dice_value != self.dice_value and has_value(unused_piece_plan.get("plan_future")):
+                                    self.sender.cancel_piece_plan(unused_piece_plan["plan_future"])
+                            piece_plan["plan_future"] = None
+                            self.piece_plans_by_dice_value = {self.dice_value: piece_plan}
+                            self.use_existing_dice_value = False
+                            self.selected_game_moves = list(piece_plan["game_moves"])
+                            self.selected_piece_plan_id = plan_response.plan_id
+                            self.board_observation_cutoff_timestamp = time.monotonic()
+                            self.last_checked_observation_sequence = self.observation_sequence
+                            self.set_state(State.moving_piece)
+                            message = f"{self.current_player.capitalize()} rolled {self.dice_value}."
+                            self.show_status_message(message)
+                            logging.info("%s", message)
+                        else:  # Rebuild a failed plan from a newer observation before trying again.
+                            self.retry_piece_move_plan(piece_plan, planning_error)
                     else:  # The selected piece plan is still being calculated.
                         if helpers.has_timed_out(piece_plan["planning_deadline_timestamp"]):
                             raise RuntimeError(f"{piece_plan['description']}: planning timed out for roll {self.dice_value}.")
@@ -832,9 +834,35 @@ class BoardWindow(board_preview.BoardWindow):
                     self.append_service_message(
                         f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}: {message}")
 
-    def prepare_piece_moves(self, dice_values=range(1, 7)):
+    def retry_piece_move_plan(self, piece_plan, planning_error):
+        retry_counter = piece_plan.get("planning_retry_counter", 0)
+        if retry_counter >= PIECE_PLAN_MAX_RETRIES:
+            raise RuntimeError(
+                f"{piece_plan['description']}: planning failed for roll {self.dice_value} "
+                f"after {retry_counter} retries: {planning_error}")
+        retry_cutoff_timestamp = piece_plan.setdefault(
+            "planning_retry_cutoff_timestamp", time.monotonic() + PIECE_PLAN_RETRY_DELAY_SECONDS)
+        if (has_value(self.board_observation_received_timestamp)
+                and self.board_observation_received_timestamp > retry_cutoff_timestamp):
+            observed_pieces = self.observe_pieces_for_planning()
+            if has_value(observed_pieces):
+                retry_plan = self.build_piece_plan_option(piece_plan["game_moves"], observed_pieces)
+                retry_plan["planning_retry_counter"] = retry_counter + 1
+                self.discard_piece_plans()
+                self.piece_plans_by_dice_value = {self.dice_value: retry_plan}
+                self.append_service_message(
+                    f"Retrying piece planning {retry_counter + 1}/{PIECE_PLAN_MAX_RETRIES}: "
+                    f"{retry_plan['description']}. Previous failure: {planning_error}")
+                self.request_piece_move_plan(self.dice_value)
+        else:  # Keep the failed plan until an observation newer than the retry cutoff arrives.
+            self.show_status_message(
+                f"Rolled {self.dice_value}; waiting for a fresh board observation for planning retry "
+                f"{retry_counter + 1}/{PIECE_PLAN_MAX_RETRIES}.")
+
+    def observe_pieces_for_planning(self):
+        """Collect a fresh, complete observation matching the modeled board fields."""
         board_observation_received_timestamp = self.board_observation_received_timestamp
-        moves_prepared = False
+        observed_pieces = None
         observed_fields_by_color = None
         if (self.piece_detection_enabled
                 and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)):
@@ -842,14 +870,14 @@ class BoardWindow(board_preview.BoardWindow):
         if (has_value(observed_fields_by_color) and all(
                 set(observed_fields_by_color[color]) == set(field_indices)
                 for color, field_indices in self.piece_fields_by_color.items())):
-            observed_pieces = {}
+            observed_pieces_by_identity = {}
             all_pieces_observed = True
             for color, field_indices in self.piece_fields_by_color.items():
                 for index, field in enumerate(field_indices):
                     if field >= 0:
                         piece = self.observed_piece(color, index)
                         if has_value(piece):
-                            observed_pieces[color, index] = piece
+                            observed_pieces_by_identity[color, index] = piece
                         else:  # The modeled piece cannot be observed yet.
                             self.show_status_message(f"Waiting to observe {color} at field {field}.")
                             all_pieces_observed = False
@@ -857,14 +885,20 @@ class BoardWindow(board_preview.BoardWindow):
                 if not all_pieces_observed:
                     break
             if all_pieces_observed:
-                piece_plan_options_by_dice_value = {}
-                for dice_value in dice_values:
-                    game_moves = self.choose_turn_moves(dice_value)
-                    piece_plan_options_by_dice_value[dice_value] = self.build_piece_plan_option(game_moves, observed_pieces)
-                self.piece_plans_by_dice_value = piece_plan_options_by_dice_value
-                moves_prepared = True
+                observed_pieces = observed_pieces_by_identity
         else:  # During rolling, defer changed-field recovery until the dice value is confirmed.
             self.show_status_message("Waiting for a fresh board observation matching the modeled fields to prepare moves.")
+        return observed_pieces
+
+    def prepare_piece_moves(self, dice_values=range(1, 7)):
+        observed_pieces = self.observe_pieces_for_planning()
+        moves_prepared = has_value(observed_pieces)
+        if moves_prepared:
+            piece_plan_options_by_dice_value = {}
+            for dice_value in dice_values:
+                game_moves = self.choose_turn_moves(dice_value)
+                piece_plan_options_by_dice_value[dice_value] = self.build_piece_plan_option(game_moves, observed_pieces)
+            self.piece_plans_by_dice_value = piece_plan_options_by_dice_value
         return moves_prepared
 
     def piece_ids(self):

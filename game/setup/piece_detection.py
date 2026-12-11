@@ -39,8 +39,11 @@ COLOR_BGR = {"yellow": (0, 255, 255), "blue": (255, 0, 0),
              "green": (0, 255, 0), "red": (0, 0, 255)}
 DISPLAY_ELEMENTS = (
     ("contours", "Contours"),
-    ("lines", "lines"),
-    ("labels", "labels"),
+    ("axes", "Mirror axes"),
+    ("bounds", "Bounding boxes"),
+    ("base_edges", "Base edges"),
+    ("midpoints", "Height midpoints"),
+    ("labels", "Dimensions"),
     ("detected_base_centers", "Detected base centers"),
     ("tracked_base_centers", "Tracked base centers"),
 )
@@ -164,7 +167,8 @@ def normalize_display_settings(settings):
     settings = settings if isinstance(settings, dict) else {}
     display = settings.get("display_elements", {})
     display = dict(display) if isinstance(display, dict) else {}
-    display.setdefault("lines", any(display.get(key, True) for key in ("axes", "bounds", "base_edges")))
+    for key in ("axes", "bounds", "base_edges", "midpoints"):
+        display.setdefault(key, display.get("lines", True))
     display.setdefault("labels", display.get("dimensions", True))
     display.setdefault("detected_base_centers", display.pop("base_centers", True))
     enabled_colors = settings.get("enabled_colors", {})
@@ -426,7 +430,7 @@ def draw_rectangle_measurements(image, rectangle, measurement, *,
         cv2.line(image, tuple(divider[0]), tuple(divider[1]), (180, 180, 180), 1, cv2.LINE_AA)
     if show_base_edge and measurement.base_edge is not None:
         edge = measurement.base_edge.round().astype(numpy.int32)
-        cv2.line(image, tuple(edge[0]), tuple(edge[1]), (255, 0, 255), 5, cv2.LINE_AA)
+        cv2.line(image, tuple(edge[0]), tuple(edge[1]), (255, 0, 255), 1, cv2.LINE_AA)
     if show_labels:
         label = (f"W:{measurement.width:.0f} H:{measurement.height:.0f} "
                  f"ratio:{measurement.height / measurement.width:.2f}")
@@ -453,9 +457,7 @@ class DetectedContour:
 def detection_preview(frame, colors, *, region=None, display_elements=None,
                       enabled_colors=None, blend_percents=None, field_centers_px=()):
     """Check enabled colors and draw diagnostics and detected base centers."""
-    display = {key: True for key, _label in DISPLAY_ELEMENTS}
-    if display_elements is not None:
-        display.update(display_elements)
+    display = normalize_display_settings({"display_elements": display_elements})["display_elements"]
     enabled_colors = enabled_colors if enabled_colors is not None else {}
     blend_percents = blend_percents if blend_percents is not None else {}
     active_colors = {color: values for color, values in colors.items() if enabled_colors.get(color, True)}
@@ -503,13 +505,13 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
         if detection.rectangle is not None:
             if detection.measurement is not None:
                 draw_rectangle_measurements(
-                    annotated_frame, detection.rectangle, detection.measurement, show_midpoint=display["lines"],
-                    show_base_edge=display["lines"], show_labels=display["labels"])
-            if display["lines"]:
+                    annotated_frame, detection.rectangle, detection.measurement, show_midpoint=display["midpoints"],
+                    show_base_edge=display["base_edges"], show_labels=display["labels"])
+            if display["bounds"]:
                 corners = detection.rectangle.round().astype(numpy.int32)
-                cv2.polylines(annotated_frame, [corners], True, (0, 255, 255), 2, cv2.LINE_AA)
-        if display["lines"] and detection.axis is not None:
-            cv2.line(annotated_frame, detection.axis.start, detection.axis.end, (255, 255, 0), 2, cv2.LINE_AA)
+                cv2.polylines(annotated_frame, [corners], True, (0, 255, 255), 1, cv2.LINE_AA)
+        if display["axes"] and detection.axis is not None:
+            cv2.line(annotated_frame, detection.axis.start, detection.axis.end, (255, 255, 0), 1, cv2.LINE_AA)
     pieces = []
     for detection in detections:
         if detection.center is not None:
@@ -640,7 +642,7 @@ class ControlsDialog(QtWidgets.QWidget):
             self.display_checkboxes[key] = checkbox
             checkboxes.addWidget(checkbox, index // 2, index % 2)
         self.display_layout.addLayout(checkboxes)
-        layout.addWidget(display_group)
+        self.display_layout.addStretch()
         settings_tabs = QtWidgets.QTabWidget()
         layout.addWidget(settings_tabs, 1)
         self.tabs = QtWidgets.QTabWidget()
@@ -695,6 +697,7 @@ class ControlsDialog(QtWidgets.QWidget):
         shared_scroll.setWidgetResizable(True)
         shared_scroll.setWidget(shared_controls)
         settings_tabs.addTab(shared_scroll, "All piece colors")
+        settings_tabs.addTab(display_group, "Display")
 
         buttons = QtWidgets.QHBoxLayout()
         for label, signal in (("Save (S)", self.save_requested), ("Reload (R)", self.reload_requested)):

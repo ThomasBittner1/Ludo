@@ -52,11 +52,11 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         self.calibration_window.setWindowTitle("Dice calibration")
         self.calibration_window.resize(650, 850)
         calibration_layout = QtWidgets.QVBoxLayout(self.calibration_window)
-        tabs = QtWidgets.QTabWidget()
-        calibration_layout.addWidget(tabs)
+        self.calibration_tabs = QtWidgets.QTabWidget()
+        calibration_layout.addWidget(self.calibration_tabs)
         for name, window in self.hough_preview.windows.items():
-            window.setParent(tabs)
-            tabs.addTab(window, name.removeprefix("Dice - "))
+            window.setParent(self.calibration_tabs)
+            self.calibration_tabs.addTab(window, name.removeprefix("Dice - "))
         self.hough_preview.show_preview = True
         calibration_buttons = QtWidgets.QHBoxLayout()
         for label, callback in (("Save (S)", self.save_calibration), ("Reload (R)", self.load_detection_settings)):
@@ -75,6 +75,21 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
         offset_layout.addWidget(self.offset_controls)
         self.image.drawing_mode_changed.connect(self.on_drawing_mode_changed)
+
+    def create_display_tab(self):
+        display_tab = QtWidgets.QWidget()
+        display_layout = QtWidgets.QVBoxLayout(display_tab)
+        display_layout.addWidget(QtWidgets.QLabel("Show these layers in the main preview:"))
+        self.display_checkboxes = {}
+        for attribute, action in self.display_actions.items():
+            checkbox = QtWidgets.QCheckBox(action.text())
+            checkbox.setChecked(action.isChecked())
+            checkbox.toggled.connect(action.setChecked)
+            action.toggled.connect(checkbox.setChecked)
+            display_layout.addWidget(checkbox)
+            self.display_checkboxes[attribute] = checkbox
+        display_layout.addStretch()
+        self.calibration_tabs.addTab(display_tab, "Display")
 
     def save_calibration(self):
         try:
@@ -100,6 +115,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
                 self.shortcuts.append(shortcut)
         self.create_calibration_menus()
         self.create_dice_view_menu()
+        self.create_display_tab()
         self.window_actions = {}
         windows_menu = self.menuBar().addMenu("&Windows")
         for label, window in (("Dice calibration", self.calibration_window),

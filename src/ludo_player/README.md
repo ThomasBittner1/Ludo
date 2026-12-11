@@ -23,6 +23,9 @@ position without smoothing, prediction or a matching-distance cutoff.
 Each color's calibration tab has its own **Mask cleanup** and **Contour filters**.
 Changing or saving blue's filters leaves the other colors' filters unchanged.
 Mirror axis, base center, and tracking controls remain under **All piece colors**.
+The **Display** tab independently switches contours, mirror axes, bounding boxes,
+base edges, height midpoints, dimensions, and detected/tracked centers. Piece lines
+use thin one-pixel strokes; hiding overlays leaves detection and tracking active.
 
 If a colored contour exceeds **Maximum area**, each mapped field center
 inside that contour and its colored mask becomes a detected base center of
@@ -168,9 +171,29 @@ success, it resets dice tracking and changes the state to `checking_dice`.
 
 ### Checking: accept a value and select its plan
 
+The shared dice detector first thresholds the yellow body in HSV inside the bowl
+region and fills its largest outer contour, including the black pip holes. It waits
+for that filled blob to remain stable across new frames for 0.01 seconds before
+looking for black circles completely inside it. The **Yellow blob** calibration tab
+shows the HSV mask, filled silhouette, and unchanged duration, with separate yellow
+HSV limits, minimum area, stable-time, and outline-change controls. By default, up
+to 5% silhouette change relative to a fixed reference is allowed for camera noise;
+zero requires an identical outline. Movement, disappearance, camera gaps, and region
+or detector-setting changes clear blob stability and detected pips.
+The main dice view shows the die outline in cyan and currently detected pips in red,
+with stable-time and detected-pip counts. Dots appear and disappear with each frame;
+there are no per-dot confirmation or disappearance timers. The outline
+and pips use one-pixel outlines and can be toggled separately in the calibration
+**Display** tab or View menu; both controls stay synchronized. The Hough calibration preview
+also reports counts after Hough detection, black HSV filtering, and blob containment.
+Per-frame ArUco pose jitter does not reset detection: the region identity uses the
+saved world-space bowl corners, and its rectified pixel size stays fixed until a
+region, settings, or image-resolution change.
+
 `handle_checking_dice()` waits for fresh camera observations. It counts the
-tracked pips and requires them to be visible and confirmed. The count must
+currently detected pips. The count must be between 1 and 6 and
 remain consistent for at least 0.2 seconds before becoming `dice_value`.
+Yellow settings save alongside the existing pip settings.
 
 For our example, it accepts three and waits for the plan stored under
 `piece_plans_by_dice_value[3]`. Once that plan succeeds, it cancels unused
@@ -279,6 +302,12 @@ Pieces already on the path can move on other rolls. If a roll has no legal move
 (including rolls 1–5 with all pieces at home), the game sends no piece-planning or
 execution request, cancels unused prepared outcomes, and finishes the turn.
 The existing extra-roll rule for a six still applies.
+If the selected piece plan fails before execution, the game allows up to 10 retries
+after the initial attempt. Each retry waits at least 0.3 seconds for a newer complete
+board observation matching the modeled fields, then rebuilds all measured positions
+while preserving the chosen move and capture sequence. Unused plans are discarded.
+Retry progress and the previous failure are logged; exhausting the budget stops the
+game with the final reason. Execution failures and planning timeouts still stop immediately.
 On a six, a move into the finish area takes priority. Otherwise, an own piece on
 the start field is moved first when legal, freeing the start; if that move is blocked,
 another legal board move is chosen. When the start is free or occupied by an opponent,

@@ -29,6 +29,7 @@ DISPLAY_DEFAULTS = {
     "show_robot_base": True,
     "show_bowl_outlines": True,
     "show_joint_offsets": True,
+    "show_dice_blob": True,
     "show_dice_pips": True,
     "show_fps": True,
 }
@@ -176,6 +177,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             ("Robot base and axes", "show_robot_base", None),
             ("Bowl outlines", "show_bowl_outlines", None),
             ("Joint offset markers", "show_joint_offsets", "B"),
+            ("Yellow die outline", "show_dice_blob", None),
             ("Dice pips", "show_dice_pips", None),
             ("FPS", "show_fps", None),
         ))
@@ -235,14 +237,17 @@ class DiceWindow(preview_dialog.PreviewWindow):
             if self.show_fps:
                 labels.append(f"FPS: {0.0 if self.paused else self.fps:.1f}")
             pip_preview = self.hough_preview
+            if self.show_dice_blob:
+                pip_preview.draw_blob(preview)
+                blob_state = "ready" if pip_preview.blob_is_stable else "waiting"
+                labels.append(f"Yellow die: {blob_state} ({pip_preview.blob_unchanged_seconds:.3f} s)")
             if self.show_dice_pips:
-                pip_preview.draw_circles(preview)
-                if len(pip_preview.circles):
-                    labels.append(f"Dots: {len(pip_preview.circles)}")
+                labels.append(f"Pips: {len(pip_preview.circles)} detected")
                 if pip_preview.center is not None:
                     center = tuple(int(round(value)) for value in pip_preview.center)
                     cv2.circle(preview, center, 7, (0, 0, 0), -1, cv2.LINE_AA)
                     cv2.circle(preview, center, 5, (255, 0, 0), -1, cv2.LINE_AA)
+                pip_preview.draw_circles(preview)
             for index, label in enumerate(labels):
                 preview_dialog.draw_label(preview, label, (10, 30 + index * 36))
             self.show_frame(preview)
@@ -278,7 +283,11 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def update_hough_preview(self):
         points = self.image.image_points("bowl_tip")
         circle = self.image.image_circle_points("bowl_tip")
-        return self.hough_preview.update(self.frame, points, self.image.reference_size, mask_points=circle)
+        # World-space edits reset detection; tiny per-frame pose-estimation changes do not.
+        region_key = (tuple(tuple(point) for point in self.image.circles["bowl_tip"]),
+                      self.image.heights["bowl_tip"])
+        return self.hough_preview.update(self.frame, points, self.image.reference_size,
+                                         mask_points=circle, region_key=region_key)
 
     def update_robot_controls(self):
         """Allow calibration windows to process manual robot actions."""
