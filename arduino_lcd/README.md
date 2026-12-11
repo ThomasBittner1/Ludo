@@ -69,8 +69,14 @@ form the corners and straight lines around the outside of the 20×4 display:
 ```
 
 The seven **Border** buttons select **lines** (the custom frame above) or **1**–**6**.
-A digit fills every outside cell, including the corners, with that digit. Selecting
-a border blinks only the border three times, keeping the centered text visible.
+A digit replaces only the four corners; the horizontal and vertical border lines
+remain in place. Selecting **1**–**5** blinks only the four corners twice, with
+0.3 seconds visible and 0.15 seconds hidden per blink. The lines and centered text
+stay visible throughout.
+Selecting **lines** restores the custom corner characters immediately without blinking.
+Selecting **6** blinks the backlight five times instead, with 0.1 seconds in its normal
+state and 0.05 seconds inverted per blink, restoring
+the checkbox's backlight setting after each blink. The text and corner digits stay drawn.
 The selected border is also restored after reconnection.
 
 **Clear display** empties the two inner lines while preserving the border.

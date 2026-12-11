@@ -36,16 +36,16 @@ class LcdWorker(QtCore.QThread):
                 text_rows, columns=lcd_device.LCD_COLUMNS - 2, row_count=lcd_device.LCD_ROWS - 2)
             if center_text:
                 content_rows = tuple(row.strip().center(lcd_device.LCD_COLUMNS - 2) for row in content_rows)
+            horizontal_border = "─" * (lcd_device.LCD_COLUMNS - 2)
             if self.border_style == "lines":
-                horizontal_border = "─" * (lcd_device.LCD_COLUMNS - 2)
-                display_rows = ("┌" + horizontal_border + "┐",
-                                *("│" + row + "│" for row in content_rows),
-                                "└" + horizontal_border + "┘")
-            else:  # The selected digit fills every cell of the border.
-                border_row = self.border_style * lcd_device.LCD_COLUMNS
-                display_rows = (border_row,
-                                *(self.border_style + row + self.border_style for row in content_rows),
-                                border_row)
+                top_corners = ("┌", "┐")
+                bottom_corners = ("└", "┘")
+            else:  # The selected digit replaces only the four corners.
+                top_corners = (self.border_style, self.border_style)
+                bottom_corners = top_corners
+            display_rows = (top_corners[0] + horizontal_border + top_corners[1],
+                            *("│" + row + "│" for row in content_rows),
+                            bottom_corners[0] + horizontal_border + bottom_corners[1])
         else:  # The caller uses the full LCD without a border.
             display_rows = lcd_device.format_display_rows(text_rows)
         return display_rows
@@ -75,19 +75,34 @@ class LcdWorker(QtCore.QThread):
         return not self.isInterruptionRequested()
 
     def blink_display(self, lcd_connection, display_rows, *, blink_border=False):
+        blink_count = 2 if blink_border else 3
+        visible_duration_ms = 300 if blink_border else 200
+        hidden_duration_ms = 150 if blink_border else 100
         if blink_border:
-            blank_row = " " * lcd_device.LCD_COLUMNS
-            hidden_rows = (blank_row, *(" " + row[1:-1] + " " for row in display_rows[1:-1]), blank_row)
+            hidden_rows = (" " + display_rows[0][1:-1] + " ",
+                           *display_rows[1:-1],
+                           " " + display_rows[-1][1:-1] + " ")
         else:  # Only the text blinks; the selected border stays visible.
             hidden_rows = self.format_text_rows(())
-        for _blink in range(3):
-            self.msleep(200)
+        for _blink in range(blink_count):
+            self.msleep(visible_duration_ms)
             if not self.isInterruptionRequested():
                 lcd_connection.write_rows(*hidden_rows)
-                self.msleep(100)
+                self.msleep(hidden_duration_ms)
                 # Restore the display even if shutdown was requested while hidden.
                 lcd_connection.write_rows(*display_rows)
             else:  # The worker is closing; leave the display visible.
+                break
+
+    def blink_backlight(self, lcd_connection):
+        for _blink in range(5):
+            self.msleep(100)
+            if not self.isInterruptionRequested():
+                lcd_connection.backlight(not self.desired_backlight_enabled)
+                self.msleep(50)
+                # Restore the setting even if shutdown was requested during the blink.
+                lcd_connection.backlight(self.desired_backlight_enabled)
+            else:  # The worker is closing; leave the backlight setting unchanged.
                 break
 
     def collect_pending_state(self):
@@ -141,7 +156,10 @@ class LcdWorker(QtCore.QThread):
                                 self.border_style = value
                                 display_rows = self.format_text_rows(self.desired_rows)
                                 lcd_connection.write_rows(*display_rows)
-                                self.blink_display(lcd_connection, display_rows, blink_border=True)
+                                if self.border_style == "6":
+                                    self.blink_backlight(lcd_connection)
+                                elif self.border_style in BORDER_STYLES[1:]:
+                                    self.blink_display(lcd_connection, display_rows, blink_border=True)
                                 lcd_connection.verify()
                                 self.message.emit(f"Border {value} selected; LCD readback verified.")
                             elif command != "status":
