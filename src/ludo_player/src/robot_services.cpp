@@ -242,7 +242,8 @@ void RobotMotion::move_gripper_to_joint_position(double gripper_joint_position_m
         throw std::runtime_error("Gripper did not complete the requested movement.");
 }
 
-void RobotMotion::set_planning_start(planning_scene::PlanningScene& planning_scene, bool start_from_home)
+void RobotMotion::set_planning_start(planning_scene::PlanningScene& planning_scene, bool start_from_home,
+                                     const std::string& expected_gripper_pose)
 {
     auto& planning_start_state = planning_scene.getCurrentStateNonConst();
     if (start_from_home)
@@ -251,8 +252,8 @@ void RobotMotion::set_planning_start(planning_scene::PlanningScene& planning_sce
             throw std::runtime_error("The home joint positions are not configured.");
         planning_start_state.setToDefaultValues();
         planning_start_state.setVariablePositions(home_joint_radians_);
-        // Nominal preplanning value; execution refreshes the approach for a different actual opening.
-        planning_start_state.setVariablePosition("gripper_left_joint", gripper_joint_target("open_piece"));
+        // Lookahead starts with the opening left by the preceding task.
+        planning_start_state.setVariablePosition("gripper_left_joint", gripper_joint_target(expected_gripper_pose));
     }
     else
     {
@@ -351,7 +352,7 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     }
     std::vector<std::shared_ptr<MotionTask>> motion_tasks;
     auto initial_planning_scene = scene_.environment_scene(arm_interface_.getRobotModel());
-    set_planning_start(*initial_planning_scene, request.start_from_home);
+    set_planning_start(*initial_planning_scene, request.start_from_home, "open_dice");
     planning_scene::PlanningSceneConstPtr planning_scene_before_move = initial_planning_scene;
     for (const auto& move : request.moves)
     {
@@ -611,6 +612,22 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
             }
             else // Match MoveIt's action-result handling, including successful contact stops.
                 move_gripper_to_joint_position(target_joint_position_m, false);
+            if (subtrajectory_solution->creator()->name() == "Open gripper")
+            {
+                // The controller can report success before reaching its target opening.
+                const auto opening_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                while (true)
+                {
+                    const auto actual_state = arm_interface_.getCurrentState(0.1);
+                    if (actual_state && std::abs(actual_state->getVariablePosition("gripper_left_joint") -
+                                                 target_joint_position_m) <= 0.0005)
+                        break;
+                    if (std::chrono::steady_clock::now() >= opening_deadline_timestamp)
+                        throw std::runtime_error("Open gripper: measured opening did not reach its target within 2 seconds.");
+                    if (!rclcpp::sleep_for(std::chrono::milliseconds(20)))
+                        throw std::runtime_error("Open gripper: interrupted while waiting for the measured opening.");
+                }
+            }
         }
         else if (trajectory && !trajectory->empty())
         {
@@ -864,7 +881,7 @@ srv::RollDicePlan::Response RobotMotion::roll_dice_plan(const srv::RollDicePlan:
     }
     geometry_msgs::msg::Point release_position_m;
     auto initial_planning_scene = scene_.dice_scene(arm_interface_.getRobotModel(), release_position_m);
-    set_planning_start(*initial_planning_scene, request.start_from_home);
+    set_planning_start(*initial_planning_scene, request.start_from_home, "release_piece");
     std::vector<std::shared_ptr<MotionTask>> motion_tasks;
     motion_tasks.push_back(prepare_dice_task(request, initial_planning_scene, release_position_m, plan_id));
     std::lock_guard<std::mutex> lock(plan_state_mutex_);

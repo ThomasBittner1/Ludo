@@ -372,7 +372,7 @@ class PieceSender:
                        if operation_description else self.ros_initialization_error)
         return message
 
-    def submit_piece_plan(self, move_messages):
+    def submit_piece_plan(self, move_messages, *, start_from_home=True):
         """Send one or two already-built PieceMove messages; return the planning future."""
         if has_no_value(self.node):
             raise RuntimeError(self.ros_initialization_error)
@@ -386,7 +386,7 @@ class PieceSender:
 
         plan_request = ludo_player.srv.MovePiecePlan.Request()
         plan_request.plan_id = uuid.uuid4().hex
-        plan_request.start_from_home = True
+        plan_request.start_from_home = start_from_home
         # Messages already contain ROS units. Submit them without rebuilding or converting.
         plan_request.moves = move_messages
         plan_future = self.piece_plan_client.call_async(plan_request)
@@ -483,14 +483,14 @@ class PieceSender:
         plan_request.joint_offsets = numpy.deg2rad(offsets_degrees).tolist()
         return plan_request
 
-    def submit_dice_plan(self, pickup_position_m, *, joint_offsets_degrees):
-        """Plan a dice motion from home without executing it."""
+    def submit_dice_plan(self, pickup_position_m, *, joint_offsets_degrees, start_from_home=True):
+        """Plan a dice motion from home or the live state without executing it."""
         if has_no_value(self.node):
             raise RuntimeError(self.ros_initialization_error)
         if not self.dice_plan_client.service_is_ready():
             raise RuntimeError("The dice planning service is unavailable.")
         plan_request = self.build_dice_plan_request(pickup_position_m, joint_offsets_degrees=joint_offsets_degrees,
-                                                    start_from_home=True)
+                                                    start_from_home=start_from_home)
         print(f"sending service /roll_dice_plan: plan_id={plan_request.plan_id}, "
               f"pickup={list(pickup_position_m)} (world m)", flush=True)
         plan_future = self.dice_plan_client.call_async(plan_request)

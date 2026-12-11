@@ -447,7 +447,8 @@ class BoardWindow(board_preview.BoardWindow):
                                             player=dice_plan.get("player"))
 
     def request_dice_plan(self, dice_position_m, joint_offsets_degrees, *, planned_in_advance=False, player=None):
-        plan_future = self.sender.submit_dice_plan(dice_position_m, joint_offsets_degrees=joint_offsets_degrees)
+        plan_future = self.sender.submit_dice_plan(
+            dice_position_m, joint_offsets_degrees=joint_offsets_degrees, start_from_home=planned_in_advance)
         self.dice_roll_plan = {
             "plan_future": plan_future,
             "planned_in_advance": planned_in_advance,
@@ -795,7 +796,8 @@ class BoardWindow(board_preview.BoardWindow):
         self.append_service_message(
             f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}.")
         # Submission returns a future; its successful response contains the plan ID.
-        piece_plan["plan_future"] = self.sender.submit_piece_plan(move_messages)
+        piece_plan["plan_future"] = self.sender.submit_piece_plan(
+            move_messages, start_from_home=self.state is State.rolling_dice)
         piece_plan["planning_deadline_timestamp"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
 
     def report_completed_piece_plans(self, required_dice_value=None):

@@ -277,12 +277,18 @@ Complete dice rolls and piece-move sequences return the arm to the configured
 The explicit Home command also moves only the arm. Pickup-only calibration moves
 stop at the requested pickup pose.
 
-Game planning uses `start_from_home=true`. Every outcome starts from that fixed
-state and the same board observation. Manual calibration helpers use the live
-robot joint positions instead. Execution checks the arm against the plan's
+Game lookahead planning uses `start_from_home=true`: piece plans start with the
+30 mm opening left by dice release, and dice plans with the 14 mm opening left by
+piece release. Every outcome uses the same board observation. Immediate game plans
+(including the first roll and use-current-dice) and manual calibration use the live
+arm and gripper state instead. Execution checks the arm against the plan's
 expected start. If the gripper opening differs from the preplanned approach,
 that approach alone is replanned with the actual opening and original motion
 scalings. The gripper receives its opening command only after the approach.
+Before lowering, that opening stage waits for measured gripper-joint error to be
+at most 0.5 mm (1 mm of pad-gap error), with a 2-second timeout. This avoids trusting
+the gripper controller's much looser action-success tolerance. Contact stops while
+closing keep their existing behavior.
 
 Arm movements use 5-degree start and completion tolerances by default,
 including home, lift and transfer movements. Approaches above pieces and dice,
