@@ -549,8 +549,8 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     auto& task_container = *motion->task.stages();
     if (!request.pieces.empty())
         motion->add_collision_propagator("Allow gripper contact", piece_move_collisions);
-    motion->add_arm_propagator(task_container, "Approach pickup", lifted_joint_radians, 0.5, 0.1, true);
-    motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.3, 0.3);
+    motion->add_arm_propagator(task_container, "Approach pickup", lifted_joint_radians, 0.5, 0.1);
+    motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.2, 0.2);
     motion->add_piece_radius_propagator("Reduce piece radii to 70%",
                                        PIECE_COLLISION_RADIUS_M * PIECE_TRANSFER_RADIUS_SCALE);
     motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01, true);
@@ -631,8 +631,10 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
         }
         else if (trajectory && !trajectory->empty())
         {
-            if (subtrajectory_solution->creator()->name() == "Lower to dice")
+            if (subtrajectory_solution->creator()->name() == "Lower to dice" ||
+                subtrajectory_solution->creator()->name() == "Lower to pickup")
             {
+                const auto& stage_name = subtrajectory_solution->creator()->name();
                 // Allow settling during opening, then require the precise approach pose before lowering.
                 const auto& arm_joints = trajectory->getGroup()->getActiveJointModels();
                 const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -647,9 +649,9 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                         }))
                         break;
                     if (std::chrono::steady_clock::now() >= settling_deadline_timestamp)
-                        throw std::runtime_error("Lower to dice: arm did not settle within 1 degree of the approach target within 2 seconds.");
+                        throw std::runtime_error(stage_name + ": arm did not settle within 1 degree of the approach target within 2 seconds.");
                     if (!rclcpp::sleep_for(std::chrono::milliseconds(20)))
-                        throw std::runtime_error("Lower to dice: interrupted while waiting for the arm to settle.");
+                        throw std::runtime_error(stage_name + ": interrupted while waiting for the arm to settle.");
                 }
             }
             const auto approach_scaling_entry = motion.approach_motion_scaling_by_stage.find(subtrajectory_solution->creator());

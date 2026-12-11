@@ -291,20 +291,20 @@ the gripper controller's much looser action-success tolerance. Contact stops whi
 closing keep their existing behavior.
 
 Arm movements use 5-degree start and completion tolerances by default,
-including home, lift, transfer and dice approach movements. Approaches above pieces,
-piece pickup and placement, dice pickup and release, and manual calibration moves require
+including home, lift, transfer and pickup approach movements.
+Piece pickup and placement, dice pickup and release, and manual calibration moves require
 1-degree completion through a per-goal controller override. Set
 `require_precise_goal=true` when adding an arm stage that needs that accuracy.
 Stopped-velocity checks and the goal grace period are unchanged. Gripper
 stages command their target opening independently of the preplanned start;
 slow release starts from the measured gripper position.
 
-Dice pickup approaches use the loose 5-degree completion tolerance so the arm can
+Dice and piece pickup approaches use the loose 5-degree completion tolerance so the arm can
 continue settling while the gripper gradually opens. Opening uses 0.2 scaling
-(about 2 seconds for a 14-to-30 mm gap change). Before lowering to the dice, execution
+(about 2 seconds for a 14-to-30 mm gap change, or the reverse). Before lowering to a pickup, execution
 checks every arm joint against the planned approach pose within 1 degree, polling
 for up to 2 seconds and stopping if it does not settle. Lowering still requires
-1-degree completion. Piece pickup keeps its existing strict approach behavior.
+1-degree completion for both dice and pieces.
 
 `MovePiecePlan.moves` contains one or two `PieceMove` entries. A capture puts
 the opponent's return move first and the player's move second. Each move starts
