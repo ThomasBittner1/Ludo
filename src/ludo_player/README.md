@@ -20,6 +20,13 @@ zero removes missing pieces immediately. Both overlays can be toggled
 independently without changing game input. Tracking uses the latest detected
 position without smoothing, prediction or a matching-distance cutoff.
 
+If a colored contour exceeds **Maximum area**, each mapped field center
+inside that contour and its colored mask becomes a detected base center of
+that color. Mask holes and excluded marker regions do not produce centers.
+These fallback detections use the existing tracker and game input; ordinary
+contour detection remains unchanged. The **Contours** overlay shows the
+original oversized outline.
+
 Only new camera observations advance tracking. Display redraws do not renew
 the last-seen timestamps; paused previews keep their snapshot. Seeking,
 resolution changes and detection-calibration changes reset tracking, while

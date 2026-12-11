@@ -47,7 +47,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
                 points = numpy.asarray(corners).reshape(-1, 2).round().astype(numpy.int32)
                 cv2.fillConvexPoly(region, points, 0)
             detection, pieces, contour_count, axis_count = setup.piece_detection.detection_preview(
-                frame, piece_settings["colors"], region=region,
+                frame, piece_settings["colors"], region=region, field_centers_px=mapping[0],
                 display_elements=piece_settings.get("display_elements"),
                 enabled_colors=piece_settings.get("enabled_colors"),
                 blend_percents=piece_settings.get("blend_percents"))

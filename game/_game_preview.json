@@ -1,7 +1,7 @@
 {
   "image_scale": 1.3310000000000022,
   "window_size": [
-    2724,
+    1704,
     1843
   ],
   "scroll_position": [
@@ -20,12 +20,13 @@
       "contours": true,
       "lines": false,
       "labels": false,
-      "base_centers": true
+      "detected_base_centers": true,
+      "tracked_base_centers": true
     },
     "blend_percents": {
       "yellow": 0,
       "blue": 0,
-      "green": 0,
+      "green": 64,
       "red": 0
     },
     "active_color": "green",
@@ -36,5 +37,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAH9AAAAQAAADKAAAAe8AAAB/QAAAIoAAAygAAAHvAAAAAAAAAAADwAAAAH9AAAAigAADKAAAAe8"
+  "window_geometry": "AdnQywADAAAAAAE8AAAAdAAAB+MAAAfwAAABPAAAAL4AAAfjAAAH8AAAAAAAAAAADwAAAAE8AAAAvgAAB+MAAAfw"
 }

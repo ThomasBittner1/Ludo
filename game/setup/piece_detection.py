@@ -11,6 +11,8 @@ import numpy
 from PyQt5 import QtCore
 from PyQt5 import QtWidgets
 
+import helpers
+
 try:
     import cpp._piece_symmetry
 except ImportError as error:
@@ -253,7 +255,7 @@ def save_settings(path, settings):
 
 
 def detect_pieces(frame, values, *, region=None):
-    """Return the cleaned mask and contours using the selected color space."""
+    """Return the cleaned mask, accepted contours and contours exceeding max_area."""
     color_space = values.get("color_space", "hsv")
     if color_space not in COLOR_SPACES:
         raise ValueError(f"Unknown color space: {color_space}")
@@ -289,6 +291,7 @@ def detect_pieces(frame, values, *, region=None):
         mask = cv2.bitwise_and(mask, region)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     accepted_contours = []
+    oversized_contours = []
     for contour in contours:
         contour_area_px2 = cv2.contourArea(contour)
         if contour_area_px2 > 0 and values['min_area'] <= contour_area_px2 <= values['max_area']:
@@ -297,7 +300,28 @@ def detect_pieces(frame, values, *, region=None):
                 circularity = min(1.0, 4.0 * math.pi * contour_area_px2 / (contour_perimeter_px * contour_perimeter_px))
                 if circularity >= values["min_circularity"]:
                     accepted_contours.append(contour)
-    return mask, accepted_contours
+        elif contour_area_px2 > values["max_area"]:
+            oversized_contours.append(contour)
+    return mask, accepted_contours, oversized_contours
+
+
+def find_covered_field_centers_px(mask, oversized_contours, field_centers_px):
+    """Find each field center covered by an oversized contour and its actual mask."""
+    covered_field_centers_px = []
+    mask_height_px, mask_width_px = mask.shape
+    if oversized_contours:
+        for field_center_px in field_centers_px:
+            if (helpers.is_finite_vector(field_center_px, 2)
+                    and 0 <= field_center_px[0] < mask_width_px
+                    and 0 <= field_center_px[1] < mask_height_px):
+                field_x_px, field_y_px = (int(round(coordinate)) for coordinate in field_center_px)
+                if (0 <= field_x_px < mask_width_px and 0 <= field_y_px < mask_height_px
+                        and mask[field_y_px, field_x_px] != 0):
+                    contour_point_px = tuple(float(coordinate) for coordinate in field_center_px)
+                    if any(cv2.pointPolygonTest(contour, contour_point_px, False) >= 0
+                           for contour in oversized_contours):
+                        covered_field_centers_px.append(numpy.asarray(field_center_px, dtype=float).copy())
+    return covered_field_centers_px
 
 
 @dataclasses.dataclass(frozen=True)
@@ -425,7 +449,7 @@ class DetectedContour:
 
 
 def detection_preview(frame, colors, *, region=None, display_elements=None,
-                      enabled_colors=None, blend_percents=None):
+                      enabled_colors=None, blend_percents=None, field_centers_px=()):
     """Check enabled colors and draw diagnostics and detected base centers."""
     display = {key: True for key, _label in DISPLAY_ELEMENTS}
     if display_elements is not None:
@@ -436,9 +460,12 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
     combined_mask = numpy.zeros(frame.shape[:2], dtype=numpy.float32)
     background_alpha = 0.0
     detections = []
+    diagnostic_contours = []
     axis_count = 0
     for color, values in active_colors.items():
-        mask, contours = detect_pieces(frame, values, region=region)
+        mask, contours, oversized_contours = detect_pieces(frame, values, region=region)
+        diagnostic_contours.extend(contours)
+        diagnostic_contours.extend(oversized_contours)
         alpha = blend_percents.get(color, 100) / 100.0
         # A weighted union keeps mask visibility independent of color iteration order.
         numpy.maximum(combined_mask, mask * alpha, out=combined_mask)
@@ -459,14 +486,17 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
                 if contour_moments["m00"] > 0:
                     center = numpy.array([contour_moments["m10"], contour_moments["m01"]]) / contour_moments["m00"]
             detections.append(DetectedContour(color, contour, axis, rectangle, rectangle_measurements, center))
+        for field_center_px in find_covered_field_centers_px(mask, oversized_contours, field_centers_px):
+            # Keep selection local to this field rather than the entire oversized silhouette.
+            field_contour_px = numpy.asarray([[field_center_px]], dtype=numpy.float32)
+            detections.append(DetectedContour(color, field_contour_px, None, None, None, field_center_px))
 
     annotated_frame = frame.copy()
     if active_colors:
         annotated_frame = cv2.addWeighted(frame, 1.0 - background_alpha,
                                  cv2.cvtColor(combined_mask, cv2.COLOR_GRAY2BGR), 1, 0, dtype=cv2.CV_8U)
     if display["contours"]:
-        contours = [detection.contour for detection in detections]
-        cv2.drawContours(annotated_frame, contours, -1, (0, 255, 0), 1)
+        cv2.drawContours(annotated_frame, diagnostic_contours, -1, (0, 255, 0), 1)
     for detection in detections:
         if detection.rectangle is not None:
             if detection.measurement is not None:
@@ -487,7 +517,7 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
                 cv2.circle(annotated_frame, point, 4, (255, 255, 255), -1, cv2.LINE_AA)
                 cv2.circle(annotated_frame, point, 2, COLOR_BGR[detection.color], -1, cv2.LINE_AA)
             pieces.append((detection.color, detection.contour, detection.center))
-    return annotated_frame, pieces, len(detections), axis_count
+    return annotated_frame, pieces, len(diagnostic_contours), axis_count
 
 
 class SliderRow(QtWidgets.QWidget):

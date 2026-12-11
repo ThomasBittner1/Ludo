@@ -1,3 +1,0 @@
-that message that tells that a piece got moved and asking for initialize:
-It needs to tell what changed, which field was the piece before, which is it after.
-Also, I seem to not be able to move it. When I try to drag that message away, I'm dragging the whole screen
