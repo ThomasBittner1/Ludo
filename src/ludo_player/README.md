@@ -50,7 +50,7 @@ checking_dice                   |
 moving_piece -------------------+
     |
     v
-game_over (if somebody has won)
+game_over (when all players have finished)
 ```
 
 At startup, choosing "Use current dice" skips the first `rolling_dice` state
@@ -139,8 +139,8 @@ centers. If a piece is more than 8 mm away, it corrects the most displaced
 piece, waits for completion, and asks for a fresh observation. It repeats
 until all modeled pieces are within the threshold.
 
-Once the pieces are centered, setup checks whether the board already has a
-winner and ends the game if so. Otherwise, `select_first_player()` asks who
+Once the pieces are centered, setup announces any players already finished
+and excludes them from play. Then `select_first_player()` asks who
 starts and whether to roll or read the existing dice. The regular turn loop
 can now begin.
 
@@ -199,14 +199,18 @@ for the moves reported as completed. This also preserves any completed move
 in a sequence that later fails. A successful turn requires every selected
 move to finish.
 
-The game then checks for a winner. Otherwise, a six gives the same player
-another roll; any other value advances to the next player. Blue's three
+The game then checks for a newly finished player. The LCD shows that player's
+name and "has won!" for two seconds while turn progression pauses. Finished
+players are skipped for the rest of the game, including after a winning six.
+A six gives an unfinished player another roll; other values advance to the
+next unfinished player. Blue's three
 therefore gives Red the next turn. Player order is Blue, Red, Yellow, Green.
 The handler clears the old turn data and returns to `rolling_dice`.
 
 A player wins when all four of their modeled pieces occupy that color's
-finish fields. `declare_winner()` stops the state timer, enters `game_over`,
-and shows a message.
+finish fields. `declare_winner()` uses a nonblocking two-second timer for the
+LCD announcement, then play resumes. `game_over` is reached only after all
+players have finished. Multiple newly finished players are announced in turn.
 
 ## 6. How waiting works without a loop inside the handler
 

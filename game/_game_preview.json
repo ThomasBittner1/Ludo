@@ -10,7 +10,7 @@
   ],
   "display_state": {
     "mask_enabled": false,
-    "show_fields": false,
+    "show_fields": true,
     "show_arucos": true,
     "piece_detection_enabled": true,
     "show_piece_labels": false,
@@ -26,7 +26,7 @@
     "blend_percents": {
       "yellow": 0,
       "blue": 0,
-      "green": 64,
+      "green": 0,
       "red": 0
     },
     "active_color": "green",
@@ -37,5 +37,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAE8AAAAdAAAB+MAAAfwAAABPAAAAL4AAAfjAAAH8AAAAAAAAAAADwAAAAE8AAAAvgAAB+MAAAfw"
+  "window_geometry": "AdnQywADAAAAAAFsAAAAgwAACBMAAAf/AAABbAAAAM0AAAgTAAAH/wAAAAAAAAAADwAAAAFsAAAAzQAACBMAAAf/"
 }

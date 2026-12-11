@@ -38,7 +38,7 @@ BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_game_prev
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_game_preview.json"
 PIECES_PER_COLOR = 4
 FIX_PIECE_THRESHOLD_MM = 8.0
-MODEL_CIRCLE_RADIUS_PX = 9
+MODEL_CIRCLE_RADIUS_PX = 4.5
 DICE_READ_STABLE_SECONDS = 0.2
 PREPLAN_POSITION_TOLERANCE_MM = 3.0
 PREPLAN_TIMEOUT_SECONDS = 600.0
@@ -85,7 +85,8 @@ class BoardWindow(board_preview.BoardWindow):
         self.dice_window = dice_window
         self.dice_value = None
         self.use_existing_dice_value = False
-        self.winner = None
+        self.finished_player_colors = set()
+        self.completed_turn_before_winner_announcement = False
         self.selected_game_moves = None
         # Each roll keeps board tuples, ROS move messages and its planning future separate.
         self.piece_plans_by_dice_value = {}
@@ -119,6 +120,11 @@ class BoardWindow(board_preview.BoardWindow):
         self.lcd_display = lcd_worker.LcdWorker(self, rows=self.lcd_rows)
         self.lcd_display.message.connect(lambda message: logging.info("LCD: %s", message))
         self.lcd_display.start()
+        self.winner_announcement_timer = QtCore.QTimer(self)
+        self.winner_announcement_timer.setSingleShot(True)
+        self.winner_announcement_timer.setTimerType(QtCore.Qt.PreciseTimer)
+        self.winner_announcement_timer.setInterval(2000)
+        self.winner_announcement_timer.timeout.connect(self.finish_winner_announcement)
         self.set_game_state(self.state.value)
         current_panel = QtWidgets.QGroupBox("Motor current (mA)")
         current_layout = QtWidgets.QHBoxLayout(current_panel)
@@ -149,13 +155,14 @@ class BoardWindow(board_preview.BoardWindow):
         self.update_lcd_display()
 
     def update_lcd_display(self, dice_value=None):
-        player = self.current_player.capitalize() if self.current_player else "Waiting to start"
-        if self.current_player and has_value(dice_value):
-            player += f" rolled {dice_value}"
-        rows = ("Current player", player)
-        if rows != self.lcd_rows:
-            self.lcd_rows = rows
-            self.lcd_display.submit("text", rows)
+        if not self.winner_announcement_timer.isActive():
+            player = self.current_player.capitalize() if self.current_player else "Waiting to start"
+            if self.current_player and has_value(dice_value):
+                player += f" rolled {dice_value}"
+            rows = ("Current player", player)
+            if rows != self.lcd_rows:
+                self.lcd_rows = rows
+                self.lcd_display.submit("text", rows)
 
     def format_state_message(self, message):
         """Apply the current state once, including when a displayed message is reused."""
@@ -287,7 +294,9 @@ class BoardWindow(board_preview.BoardWindow):
                                         self.set_current_player(None)
                                         self.dice_value = None
                                         self.use_existing_dice_value = False
-                                        self.winner = None
+                                        self.finished_player_colors.clear()
+                                        self.completed_turn_before_winner_announcement = False
+                                        self.winner_announcement_timer.stop()
                                         self.operation_result_counter_before_roll = None
                                         self.start_piece_correction()
                                     else:  # No tilt tables or pending tilt-table request are available.
@@ -346,7 +355,7 @@ class BoardWindow(board_preview.BoardWindow):
         dialog.setIcon(QtWidgets.QMessageBox.Question)
         dialog.setText("Which player should go first?")
         players = {dialog.addButton(color.capitalize(), QtWidgets.QMessageBox.AcceptRole): color
-                   for color in self.piece_fields_by_color}
+                   for color in self.piece_fields_by_color if color not in self.finished_player_colors}
         dialog.addButton(QtWidgets.QMessageBox.Cancel)
         dialog.exec_()
         self.set_current_player(players.get(dialog.clickedButton()))
@@ -452,8 +461,7 @@ class BoardWindow(board_preview.BoardWindow):
         if has_value(self.dice_roll_plan):
             self.update_dice_plan_status()
         elif self.selected_piece_plan_id:
-            player = (self.current_player if self.dice_value == 6 else
-                      PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)])
+            player = self.current_player if self.dice_value == 6 else self.next_player()
             dice_plan_requested = False
             try:
                 if self.fresh_dice_frame():
@@ -645,15 +653,66 @@ class BoardWindow(board_preview.BoardWindow):
 
     def winning_player(self):
         return next((color for color, field_indices in self.piece_fields_by_color.items()
-                     if len(field_indices) == PIECES_PER_COLOR
+                     if color not in self.finished_player_colors and len(field_indices) == PIECES_PER_COLOR
                      and all(field in FINISH_FIELDS[color] for field in field_indices)), None)
 
-    def declare_winner(self, color):
-        self.winner = color
+    def declare_winner(self, color, *, completed_turn=False):
+        self.finished_player_colors.add(color)
+        self.completed_turn_before_winner_announcement |= completed_turn
         self.state_machine_timer.stop()
-        self.set_state(State.game_over)
-        self.restore_idle_controls(f"{color.capitalize()} has won!")
-        QtWidgets.QMessageBox.information(self, "Game over", f"{color.capitalize()} has won!")
+        self.initialize_action.setEnabled(False)
+        self.update_model_action.setEnabled(False)
+        self.show_status_message(f"{color.capitalize()} has won!")
+        self.winner_announcement_timer.start()
+        self.lcd_rows = (f"{color.capitalize()} has won!", "")
+        self.lcd_display.submit("text", self.lcd_rows)
+
+    def finish_winner_announcement(self):
+        winner = self.winning_player()
+        if has_value(winner):
+            self.declare_winner(winner)
+        else:  # Every newly finished player has received their announcement.
+            completed_turn = self.completed_turn_before_winner_announcement
+            self.completed_turn_before_winner_announcement = False
+            if len(self.finished_player_colors) == len(PLAYER_ORDER):
+                self.set_state(State.game_over)
+                self.restore_idle_controls("All players have finished.")
+                self.lcd_rows = ("Game over", "All finished")
+                self.lcd_display.submit("text", self.lcd_rows)
+            elif has_no_value(self.current_player):
+                self.restore_idle_controls("Pieces are centered. Choose the first player.")
+                self.select_first_player()
+                if has_value(self.current_player):
+                    self.state_machine_timer.start()
+            elif completed_turn or self.current_player in self.finished_player_colors:
+                self.finish_turn()
+                self.state_machine_timer.start()
+            else:  # Board recovery keeps an unfinished player's current dice value.
+                self.resume_current_turn()
+
+    def next_player(self):
+        current_player_index = PLAYER_ORDER.index(self.current_player)
+        player = next((PLAYER_ORDER[(current_player_index + offset) % len(PLAYER_ORDER)]
+                       for offset in range(1, len(PLAYER_ORDER) + 1)
+                       if PLAYER_ORDER[(current_player_index + offset) % len(PLAYER_ORDER)]
+                       not in self.finished_player_colors), None)
+        return player
+
+    def finish_turn(self):
+        if self.dice_value == 6 and self.current_player not in self.finished_player_colors:
+            message = f"{self.current_player.capitalize()} rolled a six and rolls again."
+        else:  # Advance past every player who has already finished.
+            self.set_current_player(self.next_player())
+            message = f"{self.current_player.capitalize()}'s turn."
+        self.dice_value = None
+        self.update_lcd_display()
+        self.operation_result_counter_before_roll = None
+        self.selected_game_moves = None
+        self.discard_piece_plans()
+        if has_value(self.dice_roll_plan):
+            self.dice_roll_plan["player"] = self.current_player
+        self.set_state(State.rolling_dice)
+        self.show_status_message(message)
 
     def choose_turn_moves(self, dice_value):
         """Choose an unblocked move, preferring entry into a finish field."""
@@ -868,21 +927,9 @@ class BoardWindow(board_preview.BoardWindow):
                     raise RuntimeError("The robot did not complete all prepared moves.")
                 winner = self.winning_player()
                 if has_value(winner):
-                    self.declare_winner(winner)
-                else:  # No winner yet; prepare the next turn.
-                    if self.dice_value == 6:
-                        message = f"{self.current_player.capitalize()} rolled a six and rolls again."
-                    else:  # Advance to the next player.
-                        self.set_current_player(
-                            PLAYER_ORDER[(PLAYER_ORDER.index(self.current_player) + 1) % len(PLAYER_ORDER)])
-                        message = f"{self.current_player.capitalize()}'s turn."
-                    self.dice_value = None
-                    self.update_lcd_display()
-                    self.operation_result_counter_before_roll = None
-                    self.selected_game_moves = None
-                    self.discard_piece_plans()
-                    self.set_state(State.rolling_dice)
-                    self.show_status_message(message)
+                    self.declare_winner(winner, completed_turn=True)
+                else:  # No newly finished player; prepare the next turn.
+                    self.finish_turn()
         else:  # Verify the board and request the selected move.
             if not self.paused and self.piece_detection_enabled:
                 board_observation_received_timestamp = self.board_observation_received_timestamp
@@ -1104,12 +1151,14 @@ class BoardWindow(board_preview.BoardWindow):
             for color, field_indices in self.piece_fields_by_color.items():
                 for field_index in field_indices:
                     if 0 <= field_index < len(fields):
-                        point = tuple(numpy.rint(fields[field_index]).astype(int))
-                        cv2.circle(result, point, MODEL_CIRCLE_RADIUS_PX,
-                                   setup.piece_detection.COLOR_BGR[color], 2, cv2.LINE_AA)
+                        # Fixed-point drawing preserves the half-pixel radius.
+                        point = tuple(numpy.rint(fields[field_index] * 2).astype(int))
+                        cv2.circle(result, point, round(MODEL_CIRCLE_RADIUS_PX * 2),
+                                   setup.piece_detection.COLOR_BGR[color], 2, cv2.LINE_AA, shift=1)
         return result
 
     def closeEvent(self, event):
+        self.winner_announcement_timer.stop()
         self.motor_current_update_timer.stop()
         self.state_machine_timer.stop()
         self.discard_piece_plans()
