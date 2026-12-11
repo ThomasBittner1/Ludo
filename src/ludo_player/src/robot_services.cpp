@@ -9,6 +9,7 @@
 #include <future>
 #include <iomanip>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -63,13 +64,15 @@ struct RobotMotion::MotionTask
     rclcpp::Node::SharedPtr node;
     planning_scene::PlanningScenePtr initial_planning_scene;
     std::map<const mtc::Stage*, double> gripper_velocity_scaling_by_stage;
+    std::set<const mtc::Stage*> precise_arm_stages;
     moveit_msgs::msg::AllowedCollisionMatrix collision_matrix_to_restore;
     bool move_to_pickup_only = false;
     std::string piece_move_description;
 
     mtc::stages::MoveTo* add_arm_propagator(mtc::ContainerBase& container, const std::string& stage_name,
                                             const std::map<std::string, double>& target_joint_radians,
-                                            double velocity_scaling, double acceleration_scaling)
+                                            double velocity_scaling, double acceleration_scaling,
+                                            bool require_precise_goal = false)
     {
         auto planner = std::make_shared<mtc::solvers::PipelinePlanner>(node);
         planner->setMaxVelocityScalingFactor(velocity_scaling);
@@ -82,6 +85,8 @@ struct RobotMotion::MotionTask
         arm_move_propagator->restrictDirection(mtc::stages::MoveTo::FORWARD);
         auto* arm_move_stage = arm_move_propagator.get();
         container.insert(std::move(arm_move_propagator));
+        if (require_precise_goal)
+            precise_arm_stages.insert(arm_move_stage);
         return arm_move_stage;
     }
 
@@ -546,7 +551,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.3, 0.3);
     motion->add_piece_radius_propagator("Reduce piece radii to 70%",
                                        PIECE_COLLISION_RADIUS_M * PIECE_TRANSFER_RADIUS_SCALE);
-    motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01);
+    motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01, true);
     if (!request.move_to_pickup_only)
     {
         motion->add_gripper_propagator("Close gripper", gripper_joint_target("close_piece"), 0.3, 0.3);
@@ -558,7 +563,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     motion->add_piece_radius_propagator("Restore full piece radii", PIECE_COLLISION_RADIUS_M);
     if (!request.move_to_pickup_only)
     {
-        motion->add_arm_propagator(task_container, "Move to destination", release_joint_radians, 0.1, 0.1);
+        motion->add_arm_propagator(task_container, "Move to destination", release_joint_radians, 0.1, 0.1, true);
         motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05, 0.05);
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
         detach_propagator->detachObject("ludo_piece_0", "piece_grasp_frame");
@@ -607,16 +612,22 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                     gripper_velocity_scaling_entry != motion.gripper_velocity_scaling_by_stage.end()
                         ? gripper_interface_
                         : arm_interface_;
-                const auto execution_result = move_group_interface.execute(trajectory_plan);
-                if (execution_result != moveit::core::MoveItErrorCode::SUCCESS)
+                if (motion.precise_arm_stages.count(subtrajectory_solution->creator()))
+                    execute_precise_arm_trajectory(trajectory_plan.trajectory.joint_trajectory,
+                                                   subtrajectory_solution->creator()->name());
+                else // Other stages use the global controller tolerances.
                 {
-                    auto message = subtrajectory_solution->creator()->name() + ": execution failed (MoveIt code " +
-                                   std::to_string(execution_result.val) + ")";
-                    if (!execution_result.source.empty())
-                        message += " [" + execution_result.source + "]";
-                    if (!execution_result.message.empty())
-                        message += ": " + execution_result.message;
-                    throw std::runtime_error(message);
+                    const auto execution_result = move_group_interface.execute(trajectory_plan);
+                    if (execution_result != moveit::core::MoveItErrorCode::SUCCESS)
+                    {
+                        auto message = subtrajectory_solution->creator()->name() + ": execution failed (MoveIt code " +
+                                       std::to_string(execution_result.val) + ")";
+                        if (!execution_result.source.empty())
+                            message += " [" + execution_result.source + "]";
+                        if (!execution_result.message.empty())
+                            message += ": " + execution_result.message;
+                        throw std::runtime_error(message);
+                    }
                 }
             }
         }
@@ -654,7 +665,7 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
                     throw std::runtime_error("Current robot state is unavailable.");
                 require_start_state(*current_robot_state, motion->initial_planning_scene->getCurrentState(),
                                     node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance",
-                                                                    angles::from_degrees(2.0)));
+                                                                    angles::from_degrees(5.0)));
                 moveit_msgs::msg::PlanningScene initial_scene_message;
                 motion->initial_planning_scene->getPlanningSceneMsg(initial_scene_message);
                 scene_.apply_task_scene(initial_scene_message, motion->collision_matrix_to_restore);
@@ -785,7 +796,7 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
     motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3, 0.3);
     motion.add_collision_propagator("Allow bowl contact", pickup_collisions);
 
-    motion.add_arm_propagator(task_container, "Lower to dice", pickup_joint_radians, 0.2, 0.2);
+    motion.add_arm_propagator(task_container, "Lower to dice", pickup_joint_radians, 0.2, 0.2, true);
     mtc::stages::MoveTo* lift_propagator = nullptr;
     mtc::stages::MoveTo* transfer_propagator = nullptr;
     if (!request.move_to_pickup_only)
@@ -801,7 +812,7 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
         motion.add_collision_propagator("Check tall extension against pads", dice_carry_collisions);
 
         transfer_propagator = motion.add_arm_propagator(task_container, "Dice transfer above release point",
-                                                        release_joint_radians, 0.3, 0.3);
+                                                        release_joint_radians, 0.3, 0.3, true);
         motion.add_gripper_propagator("Release dice", gripper_joint_target("open_dice"), 0.3, 0.3);
         motion.add_collision_propagator("Restore bowl collisions", collision_matrix_before_motion);
         motion.add_home(home_joint_radians_, gripper_joint_target("home"));
@@ -858,7 +869,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
         throw std::runtime_error("Current robot state is unavailable.");
     require_start_state(
         *current_robot_state, motion.initial_planning_scene->getCurrentState(),
-        node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", angles::from_degrees(2.0)));
+        node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", angles::from_degrees(5.0)));
     moveit_msgs::msg::PlanningScene collision_restore_scene_diff;
     collision_restore_scene_diff.is_diff = true;
     collision_restore_scene_diff.robot_state.is_diff = true;
@@ -903,7 +914,7 @@ srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimp
     scene_.allow_calibration_contact(true);
     try
     {
-        move_arm(target_joint_radians, "Move arm to position", 0.025);
+        move_arm(target_joint_radians, "Move arm to position", 0.025, true);
     }
     catch (...)
     {

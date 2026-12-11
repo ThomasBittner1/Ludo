@@ -7,8 +7,10 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include <control_msgs/action/follow_joint_trajectory.hpp>
 #include <control_msgs/action/gripper_command.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
+#include <trajectory_msgs/msg/joint_trajectory.hpp>
 
 #include <ludo_player/scene.hpp>
 #include <ludo_player/msg/detected_piece.hpp>
@@ -83,7 +85,9 @@ private:
                                                          const std::array<double, 4>& joint_offsets_radians,
                                                          double gripper_tilt_radians) const;
     void move_arm(const std::map<std::string, double>& target_joint_radians, const std::string& stage_name,
-                  double motion_scaling);
+                  double motion_scaling, bool require_precise_goal = false);
+    void execute_precise_arm_trajectory(const trajectory_msgs::msg::JointTrajectory& arm_trajectory,
+                                        const std::string& stage_name);
     void move_gripper_gradually(double start_joint_position_m, double target_joint_position_m, double motion_scaling);
 
     std::map<std::string, double> home_joint_radians_;
@@ -100,6 +104,7 @@ private:
     // MoveIt interfaces for planning and executing arm and gripper motions.
     moveit::planning_interface::MoveGroupInterface arm_interface_;
     moveit::planning_interface::MoveGroupInterface gripper_interface_;
+    rclcpp_action::Client<control_msgs::action::FollowJointTrajectory>::SharedPtr arm_controller_;
     rclcpp_action::Client<control_msgs::action::GripperCommand>::SharedPtr gripper_controller_;
     ArmGeometry arm_geometry_;
 };

@@ -248,8 +248,8 @@ the implemented movement rules and preferences.
 # Independent motion planning
 
 Complete dice rolls and piece-move sequences return to the same home state:
-the configured `default_joint_positions` for the arm and a 23 mm gripper gap
-(encoder zero, the `home` entry in `GRIPPER_POSE_GAPS_MM`). The explicit Home
+the configured `default_joint_positions` for the arm and the `home` gripper gap
+in `GRIPPER_POSE_GAPS_MM`. The explicit Home
 command also returns both the arm and gripper. Pickup-only calibration moves
 stop at the requested pickup pose.
 
@@ -257,6 +257,14 @@ Game planning uses `start_from_home=true`. Every outcome starts from that fixed
 state and the same board observation. Manual calibration helpers use the live
 robot joint positions instead. Execution checks arm and gripper positions
 against the plan's expected start before moving.
+
+Arm movements use 5-degree start and completion tolerances by default,
+including home, approach, lift and transfer movements. Piece pickup and
+placement, dice pickup and release, and manual calibration moves require
+1-degree completion through a per-goal controller override. Set
+`require_precise_goal=true` when adding an arm stage that needs that accuracy.
+The gripper's 1 mm start tolerance, stopped-velocity checks and goal grace
+period are unchanged.
 
 `MovePiecePlan.moves` contains one or two `PieceMove` entries. A capture puts
 the opponent's return move first and the player's move second. Each move starts

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <future>
 #include <stdexcept>
+#include <angles/angles.h>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
 #include <control_msgs/action/gripper_command.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
@@ -24,11 +25,11 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene)
         for (std::size_t index = 0; index < home_joint_radians.size(); ++index)
             home_joint_radians_["joint" + std::to_string(index + 1)] = home_joint_radians[index];
     }
-    auto arm_controller_client = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
+    arm_controller_ = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
         node, "arm_controller/follow_joint_trajectory");
     gripper_controller_ = rclcpp_action::create_client<control_msgs::action::GripperCommand>(
         node, "gripper_controller/gripper_cmd");
-    if (!arm_controller_client->wait_for_action_server(std::chrono::seconds(10)) ||
+    if (!arm_controller_->wait_for_action_server(std::chrono::seconds(10)) ||
         !gripper_controller_->wait_for_action_server(std::chrono::seconds(10)))
         throw std::runtime_error("Arm or gripper controller is unavailable.");
     arm_interface_.setEndEffectorLink("piece_grasp_frame");
@@ -45,7 +46,7 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene)
 }
 
 void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_radians,
-                           const std::string& stage_name, double motion_scaling)
+                           const std::string& stage_name, double motion_scaling, bool require_precise_goal)
 {
     RCLCPP_INFO(node_->get_logger(), "Planning %s (arm scaling %.3f).", stage_name.c_str(), motion_scaling);
     arm_interface_.setMaxVelocityScalingFactor(motion_scaling);
@@ -66,9 +67,65 @@ void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_rad
         throw std::runtime_error(planning_error_message);
     }
     RCLCPP_INFO(node_->get_logger(), "Executing %s.", stage_name.c_str());
-    const auto execution_result = arm_interface_.execute(arm_motion_plan);
-    if (execution_result != moveit::core::MoveItErrorCode::SUCCESS)
-        throw std::runtime_error(stage_name + ": execution failed (" + std::to_string(execution_result.val) + ").");
+    if (require_precise_goal)
+        execute_precise_arm_trajectory(arm_motion_plan.trajectory.joint_trajectory, stage_name);
+    else // Ordinary arm moves use the global controller tolerances.
+    {
+        const auto execution_result = arm_interface_.execute(arm_motion_plan);
+        if (execution_result != moveit::core::MoveItErrorCode::SUCCESS)
+            throw std::runtime_error(stage_name + ": execution failed (" + std::to_string(execution_result.val) + ").");
+    }
+}
+
+void RobotMotion::execute_precise_arm_trajectory(const trajectory_msgs::msg::JointTrajectory& arm_trajectory,
+                                                const std::string& stage_name)
+{
+    if (arm_trajectory.joint_names.empty() || arm_trajectory.points.empty() ||
+        arm_trajectory.points.front().positions.size() != arm_trajectory.joint_names.size())
+        throw std::invalid_argument(stage_name + ": arm trajectory has no valid start point.");
+    const auto current_robot_state = arm_interface_.getCurrentState(2.0);
+    if (!current_robot_state)
+        throw std::runtime_error(stage_name + ": current robot state is unavailable.");
+    const double start_tolerance_radians =
+        node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", angles::from_degrees(5.0));
+    for (std::size_t joint_index = 0; joint_index < arm_trajectory.joint_names.size(); ++joint_index)
+    {
+        const auto& joint_name = arm_trajectory.joint_names[joint_index];
+        const auto* joint = current_robot_state->getRobotModel()->getJointOfVariable(joint_name);
+        if (!joint || joint->getVariableCount() != 1)
+            throw std::invalid_argument(stage_name + ": unsupported arm trajectory joint " + joint_name);
+        if (joint->distance(current_robot_state->getJointPositions(joint),
+                            &arm_trajectory.points.front().positions[joint_index]) > start_tolerance_radians)
+            throw std::runtime_error(stage_name + ": " + joint_name + " is outside the trajectory start tolerance.");
+    }
+    control_msgs::action::FollowJointTrajectory::Goal arm_goal;
+    arm_goal.trajectory = arm_trajectory;
+    for (const auto& joint_name : arm_trajectory.joint_names)
+    {
+        control_msgs::msg::JointTolerance goal_tolerance;
+        goal_tolerance.name = joint_name;
+        goal_tolerance.position = angles::from_degrees(1.0);
+        arm_goal.goal_tolerance.push_back(goal_tolerance);
+    }
+    if (!arm_controller_->action_server_is_ready())
+        throw std::runtime_error(stage_name + ": arm controller is unavailable.");
+    const auto arm_goal_handle = arm_controller_->async_send_goal(arm_goal).get();
+    if (!arm_goal_handle)
+        throw std::runtime_error(stage_name + ": arm trajectory was rejected.");
+    auto arm_result_future = arm_controller_->async_get_result(arm_goal_handle);
+    const auto execution_timeout = std::chrono::duration<double>(
+        rclcpp::Duration(arm_trajectory.points.back().time_from_start).seconds() +
+        node_->get_parameter_or<double>("trajectory_execution.allowed_goal_duration_margin", 10.5));
+    if (arm_result_future.wait_for(execution_timeout) != std::future_status::ready)
+    {
+        arm_controller_->async_cancel_goal(arm_goal_handle);
+        throw std::runtime_error(stage_name + ": arm trajectory timed out.");
+    }
+    const auto arm_result = arm_result_future.get();
+    if (arm_result.code != rclcpp_action::ResultCode::SUCCEEDED || !arm_result.result ||
+        arm_result.result->error_code != control_msgs::action::FollowJointTrajectory::Result::SUCCESSFUL)
+        throw std::runtime_error(stage_name + ": arm trajectory failed" +
+                                 (arm_result.result ? ": " + arm_result.result->error_string : "."));
 }
 
 void RobotMotion::move_gripper_gradually(double start_joint_position_m, double target_joint_position_m,

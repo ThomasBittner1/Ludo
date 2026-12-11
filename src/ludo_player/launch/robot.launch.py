@@ -67,7 +67,7 @@ def launch_robot(context):
         "ompl": yaml.safe_load((moveit_config_directory / "ompl_planning.yaml").read_text()),
         **yaml.safe_load((robot_config_directory / "moveit_controllers.yaml").read_text()),
         # Shared by MoveIt execution and the prepared-task starting-state check.
-        "trajectory_execution.allowed_start_tolerance": math.radians(2.0),
+        "trajectory_execution.allowed_start_tolerance": math.radians(5.0),
         # Allow the controller's 10-second goal grace period plus a reporting margin.
         "trajectory_execution.allowed_goal_duration_margin": 10.5,
     }
