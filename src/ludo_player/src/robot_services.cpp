@@ -542,8 +542,8 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     auto& task_container = *motion->task.stages();
     if (!request.pieces.empty())
         motion->add_collision_propagator("Allow gripper contact", piece_move_collisions);
-    motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.3, 0.3);
     motion->add_arm_propagator(task_container, "Approach pickup", lifted_joint_radians, 0.5, 0.1);
+    motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.3, 0.3);
     motion->add_piece_radius_propagator("Reduce piece radii to 70%",
                                        PIECE_COLLISION_RADIUS_M * PIECE_TRANSFER_RADIUS_SCALE);
     motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01);
@@ -781,8 +781,8 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
     motion.task.add(std::move(starting_scene_generator));
     auto& task_container = *motion.task.stages();
 
-    motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3, 0.3);
     motion.add_arm_propagator(task_container, "Approach dice", approach_joint_radians, 0.25, 0.5);
+    motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.3, 0.3);
     motion.add_collision_propagator("Allow bowl contact", pickup_collisions);
 
     motion.add_arm_propagator(task_container, "Lower to dice", pickup_joint_radians, 0.2, 0.2);

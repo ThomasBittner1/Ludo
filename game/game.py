@@ -921,13 +921,31 @@ class BoardWindow(board_preview.BoardWindow):
                        == sum(field >= 0 for field in field_indices)
                        for color, field_indices in self.piece_fields_by_color.items()):
                     field_changes = []
+                    model_updated_for_own_zones = False
                     for color, field_indices in self.piece_fields_by_color.items():
                         previous_fields = {field for field in field_indices if field >= 0}
                         observed_fields = {field for field in observed_fields_by_color[color] if field >= 0}
+                        for own_zone_field_indices in (HOME_FIELDS[color], FINISH_FIELDS[color]):
+                            previous_zone_field_indices = previous_fields.intersection(own_zone_field_indices)
+                            observed_zone_field_indices = observed_fields.intersection(own_zone_field_indices)
+                            if len(previous_zone_field_indices) == len(observed_zone_field_indices):
+                                removed_field_indices = previous_zone_field_indices - observed_zone_field_indices
+                                added_field_indices = sorted(observed_zone_field_indices - previous_zone_field_indices)
+                                changed_piece_indices = [index for index, field in enumerate(field_indices)
+                                                         if field in removed_field_indices]
+                                for piece_index, field_index in zip(changed_piece_indices, added_field_indices):
+                                    field_indices[piece_index] = field_index
+                                    model_updated_for_own_zones = True
+                        previous_fields = {field for field in field_indices if field >= 0}
                         if previous_fields != observed_fields:
                             previous_field_text = ", ".join(str(field) for field in sorted(previous_fields - observed_fields))
                             observed_field_text = ", ".join(str(field) for field in sorted(observed_fields - previous_fields))
                             field_changes.append(f"{color.capitalize()}: fields {previous_field_text} → {observed_field_text}.")
+                    if model_updated_for_own_zones:
+                        self.discard_piece_plans()
+                        self.selected_game_moves = None
+                        if has_value(self._preview_frame):
+                            self.show_frame(self._preview_frame)
                     if field_changes:
                         message = "\n".join(field_changes)
                         self.state_machine_timer.stop()
@@ -955,7 +973,9 @@ class BoardWindow(board_preview.BoardWindow):
                                 self.declare_winner(winner)
                             else:  # Continue the current turn using the newly observed fields.
                                 self.resume_current_turn()
-                    else:  # Field occupancy is unchanged, regardless of same-color piece numbering.
+                    elif model_updated_for_own_zones and self.state is State.moving_piece:
+                        self.set_state(State.checking_dice)
+                    else:  # The fields match; prepare a new plan if an own-zone relocation invalidated it.
                         fields_verified = True
                 else:  # A missing or extra detection cannot establish a changed board assignment.
                     self.show_status_message("Waiting to observe all modeled pieces before checking their fields.")

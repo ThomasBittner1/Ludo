@@ -161,7 +161,10 @@ When `awaiting_piece_move_result` is false, `handle_moving_piece()` waits for
 a fresh board observation and checks that the board still matches the
 modeled fields. Changed field assignments offer robot correction, adoption
 of the current board, or cancellation. Both recovery choices keep the current
-player and confirmed dice value. Movement within the same field keeps the
+player and confirmed dice value. Moves within a color's own home fields or
+within its own finish fields update the model quietly and invalidate old piece
+plans; they never request physical correction. Moving between those zones or
+changing main-path fields still prompts. Movement within the same field keeps the
 prepared move and its plan, which uses the measured pickup coordinates from
 submission. A valid observation allows it to execute the selected plan and set
 `awaiting_piece_move_result = True`.
