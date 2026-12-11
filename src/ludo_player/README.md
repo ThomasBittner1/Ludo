@@ -270,6 +270,12 @@ moves, `build_piece_plan_option()` converts them into robot messages,
 select and execute the result. `choose_turn_moves()` is also where to study
 the implemented movement rules and preferences.
 
+A piece can leave its home area for its color's start field only on a six.
+Pieces already on the path can move on other rolls. If a roll has no legal move
+(including rolls 1–5 with all pieces at home), the game sends no piece-planning or
+execution request, cancels unused prepared outcomes, and finishes the turn.
+The existing extra-roll rule for a six still applies.
+
 # Independent motion planning
 
 Complete dice rolls and piece-move sequences return the arm to the configured
