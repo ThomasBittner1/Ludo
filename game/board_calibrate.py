@@ -23,7 +23,7 @@ import yaml_helpers
 GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_game_preview.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 DO_RECORD = False
-PLAY_FROM_RECORDING = False # "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
+PLAY_FROM_RECORDING = "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
 RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
 
 

@@ -812,7 +812,7 @@ class BoardWindow(board_preview.BoardWindow):
                         used.add(identity)
         return identities
 
-    def observed_piece(self, color, index):
+    def observed_piece(self, color, index, *, allow_displaced=False):
         known_piece_indices = [piece_index for piece_index, field in enumerate(self.piece_fields_by_color[color]) if field >= 0]
         pieces = [piece for piece in self.image.pieces if piece.color == color]
         matched_piece = None
@@ -826,7 +826,8 @@ class BoardWindow(board_preview.BoardWindow):
                 piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
                 for piece_index, target_index in zip(piece_indices, target_indices):
                     if (known_piece_indices[target_index] == index
-                            and distances[piece_index, target_index] * 1000 <= FIX_PIECE_THRESHOLD_MM):
+                            and (allow_displaced
+                                 or distances[piece_index, target_index] * 1000 <= FIX_PIECE_THRESHOLD_MM)):
                         matched_piece = pieces[piece_index]
                         break
         return matched_piece
@@ -900,24 +901,31 @@ class BoardWindow(board_preview.BoardWindow):
             raise RuntimeError("The board model changed after planning. Initialize again.")
         positions_verified = True
         for (color, index), position in self.piece_positions_at_planning.items():
-            piece = self.observed_piece(color, index)
+            piece = self.observed_piece(color, index, allow_displaced=True)
             if has_value(piece):
                 position_change_mm = (piece.board_position - position) * 1000
                 distance_mm = numpy.linalg.norm(position_change_mm)
                 if distance_mm > PREPLAN_POSITION_TOLERANCE_MM:
-                    field = self.model_at_planning[color][index]
+                    previous_field = self.model_at_planning[color][index]
+                    observed_field = int(numpy.argmin(numpy.linalg.norm(
+                        board_helpers.FIELD_POSITIONS[:, :2] - piece.board_position[:2], axis=1)))
                     message = (
-                        f"{color.capitalize()} #{index + 1} (field {field}) changed position by {distance_mm:.1f} mm "
+                        f"{color.capitalize()} #{index + 1}: before field {previous_field}; "
+                        f"now nearest field {observed_field}. Position changed by {distance_mm:.1f} mm "
                         f"since planning (limit {PREPLAN_POSITION_TOLERANCE_MM:g} mm). "
                         f"Change: X {position_change_mm[0]:+.1f}, Y {position_change_mm[1]:+.1f}, "
                         f"Z {position_change_mm[2]:+.1f} mm.")
                     self.state_machine_timer.stop()
                     self.restore_idle_controls(f"Stopped: {message}")
                     positions_verified = False
-                    answer = QtWidgets.QMessageBox.question(
-                        self, "Board piece position changed", f"{message}\n\nInitialize again?",
-                        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
-                    if answer == QtWidgets.QMessageBox.Yes:
+                    # No parent: the dialog can move independently of the preview window.
+                    dialog = QtWidgets.QMessageBox(
+                        QtWidgets.QMessageBox.Question, "Board piece position changed",
+                        f"{message}\n\nInitialize again?", QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No)
+                    dialog.setWindowModality(QtCore.Qt.ApplicationModal)
+                    dialog.setDefaultButton(QtWidgets.QMessageBox.No)
+                    dialog.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse | QtCore.Qt.TextSelectableByKeyboard)
+                    if dialog.exec_() == QtWidgets.QMessageBox.Yes:
                         self.initialize()
                     break
             else:  # The expected piece cannot be observed yet.

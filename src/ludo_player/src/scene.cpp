@@ -252,6 +252,14 @@ void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, d
         if (set_piece_radius(piece, radius_m) && !planning_scene.processCollisionObjectMsg(piece))
             throw std::runtime_error("Could not resize world piece collision geometry: " + piece.id);
     }
+    std::vector<moveit_msgs::msg::AttachedCollisionObject> attached_pieces;
+    planning_scene.getAttachedCollisionObjectMsgs(attached_pieces);
+    for (auto& attached_piece : attached_pieces)
+    {
+        if (set_piece_radius(attached_piece.object, radius_m) &&
+            !planning_scene.processAttachedCollisionObjectMsg(attached_piece))
+            throw std::runtime_error("Could not resize attached piece collision geometry: " + attached_piece.object.id);
+    }
 }
 
 Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
@@ -623,11 +631,16 @@ void Scene::restore_collisions()
         collision_restore_scene_diff.is_diff = true;
         collision_restore_scene_diff.robot_state.is_diff = true;
         collision_restore_scene_diff.allowed_collision_matrix = *collision_matrix_before_contact_;
-        // An interrupted pickup may leave board pieces at reduced radius.
+        // An interrupted pickup may leave world or attached pieces at reduced radius.
         for (auto& [object_id, piece] : planning_scene_interface_.getObjects())
         {
             if (set_piece_radius(piece, PIECE_COLLISION_RADIUS_M))
                 collision_restore_scene_diff.world.collision_objects.push_back(std::move(piece));
+        }
+        for (auto& [object_id, attached_piece] : planning_scene_interface_.getAttachedObjects())
+        {
+            if (set_piece_radius(attached_piece.object, PIECE_COLLISION_RADIUS_M))
+                collision_restore_scene_diff.robot_state.attached_collision_objects.push_back(std::move(attached_piece));
         }
         if (!planning_scene_interface_.applyPlanningScene(collision_restore_scene_diff))
             throw std::runtime_error("Could not restore collision permissions and piece radii.");
