@@ -57,7 +57,18 @@ From the workspace root:
 Or run `./run.sh` from this folder. The script uses `.venv` automatically; no manual
 activation or internet connection is needed after setup.
 
-Edit either of the two text lines and press **Send text** or Enter. Each line allows
+Each text line has three buttons:
+
+- **Slide + blink row** slides in the selected row, then blinks it.
+- **Slide** slides in the selected row without blinking.
+- **Swap row** replaces the selected row immediately, without sliding or blinking.
+
+**Slide both rows + blink backlight** slides both current field values in together,
+then blinks the backlight ten times at 0.1 seconds normal / 0.05 seconds inverted.
+It keeps the border fixed and restores the selected backlight setting afterward.
+
+Pressing Enter in a field runs **Slide + blink row** for that row. All three actions
+leave the other displayed row and border unchanged. Each line allows
 18 printable ASCII characters, centered within the frame. Six custom LCD characters
 form the corners and straight lines around the outside of the 20×4 display:
 
@@ -74,21 +85,21 @@ remain in place. Selecting **1**–**5** blinks only the four corners twice, wit
 0.3 seconds visible and 0.15 seconds hidden per blink. The lines and centered text
 stay visible throughout.
 Selecting **lines** restores the custom corner characters immediately without blinking.
-Selecting **6** blinks the backlight five times instead, with 0.1 seconds in its normal
+Selecting **6** blinks the backlight ten times instead, with 0.1 seconds in its normal
 state and 0.05 seconds inverted per blink, restoring
 the checkbox's backlight setting after each blink. The text and corner digits stay drawn.
 The selected border is also restored after reconnection.
 
 **Clear display** empties the two inner lines while preserving the border.
 The **Backlight** checkbox turns the light on or off. Shorter lines are padded with
-spaces to erase previous text. Every Send replays the slide and blink, even when
-the submitted text is unchanged.
+spaces to erase previous text. Every selected action runs even when the submitted
+text is unchanged.
 New text slides in from the right over 18 character steps while the previous text
 slides out to the left, with the border stationary. The **Slide speed** slider adjusts the pause between frames
 from 100 milliseconds (**Slow**) to zero (**Fast**), with a default of 40 milliseconds,
 in addition to USB/LCD write time. It also adjusts a slide already in progress.
 Press **Ctrl+Q** to close the test window and stop its worker.
-After each completed slide, the inner text blinks three times: visible for 0.2 seconds,
+With **Slide + blink row**, the selected row blinks three times: visible for 0.2 seconds,
 hidden for 0.1 seconds, then restored. The border and backlight setting are preserved.
 Queued updates wait for the slide and blinks to finish. Clear is immediate, and reconnecting restores
 the latest text immediately without replaying animations.
@@ -101,7 +112,7 @@ background thread, so the GUI remains responsive during connection failures.
 The worker checks the connection every two seconds, reconnects automatically, and
 restores the last sent text and backlight setting. Opening the UNO serial port
 resets it, so reconnection takes a few seconds. Text being edited is sent only when
-you press Send text.
+you choose a row action or press Enter.
 
 ## Wiring
 

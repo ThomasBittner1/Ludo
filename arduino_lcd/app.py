@@ -33,7 +33,9 @@ class LcdWindow(QtWidgets.QWidget):
         layout.addWidget(hint)
 
         self.row_fields = []
+        self.row_action_buttons = []
         for index, initial in enumerate(self.worker.desired_rows):
+            row_group = QtWidgets.QVBoxLayout()
             row = QtWidgets.QHBoxLayout()
             row.addWidget(QtWidgets.QLabel("Row " + str(index + 1)))
             field = QtWidgets.QLineEdit(initial)
@@ -45,21 +47,32 @@ class LcdWindow(QtWidgets.QWidget):
             field.setFont(QtGui.QFont("DejaVu Sans Mono", 17))
             field.setStyleSheet("QLineEdit { background: #ddecab; color: #233319; "
                                "padding: 12px; border: 1px solid #aebd8a; border-radius: 5px; }")
-            field.returnPressed.connect(self.send_text)
+            field.returnPressed.connect(lambda row_index=index: self.send_row(row_index))
             row.addWidget(field, 1)
             count = QtWidgets.QLabel(f"{len(initial)}/{text_columns}")
             count.setMinimumWidth(42)
             field.textChanged.connect(lambda text, label=count: label.setText(f"{len(text)}/{text_columns}"))
             row.addWidget(count)
-            layout.addLayout(row)
+            row_group.addLayout(row)
+            row_actions = QtWidgets.QHBoxLayout()
+            row_actions.addStretch()
+            for row_action, label in lcd_worker.ROW_ACTIONS.items():
+                action_button = QtWidgets.QPushButton(label)
+                action_button.setObjectName(f"{row_action}_row_{index + 1}")
+                action_button.clicked.connect(
+                    lambda checked, row_index=index, action=row_action: self.send_row(row_index, action))
+                row_actions.addWidget(action_button)
+                self.row_action_buttons.append(action_button)
+            row_group.addLayout(row_actions)
+            layout.addLayout(row_group)
             self.row_fields.append(field)
 
+        self.slide_both_button = QtWidgets.QPushButton("Slide both rows + blink backlight")
+        self.slide_both_button.setObjectName("slide_both_backlight")
+        self.slide_both_button.clicked.connect(self.slide_both_rows)
+        layout.addWidget(self.slide_both_button)
+
         controls = QtWidgets.QHBoxLayout()
-        self.send_button = QtWidgets.QPushButton("Send text")
-        self.send_button.setObjectName("send_text")
-        self.send_button.setDefault(True)
-        self.send_button.clicked.connect(self.send_text)
-        controls.addWidget(self.send_button)
         self.clear_button = QtWidgets.QPushButton("Clear display")
         self.clear_button.setObjectName("clear_display")
         self.clear_button.clicked.connect(self.clear_display)
@@ -118,7 +131,9 @@ class LcdWindow(QtWidgets.QWidget):
         self.connected = connected
         self.connection_status_label.setText(text)
         self.connection_status_label.setStyleSheet("color: " + ("#237243;" if connected else "#956215;"))
-        self.send_button.setEnabled(connected)
+        for action_button in self.row_action_buttons:
+            action_button.setEnabled(connected)
+        self.slide_both_button.setEnabled(connected)
         self.clear_button.setEnabled(connected)
         self.backlight_checkbox.setEnabled(connected)
         for border_button in self.border_button_group.buttons():
@@ -129,9 +144,13 @@ class LcdWindow(QtWidgets.QWidget):
         self.last_message_label.setText(text)
         logging.info(text)
 
-    def send_text(self):
+    def send_row(self, row_index, row_action="slide_blink"):
         if self.connected:
-            self.worker.submit("text", tuple(field.text() for field in self.row_fields))
+            self.worker.submit("row_text", (row_index, self.row_fields[row_index].text(), row_action))
+
+    def slide_both_rows(self):
+        if self.connected:
+            self.worker.submit("slide_both_backlight", tuple(field.text() for field in self.row_fields))
 
     def clear_display(self):
         if self.connected:
