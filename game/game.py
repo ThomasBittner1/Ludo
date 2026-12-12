@@ -642,18 +642,18 @@ class BoardWindow(board_preview.BoardWindow):
                 self.show_status_message("Waiting for the current robot request.")
 
     def handle_checking_dice(self):
-        if has_no_value(self.dice_value):  # Accept the first fresh count after the shared blob stability check.
+        if has_no_value(self.dice_value):  # Use the shared lookback vote once the stable die has a full count window.
             dice_window = self.dice_window
             if (self.fresh_dice_frame()
                     and dice_window.frame_received_timestamp > self.dice_observation_cutoff_timestamp):
                 if dice_window.sequence > self.last_checked_dice_sequence:
                     self.last_checked_dice_sequence = dice_window.sequence
-                    dice_value = len(dice_window.hough_preview.circles)
-                    if 1 <= dice_value <= 6:
+                    dice_value = dice_window.hough_preview.filtered_dice_value
+                    if has_value(dice_value) and 1 <= dice_value <= 6:
                         self.dice_value = dice_value
                         self.lcd_display.submit("border", str(dice_value))
-                    else:  # The current frame does not contain a valid pip count.
-                        self.show_status_message("Waiting to detect 1 to 6 dice pips.")
+                    else:  # The lookback window is filling or its winning count is outside 1 to 6.
+                        self.show_status_message("Waiting for the dice count over the lookback window.")
             else:  # Wait for a dice observation newer than the cutoff.
                 self.show_status_message("Waiting for a fresh dice observation.")
 

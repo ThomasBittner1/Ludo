@@ -1,5 +1,6 @@
 """Find a stable yellow die, then detect black pips inside its filled outline."""
 
+import collections
 import time
 
 import cv2
@@ -217,6 +218,7 @@ class HoughPreview:
         (YELLOW_WINDOW, "Blob unchanged time (ms)", "blob_stable_time_ms", 5000),
         (YELLOW_WINDOW, "Allowed blob change (%)", "blob_max_change_percent", 100),
         (GRAY_WINDOW, "Blur radius (0=off)", "blur", 10),
+        (CIRCLE_WINDOW, "Count lookback (ms)", "dice_count_lookback_ms", 1000),
         (CIRCLE_WINDOW, "Min center distance (px)", "distance", 100),
         (CIRCLE_WINDOW, "Canny high threshold", "edge", 500),
         (CIRCLE_WINDOW, "Circle votes (lower=more)", "votes", 100),
@@ -232,7 +234,7 @@ class HoughPreview:
 
     def __init__(self, parent=None, *, show_preview=True, create_controls=True):
         self.settings = {"blur": 1, "distance": 8, "edge": 100, "votes": 8,
-                         "min_radius": 2, "max_radius": 15,
+                         "min_radius": 2, "max_radius": 15, "dice_count_lookback_ms": 100,
                          "min_h": 0, "max_h": 179, "min_s": 0, "max_s": 255,
                          "min_v": 0, "max_v": 100, "circle_average": False,
                          "yellow_min_h": 20, "yellow_max_h": 40,
@@ -262,6 +264,9 @@ class HoughPreview:
         self.blob_unchanged_since_timestamp = None
         self.blob_unchanged_seconds = 0.0
         self.blob_is_stable = False
+        self.dice_observations = collections.deque()
+        self.dice_count_window_start_timestamp = None
+        self.filtered_dice_value = None
         if create_controls:
             self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview,
                                                create_image=name == self.GRAY_WINDOW)
@@ -282,6 +287,9 @@ class HoughPreview:
             self.sliders["blob_max_change_percent"].setToolTip(
                 "Maximum changed area relative to the union of the current blob and its fixed reference. "
                 "Zero requires identical outlines; a small allowance tolerates camera noise.")
+            self.sliders["dice_count_lookback_ms"].setToolTip(
+                "Use the most frequent pip count in this window of new camera frames. "
+                "100 ms = 0.1 seconds. The first result waits for one window; zero uses the current frame.")
             circle_window.resize(600, 850)
 
     def apply_settings(self, saved):
@@ -310,7 +318,6 @@ class HoughPreview:
     def reset_tracking(self):
         self.last_frame_timestamp = None
         self.circles = numpy.empty((0, 3), dtype=float)
-        self.center = None
         self.circle_contours = []
         self.blob_contours = []
         self.crop_size = None
@@ -321,7 +328,40 @@ class HoughPreview:
         self.blob_unchanged_since_timestamp = None
         self.blob_unchanged_seconds = 0.0
         self.blob_is_stable = False
+        self.reset_dice_observations()
         self.dirty = True
+
+    def reset_dice_observations(self):
+        self.dice_observations.clear()
+        self.dice_count_window_start_timestamp = None
+        self.filtered_dice_value = None
+        self.center = None
+
+    def update_dice_observation(self, detected_dot_count, observed_dice_center_px, observation_timestamp):
+        """Vote on counts and select the newest matching frame's median position."""
+        lookback_seconds = self.settings["dice_count_lookback_ms"] / 1000
+        observation_cutoff_timestamp = observation_timestamp - lookback_seconds
+        if self.dice_count_window_start_timestamp is None:
+            self.dice_count_window_start_timestamp = observation_timestamp
+        while (self.dice_observations
+               and self.dice_observations[0][0] < observation_cutoff_timestamp):
+            self.dice_observations.popleft()
+        self.dice_observations.append((observation_timestamp, detected_dot_count, observed_dice_center_px))
+        count_frequencies = collections.Counter(dot_count for _timestamp, dot_count, _center_px in self.dice_observations)
+        highest_frequency = max(count_frequencies.values())
+        if (self.filtered_dice_value is not None
+                and count_frequencies[self.filtered_dice_value] == highest_frequency):
+            candidate_dice_value = self.filtered_dice_value
+        else:  # Prefer the newest tied count when there is no previous winning count to keep.
+            candidate_dice_value = next(dot_count for _timestamp, dot_count, _center_px in reversed(self.dice_observations)
+                                        if count_frequencies[dot_count] == highest_frequency)
+        if observation_timestamp - self.dice_count_window_start_timestamp >= lookback_seconds:
+            self.filtered_dice_value = candidate_dice_value
+            if 1 <= self.filtered_dice_value <= 6:
+                self.center = next(center_px for _timestamp, dot_count, center_px in reversed(self.dice_observations)
+                                   if dot_count == self.filtered_dice_value)
+            else:  # An invalid winning count cannot provide a usable dice position.
+                self.center = None
 
     def update_blob_stability(self, blob_mask, observation_timestamp):
         """Advance stability only when called for a new camera frame."""
@@ -365,7 +405,6 @@ class HoughPreview:
         else:  # The frame, region, or settings changed.
             self.frame, self.region, self.dirty = frame, region_signature, False
             self.circles = numpy.empty((0, 3), dtype=float)
-            self.center = None
             self.inverse_transform = None
             self.circle_contours = []
             self.blob_contours = []
@@ -390,6 +429,7 @@ class HoughPreview:
                     circles = filter_circles_inside_mask(circles, self.blob_mask)
                     self.inside_circle_count = len(circles)
                 else:  # Moving or missing yellow dice cannot produce pip readings.
+                    self.reset_dice_observations()
                     grayscale_crop = cv2.bitwise_and(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), self.blob_mask)
                     circles = numpy.empty((0, 3), dtype=float)
                 self.gray = grayscale_crop
@@ -400,12 +440,15 @@ class HoughPreview:
                     if numpy.isfinite(image_contour).all() and numpy.abs(image_contour).max() < 1e8:
                         self.blob_contours.append(image_contour)
                 self.circles = circles
-                if len(circles):
-                    # The median limits the effect of outlying dots on the roll position.
-                    center = cv2.perspectiveTransform(
-                        numpy.median(circles[:, :2], axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
-                    if numpy.isfinite(center).all():
-                        self.center = tuple(float(value) for value in center)
+                if self.blob_is_stable and has_new_frame:
+                    observed_dice_center_px = None
+                    if len(circles):
+                        # Save this frame's transformed median so a missing dot cannot shift the selected position.
+                        projected_dice_center_px = cv2.perspectiveTransform(
+                            numpy.median(circles[:, :2], axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
+                        if numpy.isfinite(projected_dice_center_px).all():
+                            observed_dice_center_px = tuple(float(coordinate_px) for coordinate_px in projected_dice_center_px)
+                    self.update_dice_observation(len(circles), observed_dice_center_px, current_timestamp)
                 angles = numpy.linspace(0, 2 * numpy.pi, 64, endpoint=False)
                 unit_circle = numpy.column_stack((numpy.cos(angles), numpy.sin(angles)))
                 for x, y, radius in circles:

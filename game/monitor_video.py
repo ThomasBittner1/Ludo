@@ -1,4 +1,4 @@
-"""USB camera recording and timestamp-based playback for game telemetry."""
+"""USB camera recording and timestamp-based playback for Monitor."""
 
 import csv
 import pathlib
@@ -15,6 +15,16 @@ from PyQt5 import QtWidgets
 VIDEO_FPS = 15.0
 VIDEO_WIDTH_PX = 1280
 VIDEO_HEIGHT_PX = 720
+VIDEO_PART_DURATION_SECONDS = 11 * 60 * 60 + 59 * 60
+
+
+def video_part_path(video_path, part_number):
+    video_path = pathlib.Path(video_path)
+    if part_number == 1:
+        part_path = video_path
+    else:  # Later parts keep the session filename and add their sequence number.
+        part_path = video_path.with_name(f"{video_path.stem}.part{part_number:03d}{video_path.suffix}")
+    return part_path
 
 
 def find_usb_camera():
@@ -23,20 +33,31 @@ def find_usb_camera():
     return external_camera_paths[0] if external_camera_paths else None
 
 
-def load_frame_times(frame_index_path):
+def load_frame_index(frame_index_path):
     elapsed_times_seconds = []
+    part_first_frame_indices = []
+    previous_part_number = 0
     with pathlib.Path(frame_index_path).open(newline="", encoding="utf-8") as index_file:
         reader = csv.DictReader(index_file)
         for expected_frame_index, row in enumerate(reader):
             elapsed_seconds = float(row["elapsed_seconds"])
+            part_number = int(row.get("video_part", "1"))
+            if part_number < 1:
+                raise ValueError("Video part numbers must start at one.")
             if int(row["frame_index"]) != expected_frame_index:
                 raise ValueError("Video frame indices must be consecutive, starting at zero.")
             if not numpy.isfinite(elapsed_seconds) or elapsed_seconds < 0:
                 raise ValueError("Video frame times must be finite and nonnegative.")
             if elapsed_times_seconds and elapsed_seconds <= elapsed_times_seconds[-1]:
                 raise ValueError("Video frame times must increase.")
+            if part_number != previous_part_number:
+                if part_number != previous_part_number + 1:
+                    raise ValueError("Video part numbers must be consecutive, starting at one.")
+                part_first_frame_indices.append(expected_frame_index)
+                previous_part_number = part_number
             elapsed_times_seconds.append(elapsed_seconds)
-    return numpy.asarray(elapsed_times_seconds, dtype=float)
+    return (numpy.asarray(elapsed_times_seconds, dtype=float),
+            numpy.asarray(part_first_frame_indices, dtype=int))
 
 
 class FrameWorker(QtCore.QThread):
@@ -87,9 +108,14 @@ class CameraRecorder(FrameWorker):
             capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             with self.frame_index_path.open("x", newline="", encoding="utf-8") as index_file:
                 index_writer = csv.writer(index_file)
-                index_writer.writerow(("frame_index", "elapsed_seconds"))
+                index_writer.writerow(("frame_index", "elapsed_seconds", "video_part"))
                 index_file.flush()
                 frame_index = 0
+                part_number = 1
+                part_frame_counter = 0
+                part_start_timestamp = None
+                maximum_part_frames = max(1, int(VIDEO_PART_DURATION_SECONDS * VIDEO_FPS))
+                recording_size_px = None
                 failed_read_counter = 0
                 next_frame_timestamp = time.monotonic()
                 last_flush_timestamp = next_frame_timestamp
@@ -100,20 +126,35 @@ class CameraRecorder(FrameWorker):
                         failed_read_counter = 0
                         if capture_timestamp >= next_frame_timestamp:
                             frame_size_px = frame.shape[1::-1]
+                            if recording_size_px is None:
+                                recording_size_px = frame_size_px
+                            elif frame_size_px != recording_size_px:
+                                raise OSError("USB camera resolution changed during recording.")
+                            if (video_writer is not None
+                                    and (part_frame_counter >= maximum_part_frames
+                                         or capture_timestamp - part_start_timestamp >= VIDEO_PART_DURATION_SECONDS)):
+                                video_writer.release()
+                                video_writer = None
+                                part_number += 1
+                                part_frame_counter = 0
+                                index_file.flush()
                             if video_writer is None:
+                                part_path = video_part_path(self.video_path, part_number)
+                                if part_path.exists():
+                                    raise FileExistsError(f"Camera recording already exists: {part_path.name}")
                                 video_writer = cv2.VideoWriter(
-                                    str(self.video_path), cv2.VideoWriter_fourcc(*"mp4v"), VIDEO_FPS, frame_size_px)
+                                    str(part_path), cv2.VideoWriter_fourcc(*"mp4v"), VIDEO_FPS, frame_size_px)
                                 if not video_writer.isOpened():
                                     raise OSError("Cannot create the camera video recording.")
-                                recording_size_px = frame_size_px
-                                self.message.emit(f"Recording USB camera · {recording_size_px[0]}×{recording_size_px[1]}")
-                            if frame_size_px != recording_size_px:
-                                raise OSError("USB camera resolution changed during recording.")
+                                part_start_timestamp = capture_timestamp
+                                self.message.emit(
+                                    f"Recording USB camera · {recording_size_px[0]}×{recording_size_px[1]} · part {part_number}")
                             elapsed_seconds = max(0.0, capture_timestamp - self.recording_start_timestamp)
                             video_writer.write(frame)
-                            index_writer.writerow((frame_index, elapsed_seconds))
+                            index_writer.writerow((frame_index, elapsed_seconds, part_number))
                             self.publish_frame(frame_index, elapsed_seconds, frame)
                             frame_index += 1
+                            part_frame_counter += 1
                             next_frame_timestamp = max(next_frame_timestamp + 1 / VIDEO_FPS,
                                                        capture_timestamp - 1 / VIDEO_FPS)
                             if capture_timestamp - last_flush_timestamp >= 1.0:
@@ -134,10 +175,11 @@ class CameraRecorder(FrameWorker):
 
 
 class VideoReader(FrameWorker):
-    def __init__(self, video_path, frame_times_seconds, parent=None):
+    def __init__(self, video_path, frame_times_seconds, part_first_frame_indices, parent=None):
         super().__init__(parent)
         self.video_path = pathlib.Path(video_path)
         self.frame_times_seconds = frame_times_seconds
+        self.part_first_frame_indices = part_first_frame_indices
         self.seek_condition = threading.Condition()
         self.requested_frame_index = None
 
@@ -155,9 +197,7 @@ class VideoReader(FrameWorker):
     def run(self):
         capture = None
         try:
-            capture = cv2.VideoCapture(str(self.video_path))
-            if not capture.isOpened():
-                raise OSError("Cannot open the saved video. Finish recording before opening its video separately.")
+            opened_part_number = None
             last_decoded_frame_index = -1
             while not self.isInterruptionRequested():
                 with self.seek_condition:
@@ -166,8 +206,21 @@ class VideoReader(FrameWorker):
                     frame_index = self.requested_frame_index
                     self.requested_frame_index = None
                 if frame_index is not None and not self.isInterruptionRequested():
+                    part_index = int(numpy.searchsorted(self.part_first_frame_indices, frame_index, side="right")) - 1
+                    part_number = part_index + 1
+                    if part_number != opened_part_number:
+                        if capture is not None:
+                            capture.release()
+                        part_path = video_part_path(self.video_path, part_number)
+                        capture = cv2.VideoCapture(str(part_path))
+                        if not capture.isOpened():
+                            raise OSError(
+                                f"Cannot open saved video {part_path.name}. Finish recording before opening it separately.")
+                        opened_part_number = part_number
+                        last_decoded_frame_index = -1
+                    part_frame_index = frame_index - int(self.part_first_frame_indices[part_index])
                     if frame_index != last_decoded_frame_index + 1:
-                        capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+                        capture.set(cv2.CAP_PROP_POS_FRAMES, part_frame_index)
                     success, frame = capture.read()
                     if not success:
                         raise OSError(f"Cannot decode recorded video frame {frame_index}.")
@@ -266,12 +319,12 @@ class VideoPanel(QtWidgets.QGroupBox):
         index_path = pathlib.Path(recording_path).with_suffix(".frames.csv")
         if video_path.exists() and index_path.exists():
             try:
-                self.frame_times_seconds = load_frame_times(index_path)
+                self.frame_times_seconds, part_first_frame_indices = load_frame_index(index_path)
             except (OSError, TypeError, ValueError, KeyError, csv.Error) as error:
                 self.camera_status_label.setText(f"Cannot load video timing: {error}")
             else:  # Real frame timestamps keep video aligned when capture timing varies.
                 if len(self.frame_times_seconds):
-                    self.worker = VideoReader(video_path, self.frame_times_seconds, self)
+                    self.worker = VideoReader(video_path, self.frame_times_seconds, part_first_frame_indices, self)
                     self.seek_slider.setRange(0, len(self.frame_times_seconds) - 1)
                     self.seek_slider.setEnabled(True)
                     self.play_button.setEnabled(True)

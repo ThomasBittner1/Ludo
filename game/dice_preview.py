@@ -248,7 +248,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 blob_state = "ready" if pip_preview.blob_is_stable else "waiting"
                 labels.append(f"Yellow die: {blob_state} ({pip_preview.blob_unchanged_seconds:.3f} s)")
             if self.show_dice_pips:
-                labels.append(f"Pips: {len(pip_preview.circles)} detected")
+                labels.append(f"Pips this frame: {len(pip_preview.circles)}")
                 if pip_preview.center is not None:
                     center = tuple(int(round(value)) for value in pip_preview.center)
                     cv2.circle(preview, center, 7, (0, 0, 0), -1, cv2.LINE_AA)
@@ -256,12 +256,12 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 pip_preview.draw_circles(preview)
             for index, label in enumerate(labels):
                 preview_dialog.draw_label(preview, label, (10, 30 + index * 36))
-            detected_dot_count = len(pip_preview.circles)
-            if detected_dot_count and pip_preview.blob_contours:
+            filtered_dice_value = pip_preview.filtered_dice_value
+            if filtered_dice_value and pip_preview.blob_contours:
                 dice_outline_px = numpy.concatenate(pip_preview.blob_contours).reshape(-1, 2)
                 dice_left_px, dice_top_px = numpy.floor(dice_outline_px.min(axis=0)).astype(int)
                 dice_bottom_px = int(numpy.ceil(dice_outline_px[:, 1].max()))
-                dice_label = f"Dice: {detected_dot_count}"
+                dice_label = f"Dice: {filtered_dice_value}"
                 (_label_width_px, label_height_px), label_baseline_px = cv2.getTextSize(
                     dice_label, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 1)
                 label_y_px = dice_top_px - label_baseline_px - 8

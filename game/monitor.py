@@ -21,7 +21,7 @@ import pyqtgraph
 from helpers import has_value
 import ros_scene
 import preview_dialog
-import telemetry_video
+import monitor_video
 
 
 RECORDING_DIRECTORY = pathlib.Path(__file__).resolve().parent / "logs" / "motors"
@@ -192,7 +192,7 @@ class MonitorWindow(QtWidgets.QWidget):
             if live else "Saved session · drag the video timeline or black plot cursors to inspect time.")
         layout.addWidget(self.status_label)
         media_layout = QtWidgets.QHBoxLayout()
-        self.video_panel = telemetry_video.VideoPanel(
+        self.video_panel = monitor_video.VideoPanel(
             self.recording_path, live=live,
             recording_start_timestamp=recording_start_timestamp if has_value(recording_start_timestamp) else time.monotonic())
         self.video_panel.time_selected.connect(self.set_time_cursor)
