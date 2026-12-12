@@ -104,6 +104,8 @@ class BoardWindow(board_preview.BoardWindow):
         self.operation_result_counter_before_move = None
         self.last_checked_observation_sequence = -1
         self.board_observation_cutoff_timestamp = 0.0
+        self.last_handled_motion_stop_counter = 0
+        self.awaiting_motion_safety_reset = False
         super().__init__(*args, **kwargs)
         self.service_log_window = QtWidgets.QDialog(self)
         self.service_log_window.setWindowTitle("Service log")
@@ -161,6 +163,7 @@ class BoardWindow(board_preview.BoardWindow):
         self.state_machine_timer.start()
 
     def update_motor_feedback(self):
+        self.synchronize_motion_safety()
         motor_currents_ma = self.sender.motor_current_values()
         motor_temperatures_celsius = self.sender.motor_temperature_values()
         motor_sample = self.telemetry_recorder.record_sample(
@@ -174,6 +177,31 @@ class BoardWindow(board_preview.BoardWindow):
             motor_temperature_celsius = motor_temperatures_celsius.get(joint)
             temperature_text = "unavailable" if has_no_value(motor_temperature_celsius) else f"{motor_temperature_celsius:.0f} °C"
             self.motor_temperature_labels[joint].setText(f"{name}: {temperature_text}")
+
+    def synchronize_motion_safety(self):
+        """Stop game sequencing on a robot-side trip; reset leaves restart to the user."""
+        if self.sender.motion_stop_reason:
+            if self.last_handled_motion_stop_counter != self.sender.motion_stop_counter:
+                self.last_handled_motion_stop_counter = self.sender.motion_stop_counter
+                self.state_machine_timer.stop()
+                self.winner_announcement_timer.stop()
+                self.completed_turn_before_winner_announcement = False
+                self.selected_game_moves = None
+                self.dice_value = None
+                self.operation_result_counter_before_roll = None
+                self.operation_result_counter_before_move = None
+                self.operation_result_counter_before_homing = None
+                self.initial_homing_complete = False
+                self.set_state(State.not_initialized)
+                self.restore_idle_controls(self.sender.motion_safety_block_reason())
+                self.awaiting_motion_safety_reset = True
+            self.initialize_action.setEnabled(False)
+            self.update_model_action.setEnabled(False)
+        elif self.awaiting_motion_safety_reset:
+            self.awaiting_motion_safety_reset = False
+            self.initialize_action.setEnabled(True)
+            self.update_model_action.setEnabled(True)
+            self.show_status_message("Motion stop reset. Choose Initialize to restart the game.")
 
     def record_completion_event(self, event_type, operation_result, *, description):
         event = self.telemetry_recorder.record_event(
@@ -339,7 +367,8 @@ class BoardWindow(board_preview.BoardWindow):
         return observed_fields_by_color
 
     def initialize(self):
-        if not self.piece_correction_active and not self.awaiting_piece_move_result:
+        motion_block_reason = self.sender.motion_safety_block_reason()
+        if not motion_block_reason and not self.piece_correction_active and not self.awaiting_piece_move_result:
             if (self.state not in (State.rolling_dice, State.checking_dice, State.moving_piece)
                     or not self.state_machine_timer.isActive()):
                 if not self.paused:
@@ -368,6 +397,9 @@ class BoardWindow(board_preview.BoardWindow):
                     self.show_status_message("Resume the board preview before initializing.")
             else:  # Wait for the active turn to finish before initializing.
                 self.show_status_message("Wait for the current turn to finish before initializing.")
+        else:  # A latched stop or unavailable protection prevents game initialization.
+            if motion_block_reason:
+                self.show_status_message(motion_block_reason)
 
     def start_piece_correction(self):
         self.selected_game_moves = None
@@ -445,7 +477,9 @@ class BoardWindow(board_preview.BoardWindow):
                 self.show_status_message("Game start cancelled.")
 
     def tick_state_machine(self):
-        if self.timer.isActive():
+        if self.sender.motion_stop_reason:
+            self.synchronize_motion_safety()
+        elif self.timer.isActive():
             try:
                 if self.state is State.not_initialized:
                     if (has_value(self.sender.tilt_range_tables)

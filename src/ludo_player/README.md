@@ -334,6 +334,64 @@ at most 0.5 mm (1 mm of pad-gap error), with a 2-second timeout. This avoids tru
 the gripper controller's much looser action-success tolerance. Contact stops while
 closing keep their existing behavior.
 
+### Automatic motion stopping
+
+Game and calibration motions have a robot-side current watchdog. If a motor's
+absolute current exceeds its configured limit continuously for 150 ms, it latches
+a torque-off stop, cancels arm and gripper action goals, and immediately requests
+`SetBool(false)` from `dynamixel_hardware_interface/set_dxl_torque`. This disables
+motor torque for all motors controlled by that driver. The arm loses active
+support and can fall; the gripper can release its load. No holding goals are sent
+after the torque-off latch, and old requests cannot resume movement.
+
+The torque-off request is independent of action-controller availability and is
+retried at most once per second while latched. The driver's successful service
+reply acknowledges the request, not completion of physical torque removal. The
+status therefore explicitly says the physical motor state is unconfirmed. This
+software path depends on the ROS process, hardware driver, communication bus, and
+power state; it is not an independent hardware emergency stop.
+
+Torque-off stops cannot be cleared with **Reset stop**. The watchdog never sends
+a torque-enable request. Safely support the arm and clear its workspace before
+manual robot recovery or restarting the real-robot launch, which can re-enable
+motors and run startup homing.
+
+**Stop motion** remains a manual cancel-and-hold action. A manual hold stop can be
+reset once old requests have finished, cancellation and holding are confirmed,
+and fresh feedback shows stationary motors with currents within their limits.
+Excessive current during that manual hold escalates to the torque-off stop above.
+Reset does not resume a cancelled sequence; choose **Initialize** to continue the
+game. Cached plans created before a stop are rejected.
+
+Joint-position differences do not trigger this watchdog. Missing or invalid
+current feedback does not trigger a current stop or count as evidence of high
+current. Fresh position feedback is required before starting motion and when
+establishing or resetting a manual position hold. Current supervision runs
+separately from motion-service callbacks and the Python UI and stays active
+between operations after the first monitored movement. Normal controller errors
+and operation timeouts use the existing motion-result/error handling.
+
+Manual arm, Home, and gripper requests carry `motion_safety_generation`, obtained
+from the transient-local `/motion_safety/generation` topic. The supplied Python
+client fills it automatically; other clients must copy the current value. This
+rejects manual commands queued before a stop instead of executing them after
+reset. Restart clients after rebuilding because these service request types changed.
+
+Configure thresholds in `config/motion_safety.yaml`. `current_limits_ma` contains
+absolute current limits for joints 1–4 and the gripper, in that order. The built-in
+fallback limits are 1000 mA for the arm and 530 mA for the gripper; the launch uses
+the values in the YAML file. Zero disables an individual threshold. Current
+monitoring uses fresh published feedback and never polls the DYNAMIXEL read
+service. Motor operating modes, gains, and startup targets are unchanged.
+
+This protection covers motions executed by `ludo_player`, including game and
+calibration operations. Vendor startup homing and commands sent directly by other
+clients are outside its automatic monitoring scope. Current thresholds are not
+calibrated contact-force limits; obstructions below a configured limit remain
+undetected. The stock gripper current target is about 538 mA. A threshold above
+that target may never trip during a gripper jam; a lower threshold can also trip
+on normal gripping and needs tuning under supervised use.
+
 Arm movements use 5-degree start and completion tolerances by default,
 including home, lift, transfer and pickup approach movements.
 Piece pickup and placement, dice pickup and release, and manual calibration moves require

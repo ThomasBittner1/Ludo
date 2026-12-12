@@ -150,7 +150,8 @@ def launch_robot(context):
     home_joint_radians = initial_joint_positions_config["joint_trajectory_executor"]["ros__parameters"]["home"]
     game_player_node = launch_ros.actions.Node(
         package="ludo_player", executable="ludo_player_node", output="screen",
-        parameters=[moveit_parameters, {"default_joint_positions": home_joint_radians,
+        parameters=[str(ludo_config_directory / "motion_safety.yaml"),
+                    moveit_parameters, {"default_joint_positions": home_joint_radians,
                                     "bowl_yaml": launch_ros.parameter_descriptions.ParameterValue(
                                         launch.substitutions.LaunchConfiguration("bowl_yaml"), value_type=str)}],
     )

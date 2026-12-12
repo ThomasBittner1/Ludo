@@ -11,6 +11,7 @@ import board_helpers
 import camera_mapping
 import camera_calibration
 import joint_offsets
+import motion_safety_controls
 import piece_tracking
 import preview_dialog
 import setup.piece_detection
@@ -219,6 +220,9 @@ class BoardWindow(preview_dialog.PreviewWindow):
         self._piece_settings = {**piece_settings,
                                 **setup.piece_detection.normalize_display_settings(display_state)}
         ready_message = self.create_controls(piece_settings, piece_message, display_state)
+        self.motion_safety_controls = motion_safety_controls.MotionSafetyControls(self.sender, self)
+        self.motion_safety_controls.message.connect(self.statusBar().showMessage)
+        self.controls_layout.addWidget(self.motion_safety_controls)
         self.create_menus()
         self.statusBar().showMessage(tilt_error or ready_message)
         self.pause_changed.connect(self.on_pause_changed)

@@ -56,6 +56,16 @@ class PieceSender:
         self.motor_current_received_timestamp = None
         self.motor_temperatures_celsius = {}
         self.motor_temperature_received_timestamps = {}
+        self.motion_safety_status_received = False
+        self.motion_safety_generation = None
+        self.motion_stop_reason = ""
+        self.motion_torque_off_latched = False
+        self.motion_stop_requested_locally = False
+        self.motion_stop_counter = 0
+        self.pending_operation_motion_stop_counter = 0
+        self.motion_safety_request_future = None
+        self.motion_safety_request_type = ""
+        self.motion_safety_message = None
         try:
             import rclpy.context
             import rclpy.executors
@@ -63,6 +73,8 @@ class PieceSender:
             import rclpy.qos
             import control_msgs.msg
             import ludo_player.srv
+            import std_msgs.msg
+            import std_srvs.srv
         except ImportError:
             self.ros_initialization_error = "ROS scene unavailable. Source ludo_ws/install/setup.bash before starting the game."
         else:  # ROS imports succeeded; create the transport and service clients.
@@ -74,6 +86,16 @@ class PieceSender:
             self.motor_feedback_subscription = self.node.create_subscription(
                 control_msgs.msg.DynamicJointState, "/dynamic_joint_states", self.receive_motor_feedback,
                 rclpy.qos.QoSProfile(depth=1, reliability=rclpy.qos.ReliabilityPolicy.BEST_EFFORT))
+            self.motion_safety_subscription = self.node.create_subscription(
+                std_msgs.msg.String, "/motion_safety/status", self.receive_motion_safety_status,
+                rclpy.qos.QoSProfile(depth=1, reliability=rclpy.qos.ReliabilityPolicy.RELIABLE,
+                                    durability=rclpy.qos.DurabilityPolicy.TRANSIENT_LOCAL))
+            self.motion_safety_generation_subscription = self.node.create_subscription(
+                std_msgs.msg.UInt64, "/motion_safety/generation", self.receive_motion_safety_generation,
+                rclpy.qos.QoSProfile(depth=1, reliability=rclpy.qos.ReliabilityPolicy.RELIABLE,
+                                    durability=rclpy.qos.DurabilityPolicy.TRANSIENT_LOCAL))
+            self.motion_stop_client = self.node.create_client(std_srvs.srv.Trigger, "/motion_safety/stop")
+            self.motion_reset_client = self.node.create_client(std_srvs.srv.Trigger, "/motion_safety/reset")
             self.move_arm_simple_client = self.node.create_client(ludo_player.srv.MoveArmSimple, "/move_arm_simple")
             self.move_gripper_client = self.node.create_client(ludo_player.srv.MoveGripper, "/move_gripper")
             self.move_arm_home_client = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
@@ -84,6 +106,107 @@ class PieceSender:
             self.dice_plan_client = self.node.create_client(ludo_player.srv.RollDicePlan, "/roll_dice_plan")
             self.tilt_range_tables_client = self.node.create_client(
                 ludo_player.srv.GetTiltRangeTables, "/get_tilt_range_tables")
+
+    def receive_motion_safety_generation(self, message):
+        """Invalidate old requests when the robot advances its safety generation."""
+        if has_value(self.motion_safety_generation) and message.data != self.motion_safety_generation:
+            self.motion_stop_counter += 1
+            self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
+        self.motion_safety_generation = message.data
+
+    def receive_motion_safety_status(self, message):
+        """Keep the robot's latched stop state, independently of operation results."""
+        stop_reason = message.data
+        reset_request_pending = (has_value(self.motion_safety_request_future)
+                                 and self.motion_safety_request_type == "reset")
+        if stop_reason or not self.motion_stop_requested_locally or reset_request_pending:
+            previous_stop_reason = self.motion_stop_reason
+            self.motion_safety_status_received = True
+            self.motion_stop_requested_locally = False
+            self.motion_torque_off_latched = stop_reason.startswith("Torque-off stop: ")
+            if stop_reason != previous_stop_reason:
+                self.motion_stop_reason = stop_reason
+                if stop_reason:
+                    self.motion_stop_counter += 1
+                    self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
+                    self.motion_safety_message = self.motion_safety_block_reason()
+                else:  # Reset permits new requests without resuming any previous operation.
+                    self.motion_safety_message = "Motion stop reset. Choose Initialize or a new manual movement to continue."
+
+    def motion_safety_block_reason(self):
+        if self.motion_torque_off_latched:
+            message = (f"Motion blocked: {self.motion_stop_reason} "
+                       "Manual recovery and robot relaunch are required; Reset stop is unavailable.")
+        elif self.motion_stop_reason:
+            message = f"Motion blocked: {self.motion_stop_reason} Clear the obstruction, then reset the stop."
+        elif self.motion_safety_status_received and has_value(self.motion_safety_generation):
+            message = None
+        else:  # Motion stays blocked until the robot-side protection publishes its state.
+            message = "Waiting for robot motion protection. Start the updated ludo_player launch."
+        return message
+
+    def request_motion_stop(self):
+        return self.request_motion_safety_change("stop")
+
+    def request_motion_reset(self):
+        return self.request_motion_safety_change("reset")
+
+    def request_motion_safety_change(self, request_type):
+        """Submit stop/reset independently, so a running motion cannot block it."""
+        if self.motion_torque_off_latched:
+            message = self.motion_safety_block_reason()
+        elif has_value(self.node):
+            if has_no_value(self.motion_safety_request_future):
+                service_client = self.motion_stop_client if request_type == "stop" else self.motion_reset_client
+                if request_type == "stop":
+                    self.motion_stop_requested_locally = True
+                    self.motion_stop_reason = "Stop requested; waiting for robot confirmation."
+                    self.motion_stop_counter += 1
+                    self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
+                if service_client.service_is_ready():
+                    import std_srvs.srv
+
+                    try:
+                        self.motion_safety_request_future = service_client.call_async(std_srvs.srv.Trigger.Request())
+                    except Exception as error:
+                        message = f"Motion {request_type} request failed: {error}. Robot stop is not confirmed."
+                    else:  # The separate safety request is pending; normal motion remains blocked.
+                        self.motion_safety_request_type = request_type
+                        self.motion_safety_request_deadline_timestamp = time.monotonic() + 5.0
+                        message = "Requesting motion stop; torque stays enabled." if request_type == "stop" else "Requesting motion stop reset."
+                else:  # An unavailable safety service cannot confirm the physical robot state.
+                    message = f"Motion {request_type} service unavailable. Robot stop is not confirmed."
+            else:  # Keep a single safety change in flight at a time.
+                message = "Waiting for the previous motion safety request."
+        else:  # ROS is unavailable; a stop cannot be delivered to the robot.
+            message = self.ros_initialization_error
+        return message
+
+    def process_motion_safety_request(self):
+        message, self.motion_safety_message = self.motion_safety_message, None
+        if has_value(self.motion_safety_request_future):
+            if self.motion_safety_request_future.done():
+                request_type = self.motion_safety_request_type
+                completed_safety_future, self.motion_safety_request_future = self.motion_safety_request_future, None
+                try:
+                    response = completed_safety_future.result()
+                    if has_no_value(response) or not response.success:
+                        raise RuntimeError(response.message if has_value(response) else "No safety response received.")
+                except Exception as error:
+                    message = f"Motion {request_type} failed: {error}"
+                else:  # The robot accepted the safety change; its latched status remains authoritative.
+                    if request_type == "reset":
+                        self.motion_stop_requested_locally = False
+                    message = response.message
+            elif helpers.has_timed_out(self.motion_safety_request_deadline_timestamp):
+                service_client = self.motion_stop_client if self.motion_safety_request_type == "stop" else self.motion_reset_client
+                service_client.remove_pending_request(self.motion_safety_request_future)
+                self.motion_safety_request_future.cancel()
+                self.motion_safety_request_future = None
+                message = "Motion safety request timed out. Robot stop/reset is not confirmed."
+        if self.motion_torque_off_latched and message:
+            message = self.motion_safety_block_reason()
+        return message
 
     def receive_motor_feedback(self, message):
         """Consume published sensor state without calling the driver's blocking read service."""
@@ -128,13 +251,19 @@ class PieceSender:
             operation_completed_timestamp_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"))
 
     def submit_move(self, request, operation_type, *, service_client, operation_description=""):
+        motion_block_reason = self.motion_safety_block_reason()
+        if motion_block_reason:
+            raise RuntimeError(motion_block_reason)
         import ludo_player.srv
 
         is_direct_arm_request = isinstance(
             request, (ludo_player.srv.MoveArmSimple.Request, ludo_player.srv.MoveArmHome.Request))
         is_gripper_request = isinstance(request, ludo_player.srv.MoveGripper.Request)
+        if is_direct_arm_request or is_gripper_request:
+            request.motion_safety_generation = self.motion_safety_generation
         self.pending_operation_type = operation_type
         self.pending_operation_description = operation_description
+        self.pending_operation_motion_stop_counter = self.motion_stop_counter
         if not is_direct_arm_request and not is_gripper_request:
             self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
         try:
@@ -279,7 +408,10 @@ class PieceSender:
         return message
 
     def request_error(self, service_client):
-        if has_no_value(self.pending_operation_future):
+        motion_block_reason = self.motion_safety_block_reason()
+        if motion_block_reason:
+            message = motion_block_reason
+        elif has_no_value(self.pending_operation_future):
             if service_client.service_is_ready():
                 message = None
             else:  # The requested service is unavailable.
@@ -394,6 +526,9 @@ class PieceSender:
 
     def submit_piece_plan(self, move_messages, *, start_from_home=True):
         """Send one or two already-built PieceMove messages; return the planning future."""
+        motion_block_reason = self.motion_safety_block_reason()
+        if motion_block_reason:
+            raise RuntimeError(motion_block_reason)
         if has_no_value(self.node):
             raise RuntimeError(self.ros_initialization_error)
         if not self.piece_plan_client.service_is_ready():
@@ -505,6 +640,9 @@ class PieceSender:
 
     def submit_dice_plan(self, pickup_position_m, *, joint_offsets_degrees, start_from_home=True):
         """Plan a dice motion from home or the live state without executing it."""
+        motion_block_reason = self.motion_safety_block_reason()
+        if motion_block_reason:
+            raise RuntimeError(motion_block_reason)
         if has_no_value(self.node):
             raise RuntimeError(self.ros_initialization_error)
         if not self.dice_plan_client.service_is_ready():
@@ -688,6 +826,7 @@ class PieceSender:
         message = None
         if has_value(self.node):
             self.executor.spin_once(timeout_sec=0.0)
+            safety_message = self.process_motion_safety_request()
             self.piece_plan_futures = [future for future in self.piece_plan_futures if not future.done()]
             self.dice_plan_futures = [future for future in self.dice_plan_futures if not future.done()]
             self.plan_discard_futures = [future for future in self.plan_discard_futures if not future.done()]
@@ -705,6 +844,7 @@ class PieceSender:
             else:  # No operation is pending; report background status.
                 message, self.plan_discard_error = self.plan_discard_error, None
                 message = message or tilt_message
+            message = safety_message or message
         return message
 
     def process_completed_operation(self):
@@ -712,6 +852,10 @@ class PieceSender:
         completed_operation_future, self.pending_operation_future = self.pending_operation_future, None
         try:
             operation_response = completed_operation_future.result()
+            if self.motion_stop_reason or self.pending_operation_motion_stop_counter != self.motion_stop_counter:
+                if self.pending_operation_client in (self.piece_plan_client, self.dice_plan_client):
+                    self.discard_plan(completed_operation_future)
+                raise RuntimeError(self.motion_stop_reason or "Motion was stopped; submit a new request after reset.")
             if operation_response.success and self.pending_operation_client in (self.piece_plan_client, self.dice_plan_client):
                 message = self.plan_finished(operation_response)
             else:  # Execution finished, or planning failed; publish the terminal operation result.

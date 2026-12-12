@@ -12,8 +12,9 @@
 
 namespace ludo_player
 {
-RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene)
-    : node_(node), scene_(scene), arm_interface_(node, "arm"), gripper_interface_(node, "gripper")
+RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, MotionSafety& motion_safety)
+    : node_(node), scene_(scene), motion_safety_(motion_safety),
+      arm_interface_(node, "arm"), gripper_interface_(node, "gripper")
 {
     if (node->has_parameter("default_joint_positions"))
     {
@@ -49,6 +50,7 @@ void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_rad
                            const std::string& stage_name, double velocity_scaling, double acceleration_scaling,
                            bool require_precise_goal)
 {
+    motion_safety_.require_motion_allowed();
     RCLCPP_INFO(node_->get_logger(), "Planning %s (velocity %.3f, acceleration %.3f).", stage_name.c_str(),
                 velocity_scaling, acceleration_scaling);
     arm_interface_.setMaxVelocityScalingFactor(velocity_scaling);
@@ -69,19 +71,13 @@ void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_rad
         throw std::runtime_error(planning_error_message);
     }
     RCLCPP_INFO(node_->get_logger(), "Executing %s.", stage_name.c_str());
-    if (require_precise_goal)
-        execute_precise_arm_trajectory(arm_motion_plan.trajectory.joint_trajectory, stage_name);
-    else // Ordinary arm moves use the global controller tolerances.
-    {
-        const auto execution_result = arm_interface_.execute(arm_motion_plan);
-        if (execution_result != moveit::core::MoveItErrorCode::SUCCESS)
-            throw std::runtime_error(stage_name + ": execution failed (" + std::to_string(execution_result.val) + ").");
-    }
+    execute_arm_trajectory(arm_motion_plan.trajectory.joint_trajectory, stage_name, require_precise_goal);
 }
 
-void RobotMotion::execute_precise_arm_trajectory(const trajectory_msgs::msg::JointTrajectory& arm_trajectory,
-                                                const std::string& stage_name)
+void RobotMotion::execute_arm_trajectory(const trajectory_msgs::msg::JointTrajectory& arm_trajectory,
+                                         const std::string& stage_name, bool require_precise_goal)
 {
+    motion_safety_.require_motion_allowed();
     if (arm_trajectory.joint_names.empty() || arm_trajectory.points.empty() ||
         arm_trajectory.points.front().positions.size() != arm_trajectory.joint_names.size())
         throw std::invalid_argument(stage_name + ": arm trajectory has no valid start point.");
@@ -102,37 +98,64 @@ void RobotMotion::execute_precise_arm_trajectory(const trajectory_msgs::msg::Joi
     }
     control_msgs::action::FollowJointTrajectory::Goal arm_goal;
     arm_goal.trajectory = arm_trajectory;
-    for (const auto& joint_name : arm_trajectory.joint_names)
+    if (require_precise_goal)
     {
-        control_msgs::msg::JointTolerance goal_tolerance;
-        goal_tolerance.name = joint_name;
-        goal_tolerance.position = angles::from_degrees(1.0);
-        arm_goal.goal_tolerance.push_back(goal_tolerance);
+        for (const auto& joint_name : arm_trajectory.joint_names)
+        {
+            control_msgs::msg::JointTolerance goal_tolerance;
+            goal_tolerance.name = joint_name;
+            goal_tolerance.position = angles::from_degrees(1.0);
+            arm_goal.goal_tolerance.push_back(goal_tolerance);
+        }
     }
     if (!arm_controller_->action_server_is_ready())
         throw std::runtime_error(stage_name + ": arm controller is unavailable.");
-    const auto arm_goal_handle = arm_controller_->async_send_goal(arm_goal).get();
+    rclcpp_action::ClientGoalHandle<control_msgs::action::FollowJointTrajectory>::SharedPtr arm_goal_handle;
+    {
+        MotionSafety::GoalSubmissionScope goal_submission(motion_safety_);
+        auto arm_goal_future = arm_controller_->async_send_goal(arm_goal);
+        const bool acknowledgement_timed_out =
+            arm_goal_future.wait_for(std::chrono::seconds(2)) != std::future_status::ready;
+        // Keep the reservation until acceptance resolves, so a delayed goal cannot outlive reset.
+        arm_goal_handle = arm_goal_future.get();
+        if (acknowledgement_timed_out)
+        {
+            if (arm_goal_handle)
+                arm_controller_->async_cancel_goal(arm_goal_handle);
+            throw std::runtime_error(stage_name + ": arm controller did not acknowledge the goal within 2 seconds.");
+        }
+    }
+    motion_safety_.require_motion_allowed();
     if (!arm_goal_handle)
         throw std::runtime_error(stage_name + ": arm trajectory was rejected.");
     auto arm_result_future = arm_controller_->async_get_result(arm_goal_handle);
     const auto execution_timeout = std::chrono::duration<double>(
         rclcpp::Duration(arm_trajectory.points.back().time_from_start).seconds() +
         node_->get_parameter_or<double>("trajectory_execution.allowed_goal_duration_margin", 10.5));
-    if (arm_result_future.wait_for(execution_timeout) != std::future_status::ready)
+    const auto execution_deadline_timestamp = std::chrono::steady_clock::now() + execution_timeout;
+    while (arm_result_future.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready)
     {
-        arm_controller_->async_cancel_goal(arm_goal_handle);
-        throw std::runtime_error(stage_name + ": arm trajectory timed out.");
+        motion_safety_.require_motion_allowed();
+        if (std::chrono::steady_clock::now() >= execution_deadline_timestamp)
+        {
+            arm_controller_->async_cancel_goal(arm_goal_handle);
+            throw std::runtime_error(stage_name + ": arm trajectory timed out.");
+        }
     }
+    motion_safety_.require_motion_allowed();
     const auto arm_result = arm_result_future.get();
     if (arm_result.code != rclcpp_action::ResultCode::SUCCEEDED || !arm_result.result ||
         arm_result.result->error_code != control_msgs::action::FollowJointTrajectory::Result::SUCCESSFUL)
+    {
         throw std::runtime_error(stage_name + ": arm trajectory failed" +
                                  (arm_result.result ? ": " + arm_result.result->error_string : "."));
+    }
 }
 
 void RobotMotion::move_gripper_gradually(double start_joint_position_m, double target_joint_position_m,
                                          double motion_scaling)
 {
+    motion_safety_.require_motion_allowed();
     // GripperCommand ignores trajectory timing. Limit finger speed by sending small
     // position steps every 50 ms; full scaling corresponds to 20 mm/s per finger.
     const double motion_duration_seconds =
@@ -144,20 +167,35 @@ void RobotMotion::move_gripper_gradually(double start_joint_position_m, double t
     {
         for (int position_step_index = 1; position_step_index <= position_step_count; ++position_step_index)
         {
+            motion_safety_.require_motion_allowed();
             if (!rclcpp::sleep_for(std::chrono::milliseconds(50)))
                 throw std::runtime_error("Gradual gripper motion interrupted.");
             control_msgs::action::GripperCommand::Goal gripper_goal;
             gripper_goal.command.position =
                 start_joint_position_m +
                 (target_joint_position_m - start_joint_position_m) * position_step_index / position_step_count;
-            auto gripper_goal_future = gripper_controller_->async_send_goal(gripper_goal);
-            if (gripper_goal_future.wait_for(std::chrono::seconds(2)) != std::future_status::ready ||
-                !(last_gripper_goal_handle = gripper_goal_future.get()))
+            {
+                MotionSafety::GoalSubmissionScope goal_submission(motion_safety_);
+                auto gripper_goal_future = gripper_controller_->async_send_goal(gripper_goal);
+                const bool acknowledgement_timed_out =
+                    gripper_goal_future.wait_for(std::chrono::seconds(2)) != std::future_status::ready;
+                last_gripper_goal_handle = gripper_goal_future.get();
+                if (acknowledgement_timed_out)
+                    throw std::runtime_error("Gripper controller did not acknowledge the position step within 2 seconds.");
+            }
+            motion_safety_.require_motion_allowed();
+            if (!last_gripper_goal_handle)
                 throw std::runtime_error("Gripper controller did not accept the position step.");
         }
         auto gripper_result_future = gripper_controller_->async_get_result(last_gripper_goal_handle);
-        if (gripper_result_future.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
-            throw std::runtime_error("Gradual gripper motion timed out.");
+        const auto gripper_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (gripper_result_future.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready)
+        {
+            motion_safety_.require_motion_allowed();
+            if (std::chrono::steady_clock::now() >= gripper_deadline_timestamp)
+                throw std::runtime_error("Gradual gripper motion timed out.");
+        }
+        motion_safety_.require_motion_allowed();
         const auto gripper_action_result = gripper_result_future.get();
         if (gripper_action_result.code != rclcpp_action::ResultCode::SUCCEEDED ||
             !gripper_action_result.result->reached_goal)
@@ -165,7 +203,8 @@ void RobotMotion::move_gripper_gradually(double start_joint_position_m, double t
     }
     catch (...)
     {
-        gripper_controller_->async_cancel_all_goals();
+        if (last_gripper_goal_handle)
+            gripper_controller_->async_cancel_goal(last_gripper_goal_handle);
         throw;
     }
 }

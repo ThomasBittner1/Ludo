@@ -18,6 +18,7 @@ import circle_preview
 import dice_preview
 import hough_preview
 import joint_offsets
+import motion_safety_controls
 import preview_dialog
 import ros_scene
 import yaml_helpers
@@ -42,6 +43,9 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         return hough_preview.HoughPreview(self, show_preview=False, create_controls=True)
 
     def create_controls(self):
+        self.motion_safety_controls = motion_safety_controls.MotionSafetyControls(self.sender, self)
+        self.motion_safety_controls.message.connect(self.show_robot_message)
+        self.controls_layout.addWidget(self.motion_safety_controls)
         self.preview_only = len(self.image.circles["bowl_tip"]) != 4
         if self.preview_only:
             self.robot_message = "Bowl-tip preview only: draw all four bowl_tip corners, then restart to enable robot movement."
@@ -264,7 +268,11 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
             self.show_robot_message(f"Could not delete marker: {error}")
 
     def update_initial_pose(self):
-        if self.startup_state == "moving" and self.startup_future.done():
+        if self.sender.motion_stop_reason:
+            self.startup_state = "failed"
+            self.startup_future = None
+            self.robot_message = self.sender.motion_safety_block_reason()
+        elif self.startup_state == "moving" and self.startup_future.done():
             try:
                 response = self.startup_future.result()
                 if not response.success:
@@ -276,7 +284,10 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
                 self.robot_message = f"Initial positioning failed: {error}"
         if self.startup_state == 'waiting':
             if self.sender.node is not None:
-                if self.sender.pending_operation_future is None:
+                motion_block_reason = self.sender.motion_safety_block_reason()
+                if motion_block_reason:
+                    self.robot_message = motion_block_reason
+                elif self.sender.pending_operation_future is None:
                     if self.sender.move_arm_home_client.service_is_ready():
                         self.go_home()
                     else:  # The initial homing request has not completed.

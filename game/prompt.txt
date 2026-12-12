@@ -1,0 +1,12 @@
+in the dice_preview, there's 4 arucos setup.
+I just added some extra arucos a bit closer to the bowl, but still on the same height as the old arucos. I want to get rid of the old ones.
+With the current aruco setup, you should be able to measure the new ones, and adjust the bowl.yaml.
+I basically want the whole setup to still work the same if I remove the outer (old) arucos
+
+
+
+2 new additions:
+1) he should check after every move if things are good. If any character is moved too far away from a field, fix it. There might be more fixes needed. Record them all, and try one after another. If one fails, do the other ones first and retry the failed one after. Basically a look until all pieces are fixed.
+2) on beginning before the first message box asking which player etc, do another message box to ask if we should reset the game. And if the player says yes, move all the pieces into the home areas. Do the ones that are currently in a wrong home area.
+
+

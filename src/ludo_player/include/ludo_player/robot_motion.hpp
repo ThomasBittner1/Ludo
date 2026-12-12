@@ -13,6 +13,7 @@
 #include <trajectory_msgs/msg/joint_trajectory.hpp>
 
 #include <ludo_player/scene.hpp>
+#include <ludo_player/motion_safety.hpp>
 #include <ludo_player/msg/detected_piece.hpp>
 #include <ludo_player/msg/piece_move.hpp>
 #include <ludo_player/srv/move_piece_plan.hpp>
@@ -36,14 +37,14 @@ namespace ludo_player
 class RobotMotion
 {
 public:
-    RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene);
+    RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, MotionSafety& motion_safety);
     srv::MovePiecePlan::Response move_piece_plan(const srv::MovePiecePlan::Request& request);
     srv::MovePieceExecute::Response move_piece_execute(const srv::MovePieceExecute::Request& request);
     srv::DiscardPlans::Response discard_plans(const srv::DiscardPlans::Request& request);
     srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
     srv::RollDicePlan::Response roll_dice_plan(const srv::RollDicePlan::Request& request);
     srv::MoveArmSimple::Response move_arm_simple(const srv::MoveArmSimple::Request& request);
-    srv::MoveArmHome::Response move_arm_home();
+    srv::MoveArmHome::Response move_arm_home(const srv::MoveArmHome::Request& request);
     srv::GetTiltRangeTables::Response get_tilt_range_tables(const srv::GetTiltRangeTables::Request& request) const;
     srv::MoveGripper::Response move_gripper(const srv::MoveGripper::Request& request);
 
@@ -88,8 +89,8 @@ private:
     void move_arm(const std::map<std::string, double>& target_joint_radians, const std::string& stage_name,
                   double velocity_scaling, double acceleration_scaling, bool require_precise_goal = false);
     void move_gripper_to_joint_position(double gripper_joint_position_m, bool require_reached_goal = true);
-    void execute_precise_arm_trajectory(const trajectory_msgs::msg::JointTrajectory& arm_trajectory,
-                                        const std::string& stage_name);
+    void execute_arm_trajectory(const trajectory_msgs::msg::JointTrajectory& arm_trajectory,
+                                const std::string& stage_name, bool require_precise_goal);
     void move_gripper_gradually(double start_joint_position_m, double target_joint_position_m, double motion_scaling);
 
     std::map<std::string, double> home_joint_radians_;
@@ -103,6 +104,7 @@ private:
     std::weak_ptr<MotionTask> active_planning_task_;
     std::mutex plan_state_mutex_;
     Scene& scene_;
+    MotionSafety& motion_safety_;
     // MoveIt interfaces for planning and executing arm and gripper motions.
     moveit::planning_interface::MoveGroupInterface arm_interface_;
     moveit::planning_interface::MoveGroupInterface gripper_interface_;

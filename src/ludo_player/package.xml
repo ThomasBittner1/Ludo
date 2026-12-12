@@ -13,6 +13,7 @@
     <depend>angles</depend>
     <depend>yaml-cpp</depend>
     <depend>std_msgs</depend>
+    <depend>std_srvs</depend>
     <depend>shape_msgs</depend>
     <depend>moveit_msgs</depend>
     <depend>moveit_ros_planning_interface</depend>

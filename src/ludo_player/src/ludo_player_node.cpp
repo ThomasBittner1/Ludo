@@ -20,7 +20,8 @@ int main(int argc, char** argv)
     {
         ludo_player::Scene planning_scene(node);
         planning_scene.initialize();
-        ludo_player::RobotMotion robot_motion(node, planning_scene);
+        ludo_player::MotionSafety motion_safety(node);
+        ludo_player::RobotMotion robot_motion(node, planning_scene, motion_safety);
         // Motion remains serialized. Planning from the home state can run
         // beside it; another executor thread serves MoveIt client responses.
         auto motion_callback_group = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
@@ -158,7 +159,6 @@ int main(int argc, char** argv)
                 std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
-                    planning_scene.update_bowl();
                     *response = robot_motion.move_arm_simple(*request);
                 }
                 catch (const std::exception& error)
@@ -170,16 +170,13 @@ int main(int argc, char** argv)
             rclcpp::ServicesQoS(), motion_callback_group);
         auto arm_home_service = node->create_service<ludo_player::srv::MoveArmHome>(
             "move_arm_home",
-            [&](const std::shared_ptr<ludo_player::srv::MoveArmHome::Request>,
+            [&](const std::shared_ptr<ludo_player::srv::MoveArmHome::Request> request,
                 std::shared_ptr<ludo_player::srv::MoveArmHome::Response> response)
             {
                 std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
-                    // The explicit Home action clears pieces and their floor; automatic returns keep them.
-                    planning_scene.clear_pieces();
-                    planning_scene.update_bowl();
-                    *response = robot_motion.move_arm_home();
+                    *response = robot_motion.move_arm_home(*request);
                     response->message = "Cleared all ROS pieces and the transfer floor. " + response->message;
                 }
                 catch (const std::exception& error)

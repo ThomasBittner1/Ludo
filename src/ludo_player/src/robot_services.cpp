@@ -54,13 +54,14 @@ std::string describe_piece_pose(const std::string& stage_description, const geom
 
 struct RobotMotion::MotionTask
 {
-    MotionTask(const rclcpp::Node::SharedPtr& node, const std::string& name)
-        : task(name, false), node(node)
+    MotionTask(const rclcpp::Node::SharedPtr& node, const std::string& name, std::uint64_t motion_safety_generation)
+        : task(name, false), node(node), motion_safety_generation(motion_safety_generation)
     {
     }
 
     mtc::Task task;
     rclcpp::Node::SharedPtr node;
+    std::uint64_t motion_safety_generation;
     planning_scene::PlanningScenePtr initial_planning_scene;
     std::map<const mtc::Stage*, double> gripper_velocity_scaling_by_stage;
     std::map<const mtc::Stage*, std::pair<double, double>> approach_motion_scaling_by_stage;
@@ -213,6 +214,7 @@ double RobotMotion::gripper_joint_target(const std::string& pose_name) const
 
 srv::MoveGripper::Response RobotMotion::move_gripper(const srv::MoveGripper::Request& request)
 {
+    MotionSafety::MotionScope monitored_motion(motion_safety_, request.motion_safety_generation);
     move_gripper_to_joint_position(gripper_joint_target(request.pose));
     srv::MoveGripper::Response response;
     response.success = true;
@@ -222,24 +224,47 @@ srv::MoveGripper::Response RobotMotion::move_gripper(const srv::MoveGripper::Req
 
 void RobotMotion::move_gripper_to_joint_position(double gripper_joint_position_m, bool require_reached_goal)
 {
+    motion_safety_.require_motion_allowed();
     control_msgs::action::GripperCommand::Goal gripper_goal;
     gripper_goal.command.position = gripper_joint_position_m;
     if (!gripper_controller_->action_server_is_ready())
         throw std::runtime_error("Gripper controller is unavailable.");
 
-    const auto gripper_goal_handle = gripper_controller_->async_send_goal(gripper_goal).get();
+    rclcpp_action::ClientGoalHandle<control_msgs::action::GripperCommand>::SharedPtr gripper_goal_handle;
+    {
+        MotionSafety::GoalSubmissionScope goal_submission(motion_safety_);
+        auto gripper_goal_future = gripper_controller_->async_send_goal(gripper_goal);
+        const bool acknowledgement_timed_out =
+            gripper_goal_future.wait_for(std::chrono::seconds(2)) != std::future_status::ready;
+        gripper_goal_handle = gripper_goal_future.get();
+        if (acknowledgement_timed_out)
+        {
+            if (gripper_goal_handle)
+                gripper_controller_->async_cancel_goal(gripper_goal_handle);
+            throw std::runtime_error("Gripper controller did not acknowledge the goal within 2 seconds.");
+        }
+    }
+    motion_safety_.require_motion_allowed();
     if (!gripper_goal_handle)
         throw std::runtime_error("Gripper command was rejected.");
     auto gripper_result_future = gripper_controller_->async_get_result(gripper_goal_handle);
-    if (gripper_result_future.wait_for(std::chrono::seconds(20)) != std::future_status::ready)
+    const auto gripper_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (gripper_result_future.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready)
     {
-        gripper_controller_->async_cancel_goal(gripper_goal_handle);
-        throw std::runtime_error("Gripper motion timed out.");
+        motion_safety_.require_motion_allowed();
+        if (std::chrono::steady_clock::now() >= gripper_deadline_timestamp)
+        {
+            gripper_controller_->async_cancel_goal(gripper_goal_handle);
+            throw std::runtime_error("Gripper motion timed out.");
+        }
     }
+    motion_safety_.require_motion_allowed();
     const auto gripper_action_result = gripper_result_future.get();
     if (gripper_action_result.code != rclcpp_action::ResultCode::SUCCEEDED || !gripper_action_result.result ||
         (require_reached_goal && !gripper_action_result.result->reached_goal))
+    {
         throw std::runtime_error("Gripper did not complete the requested movement.");
+    }
 }
 
 void RobotMotion::set_planning_start(planning_scene::PlanningScene& planning_scene, bool start_from_home,
@@ -267,6 +292,7 @@ void RobotMotion::set_planning_start(planning_scene::PlanningScene& planning_sce
 
 void RobotMotion::require_plan_active(const std::string& plan_id) const
 {
+    motion_safety_.require_motion_allowed();
     if (plan_discard_timestamp_by_id_.count(plan_id))
         throw std::runtime_error("Motion planning cancelled.");
 }
@@ -453,7 +479,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
                              request.lifted_destination_tilt_radians);
     }
 
-    auto motion = std::make_shared<MotionTask>(node_, "piece_move");
+    auto motion = std::make_shared<MotionTask>(node_, "piece_move", motion_safety_.stop_generation());
     const auto robot_model = arm_interface_.getRobotModel();
     motion->task.setRobotModel(robot_model);
     motion->move_to_pickup_only = request.move_to_pickup_only;
@@ -585,6 +611,9 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
 
 void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionTask& motion)
 {
+    motion_safety_.require_motion_allowed();
+    if (motion.motion_safety_generation != motion_safety_.stop_generation())
+        throw std::runtime_error("Motion plan predates a safety stop; prepare the motion again.");
     if (const auto* solution_sequence = dynamic_cast<const mtc::SolutionSequence*>(&solution))
         for (const auto* child_solution : solution_sequence->solutions())
             execute_steps(*child_solution, motion);
@@ -618,12 +647,15 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                 const auto opening_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                 while (true)
                 {
+                    motion_safety_.require_motion_allowed();
                     const auto actual_state = arm_interface_.getCurrentState(0.1);
                     if (actual_state && std::abs(actual_state->getVariablePosition("gripper_left_joint") -
                                                  target_joint_position_m) <= 0.0005)
                         break;
                     if (std::chrono::steady_clock::now() >= opening_deadline_timestamp)
+                    {
                         throw std::runtime_error("Open gripper: measured opening did not reach its target within 2 seconds.");
+                    }
                     if (!rclcpp::sleep_for(std::chrono::milliseconds(20)))
                         throw std::runtime_error("Open gripper: interrupted while waiting for the measured opening.");
                 }
@@ -640,6 +672,7 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                 const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
                 while (true)
                 {
+                    motion_safety_.require_motion_allowed();
                     const auto actual_state = arm_interface_.getCurrentState(0.1);
                     if (actual_state && std::all_of(arm_joints.begin(), arm_joints.end(), [&](const auto* joint)
                         {
@@ -649,7 +682,9 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                         }))
                         break;
                     if (std::chrono::steady_clock::now() >= settling_deadline_timestamp)
+                    {
                         throw std::runtime_error(stage_name + ": arm did not settle within 1 degree of the approach target within 10 seconds.");
+                    }
                     if (!rclcpp::sleep_for(std::chrono::milliseconds(20)))
                         throw std::runtime_error(stage_name + ": interrupted while waiting for the arm to settle.");
                 }
@@ -678,23 +713,9 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                 moveit::planning_interface::MoveGroupInterface::Plan trajectory_plan;
                 moveit::core::robotStateToRobotStateMsg(trajectory->getFirstWayPoint(), trajectory_plan.start_state);
                 trajectory->getRobotTrajectoryMsg(trajectory_plan.trajectory);
-                if (motion.precise_arm_stages.count(subtrajectory_solution->creator()))
-                    execute_precise_arm_trajectory(trajectory_plan.trajectory.joint_trajectory,
-                                                   subtrajectory_solution->creator()->name());
-                else // Other stages use the global controller tolerances.
-                {
-                    const auto execution_result = arm_interface_.execute(trajectory_plan);
-                    if (execution_result != moveit::core::MoveItErrorCode::SUCCESS)
-                    {
-                        auto message = subtrajectory_solution->creator()->name() + ": execution failed (MoveIt code " +
-                                       std::to_string(execution_result.val) + ")";
-                        if (!execution_result.source.empty())
-                            message += " [" + execution_result.source + "]";
-                        if (!execution_result.message.empty())
-                            message += ": " + execution_result.message;
-                        throw std::runtime_error(message);
-                    }
-                }
+                execute_arm_trajectory(trajectory_plan.trajectory.joint_trajectory,
+                                       subtrajectory_solution->creator()->name(),
+                                       motion.precise_arm_stages.count(subtrajectory_solution->creator()));
             }
         }
         else
@@ -710,6 +731,7 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
 
 srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MovePieceExecute::Request& request)
 {
+    MotionSafety::MotionScope monitored_motion(motion_safety_);
     std::vector<std::shared_ptr<MotionTask>> motion_tasks;
     srv::MovePieceExecute::Response response;
     try
@@ -831,7 +853,7 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
     const auto pickup_joint_radians = dice_arm_target("pickup", pickup_position_m, pickup_tilt_radians);
     const double approach_tilt_radians = reachable_dice_tilt("approach", approach_position_m);
     const auto approach_joint_radians = dice_arm_target("approach", approach_position_m, approach_tilt_radians);
-    auto dice_motion_task = std::make_shared<MotionTask>(node_, "dice_roll");
+    auto dice_motion_task = std::make_shared<MotionTask>(node_, "dice_roll", motion_safety_.stop_generation());
     auto& motion = *dice_motion_task;
     const auto robot_model = arm_interface_.getRobotModel();
     motion.task.setRobotModel(robot_model);
@@ -919,6 +941,7 @@ srv::RollDicePlan::Response RobotMotion::roll_dice_plan(const srv::RollDicePlan:
 
 srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& request)
 {
+    MotionSafety::MotionScope monitored_motion(motion_safety_);
     std::vector<std::shared_ptr<MotionTask>> motion_tasks;
     {
         std::lock_guard<std::mutex> lock(plan_state_mutex_);
@@ -969,6 +992,8 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
 
 srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimple::Request& request)
 {
+    MotionSafety::MotionScope monitored_motion(motion_safety_, request.motion_safety_generation);
+    scene_.update_bowl();
     const auto& target_position_m = request.target;
     if (!std::isfinite(target_position_m.x) || !std::isfinite(target_position_m.y) ||
         !std::isfinite(target_position_m.z))
@@ -994,8 +1019,12 @@ srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimp
     return response;
 }
 
-srv::MoveArmHome::Response RobotMotion::move_arm_home()
+srv::MoveArmHome::Response RobotMotion::move_arm_home(const srv::MoveArmHome::Request& request)
 {
+    MotionSafety::MotionScope monitored_motion(motion_safety_, request.motion_safety_generation);
+    // Validate the request before explicit Home changes the scene; automatic returns keep the pieces.
+    scene_.clear_pieces();
+    scene_.update_bowl();
     if (home_joint_radians_.empty())
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
     if (!arm_interface_.getCurrentState(2.0))

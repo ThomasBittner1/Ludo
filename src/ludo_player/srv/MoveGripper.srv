@@ -1,4 +1,5 @@
 string pose
+uint64 motion_safety_generation
 ---
 bool success
 string message
