@@ -1,0 +1,348 @@
+"""USB camera recording and timestamp-based playback for game telemetry."""
+
+import csv
+import pathlib
+import threading
+import time
+
+import cv2
+import numpy
+from PyQt5 import QtCore
+from PyQt5 import QtGui
+from PyQt5 import QtWidgets
+
+
+VIDEO_FPS = 15.0
+VIDEO_WIDTH_PX = 1280
+VIDEO_HEIGHT_PX = 720
+
+
+def find_usb_camera():
+    camera_paths = sorted(pathlib.Path("/dev/v4l/by-id").glob("usb-*-video-index0"))
+    external_camera_paths = [path for path in camera_paths if "integrated" not in path.name.lower()]
+    return external_camera_paths[0] if external_camera_paths else None
+
+
+def load_frame_times(frame_index_path):
+    elapsed_times_seconds = []
+    with pathlib.Path(frame_index_path).open(newline="", encoding="utf-8") as index_file:
+        reader = csv.DictReader(index_file)
+        for expected_frame_index, row in enumerate(reader):
+            elapsed_seconds = float(row["elapsed_seconds"])
+            if int(row["frame_index"]) != expected_frame_index:
+                raise ValueError("Video frame indices must be consecutive, starting at zero.")
+            if not numpy.isfinite(elapsed_seconds) or elapsed_seconds < 0:
+                raise ValueError("Video frame times must be finite and nonnegative.")
+            if elapsed_times_seconds and elapsed_seconds <= elapsed_times_seconds[-1]:
+                raise ValueError("Video frame times must increase.")
+            elapsed_times_seconds.append(elapsed_seconds)
+    return numpy.asarray(elapsed_times_seconds, dtype=float)
+
+
+class FrameWorker(QtCore.QThread):
+    message = QtCore.pyqtSignal(str)
+    failed = QtCore.pyqtSignal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.frame_lock = threading.Lock()
+        self.latest_frame_data = None
+
+    def publish_frame(self, frame_index, elapsed_seconds, frame):
+        with self.frame_lock:
+            self.latest_frame_data = (frame_index, elapsed_seconds, frame)
+
+    def latest_frame(self):
+        with self.frame_lock:
+            frame_data = self.latest_frame_data
+        return frame_data
+
+    def stop(self):
+        self.requestInterruption()
+        return self.wait(2000)
+
+
+class CameraRecorder(FrameWorker):
+    def __init__(self, recording_path, recording_start_timestamp, camera_device, parent=None):
+        super().__init__(parent)
+        self.video_path = pathlib.Path(recording_path).with_suffix(".mp4")
+        self.frame_index_path = pathlib.Path(recording_path).with_suffix(".frames.csv")
+        self.recording_start_timestamp = recording_start_timestamp
+        self.camera_device = str(camera_device)
+
+    def run(self):
+        capture = None
+        video_writer = None
+        try:
+            self.video_path.parent.mkdir(parents=True, exist_ok=True)
+            if self.video_path.exists() or self.frame_index_path.exists():
+                raise FileExistsError("A camera recording already exists for this session.")
+            capture = cv2.VideoCapture(self.camera_device, cv2.CAP_V4L2)
+            if not capture.isOpened():
+                raise OSError(f"Cannot open USB camera: {self.camera_device}")
+            capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            capture.set(cv2.CAP_PROP_FRAME_WIDTH, VIDEO_WIDTH_PX)
+            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, VIDEO_HEIGHT_PX)
+            capture.set(cv2.CAP_PROP_FPS, VIDEO_FPS)
+            capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            with self.frame_index_path.open("x", newline="", encoding="utf-8") as index_file:
+                index_writer = csv.writer(index_file)
+                index_writer.writerow(("frame_index", "elapsed_seconds"))
+                index_file.flush()
+                frame_index = 0
+                failed_read_counter = 0
+                next_frame_timestamp = time.monotonic()
+                last_flush_timestamp = next_frame_timestamp
+                while not self.isInterruptionRequested():
+                    success, frame = capture.read()
+                    capture_timestamp = time.monotonic()
+                    if success:
+                        failed_read_counter = 0
+                        if capture_timestamp >= next_frame_timestamp:
+                            frame_size_px = frame.shape[1::-1]
+                            if video_writer is None:
+                                video_writer = cv2.VideoWriter(
+                                    str(self.video_path), cv2.VideoWriter_fourcc(*"mp4v"), VIDEO_FPS, frame_size_px)
+                                if not video_writer.isOpened():
+                                    raise OSError("Cannot create the camera video recording.")
+                                recording_size_px = frame_size_px
+                                self.message.emit(f"Recording USB camera · {recording_size_px[0]}×{recording_size_px[1]}")
+                            if frame_size_px != recording_size_px:
+                                raise OSError("USB camera resolution changed during recording.")
+                            elapsed_seconds = max(0.0, capture_timestamp - self.recording_start_timestamp)
+                            video_writer.write(frame)
+                            index_writer.writerow((frame_index, elapsed_seconds))
+                            self.publish_frame(frame_index, elapsed_seconds, frame)
+                            frame_index += 1
+                            next_frame_timestamp = max(next_frame_timestamp + 1 / VIDEO_FPS,
+                                                       capture_timestamp - 1 / VIDEO_FPS)
+                            if capture_timestamp - last_flush_timestamp >= 1.0:
+                                index_file.flush()
+                                last_flush_timestamp = capture_timestamp
+                    else:  # Brief read failures may recover; a disconnected camera ends this video.
+                        failed_read_counter += 1
+                        if failed_read_counter >= 5:
+                            raise OSError("USB camera stopped delivering frames; video recording stopped.")
+                        self.msleep(20)
+        except (OSError, ValueError, cv2.error) as error:
+            self.failed.emit(str(error))
+        finally:
+            if capture is not None:
+                capture.release()
+            if video_writer is not None:
+                video_writer.release()
+
+
+class VideoReader(FrameWorker):
+    def __init__(self, video_path, frame_times_seconds, parent=None):
+        super().__init__(parent)
+        self.video_path = pathlib.Path(video_path)
+        self.frame_times_seconds = frame_times_seconds
+        self.seek_condition = threading.Condition()
+        self.requested_frame_index = None
+
+    def request_frame(self, frame_index):
+        with self.seek_condition:
+            self.requested_frame_index = frame_index
+            self.seek_condition.notify()
+
+    def stop(self):
+        self.requestInterruption()
+        with self.seek_condition:
+            self.seek_condition.notify()
+        return self.wait(2000)
+
+    def run(self):
+        capture = None
+        try:
+            capture = cv2.VideoCapture(str(self.video_path))
+            if not capture.isOpened():
+                raise OSError("Cannot open the saved video. Finish recording before opening its video separately.")
+            last_decoded_frame_index = -1
+            while not self.isInterruptionRequested():
+                with self.seek_condition:
+                    self.seek_condition.wait_for(
+                        lambda: self.requested_frame_index is not None or self.isInterruptionRequested())
+                    frame_index = self.requested_frame_index
+                    self.requested_frame_index = None
+                if frame_index is not None and not self.isInterruptionRequested():
+                    if frame_index != last_decoded_frame_index + 1:
+                        capture.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+                    success, frame = capture.read()
+                    if not success:
+                        raise OSError(f"Cannot decode recorded video frame {frame_index}.")
+                    last_decoded_frame_index = frame_index
+                    self.publish_frame(frame_index, self.frame_times_seconds[frame_index], frame)
+        except (OSError, cv2.error) as error:
+            self.failed.emit(str(error))
+        finally:
+            if capture is not None:
+                capture.release()
+
+
+class VideoImage(QtWidgets.QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.frame_image = QtGui.QImage()
+        self.setMinimumSize(320, 180)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
+
+    def show_frame(self, frame):
+        height_px, width_px = frame.shape[:2]
+        self.frame_image = QtGui.QImage(frame.data, width_px, height_px, frame.strides[0],
+                                       QtGui.QImage.Format_BGR888).copy()
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.fillRect(self.rect(), QtGui.QColor("#151515"))
+        if not self.frame_image.isNull():
+            display_size = self.frame_image.size().scaled(self.size(), QtCore.Qt.KeepAspectRatio)
+            display_rectangle = QtCore.QRect(QtCore.QPoint(), display_size)
+            display_rectangle.moveCenter(self.rect().center())
+            painter.drawImage(display_rectangle, self.frame_image)
+
+
+class VideoPanel(QtWidgets.QGroupBox):
+    time_selected = QtCore.pyqtSignal(float)
+    recording_failed = QtCore.pyqtSignal(str)
+
+    def __init__(self, recording_path, *, live, recording_start_timestamp=None, parent=None):
+        super().__init__("Session camera", parent)
+        self.live = live
+        self.worker = None
+        self.frame_times_seconds = numpy.empty(0, dtype=float)
+        self.last_displayed_frame_index = -1
+        self.last_requested_frame_index = -1
+        self.playback_start_timestamp = 0.0
+        self.playback_start_elapsed_seconds = 0.0
+        self.current_elapsed_seconds = 0.0
+        layout = QtWidgets.QVBoxLayout(self)
+        self.image = VideoImage()
+        layout.addWidget(self.image, 1)
+        self.camera_status_label = QtWidgets.QLabel("Opening USB camera…" if live else "No video recorded for this session.")
+        self.camera_status_label.setWordWrap(True)
+        layout.addWidget(self.camera_status_label)
+        self.time_label = QtWidgets.QLabel("Session time: —")
+        layout.addWidget(self.time_label)
+        controls = QtWidgets.QHBoxLayout()
+        self.play_button = QtWidgets.QPushButton("Play")
+        self.play_button.setEnabled(False)
+        self.play_button.setVisible(not live)
+        self.play_button.clicked.connect(self.toggle_playback)
+        controls.addWidget(self.play_button)
+        self.seek_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.seek_slider.setEnabled(False)
+        self.seek_slider.setVisible(not live)
+        self.seek_slider.valueChanged.connect(self.seek_frame)
+        controls.addWidget(self.seek_slider, 1)
+        layout.addLayout(controls)
+        self.frame_update_timer = QtCore.QTimer(self)
+        self.frame_update_timer.setInterval(33)
+        self.frame_update_timer.timeout.connect(self.update_frame)
+        self.playback_timer = QtCore.QTimer(self)
+        self.playback_timer.setInterval(33)
+        self.playback_timer.timeout.connect(self.advance_playback)
+        if live:
+            camera_device = find_usb_camera()
+            if camera_device is not None:
+                if recording_start_timestamp is None:
+                    recording_start_timestamp = time.monotonic()
+                self.worker = CameraRecorder(recording_path, recording_start_timestamp, camera_device, self)
+                self.worker.message.connect(self.camera_status_label.setText)
+            else:  # Never substitute the integrated laptop camera for the requested USB camera.
+                self.camera_status_label.setText("No external USB camera found; telemetry recording continues.")
+        else:  # Playback uses recorded files only and never opens a USB device.
+            self.load_video(recording_path)
+        if self.worker is not None:
+            self.worker.failed.connect(self.show_error)
+            self.worker.start()
+            self.frame_update_timer.start()
+            if not live:
+                self.request_frame(0)
+
+    def load_video(self, recording_path):
+        video_path = pathlib.Path(recording_path).with_suffix(".mp4")
+        index_path = pathlib.Path(recording_path).with_suffix(".frames.csv")
+        if video_path.exists() and index_path.exists():
+            try:
+                self.frame_times_seconds = load_frame_times(index_path)
+            except (OSError, TypeError, ValueError, KeyError, csv.Error) as error:
+                self.camera_status_label.setText(f"Cannot load video timing: {error}")
+            else:  # Real frame timestamps keep video aligned when capture timing varies.
+                if len(self.frame_times_seconds):
+                    self.worker = VideoReader(video_path, self.frame_times_seconds, self)
+                    self.seek_slider.setRange(0, len(self.frame_times_seconds) - 1)
+                    self.seek_slider.setEnabled(True)
+                    self.play_button.setEnabled(True)
+                    self.camera_status_label.setText("Drag the video timeline or a plot cursor to seek.")
+                else:  # A session may end before the camera produces its first frame.
+                    self.camera_status_label.setText("The recording contains no video frames.")
+
+    def request_frame(self, frame_index):
+        if self.worker is not None and frame_index != self.last_requested_frame_index:
+            self.worker.request_frame(frame_index)
+            self.last_requested_frame_index = frame_index
+
+    def seek_frame(self, frame_index):
+        self.pause_playback()
+        self.request_frame(frame_index)
+
+    def seek_time(self, elapsed_seconds):
+        if not self.live and len(self.frame_times_seconds):
+            frame_index = int(numpy.searchsorted(self.frame_times_seconds, elapsed_seconds, side="right")) - 1
+            self.seek_frame(max(0, min(frame_index, len(self.frame_times_seconds) - 1)))
+
+    def update_frame(self):
+        frame_data = self.worker.latest_frame() if self.worker is not None else None
+        if frame_data is not None and frame_data[0] != self.last_displayed_frame_index:
+            frame_index, elapsed_seconds, frame = frame_data
+            self.last_displayed_frame_index = frame_index
+            self.current_elapsed_seconds = elapsed_seconds
+            self.image.show_frame(frame)
+            if self.live:
+                self.time_label.setText(f"Session time: {elapsed_seconds:.3f} s")
+            else:  # Both values use the session clock, including the camera startup offset.
+                self.time_label.setText(f"Session time: {elapsed_seconds:.3f} / {self.frame_times_seconds[-1]:.3f} s")
+            if not self.live and not self.seek_slider.isSliderDown():
+                self.seek_slider.blockSignals(True)
+                self.seek_slider.setValue(frame_index)
+                self.seek_slider.blockSignals(False)
+            self.time_selected.emit(elapsed_seconds)
+
+    def toggle_playback(self):
+        if self.playback_timer.isActive():
+            self.pause_playback()
+        elif len(self.frame_times_seconds):
+            self.playback_start_elapsed_seconds = self.current_elapsed_seconds
+            if self.last_displayed_frame_index == len(self.frame_times_seconds) - 1:
+                self.playback_start_elapsed_seconds = self.frame_times_seconds[0]
+                self.request_frame(0)
+            self.playback_start_timestamp = time.monotonic()
+            self.play_button.setText("Pause")
+            self.playback_timer.start()
+
+    def pause_playback(self):
+        self.playback_timer.stop()
+        self.play_button.setText("Play")
+
+    def advance_playback(self):
+        elapsed_seconds = self.playback_start_elapsed_seconds + time.monotonic() - self.playback_start_timestamp
+        frame_index = int(numpy.searchsorted(self.frame_times_seconds, elapsed_seconds, side="right")) - 1
+        self.request_frame(max(0, min(frame_index, len(self.frame_times_seconds) - 1)))
+        if elapsed_seconds >= self.frame_times_seconds[-1]:
+            self.pause_playback()
+
+    def show_error(self, message):
+        self.pause_playback()
+        self.play_button.setEnabled(False)
+        self.seek_slider.setEnabled(False)
+        self.camera_status_label.setText(message)
+        self.camera_status_label.setStyleSheet("color: #b00020;")
+        if self.live:
+            self.recording_failed.emit(message)
+
+    def stop(self):
+        self.frame_update_timer.stop()
+        self.pause_playback()
+        return self.worker.stop() if self.worker is not None else True
