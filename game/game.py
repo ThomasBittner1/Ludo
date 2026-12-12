@@ -141,13 +141,16 @@ class BoardWindow(board_preview.BoardWindow):
             temperature_layout.addWidget(label)
             self.motor_temperature_labels[joint] = label
         self.controls_layout.addWidget(temperature_panel)
-        motor_recording_path = motor_history.create_recording_path()
-        self.motor_recorder = motor_history.MotorRecorder(motor_recording_path, self)
-        self.motor_graph_window = motor_history.MotorGraphWindow(motor_recording_path, live=True)
-        self.motor_recorder.recording_failed.connect(self.motor_graph_window.show_recording_error)
-        self.motor_recorder.recording_failed.connect(self.append_service_message)
-        self.motor_recorder.start()
-        self.append_service_message(f"Recording motor feedback to {motor_recording_path}.")
+        telemetry_recording_path = motor_history.create_recording_path()
+        self.telemetry_recorder = motor_history.TelemetryRecorder(telemetry_recording_path, self)
+        self.telemetry_window = motor_history.TelemetryWindow(
+            telemetry_recording_path, live=True,
+            recording_start_timestamp=self.telemetry_recorder.recording_start_timestamp)
+        self.telemetry_window.video_panel.recording_failed.connect(self.append_service_message)
+        self.telemetry_recorder.recording_failed.connect(self.telemetry_window.show_recording_error)
+        self.telemetry_recorder.recording_failed.connect(self.append_service_message)
+        self.telemetry_recorder.start()
+        self.append_service_message(f"Recording game telemetry to {telemetry_recording_path}.")
         self.motor_feedback_update_timer = QtCore.QTimer(self)
         self.motor_feedback_update_timer.setInterval(100)
         self.motor_feedback_update_timer.timeout.connect(self.update_motor_feedback)
@@ -158,13 +161,12 @@ class BoardWindow(board_preview.BoardWindow):
         self.state_machine_timer.start()
 
     def update_motor_feedback(self):
-        self.sender.refresh_motor_temperatures()
         motor_currents_ma = self.sender.motor_current_values()
         motor_temperatures_celsius = self.sender.motor_temperature_values()
-        motor_sample = self.motor_recorder.record_sample(
+        motor_sample = self.telemetry_recorder.record_sample(
             motor_currents_ma, motor_temperatures_celsius,
             game_state=self.state.value, current_player=self.current_player)
-        self.motor_graph_window.append_sample(motor_sample)
+        self.telemetry_window.append_sample(motor_sample)
         for joint, name in ros_scene.MOTOR_LABELS:
             motor_current_ma = motor_currents_ma.get(joint)
             current_text = "unavailable" if has_no_value(motor_current_ma) else f"{motor_current_ma:+.0f} mA"
@@ -173,10 +175,18 @@ class BoardWindow(board_preview.BoardWindow):
             temperature_text = "unavailable" if has_no_value(motor_temperature_celsius) else f"{motor_temperature_celsius:.0f} °C"
             self.motor_temperature_labels[joint].setText(f"{name}: {temperature_text}")
 
+    def record_completion_event(self, event_type, operation_result, *, description):
+        event = self.telemetry_recorder.record_event(
+            event_type, event_description=description, game_state=self.state.value,
+            current_player=self.current_player, event_timestamp=operation_result.operation_completed_timestamp,
+            timestamp_utc=operation_result.operation_completed_timestamp_utc)
+        self.telemetry_window.append_event(event)
+
     def set_current_player(self, color):
         self.current_player = color
         if has_value(color):
-            self.lcd_display.submit("row_text", (0, color.upper(), "blink"))
+            # Phase updates coordinate the player blink with the lower-row reveal.
+            self.lcd_display.submit("row_text", (0, color.upper(), "swap"))
         else:  # No player is selected; restore the waiting display.
             self.lcd_display.submit("border", "lines")
             self.lcd_display.submit("row_text", (0, "", "swap"))
@@ -228,13 +238,12 @@ class BoardWindow(board_preview.BoardWindow):
         self.state = state
         self.set_game_state(state.value)
         self.dice_window.set_game_state(state.value)
+        player_text = self.current_player.upper() if has_value(self.current_player) else ""
         if state is State.rolling_dice:
             self.lcd_display.submit("border", "lines")
-            self.lcd_display.submit("row_text", (1, "rolling dice..", "swap"))
-        elif state is State.checking_dice:
-            self.lcd_display.submit("row_text", (1, "reading dice..", "swap"))
+            self.lcd_display.submit("reveal_text", ((player_text, "rolling dice.."), 1, 0))
         elif state is State.moving_piece:
-            self.lcd_display.submit("row_text", (1, "moving piece..", "swap"))
+            self.lcd_display.submit("reveal_text", ((player_text, "moving piece.."), 1, None))
 
     def create_menus(self):
         value = self.saved_settings.get("show_model", True)
@@ -248,13 +257,13 @@ class BoardWindow(board_preview.BoardWindow):
         windows_menu = self.menuBar().addMenu("&Windows")
         log_action = windows_menu.addAction("Service log")
         log_action.triggered.connect(self.show_service_log)
-        motor_history_action = windows_menu.addAction("Motor graphs")
-        motor_history_action.triggered.connect(self.show_motor_graphs)
+        telemetry_action = windows_menu.addAction("Game telemetry")
+        telemetry_action.triggered.connect(self.show_telemetry)
 
-    def show_motor_graphs(self):
-        self.motor_graph_window.show()
-        self.motor_graph_window.raise_()
-        self.motor_graph_window.activateWindow()
+    def show_telemetry(self):
+        self.telemetry_window.show()
+        self.telemetry_window.raise_()
+        self.telemetry_window.activateWindow()
 
     def create_view_menu(self, options):
         options = tuple((label, attribute, "Shift+M" if attribute == "mask_enabled" else key)
@@ -277,16 +286,31 @@ class BoardWindow(board_preview.BoardWindow):
                      or not self.state_machine_timer.isActive())):
             observed_fields_by_color = self.assign_observed_pieces_to_fields()
             if has_value(observed_fields_by_color):
-                self.piece_fields_by_color = observed_fields_by_color
-                if has_value(self._preview_frame):
-                    self.show_frame(self._preview_frame)
-                count = sum(field >= 0 for field_indices in observed_fields_by_color.values() for field in field_indices)
-                total = len(self.piece_fields_by_color) * PIECES_PER_COLOR
-                self.show_status_message(f"Model updated from observation: {count}/{total} pieces assigned to fields.")
-                model_updated = True
+                invalid_piece_count_messages = []
+                for color, field_indices in observed_fields_by_color.items():
+                    observed_piece_count = sum(field >= 0 for field in field_indices)
+                    if observed_piece_count not in (0, PIECES_PER_COLOR):
+                        invalid_piece_count_messages.append(f"{color.capitalize()}: detected {observed_piece_count}")
+                if not invalid_piece_count_messages:
+                    self.piece_fields_by_color = observed_fields_by_color
+                    if has_value(self._preview_frame):
+                        self.show_frame(self._preview_frame)
+                    participating_players_text = ", ".join(color.capitalize() for color in self.participating_player_colors())
+                    self.show_status_message(
+                        "Model updated. Players with four pieces: " + (participating_players_text or "none")
+                        + ". Colors with zero pieces do not play.")
+                    model_updated = True
+                else:  # A partial color cannot become a participating player.
+                    self.show_status_message(
+                        "Each color must have 0 or 4 pieces. " + "; ".join(invalid_piece_count_messages) + ".")
         else:  # Model updates are blocked while a correction or turn is active.
             self.show_status_message("Model targets stay fixed while a game turn is running.")
         return model_updated
+
+    def participating_player_colors(self):
+        """Use the initialized model, so missed detections cannot remove a player."""
+        return tuple(color for color in PLAYER_ORDER
+                     if sum(field >= 0 for field in self.piece_fields_by_color[color]) == PIECES_PER_COLOR)
 
     def assign_observed_pieces_to_fields(self):
         """Return a candidate field model without changing the current model."""
@@ -336,8 +360,8 @@ class BoardWindow(board_preview.BoardWindow):
                                         self.show_status_message(self.sender.ros_initialization_error or self.sender.tilt_table_status_message)
                                 else:  # Wait for the current robot request before initializing.
                                     self.show_status_message("Wait for the current robot request before initializing.")
-                            else:  # Initialization needs at least one piece assigned to a field.
-                                self.show_status_message("Initialization needs at least one observed piece.")
+                            else:  # Initialization needs at least one complete participating color.
+                                self.show_status_message("Initialization needs at least one color with four observed pieces.")
                     else:  # Initialization needs an observed board pose.
                         self.show_status_message("Initialization needs a board pose. Keep the ArUco markers visible.")
                 else:  # Resume the preview before initializing.
@@ -388,7 +412,7 @@ class BoardWindow(board_preview.BoardWindow):
         dialog.setIcon(QtWidgets.QMessageBox.Question)
         dialog.setText("Which player should go first?")
         players = {dialog.addButton(color.capitalize(), QtWidgets.QMessageBox.AcceptRole): color
-                   for color in self.piece_fields_by_color if color not in self.finished_player_colors}
+                   for color in self.participating_player_colors() if color not in self.finished_player_colors}
         dialog.addButton(QtWidgets.QMessageBox.Cancel)
         dialog.exec_()
         self.set_current_player(players.get(dialog.clickedButton()))
@@ -579,6 +603,7 @@ class BoardWindow(board_preview.BoardWindow):
                 result = self.sender.last_operation_result
                 if has_no_value(result) or result.success is not True:
                     raise RuntimeError(result.message if has_value(result) else "No dice-roll result received.")
+                self.record_completion_event("dice_roll_completed", result, description="Dice-roll operation completed.")
                 self.dice_window.hough_preview.reset_tracking()
                 self.dice_observation_cutoff_timestamp = time.monotonic()
                 self.last_checked_dice_sequence = self.dice_window.sequence
@@ -701,7 +726,7 @@ class BoardWindow(board_preview.BoardWindow):
         else:  # Every newly finished player has received their announcement.
             completed_turn = self.completed_turn_before_winner_announcement
             self.completed_turn_before_winner_announcement = False
-            remaining_player_colors = set(PLAYER_ORDER) - self.finished_player_colors
+            remaining_player_colors = set(self.participating_player_colors()) - self.finished_player_colors
             if len(remaining_player_colors) <= 1:
                 self.set_state(State.game_over)
                 self.restore_idle_controls("Game over.")
@@ -720,11 +745,11 @@ class BoardWindow(board_preview.BoardWindow):
                 self.resume_current_turn()
 
     def next_player(self):
-        current_player_index = PLAYER_ORDER.index(self.current_player)
-        player = next((PLAYER_ORDER[(current_player_index + offset) % len(PLAYER_ORDER)]
-                       for offset in range(1, len(PLAYER_ORDER) + 1)
-                       if PLAYER_ORDER[(current_player_index + offset) % len(PLAYER_ORDER)]
-                       not in self.finished_player_colors), None)
+        participating_player_colors = self.participating_player_colors()
+        current_player_index = participating_player_colors.index(self.current_player)
+        next_player_colors = (participating_player_colors[current_player_index + 1:]
+                              + participating_player_colors[:current_player_index + 1])
+        player = next((color for color in next_player_colors if color not in self.finished_player_colors), None)
         return player
 
     def finish_turn(self):
@@ -995,6 +1020,9 @@ class BoardWindow(board_preview.BoardWindow):
                     raise RuntimeError(result.message)
                 if completed_move_count != len(self.selected_game_moves):
                     raise RuntimeError("The robot did not complete all prepared moves.")
+                move_descriptions = [f"{color.capitalize()} #{index + 1}: field {source} to {destination}"
+                                     for color, index, source, destination in self.selected_game_moves]
+                self.record_completion_event("piece_move_completed", result, description="; ".join(move_descriptions))
                 winner = self.winning_player()
                 if has_value(winner):
                     self.declare_winner(winner, completed_turn=True)
@@ -1035,9 +1063,10 @@ class BoardWindow(board_preview.BoardWindow):
             observed_fields_by_color = self.assign_observed_pieces_to_fields()
             if has_value(observed_fields_by_color):
                 piece_count_mismatch_messages = []
-                for color, field_indices in self.piece_fields_by_color.items():
+                participating_player_colors = self.participating_player_colors()
+                for color in self.piece_fields_by_color:
                     observed_piece_count = sum(field >= 0 for field in observed_fields_by_color[color])
-                    expected_piece_count = sum(field >= 0 for field in field_indices)
+                    expected_piece_count = PIECES_PER_COLOR if color in participating_player_colors else 0
                     if observed_piece_count != expected_piece_count:
                         piece_count_mismatch_messages.append(
                             f"{color.capitalize()}: detected {observed_piece_count}, expected {expected_piece_count}")
@@ -1113,6 +1142,7 @@ class BoardWindow(board_preview.BoardWindow):
                         and self.sender.operation_result_counter > self.operation_result_counter_before_move):
                     result = self.sender.last_operation_result
                     if result.success is True:
+                        self.record_completion_event("piece_move_completed", result, description="Piece correction completed.")
                         self.awaiting_piece_move_result = False
                         self.last_checked_observation_sequence = self.observation_sequence
                         self.board_observation_cutoff_timestamp = time.monotonic()
@@ -1183,7 +1213,9 @@ class BoardWindow(board_preview.BoardWindow):
                         piece_observations_valid = False
                         break
             else:  # Not all modeled pieces of this color were observed.
-                self.show_status_message(f"Waiting to observe all modeled {color} pieces.")
+                self.show_status_message(
+                    f"Waiting for matching piece counts. {color.capitalize()}: detected {len(pieces)}, "
+                    f"expected {len(known_field_indices)}.")
                 piece_observations_valid = False
                 break
         return corrections if piece_observations_valid else None
@@ -1241,17 +1273,16 @@ class BoardWindow(board_preview.BoardWindow):
         self.discard_next_dice_plan()
         self.lcd_display.requestInterruption()
         if self.lcd_display.wait(6500):
-            if self.motor_recorder.stop_recording():
-                self.motor_graph_window.finish_recording()
-                self.motor_graph_window.close()
-                for saved_window in self.motor_graph_window.saved_recording_windows:
+            if self.telemetry_recorder.stop_recording() and self.telemetry_window.finish_recording():
+                self.telemetry_window.close()
+                for saved_window in self.telemetry_window.saved_recording_windows:
                     saved_window.close()
                 self.service_log_window.close()
                 self.saved_settings["show_model"] = self.show_model
                 super().closeEvent(event)
             else:  # Flush queued motor samples before allowing the window to close.
                 event.ignore()
-                self.show_status_message("Finishing motor recording…")
+                self.show_status_message("Finishing telemetry recording…")
                 QtCore.QTimer.singleShot(500, self.close)
         else:  # The LCD worker is still stopping; retry closing shortly.
             event.ignore()
@@ -1281,7 +1312,7 @@ def main():
             window.quit_action.triggered.connect(app.closeAllWindows)
             window.show()
         board_window.show_service_log()
-        board_window.show_motor_graphs()
+        board_window.show_telemetry()
         return app.exec_()
 
 

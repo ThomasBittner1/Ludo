@@ -29,15 +29,20 @@ BLUE
 rolling dice..
 ```
 
-Changing player immediately shows and blinks the uppercase color on row 1. Row 2 then swaps
-to `rolling dice..`, `reading dice..`, or `moving piece..` as the game changes phase.
+Changing player immediately shows the uppercase color on row 1.
+For `rolling dice..` and `moving piece..`, row 2 is first emptied and then revealed
+one letter at a time, about 60 ms apart, at its final centered position. During
+`rolling dice..`, the player name on row 1 blinks three times (0.2 seconds visible,
+0.1 seconds hidden). During `moving piece..`, the player name stays visible without
+blinking. The rolling message stays visible while the dice is being read.
 Each new roll restores line corners. A confirmed dice value replaces the four corners:
 1–5 blink the corners, while 6 blinks the backlight. A six keeps the same player.
 When a player finishes, both rows immediately show `NEW WINNER` / the uppercase color,
 followed by the backlight blink.
 
-All display actions use one queue: the next action waits for the previous blink
-and verification to finish. Game processing remains responsive while the LCD
+All display actions use one queue. The row reveal and player blink share one
+animation timeline; subsequent actions wait for that animation and verification
+to finish. Game processing remains responsive while the LCD
 worker handles these updates. Before selecting a player, row 2 says `Waiting to start`.
 The game continues if the Arduino is unplugged; the worker reconnects and restores
 the latest requested text and corner style when it returns, without replaying old animations.

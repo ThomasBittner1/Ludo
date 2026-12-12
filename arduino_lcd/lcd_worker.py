@@ -95,6 +95,48 @@ class LcdWorker(QtCore.QThread):
             else:  # The worker is closing; leave the backlight setting unchanged.
                 break
 
+    def reveal_text(self, lcd_connection, *, revealed_row_index, blinking_row_index=None):
+        """Clear and reveal one row, optionally blinking another on the same timeline."""
+        row_count = lcd_device.LCD_ROWS - 2 if self.use_border else lcd_device.LCD_ROWS
+        if not 0 <= revealed_row_index < row_count:
+            raise ValueError("The revealed row must be a valid text row.")
+        if blinking_row_index is not None and (
+                not 0 <= blinking_row_index < row_count or revealed_row_index == blinking_row_index):
+            raise ValueError("The revealed and blinking rows must be distinct valid text rows.")
+        display_rows = self.format_text_rows(self.desired_rows)
+        blank_rows = self.format_text_rows(())
+        row_offset = 1 if self.use_border else 0
+        revealed_display_row_index = revealed_row_index + row_offset
+        final_revealed_row = display_rows[revealed_display_row_index]
+        revealed_text = (final_revealed_row[1:-1] if self.use_border else final_revealed_row).strip()
+        text_start_column = final_revealed_row.find(revealed_text, row_offset)
+        animation_events = [(0.0, revealed_display_row_index, blank_rows[revealed_display_row_index])]
+        for letter_count in range(1, len(revealed_text) + 1):
+            partial_row = (final_revealed_row[:text_start_column] + revealed_text[:letter_count]
+                           + " " * (len(revealed_text) - letter_count)
+                           + final_revealed_row[text_start_column + len(revealed_text):])
+            animation_events.append((letter_count * 0.06, revealed_display_row_index, partial_row))
+        if blinking_row_index is not None:
+            blinking_display_row_index = blinking_row_index + row_offset
+            for blink_index in range(3):
+                animation_events.append((blink_index * 0.3 + 0.2, blinking_display_row_index,
+                                         blank_rows[blinking_display_row_index]))
+                animation_events.append(((blink_index + 1) * 0.3, blinking_display_row_index,
+                                         display_rows[blinking_display_row_index]))
+        frame_rows = list(display_rows)
+        animation_start_timestamp = time.monotonic()
+        for event_delay_seconds, display_row_index, row_text in sorted(animation_events):
+            remaining_delay_seconds = animation_start_timestamp + event_delay_seconds - time.monotonic()
+            if remaining_delay_seconds > 0:
+                self.msleep(round(remaining_delay_seconds * 1000))
+            if not self.isInterruptionRequested():
+                frame_rows[display_row_index] = row_text
+                lcd_connection.write_rows(*frame_rows)
+            else:  # Stop the animation and restore complete, visible text before closing.
+                break
+        if tuple(frame_rows) != display_rows:
+            lcd_connection.write_rows(*display_rows)
+
     def collect_pending_state(self):
         # While disconnected, keep the latest desired display rather than replaying
         # old turns when the Arduino returns.
@@ -106,6 +148,8 @@ class LcdWorker(QtCore.QThread):
             else:  # A queued command updates the desired display state.
                 if command in ("text", "text_backlight"):
                     self.desired_rows = value
+                elif command == "reveal_text":
+                    self.desired_rows = value[0]
                 elif command == "row_text":
                     row_index, text, row_action = value
                     self.update_desired_row(row_index, text)
@@ -142,6 +186,13 @@ class LcdWorker(QtCore.QThread):
                                 if not self.isInterruptionRequested():
                                     lcd_connection.verify()
                                     self.message.emit("Text sent; LCD readback verified.")
+                            elif command == "reveal_text":
+                                self.desired_rows, revealed_row_index, blinking_row_index = value
+                                self.reveal_text(lcd_connection, revealed_row_index=revealed_row_index,
+                                                 blinking_row_index=blinking_row_index)
+                                if not self.isInterruptionRequested():
+                                    lcd_connection.verify()
+                                    self.message.emit("Text revealed; LCD readback verified.")
                             elif command == "row_text":
                                 row_index, text, row_action = value
                                 self.update_desired_row(row_index, text)

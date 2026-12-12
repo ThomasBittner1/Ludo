@@ -10,7 +10,6 @@ import launch.actions
 import launch.conditions
 import launch.event_handlers
 import launch.events
-import launch.launch_description_sources
 import launch.substitutions
 import launch_ros.actions
 import launch_ros.parameter_descriptions
@@ -42,6 +41,52 @@ def robot_descriptions(ludo_config_directory, robot_config_directory):
         "robot_description": xml.etree.ElementTree.tostring(robot_xml, encoding="unicode"),
         "robot_description_semantic": xml.etree.ElementTree.tostring(semantic_xml, encoding="unicode"),
     }
+
+
+def real_robot_hardware_description(port_name):
+    description_directory = pathlib.Path(
+        ament_index_python.packages.get_package_share_directory("open_manipulator_description"))
+    hardware_xml = xml.etree.ElementTree.fromstring(xacro.process_file(
+        str(description_directory / "urdf" / "open_manipulator_x" / "open_manipulator_x.urdf.xacro"),
+        mappings={"prefix": "", "use_sim": "false", "use_mock_hardware": "false",
+                  "mock_sensor_commands": "false", "port_name": port_name,
+                  "ros2_control_type": "open_manipulator_x_position"}).toxml())
+    for motor_gpio in hardware_xml.findall("ros2_control/gpio"):
+        if motor_gpio.findtext("param[@name='type']") == "dxl":
+            if motor_gpio.find("state_interface[@name='Present Temperature']") is None:
+                # Read temperature in the normal grouped sensor read, without a blocking service callback.
+                xml.etree.ElementTree.SubElement(motor_gpio, "state_interface", {"name": "Present Temperature"})
+    return xml.etree.ElementTree.tostring(hardware_xml, encoding="unicode")
+
+
+def real_hardware_actions(context, ludo_config_directory, bringup_config_directory):
+    hardware_description = real_robot_hardware_description(
+        launch.substitutions.LaunchConfiguration("port_name").perform(context))
+    hardware_parameters = {"robot_description": hardware_description}
+    controller_manager_node = launch_ros.actions.Node(
+        package="controller_manager", executable="ros2_control_node", output="both",
+        parameters=[hardware_parameters, str(bringup_config_directory / "hardware_controller_manager.yaml")])
+    hardware_state_publisher_node = launch_ros.actions.Node(
+        package="robot_state_publisher", executable="robot_state_publisher", output="both",
+        parameters=[{**hardware_parameters, "use_sim_time": False}])
+    controller_spawner_node = launch_ros.actions.Node(
+        package="controller_manager", executable="spawner", output="both",
+        arguments=["arm_controller", "gripper_controller", "joint_state_broadcaster"],
+        parameters=[hardware_parameters])
+    initial_pose_node = launch_ros.actions.Node(
+        package="open_manipulator_bringup", executable="joint_trajectory_executor", output="both",
+        parameters=[str(ludo_config_directory / "initial_positions.yaml")],
+        condition=launch.conditions.IfCondition(launch.substitutions.LaunchConfiguration("init_position")))
+
+    def controllers_ready(controller_exit_event, context):
+        if controller_exit_event.returncode == 0:
+            return [initial_pose_node]
+        else:  # Never request startup movement after a controller failed to start.
+            return [launch.actions.EmitEvent(event=launch.events.Shutdown(reason="Robot controllers failed"))]
+
+    return [controller_manager_node, hardware_state_publisher_node,
+            launch.actions.RegisterEventHandler(launch.event_handlers.OnProcessExit(
+                target_action=controller_spawner_node, on_exit=controllers_ready)), controller_spawner_node]
 
 
 def launch_robot(context):
@@ -116,7 +161,7 @@ def launch_robot(context):
     )
 
     if mock_hardware_setting == "false":
-        # The vendor launch owns hardware, controllers and the startup pose.
+        # Use the vendor model/controllers with temperature included in normal sensor feedback.
         # Keep its stock model/TF separate from our padded gripper model.
         hardware_bringup_action = launch.actions.GroupAction([
             # The vendor spawner forwards this file to the arm controller.
@@ -125,16 +170,7 @@ def launch_robot(context):
             launch_ros.actions.SetRemap(src="controller_manager:/robot_description", dst="/bringup/robot_description"),
             launch_ros.actions.SetRemap(src="robot_state_publisher:/tf", dst="/bringup/tf"),
             launch_ros.actions.SetRemap(src="robot_state_publisher:/tf_static", dst="/bringup/tf_static"),
-            launch.actions.IncludeLaunchDescription(
-                launch.launch_description_sources.PythonLaunchDescriptionSource(
-                    str(bringup_config_directory.parents[1] / "launch" / "open_manipulator_x.launch.py")),
-                launch_arguments={
-                    "port_name": launch.substitutions.LaunchConfiguration("port_name"),
-                    "init_position": launch.substitutions.LaunchConfiguration("init_position"),
-                    "init_position_file": str(ludo_config_directory / "initial_positions.yaml"),
-                    "start_rviz": "false",
-                }.items(),
-            ),
+            *real_hardware_actions(context, ludo_config_directory, bringup_config_directory),
         ], scoped=False)
         return [hardware_bringup_action, state_publisher_node, move_group_node, game_player_node, rviz_node]
     else:  # Simulation starts its controllers before MoveIt and the game.

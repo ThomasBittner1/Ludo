@@ -31,7 +31,7 @@
       "color_space": "hsv*lab",
       "h_min": 95,
       "h_max": 132,
-      "s_min": 65,
+      "s_min": 15,
       "s_max": 255,
       "v_min": 60,
       "v_max": 255,

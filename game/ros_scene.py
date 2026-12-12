@@ -1,5 +1,6 @@
 """Send world positions in metres and convert tilt and arm offsets to ROS radians."""
 
+import datetime
 import time
 import types
 import uuid
@@ -17,14 +18,11 @@ MOTOR_LABELS = (("joint1", "Joint 1"), ("joint2", "Joint 2"),
                 ("gripper_left_joint", "Gripper"))
 JOINT_NAME_BY_MOTOR_NAME = {f"dxl{index}": joint
                             for index, (joint, _label) in enumerate(MOTOR_LABELS, 1)}
-MOTOR_ID_BY_JOINT_NAME = {joint: motor_id for motor_id, (joint, _label) in enumerate(MOTOR_LABELS, 11)}
 # The installed XM430-W350 driver exports Present Current as signed raw counts.
 # https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/#present-current126
 MOTOR_CURRENT_MA_PER_COUNT = 2.69
 MOTOR_CURRENT_MAX_AGE_SECONDS = 1.0
-MOTOR_TEMPERATURE_POLL_INTERVAL_SECONDS = 0.5
-MOTOR_TEMPERATURE_RESPONSE_TIMEOUT_SECONDS = 2.0
-MOTOR_TEMPERATURE_MAX_AGE_SECONDS = 10.0
+MOTOR_TEMPERATURE_MAX_AGE_SECONDS = 1.0
 
 
 class PieceSender:
@@ -58,18 +56,12 @@ class PieceSender:
         self.motor_current_received_timestamp = None
         self.motor_temperatures_celsius = {}
         self.motor_temperature_received_timestamps = {}
-        self.motor_temperature_future = None
-        self.motor_temperature_joint_name = None
-        self.motor_temperature_joint_index = 0
-        self.motor_temperature_request_timestamp = 0.0
-        self.motor_temperature_client = None
         try:
             import rclpy.context
             import rclpy.executors
             import rclpy.node
             import rclpy.qos
             import control_msgs.msg
-            import dynamixel_interfaces.srv
             import ludo_player.srv
         except ImportError:
             self.ros_initialization_error = "ROS scene unavailable. Source ludo_ws/install/setup.bash before starting the game."
@@ -79,11 +71,9 @@ class PieceSender:
             self.node = rclpy.node.Node("ludo_camera", context=self.context)
             self.executor = rclpy.executors.SingleThreadedExecutor(context=self.context)
             self.executor.add_node(self.node)
-            self.motor_current_subscription = self.node.create_subscription(
-                control_msgs.msg.DynamicJointState, "/dynamic_joint_states", self.receive_motor_currents,
+            self.motor_feedback_subscription = self.node.create_subscription(
+                control_msgs.msg.DynamicJointState, "/dynamic_joint_states", self.receive_motor_feedback,
                 rclpy.qos.QoSProfile(depth=1, reliability=rclpy.qos.ReliabilityPolicy.BEST_EFFORT))
-            self.motor_temperature_client = self.node.create_client(
-                dynamixel_interfaces.srv.GetDataFromDxl, "/dynamixel_hardware_interface/get_dxl_data")
             self.move_arm_simple_client = self.node.create_client(ludo_player.srv.MoveArmSimple, "/move_arm_simple")
             self.move_gripper_client = self.node.create_client(ludo_player.srv.MoveGripper, "/move_gripper")
             self.move_arm_home_client = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
@@ -95,61 +85,30 @@ class PieceSender:
             self.tilt_range_tables_client = self.node.create_client(
                 ludo_player.srv.GetTiltRangeTables, "/get_tilt_range_tables")
 
-    def receive_motor_currents(self, message):
-        currents = {}
+    def receive_motor_feedback(self, message):
+        """Consume published sensor state without calling the driver's blocking read service."""
+        motor_currents_ma = {}
+        motor_temperatures_celsius = {}
         for name, interfaces in zip(message.joint_names, message.interface_values):
             joint = JOINT_NAME_BY_MOTOR_NAME.get(name)
             if has_value(joint):
                 for interface, value in zip(interfaces.interface_names, interfaces.values):
                     if interface == "Present Current" and numpy.isfinite(value):
-                        currents[joint] = float(value) * MOTOR_CURRENT_MA_PER_COUNT
-                        break
-        self.motor_currents_ma = currents
-        self.motor_current_received_timestamp = time.monotonic()
+                        motor_currents_ma[joint] = float(value) * MOTOR_CURRENT_MA_PER_COUNT
+                    elif interface == "Present Temperature" and numpy.isfinite(value):
+                        motor_temperatures_celsius[joint] = float(value)
+        feedback_received_timestamp = time.monotonic()
+        self.motor_currents_ma = motor_currents_ma
+        self.motor_current_received_timestamp = feedback_received_timestamp
+        self.motor_temperatures_celsius = motor_temperatures_celsius
+        self.motor_temperature_received_timestamps = {
+            joint: feedback_received_timestamp for joint in motor_temperatures_celsius}
 
     def motor_current_values(self):
         """Return signed milliamps; missing or stale feedback remains unavailable."""
         fresh = helpers.is_timestamp_recent(self.motor_current_received_timestamp, MOTOR_CURRENT_MAX_AGE_SECONDS)
         return {joint: self.motor_currents_ma.get(joint) if fresh else None
                 for joint, _label in MOTOR_LABELS}
-
-    def refresh_motor_temperatures(self):
-        """Poll one motor at a time without waiting on the UI thread."""
-        if has_value(self.motor_temperature_future):
-            if self.motor_temperature_future.done():
-                try:
-                    temperature_response = self.motor_temperature_future.result()
-                except Exception:
-                    self.motor_temperatures_celsius.pop(self.motor_temperature_joint_name, None)
-                else:  # Store only successful readings of the internal Celsius sensor.
-                    if has_value(temperature_response) and temperature_response.result:
-                        self.motor_temperatures_celsius[self.motor_temperature_joint_name] = float(temperature_response.item_data)
-                        self.motor_temperature_received_timestamps[self.motor_temperature_joint_name] = time.monotonic()
-                    else:  # A failed read must not leave an old temperature displayed.
-                        self.motor_temperatures_celsius.pop(self.motor_temperature_joint_name, None)
-                self.motor_temperature_future = None
-            elif helpers.has_timed_out(
-                    self.motor_temperature_request_timestamp + MOTOR_TEMPERATURE_RESPONSE_TIMEOUT_SECONDS):
-                self.motor_temperature_client.remove_pending_request(self.motor_temperature_future)
-                self.motor_temperature_future.cancel()
-                self.motor_temperature_future = None
-                self.motor_temperatures_celsius.pop(self.motor_temperature_joint_name, None)
-        if (has_no_value(self.motor_temperature_future) and has_value(self.motor_temperature_client)
-                and time.monotonic() - self.motor_temperature_request_timestamp >= MOTOR_TEMPERATURE_POLL_INTERVAL_SECONDS
-                and self.motor_temperature_client.service_is_ready()):
-            import dynamixel_interfaces.srv
-
-            self.motor_temperature_joint_name = MOTOR_LABELS[self.motor_temperature_joint_index][0]
-            self.motor_temperature_joint_index = (self.motor_temperature_joint_index + 1) % len(MOTOR_LABELS)
-            temperature_request = dynamixel_interfaces.srv.GetDataFromDxl.Request()
-            temperature_request.id = MOTOR_ID_BY_JOINT_NAME[self.motor_temperature_joint_name]
-            temperature_request.item_name = "Present Temperature"
-            temperature_request.timeout_sec = 1.0
-            self.motor_temperature_request_timestamp = time.monotonic()
-            try:
-                self.motor_temperature_future = self.motor_temperature_client.call_async(temperature_request)
-            except Exception:
-                self.motor_temperatures_celsius.pop(self.motor_temperature_joint_name, None)
 
     def motor_temperature_values(self):
         """Return Celsius readings; missing or stale feedback remains unavailable."""
@@ -164,7 +123,9 @@ class PieceSender:
         if self.pending_operation_description:
             message = f"{self.pending_operation_description}: {message}"
         self.last_operation_result = types.SimpleNamespace(
-            success=success, message=message, completed_moves=completed_move_count)
+            success=success, message=message, completed_moves=completed_move_count,
+            operation_completed_timestamp=time.monotonic(),
+            operation_completed_timestamp_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"))
 
     def submit_move(self, request, operation_type, *, service_client, operation_description=""):
         import ludo_player.srv
@@ -773,10 +734,6 @@ class PieceSender:
 
     def close(self):
         if has_value(self.node):
-            if has_value(self.motor_temperature_future):
-                self.motor_temperature_client.remove_pending_request(self.motor_temperature_future)
-                self.motor_temperature_future.cancel()
-                self.motor_temperature_future = None
             for future in tuple(self.piece_plan_futures):
                 self.cancel_piece_plan(future)
             for future in tuple(self.dice_plan_futures):
