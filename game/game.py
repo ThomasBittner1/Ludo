@@ -39,7 +39,6 @@ DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_game_previe
 PIECES_PER_COLOR = 4
 FIX_PIECE_THRESHOLD_MM = 8.0
 MODEL_CIRCLE_RADIUS_PX = 4.5
-DICE_READ_STABLE_SECONDS = 0.2
 PREPLAN_POSITION_TOLERANCE_MM = 3.0
 PREPLAN_TIMEOUT_SECONDS = 600.0
 PIECE_PLAN_MAX_RETRIES = 10
@@ -97,8 +96,6 @@ class BoardWindow(board_preview.BoardWindow):
         self.operation_result_counter_before_roll = None
         self.last_checked_dice_sequence = -1
         self.dice_observation_cutoff_timestamp = 0.0
-        self.candidate_dice_value = None
-        self.candidate_dice_value_first_seen_timestamp = 0.0
         self.piece_correction_active = False
         self.initial_homing_complete = False
         self.operation_result_counter_before_homing = None
@@ -379,7 +376,6 @@ class BoardWindow(board_preview.BoardWindow):
                 self.initialize_action.setEnabled(False)
                 self.update_model_action.setEnabled(False)
                 if self.use_existing_dice_value:
-                    self.candidate_dice_value = None
                     self.dice_observation_cutoff_timestamp = time.monotonic()
                     self.last_checked_dice_sequence = -1
                     self.dice_window.hough_preview.reset_tracking()
@@ -554,9 +550,8 @@ class BoardWindow(board_preview.BoardWindow):
                 self.dice_window.hough_preview.reset_tracking()
                 self.dice_observation_cutoff_timestamp = time.monotonic()
                 self.last_checked_dice_sequence = self.dice_window.sequence
-                self.candidate_dice_value = None
                 self.set_state(State.checking_dice)
-                self.show_status_message("Waiting for a stable dice value.")
+                self.show_status_message("Waiting to detect 1 to 6 dice pips.")
             else:  # The dice-roll operation has not produced a new result yet.
                 self.show_status_message("Waiting for the robot to finish.")
                 if not self.piece_plans_by_dice_value and self.prepare_piece_moves():
@@ -590,7 +585,7 @@ class BoardWindow(board_preview.BoardWindow):
                 self.show_status_message("Waiting for the current robot request.")
 
     def handle_checking_dice(self):
-        if has_no_value(self.dice_value):  # Read and confirm a stable dice value.
+        if has_no_value(self.dice_value):  # Accept the first fresh count after the shared blob stability check.
             dice_window = self.dice_window
             if (self.fresh_dice_frame()
                     and dice_window.frame_received_timestamp > self.dice_observation_cutoff_timestamp):
@@ -598,19 +593,11 @@ class BoardWindow(board_preview.BoardWindow):
                     self.last_checked_dice_sequence = dice_window.sequence
                     dice_value = len(dice_window.hough_preview.circles)
                     if 1 <= dice_value <= 6:
-                        if dice_value == self.candidate_dice_value:
-                            if (dice_window.frame_received_timestamp - self.candidate_dice_value_first_seen_timestamp
-                                  >= DICE_READ_STABLE_SECONDS):
-                                self.dice_value = dice_value
-                                self.lcd_display.submit("border", str(dice_value))
-                        else:  # A different dice value has appeared; restart its stability timer.
-                            self.candidate_dice_value = dice_value
-                            self.candidate_dice_value_first_seen_timestamp = dice_window.frame_received_timestamp
+                        self.dice_value = dice_value
+                        self.lcd_display.submit("border", str(dice_value))
                     else:  # The current frame does not contain a valid pip count.
-                        self.candidate_dice_value = None
                         self.show_status_message("Waiting to detect 1 to 6 dice pips.")
             else:  # Wait for a dice observation newer than the cutoff.
-                self.candidate_dice_value = None
                 self.show_status_message("Waiting for a fresh dice observation.")
 
         if has_value(self.dice_value) and self.verify_piece_fields_before_move():  # Verify fields, then select the plan.
