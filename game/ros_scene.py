@@ -272,7 +272,10 @@ class PieceSender:
                 self.pending_operation_future = self.track_plan_future(self.pending_operation_future, request.plan_id)
         except Exception as error:
             message = f"{operation_type} failed: {error}"
-            self.finish_request(False, message)
+            if service_client in (self.piece_execute_client, self.dice_execute_client):
+                self.finish_request(None, message)
+            else:  # A planning or other request failed without submitting a prepared execution.
+                self.finish_request(False, message)
             return message
         else:  # Submission succeeded; start tracking its timeout.
             self.pending_operation_client = service_client
@@ -850,6 +853,7 @@ class PieceSender:
     def process_completed_operation(self):
         """Collect a finished service future, continuing plan-and-execute operations when needed."""
         completed_operation_future, self.pending_operation_future = self.pending_operation_future, None
+        completed_operation_client = self.pending_operation_client
         try:
             operation_response = completed_operation_future.result()
             if self.motion_stop_reason or self.pending_operation_motion_stop_counter != self.motion_stop_counter:
@@ -872,7 +876,10 @@ class PieceSender:
                 message = self.last_operation_result.message
         except Exception as error:
             message = f"{self.pending_operation_type} failed: {error}"
-            self.finish_request(False, message)
+            if completed_operation_client in (self.piece_execute_client, self.dice_execute_client):
+                self.finish_request(None, message)
+            else:  # Failed planning cannot have executed its prepared movement.
+                self.finish_request(False, message)
             message = self.last_operation_result.message
         return message
 

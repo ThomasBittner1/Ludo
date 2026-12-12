@@ -109,13 +109,14 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.fps = 0.0
         self.pose = None
         self.camera_model = None
-        self.position_status = "Waiting for 4x4 bowl markers 46, 47, 48, 49"
         self.menu_open = False
         self.robot_message = ""
         self.marker_positions = {marker["id"]: numpy.asarray(marker["corners"], dtype=numpy.float64)
                                  for marker in bowl_configuration["aruco_markers"]}
         if len(self.marker_positions) != 4:
             raise ValueError("Dice pose estimation requires four distinct bowl ArUco markers.")
+        marker_ids_text = ", ".join(str(marker_id) for marker_id in sorted(self.marker_positions))
+        self.position_status = f"Waiting for 4x4 bowl markers {marker_ids_text}"
         self.marker_image_corners = {}
         self.marker_image_size = None
         self.marker_height = float(numpy.concatenate(list(self.marker_positions.values()))[:, 2].mean())

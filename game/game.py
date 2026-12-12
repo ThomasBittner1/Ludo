@@ -3,6 +3,7 @@
 Run: python game/game.py
 """
 
+import collections
 import contextlib
 import dataclasses
 import enum
@@ -38,7 +39,7 @@ import lcd_worker
 BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_game_preview.json"
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_game_preview.json"
 PIECES_PER_COLOR = 4
-FIX_PIECE_THRESHOLD_MM = 8.0
+FIX_PIECE_THRESHOLD_MM = 5.0
 MODEL_CIRCLE_RADIUS_PX = 4.5
 PREPLAN_POSITION_TOLERANCE_MM = 3.0
 PREPLAN_TIMEOUT_SECONDS = 600.0
@@ -98,6 +99,9 @@ class BoardWindow(board_preview.BoardWindow):
         self.last_checked_dice_sequence = -1
         self.dice_observation_cutoff_timestamp = 0.0
         self.piece_correction_active = False
+        self.piece_correction_queue = collections.deque()
+        self.active_piece_correction_target = None
+        self.completed_turn_before_piece_correction = False
         self.initial_homing_complete = False
         self.operation_result_counter_before_homing = None
         self.awaiting_piece_move_result = False
@@ -272,6 +276,8 @@ class BoardWindow(board_preview.BoardWindow):
             self.lcd_display.submit("reveal_text", ((player_text, "rolling dice.."), 1, 0))
         elif state is State.moving_piece:
             self.lcd_display.submit("reveal_text", ((player_text, "moving piece.."), 1, None))
+        elif state is State.fixing_pieces:
+            self.lcd_display.submit("reveal_text", ((player_text, "fixing pieces.."), 1, None))
 
     def create_menus(self):
         value = self.saved_settings.get("show_model", True)
@@ -401,13 +407,19 @@ class BoardWindow(board_preview.BoardWindow):
             if motion_block_reason:
                 self.show_status_message(motion_block_reason)
 
-    def start_piece_correction(self):
+    def start_piece_correction(self, *, completed_turn=False):
         self.selected_game_moves = None
         self.discard_piece_plans()
-        self.discard_next_dice_plan()
+        if not completed_turn:
+            self.discard_next_dice_plan()
         self.set_state(State.fixing_pieces)
         self.piece_correction_active = True
-        self.initial_homing_complete = False
+        self.piece_correction_queue.clear()
+        self.active_piece_correction_target = None
+        self.completed_turn_before_piece_correction = completed_turn
+        self.awaiting_piece_move_result = False
+        # A completed game move has already returned the arm home.
+        self.initial_homing_complete = completed_turn
         self.operation_result_counter_before_homing = None
         self.last_checked_observation_sequence = self.observation_sequence
         self.board_observation_cutoff_timestamp = time.monotonic()
@@ -432,6 +444,9 @@ class BoardWindow(board_preview.BoardWindow):
         self.discard_piece_plans()
         self.discard_next_dice_plan()
         self.piece_correction_active = False
+        self.piece_correction_queue.clear()
+        self.active_piece_correction_target = None
+        self.completed_turn_before_piece_correction = False
         self.awaiting_piece_move_result = False
         self.initialize_action.setEnabled(True)
         self.update_model_action.setEnabled(True)
@@ -1034,7 +1049,7 @@ class BoardWindow(board_preview.BoardWindow):
         return matched_piece
 
     def handle_moving_piece(self):
-        if self.awaiting_piece_move_result:  # Wait for the move result, then finish the turn.
+        if self.awaiting_piece_move_result:  # Apply the move result, then inspect every modeled piece.
             self.prepare_next_dice_roll()
             if (has_no_value(self.sender.pending_operation_future)
                     and self.sender.operation_result_counter > self.operation_result_counter_before_move):
@@ -1057,11 +1072,7 @@ class BoardWindow(board_preview.BoardWindow):
                 move_descriptions = [f"{color.capitalize()} #{index + 1}: field {source} to {destination}"
                                      for color, index, source, destination in self.selected_game_moves]
                 self.record_completion_event("piece_move_completed", result, description="; ".join(move_descriptions))
-                winner = self.winning_player()
-                if has_value(winner):
-                    self.declare_winner(winner, completed_turn=True)
-                else:  # No newly finished player; prepare the next turn.
-                    self.finish_turn()
+                self.start_piece_correction(completed_turn=True)
         else:  # Verify the board and request the selected move.
             if not self.paused and self.piece_detection_enabled:
                 board_observation_received_timestamp = self.board_observation_received_timestamp
@@ -1170,31 +1181,47 @@ class BoardWindow(board_preview.BoardWindow):
         return fields_verified
 
     def handle_fixing_pieces(self):
+        motion_block_reason = self.sender.motion_safety_block_reason()
+        if motion_block_reason:
+            raise RuntimeError(motion_block_reason)
         if self.initial_homing_complete:  # Initial homing is complete; correct the piece positions.
             if self.awaiting_piece_move_result:  # Wait for the correction result before observing again.
                 if (has_no_value(self.sender.pending_operation_future)
                         and self.sender.operation_result_counter > self.operation_result_counter_before_move):
                     result = self.sender.last_operation_result
+                    if has_no_value(result) or has_no_value(result.success):
+                        raise RuntimeError(
+                            result.message if has_value(result) else "No piece-correction result received; check the robot.")
+                    color, field_index = self.active_piece_correction_target
+                    self.piece_correction_queue.append(self.active_piece_correction_target)
+                    self.active_piece_correction_target = None
+                    self.awaiting_piece_move_result = False
+                    self.last_checked_observation_sequence = self.observation_sequence
+                    self.board_observation_cutoff_timestamp = time.monotonic()
                     if result.success is True:
-                        self.record_completion_event("piece_move_completed", result, description="Piece correction completed.")
-                        self.awaiting_piece_move_result = False
-                        self.last_checked_observation_sequence = self.observation_sequence
-                        self.board_observation_cutoff_timestamp = time.monotonic()
+                        self.record_completion_event(
+                            "piece_move_completed", result,
+                            description=f"Corrected {color.capitalize()} piece at field {field_index}.")
                         self.show_status_message("Move finished; waiting for a fresh board observation.")
-                    else:  # The correction failed; restore the idle controls.
-                        self.restore_idle_controls(f"Piece correction stopped: {result.message}")
+                    else:  # Retry this target after the other queued pieces, using a fresh observation.
+                        self.initial_homing_complete = False
+                        self.operation_result_counter_before_homing = None
+                        self.show_status_message(
+                            f"Correction of {color.capitalize()} at field {field_index} failed; "
+                            f"moved to the back of the repair queue. {result.message}")
             else:  # Measure the board and request one correction.
                 if not self.paused and self.piece_detection_enabled:
                     board_observation_received_timestamp = self.board_observation_received_timestamp
                     if (has_value(board_observation_received_timestamp)
                             and board_observation_received_timestamp > self.board_observation_cutoff_timestamp
                             and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)
-                            and self.observation_sequence > self.last_checked_observation_sequence):
+                            and self.observation_sequence > self.last_checked_observation_sequence
+                            and has_no_value(self.sender.pending_operation_future)):
                         self.last_checked_observation_sequence = self.observation_sequence
                         corrections = self.measure_piece_corrections()
                         if has_value(corrections):
                             if corrections:
-                                self.finish_setup_or_correct_piece(corrections)
+                                self.process_piece_corrections(corrections)
                             else:  # No modeled pieces were matched.
                                 self.show_status_message("Waiting for modeled pieces to be observed.")
                 else:  # Resume the preview and enable piece detection before correcting.
@@ -1222,11 +1249,19 @@ class BoardWindow(board_preview.BoardWindow):
         """Return measured corrections, or None while modeled pieces cannot be matched."""
         corrections = []
         piece_observations_valid = True
+        fresh_piece_ids = {
+            id(track.piece) for track in self.piece_tracker.piece_tracks
+            if track.visible and track.last_seen_timestamp > self.board_observation_cutoff_timestamp
+        }
         for color, field_indices in self.piece_fields_by_color.items():
             known_field_indices = [field for field in field_indices if field >= 0]
             pieces = [piece for piece in self.image.pieces if piece.color == color]
             if len(pieces) == len(known_field_indices):
                 if pieces:
+                    if not all(id(piece) in fresh_piece_ids for piece in pieces):
+                        self.show_status_message(f"Waiting to see every {color} piece in a new camera frame.")
+                        piece_observations_valid = False
+                        break
                     if all(has_value(piece.board_position) for piece in pieces):
                         observed_piece_positions = numpy.asarray([piece.board_position for piece in pieces], dtype=float)
                         if (observed_piece_positions.shape == (len(pieces), 3)
@@ -1254,13 +1289,31 @@ class BoardWindow(board_preview.BoardWindow):
                 break
         return corrections if piece_observations_valid else None
 
-    def finish_setup_or_correct_piece(self, corrections):
-        """Finish setup when pieces are centered; otherwise request the largest correction."""
-        distance_mm, piece, field_index = max(corrections, key=lambda correction: correction[0])
-        if distance_mm <= FIX_PIECE_THRESHOLD_MM:
+    def process_piece_corrections(self, corrections):
+        """Refresh repair positions while preserving the order of queued field targets."""
+        corrections_by_target = {
+            (piece.color, field_index): (distance_mm, piece, field_index)
+            for distance_mm, piece, field_index in corrections if distance_mm > FIX_PIECE_THRESHOLD_MM
+        }
+        self.piece_correction_queue = collections.deque(
+            target for target in self.piece_correction_queue if target in corrections_by_target)
+        for correction in sorted(corrections_by_target.values(), key=lambda correction: correction[0], reverse=True):
+            distance_mm, piece, field_index = correction
+            target = (piece.color, field_index)
+            if target not in self.piece_correction_queue:
+                self.piece_correction_queue.append(target)
+                self.append_service_message(
+                    f"Queued {piece.color.capitalize()} at field {field_index} for correction "
+                    f"({distance_mm:.1f} mm off center).")
+        if not self.piece_correction_queue:
+            self.piece_correction_active = False
+            completed_turn = self.completed_turn_before_piece_correction
+            self.completed_turn_before_piece_correction = False
             winner = self.winning_player()
             if has_value(winner):
-                self.declare_winner(winner)
+                self.declare_winner(winner, completed_turn=completed_turn)
+            elif completed_turn:
+                self.finish_turn()
             elif has_value(self.current_player):
                 self.resume_current_turn()
             else:  # No existing winner; choose the first player.
@@ -1269,13 +1322,27 @@ class BoardWindow(board_preview.BoardWindow):
         elif has_value(self.sender.node):
             if has_no_value(self.sender.pending_operation_future):
                 if has_value(self.sender.tilt_range_tables):
+                    target = self.piece_correction_queue.popleft()
+                    distance_mm, piece, field_index = corrections_by_target[target]
+                    self.active_piece_correction_target = target
+                    self.discard_next_dice_plan()
                     self.operation_result_counter_before_move = self.sender.operation_result_counter
                     if self.move_piece(piece, field_id=field_index):
                         self.awaiting_piece_move_result = True
                         self.show_status_message(
                             f"Moving {self.piece_name(piece)} to field {field_index} ({distance_mm:.1f} mm off center).")
-                    else:  # The correction request was not accepted.
-                        self.restore_idle_controls(self.statusBar().currentMessage())
+                    else:  # A local/planning failure also goes behind the other repairs.
+                        result = self.sender.last_operation_result
+                        if (self.sender.operation_result_counter > self.operation_result_counter_before_move
+                                and has_value(result) and has_no_value(result.success)):
+                            raise RuntimeError(result.message)
+                        self.piece_correction_queue.append(target)
+                        self.active_piece_correction_target = None
+                        self.last_checked_observation_sequence = self.observation_sequence
+                        self.board_observation_cutoff_timestamp = time.monotonic()
+                        self.show_status_message(
+                            f"Correction of {piece.color.capitalize()} at field {field_index} could not start; "
+                            f"moved to the back of the repair queue. {self.statusBar().currentMessage()}")
                 else:  # Tilt tables are not available yet.
                     if has_value(self.sender.tilt_range_tables_future):
                         self.show_status_message("Waiting for robot tilt ranges before fixing pieces.")
