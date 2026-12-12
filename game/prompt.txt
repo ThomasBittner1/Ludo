@@ -7,3 +7,4 @@ Also, if any planning breaks, move the failed pieces to the end of the list, so 
 And pieces that failed planning before, should be done one by one
 
 
+in the end, when only one player is left, reset the game. Don't ask anything. Just reset the game and start playing from beginning

@@ -28,9 +28,10 @@ RECORDING_DIRECTORY = pathlib.Path(__file__).resolve().parent / "logs" / "motors
 CURRENT_COLUMNS = tuple(f"{joint}_current_ma" for joint, _label in ros_scene.MOTOR_LABELS)
 TEMPERATURE_COLUMNS = tuple(f"{joint}_temperature_celsius" for joint, _label in ros_scene.MOTOR_LABELS)
 CSV_COLUMNS = ("timestamp_utc", "elapsed_seconds", "game_state", "current_player", *CURRENT_COLUMNS,
-               *TEMPERATURE_COLUMNS, "record_type", "event_type", "event_description")
-EVENT_LABELS = {"dice_roll_completed": "Dice roll completed", "piece_move_completed": "Piece move completed"}
-EVENT_COLORS = {"dice_roll_completed": "#0072b2", "piece_move_completed": "#d55e00"}
+               *TEMPERATURE_COLUMNS, "record_type", "event_type", "event_description", "piece_count")
+EVENT_LABELS = {"dice_roll_completed": "Dice roll completed", "piece_move_completed": "Piece move completed",
+                "pieces_fixed": "Pieces fixed"}
+EVENT_COLORS = {"dice_roll_completed": "#0072b2", "piece_move_completed": "#d55e00", "pieces_fixed": "#009e73"}
 MOTOR_COLORS = ("#0072b2", "#d55e00", "#009e73", "#cc79a7", "#8c6500")
 LIVE_SAMPLE_LIMIT = 6000  # About ten minutes at the game's 100 ms feedback interval.
 LIVE_VIEW_SECONDS = 120.0
@@ -68,18 +69,21 @@ class TelemetryRecorder(QtCore.QThread):
             timestamp_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
             csv_readings = [reading if numpy.isfinite(reading) else "" for reading in graph_sample[1:]]
             self.record_queue.put((timestamp_utc, elapsed_seconds, game_state, current_player or "", *csv_readings,
-                                   "sample", "", ""))
+                                   "sample", "", "", ""))
         return graph_sample
 
-    def record_event(self, event_type, *, event_description, game_state, current_player, event_timestamp, timestamp_utc):
+    def record_event(self, event_type, *, event_description, game_state, current_player, event_timestamp, timestamp_utc,
+                     piece_count=None):
+        if has_value(piece_count) and (type(piece_count) is not int or piece_count < 0):
+            raise ValueError("Piece count must be a nonnegative integer when provided.")
         elapsed_seconds = max(0.0, event_timestamp - self.recording_start_timestamp)
         event = {"timestamp_utc": timestamp_utc, "elapsed_seconds": elapsed_seconds,
                  "game_state": game_state, "current_player": current_player or "",
-                 "event_type": event_type, "event_description": event_description}
+                 "event_type": event_type, "event_description": event_description, "piece_count": piece_count}
         if self.accepting_records:
             empty_readings = ("",) * (len(CURRENT_COLUMNS) + len(TEMPERATURE_COLUMNS))
             self.record_queue.put((timestamp_utc, elapsed_seconds, game_state, current_player or "", *empty_readings,
-                                   "event", event_type, event_description))
+                                   "event", event_type, event_description, piece_count if has_value(piece_count) else ""))
         return event
 
     def stop_recording(self):
@@ -139,7 +143,11 @@ def load_recording(recording_path):
                 elif record_type == "event":
                     if not csv_row.get("event_type"):
                         raise ValueError("A completion event needs an event type.")
-                    events.append({"elapsed_seconds": elapsed_seconds,
+                    piece_count_text = csv_row.get("piece_count", "")
+                    piece_count = int(piece_count_text) if piece_count_text else None
+                    if has_value(piece_count) and piece_count < 0:
+                        raise ValueError("Piece count must be a nonnegative integer when provided.")
+                    events.append({"elapsed_seconds": elapsed_seconds, "piece_count": piece_count,
                                    **{column: csv_row.get(column, "") for column in
                                       ("timestamp_utc", "game_state", "current_player", "event_type", "event_description")}})
                 else:  # Reject unrecognized records instead of silently losing data.
@@ -228,13 +236,14 @@ class MonitorWindow(QtWidgets.QWidget):
             plot.addItem(cursor, ignoreBounds=True)
             self.time_cursors.append(cursor)
             plots_layout.addWidget(plot, 1)
-        layout.addWidget(QtWidgets.QLabel("Completed actions · dashed markers: blue = dice roll, orange = piece move"))
-        self.event_table = QtWidgets.QTableWidget(0, 5)
-        self.event_table.setHorizontalHeaderLabels(("Time (UTC)", "Elapsed (s)", "Event", "Player", "Details"))
+        layout.addWidget(QtWidgets.QLabel(
+            "Completed actions · dashed markers: blue = dice roll, orange = piece move, green = pieces fixed"))
+        self.event_table = QtWidgets.QTableWidget(0, 6)
+        self.event_table.setHorizontalHeaderLabels(("Time (UTC)", "Elapsed (s)", "Event", "Player", "Pieces", "Details"))
         self.event_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.event_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.event_table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
-        self.event_table.horizontalHeader().setSectionResizeMode(4, QtWidgets.QHeaderView.Stretch)
+        self.event_table.horizontalHeader().setSectionResizeMode(5, QtWidgets.QHeaderView.Stretch)
         self.event_table.setMaximumHeight(200)
         self.event_table.cellClicked.connect(self.focus_event)
         layout.addWidget(self.event_table)
@@ -264,19 +273,27 @@ class MonitorWindow(QtWidgets.QWidget):
         self.events.append(event)
         event_label = EVENT_LABELS.get(event["event_type"], event["event_type"])
         event_color = EVENT_COLORS.get(event["event_type"], "#666666")
+        piece_count_text = str(event["piece_count"]) if has_value(event.get("piece_count")) else ""
+        event_tooltip = (f"{event_label} · {event['timestamp_utc']} · {event['elapsed_seconds']:.3f} s"
+                         f" · {event['current_player']}")
+        if piece_count_text:
+            event_tooltip += f" · {piece_count_text} piece(s)"
+        if event["event_description"]:
+            event_tooltip += "\n" + event["event_description"]
         markers = []
         for plot in (self.current_plot, self.temperature_plot):
             marker = pyqtgraph.InfiniteLine(
                 pos=event["elapsed_seconds"], angle=90, movable=False,
                 pen=pyqtgraph.mkPen(event_color, width=1, style=QtCore.Qt.DashLine))
-            marker.setToolTip(f"{event_label} · {event['elapsed_seconds']:.3f} s · {event['current_player']}")
+            marker.setToolTip(event_tooltip)
             plot.addItem(marker, ignoreBounds=True)
             markers.append(marker)
         self.event_markers.append(markers)
         row_index = self.event_table.rowCount()
         self.event_table.insertRow(row_index)
         for column_index, text in enumerate((event["timestamp_utc"], f"{event['elapsed_seconds']:.3f}", event_label,
-                                             event["current_player"].capitalize(), event["event_description"])):
+                                             event["current_player"].capitalize(), piece_count_text,
+                                             event["event_description"])):
             item = QtWidgets.QTableWidgetItem(text)
             item.setToolTip(text)
             if column_index == 2:
