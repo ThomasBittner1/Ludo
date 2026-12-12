@@ -1,15 +1,9 @@
-in the dice_preview, there's 4 arucos setup.
-I just added some extra arucos a bit closer to the bowl, but still on the same height as the old arucos. I want to get rid of the old ones.
-With the current aruco setup, you should be able to measure the new ones, and adjust the bowl.yaml.
-I basically want the whole setup to still work the same if I remove the outer (old) arucos
 
 
-
-2 new additions:
-1) he should check after every move if things are good. If any piece is moved too far away from a field, fix it.
-There might be more than one fixes needed. Record them all, and try one after another.
-If one fails, add it to the back of the list, and do the other ones first. Then logically it should
-do the failed ones again after. Basically a loop until all pieces are fixed. The lcd display should also say "fixing pieces.."
-2) on beginning before the first message box asking which player etc, do another message box to ask if we should reset the game. And if the player says yes, move all the pieces into the home areas. Do the ones that are currently in a wrong home area.
+On beginning before the first message box asking which player etc, do another message box to ask if we should reset the game.
+And if the player says yes, move all the pieces into the the players' home areas. I want up to 4 moves in one planning.
+This may need some fixes in the services, since right now I think it's locked to either one or two moves?
+Also, if any planning breaks, move the failed pieces to the end of the list, so it can get planned again once the other piece are done.
+And pieces that failed planning before, should be done one by one
 
 
