@@ -25,7 +25,7 @@ import helpers
 from helpers import has_no_value
 from helpers import has_value
 import joint_offsets
-import motor_history
+import monitor
 import preview_dialog
 import ros_scene
 import setup.piece_detection
@@ -141,13 +141,13 @@ class BoardWindow(board_preview.BoardWindow):
             temperature_layout.addWidget(label)
             self.motor_temperature_labels[joint] = label
         self.controls_layout.addWidget(temperature_panel)
-        telemetry_recording_path = motor_history.create_recording_path()
-        self.telemetry_recorder = motor_history.TelemetryRecorder(telemetry_recording_path, self)
-        self.telemetry_window = motor_history.TelemetryWindow(
+        telemetry_recording_path = monitor.create_recording_path()
+        self.telemetry_recorder = monitor.TelemetryRecorder(telemetry_recording_path, self)
+        self.monitor_window = monitor.MonitorWindow(
             telemetry_recording_path, live=True,
             recording_start_timestamp=self.telemetry_recorder.recording_start_timestamp)
-        self.telemetry_window.video_panel.recording_failed.connect(self.append_service_message)
-        self.telemetry_recorder.recording_failed.connect(self.telemetry_window.show_recording_error)
+        self.monitor_window.video_panel.recording_failed.connect(self.append_service_message)
+        self.telemetry_recorder.recording_failed.connect(self.monitor_window.show_recording_error)
         self.telemetry_recorder.recording_failed.connect(self.append_service_message)
         self.telemetry_recorder.start()
         self.append_service_message(f"Recording game telemetry to {telemetry_recording_path}.")
@@ -166,7 +166,7 @@ class BoardWindow(board_preview.BoardWindow):
         motor_sample = self.telemetry_recorder.record_sample(
             motor_currents_ma, motor_temperatures_celsius,
             game_state=self.state.value, current_player=self.current_player)
-        self.telemetry_window.append_sample(motor_sample)
+        self.monitor_window.append_sample(motor_sample)
         for joint, name in ros_scene.MOTOR_LABELS:
             motor_current_ma = motor_currents_ma.get(joint)
             current_text = "unavailable" if has_no_value(motor_current_ma) else f"{motor_current_ma:+.0f} mA"
@@ -180,7 +180,7 @@ class BoardWindow(board_preview.BoardWindow):
             event_type, event_description=description, game_state=self.state.value,
             current_player=self.current_player, event_timestamp=operation_result.operation_completed_timestamp,
             timestamp_utc=operation_result.operation_completed_timestamp_utc)
-        self.telemetry_window.append_event(event)
+        self.monitor_window.append_event(event)
 
     def set_current_player(self, color):
         self.current_player = color
@@ -257,13 +257,13 @@ class BoardWindow(board_preview.BoardWindow):
         windows_menu = self.menuBar().addMenu("&Windows")
         log_action = windows_menu.addAction("Service log")
         log_action.triggered.connect(self.show_service_log)
-        telemetry_action = windows_menu.addAction("Game telemetry")
-        telemetry_action.triggered.connect(self.show_telemetry)
+        monitor_action = windows_menu.addAction("Monitor")
+        monitor_action.triggered.connect(self.show_monitor)
 
-    def show_telemetry(self):
-        self.telemetry_window.show()
-        self.telemetry_window.raise_()
-        self.telemetry_window.activateWindow()
+    def show_monitor(self):
+        self.monitor_window.show()
+        self.monitor_window.raise_()
+        self.monitor_window.activateWindow()
 
     def create_view_menu(self, options):
         options = tuple((label, attribute, "Shift+M" if attribute == "mask_enabled" else key)
@@ -1273,9 +1273,9 @@ class BoardWindow(board_preview.BoardWindow):
         self.discard_next_dice_plan()
         self.lcd_display.requestInterruption()
         if self.lcd_display.wait(6500):
-            if self.telemetry_recorder.stop_recording() and self.telemetry_window.finish_recording():
-                self.telemetry_window.close()
-                for saved_window in self.telemetry_window.saved_recording_windows:
+            if self.telemetry_recorder.stop_recording() and self.monitor_window.finish_recording():
+                self.monitor_window.close()
+                for saved_window in self.monitor_window.saved_recording_windows:
                     saved_window.close()
                 self.service_log_window.close()
                 self.saved_settings["show_model"] = self.show_model
@@ -1312,7 +1312,7 @@ def main():
             window.quit_action.triggered.connect(app.closeAllWindows)
             window.show()
         board_window.show_service_log()
-        board_window.show_telemetry()
+        board_window.show_monitor()
         return app.exec_()
 
 

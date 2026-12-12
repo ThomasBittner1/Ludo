@@ -1,6 +1,6 @@
 """Record game telemetry and display live or saved graphs and completion events.
 
-Run: python game/motor_history.py [recording.csv]
+Run: python game/monitor.py [recording.csv]
 """
 
 import argparse
@@ -149,7 +149,7 @@ def load_recording(recording_path):
     return numpy.asarray(samples, dtype=float).reshape(-1, len(numeric_columns)), events
 
 
-class TelemetryWindow(QtWidgets.QWidget):
+class MonitorWindow(QtWidgets.QWidget):
     def __init__(self, recording_path, *, live=False, recording_start_timestamp=None):
         super().__init__()
         self.recording_path = pathlib.Path(recording_path)
@@ -163,8 +163,11 @@ class TelemetryWindow(QtWidgets.QWidget):
         self.event_markers = collections.deque()
         self.plots_dirty = True
         self.saved_recording_windows = []
-        self.setWindowTitle("Game telemetry — " + ("Live" if live else self.recording_path.name))
+        self.setWindowTitle("Monitor — " + ("Live" if live else self.recording_path.name))
         self.setAttribute(QtCore.Qt.WA_QuitOnClose, not live)
+        self.quit_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Q"), self)
+        self.quit_shortcut.setAutoRepeat(False)
+        self.quit_shortcut.activated.connect(self.close)
         self.resize(1550, 950)
         layout = QtWidgets.QVBoxLayout(self)
         self.recording_label = QtWidgets.QLabel(str(self.recording_path))
@@ -362,7 +365,7 @@ class TelemetryWindow(QtWidgets.QWidget):
             self, "Open telemetry recording", str(self.recording_path.parent), "Telemetry recordings (*.csv)")
         if recording_path:
             try:
-                saved_window = TelemetryWindow(recording_path)
+                saved_window = MonitorWindow(recording_path)
             except (OSError, ValueError, csv.Error) as error:
                 QtWidgets.QMessageBox.warning(self, "Cannot open recording", str(error))
             else:  # Keep a separate, static viewer while the live recording continues.
@@ -382,7 +385,7 @@ def main():
     exit_code = 0
     if recording_path:
         try:
-            window = TelemetryWindow(recording_path)
+            window = MonitorWindow(recording_path)
         except (OSError, ValueError, csv.Error) as error:
             QtWidgets.QMessageBox.critical(None, "Cannot open recording", str(error))
             exit_code = 1
