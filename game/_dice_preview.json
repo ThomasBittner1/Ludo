@@ -2,20 +2,21 @@
   "image_scale": 1.3310000000000006,
   "window_size": [
     1641,
-    1819
+    1820
   ],
   "scroll_position": [
     0,
-    731
+    463
   ],
   "display_state": {
-    "show_arucos": false,
-    "show_robot_base": false,
-    "show_bowl_outlines": false,
+    "show_arucos": true,
+    "show_robot_base": true,
+    "show_bowl_outlines": true,
     "show_joint_offsets": true,
-    "show_dice_blob": false,
+    "show_dice_blob": true,
     "show_dice_pips": true,
     "show_fps": true
   },
-  "window_geometry": "AdnQywADAAAAAAFyAAAAaAAAB9oAAAfMAAABcgAAALIAAAfaAAAHzAAAAAAAAAAADwAAAAFyAAAAsgAAB9oAAAfM"
+  "window_geometry": "AdnQywADAAAAAAHOAAAAbgAACDYAAAfTAAABzgAAALgAAAg2AAAH0wAAAAAAAAAADwAAAAHOAAAAuAAACDYAAAfT",
+  "yellow_mask_blend_percent": 16
 }

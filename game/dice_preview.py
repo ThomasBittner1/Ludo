@@ -100,6 +100,11 @@ class DiceWindow(preview_dialog.PreviewWindow):
             value = display_state.get(name, default)
             setattr(self, name, value if isinstance(value, bool) else default)
         self.image.show_outlines = self.show_bowl_outlines
+        yellow_mask_blend_percent = self.saved_settings.get("yellow_mask_blend_percent", 0)
+        if type(yellow_mask_blend_percent) is int and 0 <= yellow_mask_blend_percent <= 100:
+            self.yellow_mask_blend_percent = yellow_mask_blend_percent
+        else:  # Invalid saved visibility falls back to the original camera image.
+            self.yellow_mask_blend_percent = 0
         self.last_frame_timestamp = time.perf_counter()
         self.fps = 0.0
         self.pose = None
@@ -226,6 +231,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def show_offset_preview(self):
         if self.camera_preview is not None:
             preview = self.camera_preview.copy()
+            self.hough_preview.draw_yellow_mask(preview, self.yellow_mask_blend_percent)
             if self.show_joint_offsets:
                 joint_offsets.draw(preview, self.offset_mapping, self.offset_pixel, self.grasp_height)
                 for record in self.saved_offsets:
@@ -250,6 +256,20 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 pip_preview.draw_circles(preview)
             for index, label in enumerate(labels):
                 preview_dialog.draw_label(preview, label, (10, 30 + index * 36))
+            detected_dot_count = len(pip_preview.circles)
+            if detected_dot_count and pip_preview.blob_contours:
+                dice_outline_px = numpy.concatenate(pip_preview.blob_contours).reshape(-1, 2)
+                dice_left_px, dice_top_px = numpy.floor(dice_outline_px.min(axis=0)).astype(int)
+                dice_bottom_px = int(numpy.ceil(dice_outline_px[:, 1].max()))
+                dice_label = f"Dice: {detected_dot_count}"
+                (_label_width_px, label_height_px), label_baseline_px = cv2.getTextSize(
+                    dice_label, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 1)
+                label_y_px = dice_top_px - label_baseline_px - 8
+                if label_y_px >= label_height_px + 3:
+                    preview_dialog.draw_label(preview, dice_label, (dice_left_px, label_y_px))
+                else:  # Keep the label below a die too close to the top edge.
+                    label_y_px = dice_bottom_px + label_height_px + 8
+                    preview_dialog.draw_label(preview, dice_label, (dice_left_px, label_y_px))
             self.show_frame(preview)
 
     def dice_position(self, image_position):
@@ -368,5 +388,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.timer.stop()
         self.image.finish_drag()
         self.saved_settings["display_state"] = {name: getattr(self, name) for name in DISPLAY_DEFAULTS}
+        self.saved_settings["yellow_mask_blend_percent"] = self.yellow_mask_blend_percent
         self.hough_preview.close()
         super().closeEvent(event)

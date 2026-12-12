@@ -40,7 +40,7 @@ class _PreviewImage(QtWidgets.QLabel):
 
 
 class _PreviewWindow(QtWidgets.QWidget):
-    def __init__(self, title, parent=None, *, show_preview=True):
+    def __init__(self, title, parent=None, *, show_preview=True, create_image=True):
         super().__init__(parent, QtCore.Qt.Window)
         self.setAttribute(QtCore.Qt.WA_QuitOnClose, False)
         self.setWindowTitle(title)
@@ -48,8 +48,12 @@ class _PreviewWindow(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         self.controls = QtWidgets.QFormLayout()
         layout.addLayout(self.controls)
-        self.image = _PreviewImage()
-        layout.addWidget(self.image, 1)
+        self.image = None
+        if create_image:
+            self.image = _PreviewImage()
+            layout.addWidget(self.image, 1)
+        else:  # Tabs containing only controls keep those controls at the top.
+            layout.addStretch()
         if show_preview:
             self.show()
 
@@ -259,7 +263,8 @@ class HoughPreview:
         self.blob_unchanged_seconds = 0.0
         self.blob_is_stable = False
         if create_controls:
-            self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview)
+            self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview,
+                                               create_image=name == self.GRAY_WINDOW)
                             for name in (self.YELLOW_WINDOW, self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
             for window, label, key, maximum in self.SLIDER_CONTROLS:
                 self.sliders[key] = self.windows[window].add_slider(
@@ -396,9 +401,9 @@ class HoughPreview:
                         self.blob_contours.append(image_contour)
                 self.circles = circles
                 if len(circles):
-                    # Use only the dots detected in this frame for the roll position.
+                    # The median limits the effect of outlying dots on the roll position.
                     center = cv2.perspectiveTransform(
-                        circles[:, :2].mean(axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
+                        numpy.median(circles[:, :2], axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
                     if numpy.isfinite(center).all():
                         self.center = tuple(float(value) for value in center)
                 angles = numpy.linspace(0, 2 * numpy.pi, 64, endpoint=False)
@@ -409,29 +414,7 @@ class HoughPreview:
                     if numpy.isfinite(contour).all() and numpy.abs(contour).max() < 1e8:
                         self.circle_contours.append(contour)
                 if self.show_preview:
-                    yellow_preview = cv2.cvtColor(numpy.hstack((self.yellow_mask, self.blob_mask)), cv2.COLOR_GRAY2BGR)
-                    blob_state = "ready" if self.blob_is_stable else "waiting"
-                    blob_label = (f"Yellow HSV | Filled blob: {self.blob_unchanged_seconds:.3f} s / "
-                                  f"{self.settings['blob_stable_time_ms'] / 1000:.3f} s ({blob_state})")
-                    cv2.putText(yellow_preview, blob_label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,
-                                0.5, (0, 255, 0), 1, cv2.LINE_AA)
-                    self.windows[self.YELLOW_WINDOW].show_image(yellow_preview)
-                    overlay = crop.copy()
-                    # Green shows dots detected in this frame.
-                    for index, (x, y, radius) in enumerate(numpy.rint(self.circles).astype(int), 1):
-                        cv2.circle(overlay, (x, y), radius, (0, 255, 0), 1, cv2.LINE_AA)
-                        cv2.circle(overlay, (x, y), 1, (0, 0, 255), -1, cv2.LINE_AA)
-                        cv2.putText(overlay, str(index), (x + radius + 2, y),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1, cv2.LINE_AA)
-                    overlay = cv2.bitwise_and(overlay, overlay, mask=mask)
-                    label = (f"Hough: {self.raw_circle_count} | Black: {self.black_circle_count} | "
-                             f"Inside: {self.inside_circle_count}")
-                    (width, height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
-                    cv2.rectangle(overlay, (4, 22 - height - 4), (12 + width, 26 + baseline), (0, 0, 0), -1)
-                    cv2.putText(overlay, label, (8, 22), cv2.FONT_HERSHEY_SIMPLEX,
-                                0.55, (255, 255, 255), 1, cv2.LINE_AA)
                     self.windows[self.GRAY_WINDOW].show_image(grayscale_crop)
-                    self.windows[self.CIRCLE_WINDOW].show_image(overlay)
             else:  # The camera frame or bowl region is unavailable.
                 self.reset_tracking()
                 self.dirty = False
@@ -441,10 +424,17 @@ class HoughPreview:
                     message = "Waiting for camera frame" if frame is None else "Draw circle > bowl_tip"
                     cv2.putText(grayscale_crop, message, (15, 100),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
-                    self.windows[self.YELLOW_WINDOW].show_image(grayscale_crop)
                     self.windows[self.GRAY_WINDOW].show_image(grayscale_crop)
-                    self.windows[self.CIRCLE_WINDOW].show_image(cv2.cvtColor(grayscale_crop, cv2.COLOR_GRAY2BGR))
             return True
+
+    def draw_yellow_mask(self, image, blend_percent):
+        """Blend the yellow HSV mask into the original camera coordinates."""
+        if blend_percent > 0 and self.yellow_mask is not None and self.inverse_transform is not None:
+            camera_mask = cv2.warpPerspective(
+                self.yellow_mask, self.inverse_transform, image.shape[1::-1], flags=cv2.INTER_NEAREST)
+            mask_preview = cv2.cvtColor(camera_mask, cv2.COLOR_GRAY2BGR)
+            mask_opacity = blend_percent / 100.0
+            cv2.addWeighted(image, 1 - mask_opacity, mask_preview, mask_opacity, 0, dst=image)
 
     def draw_circles(self, image):
         """Draw the currently detected pips in red."""

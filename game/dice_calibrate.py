@@ -58,6 +58,12 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
             window.setParent(self.calibration_tabs)
             self.calibration_tabs.addTab(window, name.removeprefix("Dice - "))
         self.hough_preview.show_preview = True
+        yellow_window = self.hough_preview.windows[self.hough_preview.YELLOW_WINDOW]
+        self.yellow_mask_blend_slider = yellow_window.add_slider(
+            "Mask visibility (%)", self.yellow_mask_blend_percent, 100, self.set_yellow_mask_blend_percent)
+        self.yellow_mask_blend_slider.setToolTip(
+            "Yellow HSV mask visibility: 0% shows the camera image, 100% shows the mask in white. "
+            "Detection is unchanged.")
         calibration_buttons = QtWidgets.QHBoxLayout()
         for label, callback in (("Save (S)", self.save_calibration), ("Reload (R)", self.load_detection_settings)):
             button = QtWidgets.QPushButton(label)
@@ -75,6 +81,10 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
         offset_layout.addWidget(self.offset_controls)
         self.image.drawing_mode_changed.connect(self.on_drawing_mode_changed)
+
+    def set_yellow_mask_blend_percent(self, blend_percent):
+        self.yellow_mask_blend_percent = blend_percent
+        self.show_offset_preview()
 
     def create_display_tab(self):
         display_tab = QtWidgets.QWidget()
