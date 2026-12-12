@@ -16,3 +16,4 @@ __pycache__
 /game/_dice_game_preview.json.tmp
 *.mp4
 /game/cpp/_piece_symmetry*.so
+/game/logs/motors/

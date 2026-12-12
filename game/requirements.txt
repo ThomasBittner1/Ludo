@@ -5,3 +5,4 @@ pyserial==3.5
 PyYAML
 scipy
 pybind11>=2.12
+pyqtgraph>=0.13.7,<0.15

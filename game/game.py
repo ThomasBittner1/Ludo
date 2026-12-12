@@ -25,6 +25,7 @@ import helpers
 from helpers import has_no_value
 from helpers import has_value
 import joint_offsets
+import motor_history
 import preview_dialog
 import ros_scene
 import setup.piece_detection
@@ -140,6 +141,13 @@ class BoardWindow(board_preview.BoardWindow):
             temperature_layout.addWidget(label)
             self.motor_temperature_labels[joint] = label
         self.controls_layout.addWidget(temperature_panel)
+        motor_recording_path = motor_history.create_recording_path()
+        self.motor_recorder = motor_history.MotorRecorder(motor_recording_path, self)
+        self.motor_graph_window = motor_history.MotorGraphWindow(motor_recording_path, live=True)
+        self.motor_recorder.recording_failed.connect(self.motor_graph_window.show_recording_error)
+        self.motor_recorder.recording_failed.connect(self.append_service_message)
+        self.motor_recorder.start()
+        self.append_service_message(f"Recording motor feedback to {motor_recording_path}.")
         self.motor_feedback_update_timer = QtCore.QTimer(self)
         self.motor_feedback_update_timer.setInterval(100)
         self.motor_feedback_update_timer.timeout.connect(self.update_motor_feedback)
@@ -153,6 +161,10 @@ class BoardWindow(board_preview.BoardWindow):
         self.sender.refresh_motor_temperatures()
         motor_currents_ma = self.sender.motor_current_values()
         motor_temperatures_celsius = self.sender.motor_temperature_values()
+        motor_sample = self.motor_recorder.record_sample(
+            motor_currents_ma, motor_temperatures_celsius,
+            game_state=self.state.value, current_player=self.current_player)
+        self.motor_graph_window.append_sample(motor_sample)
         for joint, name in ros_scene.MOTOR_LABELS:
             motor_current_ma = motor_currents_ma.get(joint)
             current_text = "unavailable" if has_no_value(motor_current_ma) else f"{motor_current_ma:+.0f} mA"
@@ -236,6 +248,13 @@ class BoardWindow(board_preview.BoardWindow):
         windows_menu = self.menuBar().addMenu("&Windows")
         log_action = windows_menu.addAction("Service log")
         log_action.triggered.connect(self.show_service_log)
+        motor_history_action = windows_menu.addAction("Motor graphs")
+        motor_history_action.triggered.connect(self.show_motor_graphs)
+
+    def show_motor_graphs(self):
+        self.motor_graph_window.show()
+        self.motor_graph_window.raise_()
+        self.motor_graph_window.activateWindow()
 
     def create_view_menu(self, options):
         options = tuple((label, attribute, "Shift+M" if attribute == "mask_enabled" else key)
@@ -1222,9 +1241,18 @@ class BoardWindow(board_preview.BoardWindow):
         self.discard_next_dice_plan()
         self.lcd_display.requestInterruption()
         if self.lcd_display.wait(6500):
-            self.service_log_window.close()
-            self.saved_settings["show_model"] = self.show_model
-            super().closeEvent(event)
+            if self.motor_recorder.stop_recording():
+                self.motor_graph_window.finish_recording()
+                self.motor_graph_window.close()
+                for saved_window in self.motor_graph_window.saved_recording_windows:
+                    saved_window.close()
+                self.service_log_window.close()
+                self.saved_settings["show_model"] = self.show_model
+                super().closeEvent(event)
+            else:  # Flush queued motor samples before allowing the window to close.
+                event.ignore()
+                self.show_status_message("Finishing motor recording…")
+                QtCore.QTimer.singleShot(500, self.close)
         else:  # The LCD worker is still stopping; retry closing shortly.
             event.ignore()
             QtCore.QTimer.singleShot(500, self.close)
@@ -1253,6 +1281,7 @@ def main():
             window.quit_action.triggered.connect(app.closeAllWindows)
             window.show()
         board_window.show_service_log()
+        board_window.show_motor_graphs()
         return app.exec_()
 
 
