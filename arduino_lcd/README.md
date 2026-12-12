@@ -29,15 +29,15 @@ BLUE
 rolling dice..
 ```
 
-Changing player slides and blinks the uppercase color on row 1. Row 2 then swaps
+Changing player immediately shows and blinks the uppercase color on row 1. Row 2 then swaps
 to `rolling dice..`, `reading dice..`, or `moving piece..` as the game changes phase.
 Each new roll restores line corners. A confirmed dice value replaces the four corners:
 1–5 blink the corners, while 6 blinks the backlight. A six keeps the same player.
-When a player finishes, both rows slide to `NEW WINNER` / the uppercase color,
+When a player finishes, both rows immediately show `NEW WINNER` / the uppercase color,
 followed by the backlight blink.
 
-All display actions use one queue: the next action waits for the previous slide,
-blink, and verification to finish. Game processing remains responsive while the LCD
+All display actions use one queue: the next action waits for the previous blink
+and verification to finish. Game processing remains responsive while the LCD
 worker handles these updates. Before selecting a player, row 2 says `Waiting to start`.
 The game continues if the Arduino is unplugged; the worker reconnects and restores
 the latest requested text and corner style when it returns, without replaying old animations.
@@ -60,17 +60,16 @@ From the workspace root:
 Or run `./run.sh` from this folder. The script uses `.venv` automatically; no manual
 activation or internet connection is needed after setup.
 
-Each text line has three buttons:
+Each text line has two buttons:
 
-- **Slide + blink row** slides in the selected row, then blinks it.
-- **Slide** slides in the selected row without blinking.
-- **Swap row** replaces the selected row immediately, without sliding or blinking.
+- **Show + blink row** immediately replaces the selected row, then blinks it.
+- **Swap row** replaces the selected row immediately without blinking.
 
-**Slide both rows + blink backlight** slides both current field values in together,
+**Show both rows + blink backlight** immediately displays both current field values,
 then blinks the backlight ten times at 0.1 seconds normal / 0.05 seconds inverted.
 It keeps the border fixed and restores the selected backlight setting afterward.
 
-Pressing Enter in a field runs **Slide + blink row** for that row. All three actions
+Pressing Enter in a field runs **Show + blink row** for that row. Both row actions
 leave the other displayed row and border unchanged. Each line allows
 18 printable ASCII characters, centered within the frame. Six custom LCD characters
 form the corners and straight lines around the outside of the 20×4 display:
@@ -97,14 +96,10 @@ The selected border is also restored after reconnection.
 The **Backlight** checkbox turns the light on or off. Shorter lines are padded with
 spaces to erase previous text. Every selected action runs even when the submitted
 text is unchanged.
-New text slides in from the right over 18 character steps while the previous text
-slides out to the left, with the border stationary. The **Slide speed** slider adjusts the pause between frames
-from 100 milliseconds (**Slow**) to zero (**Fast**), with a default of 40 milliseconds,
-in addition to USB/LCD write time. It also adjusts a slide already in progress.
 Press **Ctrl+Q** to close the test window and stop its worker.
-With **Slide + blink row**, the selected row blinks three times: visible for 0.2 seconds,
+With **Show + blink row**, the selected row blinks three times: visible for 0.2 seconds,
 hidden for 0.1 seconds, then restored. The border and backlight setting are preserved.
-Queued updates wait for the slide and blinks to finish. Clear is immediate, and reconnecting restores
+Queued updates wait for blinks to finish. Clear sends an empty display when processed, and reconnecting restores
 the latest text immediately without replaying animations.
 The game uses the same two centered inner rows and border layout as the test app.
 After updating from the old 16×2 configuration or ASCII-only firmware, reprogram

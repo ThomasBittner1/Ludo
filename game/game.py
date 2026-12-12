@@ -127,31 +127,44 @@ class BoardWindow(board_preview.BoardWindow):
         current_panel = QtWidgets.QGroupBox("Motor current (mA)")
         current_layout = QtWidgets.QHBoxLayout(current_panel)
         self.motor_current_labels = {}
-        for joint, name in ros_scene.MOTOR_CURRENT_LABELS:
+        for joint, name in ros_scene.MOTOR_LABELS:
             label = QtWidgets.QLabel(f"{name}: unavailable")
             current_layout.addWidget(label)
             self.motor_current_labels[joint] = label
         self.controls_layout.addWidget(current_panel)
-        self.motor_current_update_timer = QtCore.QTimer(self)
-        self.motor_current_update_timer.setInterval(100)
-        self.motor_current_update_timer.timeout.connect(self.update_motor_currents)
-        self.motor_current_update_timer.start()
+        temperature_panel = QtWidgets.QGroupBox("Motor temperature (°C)")
+        temperature_layout = QtWidgets.QHBoxLayout(temperature_panel)
+        self.motor_temperature_labels = {}
+        for joint, name in ros_scene.MOTOR_LABELS:
+            label = QtWidgets.QLabel(f"{name}: unavailable")
+            temperature_layout.addWidget(label)
+            self.motor_temperature_labels[joint] = label
+        self.controls_layout.addWidget(temperature_panel)
+        self.motor_feedback_update_timer = QtCore.QTimer(self)
+        self.motor_feedback_update_timer.setInterval(100)
+        self.motor_feedback_update_timer.timeout.connect(self.update_motor_feedback)
+        self.motor_feedback_update_timer.start()
         self.state_machine_timer = QtCore.QTimer(self)
         self.state_machine_timer.setInterval(100)
         self.state_machine_timer.timeout.connect(self.tick_state_machine)
         self.state_machine_timer.start()
 
-    def update_motor_currents(self):
-        readings = self.sender.motor_current_values()
-        for joint, name in ros_scene.MOTOR_CURRENT_LABELS:
-            value = readings.get(joint)
-            text = "unavailable" if has_no_value(value) else f"{value:+.0f} mA"
-            self.motor_current_labels[joint].setText(f"{name}: {text}")
+    def update_motor_feedback(self):
+        self.sender.refresh_motor_temperatures()
+        motor_currents_ma = self.sender.motor_current_values()
+        motor_temperatures_celsius = self.sender.motor_temperature_values()
+        for joint, name in ros_scene.MOTOR_LABELS:
+            motor_current_ma = motor_currents_ma.get(joint)
+            current_text = "unavailable" if has_no_value(motor_current_ma) else f"{motor_current_ma:+.0f} mA"
+            self.motor_current_labels[joint].setText(f"{name}: {current_text}")
+            motor_temperature_celsius = motor_temperatures_celsius.get(joint)
+            temperature_text = "unavailable" if has_no_value(motor_temperature_celsius) else f"{motor_temperature_celsius:.0f} °C"
+            self.motor_temperature_labels[joint].setText(f"{name}: {temperature_text}")
 
     def set_current_player(self, color):
         self.current_player = color
         if has_value(color):
-            self.lcd_display.submit("row_text", (0, color.upper(), "slide_blink"))
+            self.lcd_display.submit("row_text", (0, color.upper(), "blink"))
         else:  # No player is selected; restore the waiting display.
             self.lcd_display.submit("border", "lines")
             self.lcd_display.submit("row_text", (0, "", "swap"))
@@ -660,7 +673,7 @@ class BoardWindow(board_preview.BoardWindow):
         self.update_model_action.setEnabled(False)
         self.show_status_message(f"{color.capitalize()} has won!")
         self.winner_announcement_timer.start()
-        self.lcd_display.submit("slide_both_backlight", ("NEW WINNER", color.upper()))
+        self.lcd_display.submit("text_backlight", ("NEW WINNER", color.upper()))
 
     def finish_winner_announcement(self):
         winner = self.winning_player()
@@ -669,10 +682,11 @@ class BoardWindow(board_preview.BoardWindow):
         else:  # Every newly finished player has received their announcement.
             completed_turn = self.completed_turn_before_winner_announcement
             self.completed_turn_before_winner_announcement = False
-            if len(self.finished_player_colors) == len(PLAYER_ORDER):
+            remaining_player_colors = set(PLAYER_ORDER) - self.finished_player_colors
+            if len(remaining_player_colors) <= 1:
                 self.set_state(State.game_over)
-                self.restore_idle_controls("All players have finished.")
-                self.lcd_display.submit("text", ("Game over", "All finished"))
+                self.restore_idle_controls("Game over.")
+                self.lcd_display.submit("text", ("Game Over", ""))
             elif has_no_value(self.current_player):
                 self.restore_idle_controls("Pieces are centered. Choose the first player.")
                 self.select_first_player()
@@ -1001,9 +1015,14 @@ class BoardWindow(board_preview.BoardWindow):
                 and has_no_value(self.sender.pending_operation_future)):
             observed_fields_by_color = self.assign_observed_pieces_to_fields()
             if has_value(observed_fields_by_color):
-                if all(sum(field >= 0 for field in observed_fields_by_color[color])
-                       == sum(field >= 0 for field in field_indices)
-                       for color, field_indices in self.piece_fields_by_color.items()):
+                piece_count_mismatch_messages = []
+                for color, field_indices in self.piece_fields_by_color.items():
+                    observed_piece_count = sum(field >= 0 for field in observed_fields_by_color[color])
+                    expected_piece_count = sum(field >= 0 for field in field_indices)
+                    if observed_piece_count != expected_piece_count:
+                        piece_count_mismatch_messages.append(
+                            f"{color.capitalize()}: detected {observed_piece_count}, expected {expected_piece_count}")
+                if not piece_count_mismatch_messages:
                     field_changes = []
                     model_updated_for_own_zones = False
                     for color, field_indices in self.piece_fields_by_color.items():
@@ -1062,7 +1081,8 @@ class BoardWindow(board_preview.BoardWindow):
                     else:  # The fields match; prepare a new plan if an own-zone relocation invalidated it.
                         fields_verified = True
                 else:  # A missing or extra detection cannot establish a changed board assignment.
-                    self.show_status_message("Waiting to observe all modeled pieces before checking their fields.")
+                    self.show_status_message(
+                        "Waiting for matching piece counts. " + "; ".join(piece_count_mismatch_messages) + ".")
         else:  # Wait for a live board observation and an idle robot before checking assignments.
             self.show_status_message("Waiting for a fresh board observation and an idle robot to verify fields.")
         return fields_verified
@@ -1196,7 +1216,7 @@ class BoardWindow(board_preview.BoardWindow):
 
     def closeEvent(self, event):
         self.winner_announcement_timer.stop()
-        self.motor_current_update_timer.stop()
+        self.motor_feedback_update_timer.stop()
         self.state_machine_timer.stop()
         self.discard_piece_plans()
         self.discard_next_dice_plan()

@@ -9,7 +9,7 @@ import lcd_device
 
 
 BORDER_STYLES = ("lines", "1", "2", "3", "4", "5", "6")
-ROW_ACTIONS = {"slide_blink": "Slide + blink row", "slide": "Slide", "swap": "Swap row"}
+ROW_ACTIONS = {"blink": "Show + blink row", "swap": "Swap row"}
 
 
 class LcdWorker(QtCore.QThread):
@@ -22,7 +22,6 @@ class LcdWorker(QtCore.QThread):
         self.command_queue = queue.Queue()
         self.desired_rows = rows
         self.desired_backlight_enabled = True
-        self.slide_frame_delay_ms = 40
         self.use_border = use_border
         self.border_style = "lines"
 
@@ -41,12 +40,11 @@ class LcdWorker(QtCore.QThread):
         desired_rows[row_index] = text
         self.desired_rows = tuple(desired_rows)
 
-    def format_text_rows(self, text_rows, *, center_text=True):
+    def format_text_rows(self, text_rows):
         if self.use_border:
             content_rows = lcd_device.format_display_rows(
                 text_rows, columns=lcd_device.LCD_COLUMNS - 2, row_count=lcd_device.LCD_ROWS - 2)
-            if center_text:
-                content_rows = tuple(row.strip().center(lcd_device.LCD_COLUMNS - 2) for row in content_rows)
+            content_rows = tuple(row.strip().center(lcd_device.LCD_COLUMNS - 2) for row in content_rows)
             horizontal_border = "─" * (lcd_device.LCD_COLUMNS - 2)
             if self.border_style == "lines":
                 top_corners = ("┌", "┐")
@@ -60,33 +58,6 @@ class LcdWorker(QtCore.QThread):
         else:  # The caller uses the full LCD without a border.
             display_rows = lcd_device.format_display_rows(text_rows)
         return display_rows
-
-    def slide_text(self, lcd_connection, *, selected_row_indices=(), blink_after_slide=True):
-        """Slide in submitted text and optionally blink the selected rows."""
-        new_rows = self.format_text_rows(self.desired_rows)
-        current_rows = tuple(lcd_connection.status()["rows"])
-        if self.use_border:
-            current_text_rows = tuple(row[1:-1] for row in current_rows[1:-1])
-            new_text_rows = tuple(row[1:-1] for row in new_rows[1:-1])
-        else:  # All four rows participate in the slide.
-            current_text_rows = current_rows
-            new_text_rows = new_rows
-        text_columns = len(new_text_rows[0])
-        combined_rows = [old_row + new_row for old_row, new_row in zip(current_text_rows, new_text_rows)]
-        for offset in range(1, text_columns + 1):
-            if not self.isInterruptionRequested():
-                frame_rows = [row[offset:offset + text_columns]
-                              if not selected_row_indices or row_index in selected_row_indices
-                              else current_text_rows[row_index]
-                              for row_index, row in enumerate(combined_rows)]
-                lcd_connection.write_rows(*self.format_text_rows(frame_rows, center_text=False))
-                if offset < text_columns:
-                    self.msleep(self.slide_frame_delay_ms)
-            else:  # The worker is closing; stop before sending another frame.
-                break
-        if not self.isInterruptionRequested() and blink_after_slide:
-            self.blink_display(lcd_connection, new_rows, selected_row_indices=selected_row_indices)
-        return not self.isInterruptionRequested()
 
     def blink_display(self, lcd_connection, display_rows, *, blink_border=False, selected_row_indices=()):
         blink_count = 2 if blink_border else 3
@@ -133,7 +104,7 @@ class LcdWorker(QtCore.QThread):
             except queue.Empty:
                 return
             else:  # A queued command updates the desired display state.
-                if command in ("text", "slide_both_backlight"):
+                if command in ("text", "text_backlight"):
                     self.desired_rows = value
                 elif command == "row_text":
                     row_index, text, row_action = value
@@ -160,21 +131,24 @@ class LcdWorker(QtCore.QThread):
                                 lcd_connection.ping()
                                 last_ping_timestamp = time.monotonic()
                         else:  # A queued command can now be sent to the LCD.
-                            if command in ("text", "slide_both_backlight"):
+                            if command in ("text", "text_backlight"):
                                 self.desired_rows = value
-                                if self.slide_text(lcd_connection, blink_after_slide=command == "text"):
-                                    if command == "slide_both_backlight":
-                                        self.blink_backlight(lcd_connection)
+                                display_rows = self.format_text_rows(self.desired_rows)
+                                lcd_connection.write_rows(*display_rows)
+                                if command == "text_backlight":
+                                    self.blink_backlight(lcd_connection)
+                                else:  # The standard text action blinks both text rows.
+                                    self.blink_display(lcd_connection, display_rows)
+                                if not self.isInterruptionRequested():
                                     lcd_connection.verify()
                                     self.message.emit("Text sent; LCD readback verified.")
                             elif command == "row_text":
                                 row_index, text, row_action = value
                                 self.update_desired_row(row_index, text)
-                                if row_action == "swap":
-                                    lcd_connection.write_rows(*self.format_text_rows(self.desired_rows))
-                                else:  # Both slide actions animate only the selected row.
-                                    self.slide_text(lcd_connection, selected_row_indices=(row_index,),
-                                                    blink_after_slide=row_action == "slide_blink")
+                                display_rows = self.format_text_rows(self.desired_rows)
+                                lcd_connection.write_rows(*display_rows)
+                                if row_action == "blink":
+                                    self.blink_display(lcd_connection, display_rows, selected_row_indices=(row_index,))
                                 if not self.isInterruptionRequested():
                                     lcd_connection.verify()
                                     self.message.emit(f"Row {row_index + 1} updated; LCD readback verified.")

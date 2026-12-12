@@ -279,7 +279,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
             for piece in self.image.pieces:
                 identifier = identifiers.get(id(piece))
                 if identifier is not None:
-                    preview_dialog.draw_label(preview, f"{piece.color.capitalize()} #{identifier}", piece.center + [12, -12])
+                    preview_dialog.draw_label(preview, f"{piece.color[0].lower()}{identifier}", piece.center + [12, -12])
             return preview
         else:  # Piece labels are disabled or there are no observed pieces.
             return frame

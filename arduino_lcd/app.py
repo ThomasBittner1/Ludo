@@ -67,10 +67,10 @@ class LcdWindow(QtWidgets.QWidget):
             layout.addLayout(row_group)
             self.row_fields.append(field)
 
-        self.slide_both_button = QtWidgets.QPushButton("Slide both rows + blink backlight")
-        self.slide_both_button.setObjectName("slide_both_backlight")
-        self.slide_both_button.clicked.connect(self.slide_both_rows)
-        layout.addWidget(self.slide_both_button)
+        self.blink_backlight_button = QtWidgets.QPushButton("Show both rows + blink backlight")
+        self.blink_backlight_button.setObjectName("text_backlight")
+        self.blink_backlight_button.clicked.connect(self.send_rows_with_backlight_blink)
+        layout.addWidget(self.blink_backlight_button)
 
         controls = QtWidgets.QHBoxLayout()
         self.clear_button = QtWidgets.QPushButton("Clear display")
@@ -99,18 +99,6 @@ class LcdWindow(QtWidgets.QWidget):
             border_controls.addWidget(border_button)
         layout.addLayout(border_controls)
 
-        slide_speed_controls = QtWidgets.QHBoxLayout()
-        slide_speed_controls.addWidget(QtWidgets.QLabel("Slide speed"))
-        slide_speed_controls.addWidget(QtWidgets.QLabel("Slow"))
-        self.slide_speed_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-        self.slide_speed_slider.setObjectName("slide_speed")
-        self.slide_speed_slider.setRange(0, 100)
-        self.slide_speed_slider.setValue(100 - self.worker.slide_frame_delay_ms)
-        self.slide_speed_slider.valueChanged.connect(self.update_slide_speed)
-        slide_speed_controls.addWidget(self.slide_speed_slider, 1)
-        slide_speed_controls.addWidget(QtWidgets.QLabel("Fast"))
-        layout.addLayout(slide_speed_controls)
-
         self.connection_status_label = QtWidgets.QLabel()
         self.connection_status_label.setObjectName("connection_status")
         self.connection_status_label.setWordWrap(True)
@@ -124,16 +112,13 @@ class LcdWindow(QtWidgets.QWidget):
         self.connection_changed(False, "Looking for Arduino UNO…")
         self.worker.start()
 
-    def update_slide_speed(self, slider_value):
-        self.worker.slide_frame_delay_ms = 100 - slider_value
-
     def connection_changed(self, connected, text):
         self.connected = connected
         self.connection_status_label.setText(text)
         self.connection_status_label.setStyleSheet("color: " + ("#237243;" if connected else "#956215;"))
         for action_button in self.row_action_buttons:
             action_button.setEnabled(connected)
-        self.slide_both_button.setEnabled(connected)
+        self.blink_backlight_button.setEnabled(connected)
         self.clear_button.setEnabled(connected)
         self.backlight_checkbox.setEnabled(connected)
         for border_button in self.border_button_group.buttons():
@@ -144,13 +129,13 @@ class LcdWindow(QtWidgets.QWidget):
         self.last_message_label.setText(text)
         logging.info(text)
 
-    def send_row(self, row_index, row_action="slide_blink"):
+    def send_row(self, row_index, row_action="blink"):
         if self.connected:
             self.worker.submit("row_text", (row_index, self.row_fields[row_index].text(), row_action))
 
-    def slide_both_rows(self):
+    def send_rows_with_backlight_blink(self):
         if self.connected:
-            self.worker.submit("slide_both_backlight", tuple(field.text() for field in self.row_fields))
+            self.worker.submit("text_backlight", tuple(field.text() for field in self.row_fields))
 
     def clear_display(self):
         if self.connected:
