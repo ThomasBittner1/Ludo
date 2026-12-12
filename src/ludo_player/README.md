@@ -408,10 +408,14 @@ checks every arm joint against the planned approach pose within 1 degree, pollin
 for up to 10 seconds and stopping if it does not settle. Lowering still requires
 1-degree completion for both dice and pieces.
 
-`MovePiecePlan.moves` contains one or two `PieceMove` entries. A capture puts
-the opponent's return move first and the player's move second. Each move starts
+`MovePiecePlan.moves` contains one to four `PieceMove` entries. A capture puts
+the opponent's return move first and the player's move second; game resets can
+group up to four pieces. Each move starts
 from the preceding move's end state; only the last complete move returns the
-arm home. Pickup-only calibration is a single-entry request.
+arm home. Pickup-only calibration is a single-entry request. The complete batch
+must plan successfully before execution; a failed batch reports its zero-based
+`failed_move_index` so callers can defer that piece. Failures outside an individual
+move report `-1`.
 
 Each planner builds a private scene directly from its own inputs:
 

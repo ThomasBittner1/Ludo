@@ -22,6 +22,7 @@ from PyQt5 import QtWidgets
 import board_helpers
 import board_preview
 import dice_preview
+import game_reset
 import helpers
 from helpers import has_no_value
 from helpers import has_value
@@ -68,6 +69,7 @@ PLAYER_ORDER = tuple(START_FIELDS)
 class State(enum.Enum):
     not_initialized = "not_initialized"
     fixing_pieces = "fixing_pieces"
+    resetting_game = "resetting_game"
     rolling_dice = "rolling_dice"
     checking_dice = "checking_dice"
     moving_piece = "moving_piece"
@@ -99,6 +101,8 @@ class BoardWindow(board_preview.BoardWindow):
         self.last_checked_dice_sequence = -1
         self.dice_observation_cutoff_timestamp = 0.0
         self.piece_correction_active = False
+        self.game_reset = None
+        self.awaiting_first_roll_after_reset = False
         self.piece_correction_queue = collections.deque()
         self.active_piece_correction_target = None
         self.completed_turn_before_piece_correction = False
@@ -278,6 +282,8 @@ class BoardWindow(board_preview.BoardWindow):
             self.lcd_display.submit("reveal_text", ((player_text, "moving piece.."), 1, None))
         elif state is State.fixing_pieces:
             self.lcd_display.submit("reveal_text", ((player_text, "fixing pieces.."), 1, None))
+        elif state is State.resetting_game:
+            self.lcd_display.submit("reveal_text", (("", "resetting game.."), 1, None))
 
     def create_menus(self):
         value = self.saved_settings.get("show_model", True)
@@ -390,7 +396,15 @@ class BoardWindow(board_preview.BoardWindow):
                                         self.completed_turn_before_winner_announcement = False
                                         self.winner_announcement_timer.stop()
                                         self.operation_result_counter_before_roll = None
-                                        self.start_piece_correction()
+                                        self.state_machine_timer.stop()
+                                        reset_choice = QtWidgets.QMessageBox.question(
+                                            self, "Reset game", "Move all pieces to their own home areas before starting?",
+                                            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                                            QtWidgets.QMessageBox.No)
+                                        if reset_choice == QtWidgets.QMessageBox.Yes:
+                                            self.start_game_reset()
+                                        else:  # Keep the observed game positions and center them as usual.
+                                            self.start_piece_correction()
                                     else:  # No tilt tables or pending tilt-table request are available.
                                         self.show_status_message(self.sender.ros_initialization_error or self.sender.tilt_table_status_message)
                                 else:  # Wait for the current robot request before initializing.
@@ -407,7 +421,31 @@ class BoardWindow(board_preview.BoardWindow):
             if motion_block_reason:
                 self.show_status_message(motion_block_reason)
 
+    def start_game_reset(self):
+        self.start_piece_correction()
+        self.game_reset = game_reset.GameReset(
+            self, HOME_FIELDS, planning_timeout_seconds=PREPLAN_TIMEOUT_SECONDS,
+            position_tolerance_mm=PREPLAN_POSITION_TOLERANCE_MM)
+        self.set_state(State.resetting_game)
+
+    def finish_game_reset(self):
+        self.game_reset = None
+        self.start_piece_correction()
+        self.awaiting_first_roll_after_reset = True
+        # Each reset batch already returns home, including the final batch.
+        self.initial_homing_complete = True
+
+    def cancel_game_reset(self):
+        if has_value(self.game_reset):
+            try:
+                self.game_reset.cancel()
+            except Exception as error:
+                self.append_service_message(f"Cancelling reset planning failed: {error}")
+            self.game_reset = None
+
     def start_piece_correction(self, *, completed_turn=False):
+        self.cancel_game_reset()
+        self.awaiting_first_roll_after_reset = False
         self.selected_game_moves = None
         self.discard_piece_plans()
         if not completed_turn:
@@ -441,6 +479,8 @@ class BoardWindow(board_preview.BoardWindow):
         self.show_status_message(f"Continuing {self.current_player.capitalize()}'s turn with dice value {self.dice_value}.")
 
     def restore_idle_controls(self, message):
+        self.cancel_game_reset()
+        self.awaiting_first_roll_after_reset = False
         self.discard_piece_plans()
         self.discard_next_dice_plan()
         self.piece_correction_active = False
@@ -503,6 +543,14 @@ class BoardWindow(board_preview.BoardWindow):
                         self.initialize()
                 elif self.state is State.fixing_pieces and self.piece_correction_active:
                     self.handle_fixing_pieces()
+                elif self.state is State.resetting_game and self.piece_correction_active:
+                    motion_block_reason = self.sender.motion_safety_block_reason()
+                    if motion_block_reason:
+                        raise RuntimeError(motion_block_reason)
+                    if self.initial_homing_complete:
+                        self.game_reset.tick()
+                    else:  # Clear the board view before choosing reset pickup positions.
+                        self.handle_initial_homing()
                 elif self.state is State.rolling_dice:
                     self.handle_rolling_dice()
                 elif self.state is State.checking_dice:
@@ -887,7 +935,8 @@ class BoardWindow(board_preview.BoardWindow):
                 # The adapter converts degrees to radians and returns a ROS PieceMove.
                 move_message = self.sender.build_piece_move(**move_arguments)
             except ValueError as error:
-                raise ValueError(f"{description}: {error}") from error
+                raise game_reset.PieceMovePreparationError(
+                    f"{description}: {error}", failed_move_index=len(move_messages)) from error
             move_messages.append(move_message)
             move_descriptions.append(description)
             # The next move observes the predicted placement, without changing camera data.
@@ -1227,23 +1276,26 @@ class BoardWindow(board_preview.BoardWindow):
                 else:  # Resume the preview and enable piece detection before correcting.
                     self.show_status_message("Resume the board preview and turn on Pieces to continue fixing.")
         else:  # Return the robot home before observing corrections.
-            if has_value(self.operation_result_counter_before_homing):
-                if (has_no_value(self.sender.pending_operation_future)
-                        and self.sender.operation_result_counter > self.operation_result_counter_before_homing):
-                    result = self.sender.last_operation_result
-                    if has_no_value(result) or result.success is not True:
-                        raise RuntimeError(result.message if has_value(result) else "No Home result received.")
-                    self.initial_homing_complete = True
-                    self.board_observation_cutoff_timestamp = time.monotonic()
-                    self.last_checked_observation_sequence = self.observation_sequence
-            else:  # Request initial homing when the sender is idle.
+            self.handle_initial_homing()
+
+    def handle_initial_homing(self):
+        if has_value(self.operation_result_counter_before_homing):
+            if (has_no_value(self.sender.pending_operation_future)
+                    and self.sender.operation_result_counter > self.operation_result_counter_before_homing):
+                result = self.sender.last_operation_result
+                if has_no_value(result) or result.success is not True:
+                    raise RuntimeError(result.message if has_value(result) else "No Home result received.")
+                self.initial_homing_complete = True
+                self.board_observation_cutoff_timestamp = time.monotonic()
+                self.last_checked_observation_sequence = self.observation_sequence
+        else:  # Request initial homing when the sender is idle.
+            if has_no_value(self.sender.pending_operation_future):
+                operation_result_counter = self.sender.operation_result_counter
+                message = self.sender.move_arm_home()
                 if has_no_value(self.sender.pending_operation_future):
-                    operation_result_counter = self.sender.operation_result_counter
-                    message = self.sender.move_arm_home()
-                    if has_no_value(self.sender.pending_operation_future):
-                        raise RuntimeError(message)
-                    self.operation_result_counter_before_homing = operation_result_counter
-                    self.show_status_message("Returning arm home.")
+                    raise RuntimeError(message)
+                self.operation_result_counter_before_homing = operation_result_counter
+                self.show_status_message("Returning arm home.")
 
     def measure_piece_corrections(self):
         """Return measured corrections, or None while modeled pieces cannot be matched."""
@@ -1314,6 +1366,18 @@ class BoardWindow(board_preview.BoardWindow):
                 self.declare_winner(winner, completed_turn=completed_turn)
             elif completed_turn:
                 self.finish_turn()
+            elif self.awaiting_first_roll_after_reset:
+                self.awaiting_first_roll_after_reset = False
+                participating_player_colors = self.participating_player_colors()
+                if not participating_player_colors:
+                    raise RuntimeError("Cannot start after reset: no participating players.")
+                self.set_current_player(random.choice(participating_player_colors))
+                self.use_existing_dice_value = False
+                self.dice_value = None
+                self.operation_result_counter_before_roll = None
+                self.set_state(State.rolling_dice)
+                self.show_status_message(
+                    f"Reset complete. Randomly selected {self.current_player.capitalize()} to roll first.")
             elif has_value(self.current_player):
                 self.resume_current_turn()
             else:  # No existing winner; choose the first player.
@@ -1367,6 +1431,7 @@ class BoardWindow(board_preview.BoardWindow):
         return result
 
     def closeEvent(self, event):
+        self.cancel_game_reset()
         self.winner_announcement_timer.stop()
         self.motor_feedback_update_timer.stop()
         self.state_machine_timer.stop()

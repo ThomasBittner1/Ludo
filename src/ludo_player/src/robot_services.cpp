@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <future>
 #include <iomanip>
 #include <optional>
@@ -364,8 +365,8 @@ srv::DiscardPlans::Response RobotMotion::discard_plans(const srv::DiscardPlans::
 
 srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePlan::Request& request)
 {
-    if (request.moves.empty() || request.moves.size() > 2)
-        throw std::invalid_argument("A piece plan must contain one or two moves.");
+    if (request.moves.empty() || request.moves.size() > 4)
+        throw std::invalid_argument("A piece plan must contain one to four moves.");
     if (request.moves.size() > 1 && std::any_of(request.moves.begin(), request.moves.end(),
             [](const auto& move) { return move.move_to_pickup_only; }))
         throw std::invalid_argument("A pickup-only calibration move must be requested on its own.");
@@ -396,7 +397,11 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
         }
         catch (const std::exception& error)
         {
-            throw std::runtime_error("Planning " + move_label + " failed: " + error.what());
+            srv::MovePiecePlan::Response response;
+            response.success = false;
+            response.message = "Planning " + move_label + " failed: " + error.what();
+            response.failed_move_index = static_cast<std::int32_t>(motion_tasks.size());
+            return response;
         }
         piece_motion_task->piece_move_description = move_label;
         auto scene_after_move = piece_motion_task->task.solutions().front()->end()->scene()->diff();

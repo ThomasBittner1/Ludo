@@ -528,7 +528,7 @@ class PieceSender:
         return message
 
     def submit_piece_plan(self, move_messages, *, start_from_home=True):
-        """Send one or two already-built PieceMove messages; return the planning future."""
+        """Send one to four already-built PieceMove messages; return the planning future."""
         motion_block_reason = self.motion_safety_block_reason()
         if motion_block_reason:
             raise RuntimeError(motion_block_reason)
@@ -536,8 +536,8 @@ class PieceSender:
             raise RuntimeError(self.ros_initialization_error)
         if not self.piece_plan_client.service_is_ready():
             raise RuntimeError("The piece planning service is unavailable.")
-        if not 1 <= len(move_messages) <= 2:
-            raise ValueError("A piece plan must contain one or two moves.")
+        if not 1 <= len(move_messages) <= 4:
+            raise ValueError("A piece plan must contain one to four moves.")
         if len(move_messages) > 1 and any(move_message.move_to_pickup_only for move_message in move_messages):
             raise ValueError("A pickup-only calibration move must be requested on its own.")
         import ludo_player.srv
