@@ -19,6 +19,7 @@ import setup.piece_detection
 
 CAMERA_URL = "http://192.168.178.104:8080/mjpeg"  # Board iPhone's MJPEG address.
 DISPLAY_DEFAULTS = {
+    "always_calculate": False,
     "mask_enabled": False,
     "show_fields": True,
     "show_arucos": True,
@@ -183,6 +184,8 @@ class BoardWindow(preview_dialog.PreviewWindow):
         super().__init__(title, settings_path, image=BoardImagePreview(), source=source)
         self.observation_sequence = 0
         self.board_observation_received_timestamp = None
+        self.recognition_enabled = True
+        self.recognition_resume_cutoff_timestamp = 0.0
         self.piece_tracker = piece_tracking.PieceTracker()
         self.piece_detection_settings_at_tracking = None
         self.window_title = title
@@ -241,13 +244,27 @@ class BoardWindow(preview_dialog.PreviewWindow):
         self.create_board_view_menu()
 
     def create_board_view_menu(self):
-        self.create_view_menu((("Mask", "mask_enabled", "M"),
+        self.create_view_menu((("Always calculate", "always_calculate", None),
+                               ("Mask", "mask_enabled", "M"),
                                ("Fields", "show_fields", "F"),
                                ("ArUco markers", "show_arucos", "A"),
                                ("Pieces", "piece_detection_enabled", "P"),
                                ("Piece labels", "show_piece_labels", None),
                                ("Joint offset markers", "show_joint_offsets", "B"),
                                ("FPS", "show_fps", None)))
+
+    def set_recognition_enabled(self, enabled):
+        """Keep the preview live while requiring new observations after recognition resumes."""
+        if enabled != self.recognition_enabled:
+            self.recognition_enabled = enabled
+            if enabled:
+                self.recognition_resume_cutoff_timestamp = time.monotonic()
+            self.board_observation_received_timestamp = None
+            self.piece_tracker.reset()
+            self.last_four_marker_pose = None
+            self.last_four_marker_mapping = None
+            self.image.set_targets([], None)
+            self.preview_dirty = True
 
     def set_display_option(self, attribute, enabled):
         setattr(self, attribute, enabled)
@@ -449,52 +466,61 @@ class BoardWindow(preview_dialog.PreviewWindow):
                         self.camera_model = self.calibration.for_size(frame_size)
                         self.camera_size = frame_size
                         print(f"{self.calibration.description} for {frame_size[0]}x{frame_size[1]} frames.")
-                    detected_piece_views = []
-                    markers = []
-                    field_centers_px = []
-                    matches = board_helpers.detect_markers(self.frame, self.detectors)
-                    marker_count = len({marker_id for _name, marker_id, _corners in matches if marker_id in board_helpers.ARUCOS})
-                    has_four_markers = marker_count >= 4
-                    if not has_four_markers and self.last_four_marker_pose is not None:
-                        pose = self.last_four_marker_pose
-                        pose_source = "stored"
-                    else:  # Recalculate the pose from the currently available markers.
-                        pose = board_helpers.estimate_pose(matches, *self.camera_model)
-                        pose_source = "recalculated" if pose is not None else "recalculated (unavailable)"
-                        if has_four_markers and pose is not None:
-                            self.last_four_marker_pose = pose
-                    if not has_four_markers and self.last_four_marker_mapping is not None:
-                        mapping = self.last_four_marker_mapping
-                        mapping_source = "stored"
-                    else:  # Recalculate the board mapping from the available markers.
-                        mapping = self.mapper.map_to_frame(matches)
-                        mapping_source = "recalculated" if mapping is not None else "recalculated (unavailable)"
-                        if has_four_markers and mapping is not None:
-                            self.last_four_marker_mapping = mapping
-                    self.tracking_status = (f"Pose: {pose_source} | Board: {mapping_source} | "
-                                            f"Markers: {marker_count}/4")
-                    piece_settings = self.piece_settings()
-                    preview, title, projection = make_preview(
-                        self.frame, matches, *self.camera_model, pose=pose, mapping=mapping,
-                        mask_enabled=self.mask_enabled, show_fields=self.show_fields,
-                        show_arucos=self.show_arucos, piece_detection_enabled=self.piece_detection_enabled,
-                        detected_piece_views=detected_piece_views, saved_offsets=self.saved_offsets, offset_markers=markers,
-                        offset_mapping=self.offset_mapping, field_points=field_centers_px, camera_label=self.calibration.description,
-                        piece_settings=piece_settings, show_joint_offsets=self.show_joint_offsets)
-                    tracked_piece_views = self.track_piece_observations(detected_piece_views, piece_settings)
-                    if piece_settings["display_elements"]["tracked_base_centers"]:
-                        for piece in tracked_piece_views:
-                            center_px = tuple(int(round(coordinate)) for coordinate in piece.center)
-                            cv2.circle(preview, center_px, 9, (0, 0, 0), 4, cv2.LINE_AA)
-                            cv2.circle(preview, center_px, 9, setup.piece_detection.COLOR_BGR[piece.color], 2, cv2.LINE_AA)
-                    self.draw_robot_overlay(preview, projection)
-                    if self.show_fps:
-                        preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
-                    self.image.set_targets(tracked_piece_views, projection, markers, field_centers_px)
-                    self.show_frame(preview)
-                    self.observation_sequence = self.sequence
-                    self.board_observation_received_timestamp = self.frame_received_timestamp
-                    self.setWindowTitle(f"{self.window_title}{title.removeprefix('Game')} | {self.tracking_status}")
+                    if (self.recognition_enabled and self.frame_received_timestamp is not None
+                            and self.frame_received_timestamp > self.recognition_resume_cutoff_timestamp):
+                        detected_piece_views = []
+                        markers = []
+                        field_centers_px = []
+                        matches = board_helpers.detect_markers(self.frame, self.detectors)
+                        marker_count = len({marker_id for _name, marker_id, _corners in matches if marker_id in board_helpers.ARUCOS})
+                        has_four_markers = marker_count >= 4
+                        if not has_four_markers and self.last_four_marker_pose is not None:
+                            pose = self.last_four_marker_pose
+                            pose_source = "stored"
+                        else:  # Recalculate the pose from the currently available markers.
+                            pose = board_helpers.estimate_pose(matches, *self.camera_model)
+                            pose_source = "recalculated" if pose is not None else "recalculated (unavailable)"
+                            if has_four_markers and pose is not None:
+                                self.last_four_marker_pose = pose
+                        if not has_four_markers and self.last_four_marker_mapping is not None:
+                            mapping = self.last_four_marker_mapping
+                            mapping_source = "stored"
+                        else:  # Recalculate the board mapping from the available markers.
+                            mapping = self.mapper.map_to_frame(matches)
+                            mapping_source = "recalculated" if mapping is not None else "recalculated (unavailable)"
+                            if has_four_markers and mapping is not None:
+                                self.last_four_marker_mapping = mapping
+                        self.tracking_status = (f"Pose: {pose_source} | Board: {mapping_source} | "
+                                                f"Markers: {marker_count}/4")
+                        piece_settings = self.piece_settings()
+                        preview, title, projection = make_preview(
+                            self.frame, matches, *self.camera_model, pose=pose, mapping=mapping,
+                            mask_enabled=self.mask_enabled, show_fields=self.show_fields,
+                            show_arucos=self.show_arucos, piece_detection_enabled=self.piece_detection_enabled,
+                            detected_piece_views=detected_piece_views, saved_offsets=self.saved_offsets, offset_markers=markers,
+                            offset_mapping=self.offset_mapping, field_points=field_centers_px, camera_label=self.calibration.description,
+                            piece_settings=piece_settings, show_joint_offsets=self.show_joint_offsets)
+                        tracked_piece_views = self.track_piece_observations(detected_piece_views, piece_settings)
+                        if piece_settings["display_elements"]["tracked_base_centers"]:
+                            for piece in tracked_piece_views:
+                                center_px = tuple(int(round(coordinate)) for coordinate in piece.center)
+                                cv2.circle(preview, center_px, 9, (0, 0, 0), 4, cv2.LINE_AA)
+                                cv2.circle(preview, center_px, 9, setup.piece_detection.COLOR_BGR[piece.color], 2, cv2.LINE_AA)
+                        self.draw_robot_overlay(preview, projection)
+                        if self.show_fps:
+                            preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
+                        self.image.set_targets(tracked_piece_views, projection, markers, field_centers_px)
+                        self.show_frame(preview)
+                        self.observation_sequence = self.sequence
+                        self.board_observation_received_timestamp = self.frame_received_timestamp
+                        self.setWindowTitle(f"{self.window_title}{title.removeprefix('Game')} | {self.tracking_status}")
+                    else:  # Keep showing current frames without turning them into board observations.
+                        preview = self.frame.copy()
+                        if self.show_fps:
+                            preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
+                        self.show_frame(preview)
+                        recognition_status = "Detection paused" if not self.recognition_enabled else "Waiting for a fresh frame"
+                        self.setWindowTitle(f"{self.window_title} | {recognition_status}")
                     self.preview_dirty = False
                     self.update_menu_state()
         except (OSError, ValueError, RuntimeError, cv2.error) as error:

@@ -36,6 +36,10 @@ MOTOR_COLORS = ("#0072b2", "#d55e00", "#009e73", "#cc79a7", "#8c6500")
 LIVE_SAMPLE_LIMIT = 6000  # About ten minutes at the game's 100 ms feedback interval.
 LIVE_VIEW_SECONDS = 120.0
 LIVE_EVENT_LIMIT = 200
+SESSION_TOTALS_TOOLTIP = (
+    "Counts cover the entire session, including events outside the visible graph. "
+    "Piece moves include game moves, reset moves and correction attempts. "
+    "Fixed pieces count corrections confirmed by the camera and are included in piece moves.")
 
 
 def create_recording_path():
@@ -169,6 +173,10 @@ class MonitorWindow(QtWidgets.QWidget):
             self.samples, recorded_events = load_recording(self.recording_path)
         self.events = collections.deque()
         self.event_markers = collections.deque()
+        self.completed_piece_move_counter = 0
+        self.completed_dice_roll_counter = 0
+        self.fixed_piece_counter = 0
+        self.has_piece_moves_without_counts = False
         self.plots_dirty = True
         self.saved_recording_windows = []
         self.setWindowTitle("Monitor — " + ("Live" if live else self.recording_path.name))
@@ -182,6 +190,9 @@ class MonitorWindow(QtWidgets.QWidget):
         self.recording_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.recording_label.setWordWrap(True)
         layout.addWidget(self.recording_label)
+        self.session_totals_label = QtWidgets.QLabel("Piece moves: 0    Dice rolls: 0    Fixed pieces: 0")
+        self.session_totals_label.setToolTip(SESSION_TOTALS_TOOLTIP)
+        layout.addWidget(self.session_totals_label)
         controls = QtWidgets.QHBoxLayout()
         open_button = QtWidgets.QPushButton("Open saved recording…")
         open_button.clicked.connect(self.open_saved_recording)
@@ -227,7 +238,7 @@ class MonitorWindow(QtWidgets.QWidget):
             plot.addLegend(labelTextColor="#333333")
             plot.setClipToView(True)
             for (joint, label), color in zip(ros_scene.MOTOR_LABELS, MOTOR_COLORS):
-                curves_by_joint_name[joint] = plot.plot(name=label, pen=pyqtgraph.mkPen(color, width=1), connect="finite")
+                curves_by_joint_name[joint] = plot.plot(name=label, pen=pyqtgraph.mkPen(color, width=2), connect="finite")
                 curves_by_joint_name[joint].setDownsampling(auto=True, method="peak")
             cursor = pyqtgraph.InfiniteLine(pos=0.0, angle=90, movable=not live,
                                             pen=pyqtgraph.mkPen("#222222", width=1))
@@ -239,7 +250,7 @@ class MonitorWindow(QtWidgets.QWidget):
         layout.addWidget(QtWidgets.QLabel(
             "Completed actions · dashed markers: blue = dice roll, orange = piece move, green = pieces fixed"))
         self.event_table = QtWidgets.QTableWidget(0, 6)
-        self.event_table.setHorizontalHeaderLabels(("Time (UTC)", "Elapsed (s)", "Event", "Player", "Pieces", "Details"))
+        self.event_table.setHorizontalHeaderLabels(("Time (UTC)", "Session time", "Event", "Player", "Pieces", "Details"))
         self.event_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.event_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.event_table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
@@ -271,10 +282,12 @@ class MonitorWindow(QtWidgets.QWidget):
         if self.live and len(self.events) >= LIVE_EVENT_LIMIT:
             self.remove_oldest_event()
         self.events.append(event)
+        self.update_session_totals(event)
         event_label = EVENT_LABELS.get(event["event_type"], event["event_type"])
         event_color = EVENT_COLORS.get(event["event_type"], "#666666")
         piece_count_text = str(event["piece_count"]) if has_value(event.get("piece_count")) else ""
-        event_tooltip = (f"{event_label} · {event['timestamp_utc']} · {event['elapsed_seconds']:.3f} s"
+        session_time = monitor_video.format_session_time(event["elapsed_seconds"])
+        event_tooltip = (f"{event_label} · {event['timestamp_utc']} · {session_time}"
                          f" · {event['current_player']}")
         if piece_count_text:
             event_tooltip += f" · {piece_count_text} piece(s)"
@@ -291,7 +304,7 @@ class MonitorWindow(QtWidgets.QWidget):
         self.event_markers.append(markers)
         row_index = self.event_table.rowCount()
         self.event_table.insertRow(row_index)
-        for column_index, text in enumerate((event["timestamp_utc"], f"{event['elapsed_seconds']:.3f}", event_label,
+        for column_index, text in enumerate((event["timestamp_utc"], session_time, event_label,
                                              event["current_player"].capitalize(), piece_count_text,
                                              event["event_description"])):
             item = QtWidgets.QTableWidgetItem(text)
@@ -301,6 +314,30 @@ class MonitorWindow(QtWidgets.QWidget):
             self.event_table.setItem(row_index, column_index, item)
         if self.live:
             self.event_table.scrollToBottom()
+
+    def update_session_totals(self, event):
+        piece_count = event.get("piece_count")
+        if event["event_type"] == "piece_move_completed":
+            if has_value(piece_count):
+                self.completed_piece_move_counter += piece_count
+            else:  # Older move events guarantee at least one transfer but omit the batch size.
+                self.completed_piece_move_counter += 1
+                self.has_piece_moves_without_counts = True
+        elif event["event_type"] == "dice_roll_completed":
+            self.completed_dice_roll_counter += 1
+        elif event["event_type"] == "pieces_fixed" and has_value(piece_count):
+            self.fixed_piece_counter += piece_count
+        piece_move_count_text = str(self.completed_piece_move_counter)
+        totals_tooltip = SESSION_TOTALS_TOOLTIP
+        if self.has_piece_moves_without_counts:
+            piece_move_count_text = "≥" + piece_move_count_text
+            totals_tooltip += (
+                " Some older move events omit their piece count, so piece moves show a lower bound "
+                "with at least one transfer per such event.")
+        self.session_totals_label.setText(
+            f"Piece moves: {piece_move_count_text}    Dice rolls: {self.completed_dice_roll_counter}"
+            f"    Fixed pieces: {self.fixed_piece_counter}")
+        self.session_totals_label.setToolTip(totals_tooltip)
 
     def remove_oldest_event(self):
         self.events.popleft()
@@ -319,7 +356,7 @@ class MonitorWindow(QtWidgets.QWidget):
         self.updating_time_cursor = True
         for cursor in self.time_cursors:
             cursor.setValue(elapsed_seconds)
-        self.cursor_time_label.setText(f"Cursor time: {elapsed_seconds:.3f} s")
+        self.cursor_time_label.setText("Cursor time: " + monitor_video.format_session_time(elapsed_seconds))
         if not self.live:
             start_seconds, end_seconds = self.current_plot.viewRange()[0]
             if elapsed_seconds < start_seconds or elapsed_seconds > end_seconds:

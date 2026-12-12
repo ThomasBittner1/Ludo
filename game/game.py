@@ -167,6 +167,47 @@ class BoardWindow(board_preview.BoardWindow):
         self.state_machine_timer.setInterval(100)
         self.state_machine_timer.timeout.connect(self.tick_state_machine)
         self.state_machine_timer.start()
+        self.update_recognition_activity()
+
+    def update_recognition_activity(self):
+        """Keep recognition active only while a game phase needs new observations."""
+        board_recognition_needed = False
+        dice_recognition_needed = False
+        if not self.paused and not self.sender.motion_stop_reason:
+            if (not self.state_machine_timer.isActive()
+                    or (self.state in (State.fixing_pieces, State.resetting_game) and not self.piece_correction_active)):
+                # Idle board observations keep Initialize and Update Model usable.
+                board_recognition_needed = True
+            elif self.state is State.not_initialized:
+                board_recognition_needed = True
+            elif self.state is State.rolling_dice:
+                if has_no_value(self.operation_result_counter_before_roll):
+                    dice_recognition_needed = True
+                else:  # Prepare all piece-move outcomes once while the dice task executes.
+                    board_recognition_needed = not self.piece_plans_by_dice_value
+            elif self.state is State.checking_dice:
+                if has_no_value(self.dice_value):
+                    dice_recognition_needed = True
+                else:  # Field verification and any selected-plan retries need the board.
+                    board_recognition_needed = True
+            elif self.state is State.moving_piece:
+                if self.awaiting_piece_move_result:
+                    dice_recognition_needed = bool(self.selected_piece_plan_id) and has_no_value(self.dice_roll_plan)
+                else:  # Verify fields immediately before submitting the prepared movement.
+                    board_recognition_needed = True
+            elif self.state in (State.fixing_pieces, State.resetting_game) and self.piece_correction_active:
+                board_recognition_needed = (
+                    self.initial_homing_complete and not self.awaiting_piece_move_result
+                    and has_value(self.queued_piece_moves) and has_no_value(self.queued_piece_moves.plan_future))
+        self.set_recognition_enabled((board_recognition_needed or self.always_calculate) and not self.paused)
+        self.dice_window.set_recognition_enabled(
+            (dice_recognition_needed or self.dice_window.always_calculate)
+            and not self.paused and not self.dice_window.paused)
+
+    def tick(self):
+        # This timer also runs while game sequencing is stopped or awaiting a dialog.
+        self.update_recognition_activity()
+        super().tick()
 
     def update_motor_feedback(self):
         self.synchronize_motion_safety()
@@ -351,7 +392,9 @@ class BoardWindow(board_preview.BoardWindow):
     def assign_observed_pieces_to_fields(self):
         """Return a candidate field model without changing the current model."""
         observed_fields_by_color = None
-        if self.piece_detection_enabled and has_value(self.frame):
+        if (self.piece_detection_enabled and self.recognition_enabled and has_value(self.frame)
+                and helpers.is_timestamp_recent(
+                    self.board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)):
             pieces = [piece for piece in self.image.pieces if piece.color in self.piece_fields_by_color]
             if all(sum(piece.color == color for piece in pieces) <= PIECES_PER_COLOR
                    for color in self.piece_fields_by_color):
@@ -370,8 +413,8 @@ class BoardWindow(board_preview.BoardWindow):
                     self.show_status_message("Waiting for measured piece positions. Keep the ArUco markers visible.")
             else:  # An extra detection makes the candidate model unreliable.
                 self.show_status_message("Waiting to observe at most four pieces of each color.")
-        else:  # A displayed frame and piece detection are needed for assignment.
-            self.show_status_message("Waiting for a board observation with Pieces enabled.")
+        else:  # Field assignment needs a fresh analyzed frame and enabled piece detection.
+            self.show_status_message("Waiting for a fresh board observation with Pieces enabled.")
         return observed_fields_by_color
 
     def initialize(self):
@@ -534,6 +577,7 @@ class BoardWindow(board_preview.BoardWindow):
                 self.show_status_message("Game start cancelled.")
 
     def tick_state_machine(self):
+        self.update_recognition_activity()
         if self.sender.motion_stop_reason:
             self.synchronize_motion_safety()
         elif self.timer.isActive():
@@ -554,15 +598,20 @@ class BoardWindow(board_preview.BoardWindow):
             except (OSError, ValueError, RuntimeError) as error:
                 self.state_machine_timer.stop()
                 self.restore_idle_controls(f"Stopped: {error}")
+            finally:
+                self.update_recognition_activity()
         else:  # The preview has stopped; stop the game timer and restore controls.
             self.state_machine_timer.stop()
             self.restore_idle_controls(self.statusBar().currentMessage())
+            self.update_recognition_activity()
 
     def fresh_dice_frame(self):
         dice_window = self.dice_window
         return (not self.paused and dice_window.timer.isActive() and not dice_window.paused
+                and dice_window.recognition_enabled and dice_window.recognition_sequence == dice_window.sequence
                 and has_value(dice_window.frame) and dice_window.hough_preview.frame is dice_window.frame
-                and helpers.is_timestamp_recent(dice_window.frame_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS))
+                and helpers.is_timestamp_recent(
+                    dice_window.recognition_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS))
 
     def discard_piece_plans(self):
         try:
@@ -697,7 +746,7 @@ class BoardWindow(board_preview.BoardWindow):
                 self.record_completion_event("dice_roll_completed", result, description="Dice-roll operation completed.")
                 self.dice_window.hough_preview.reset_tracking()
                 self.dice_observation_cutoff_timestamp = time.monotonic()
-                self.last_checked_dice_sequence = self.dice_window.sequence
+                self.last_checked_dice_sequence = self.dice_window.recognition_sequence
                 self.set_state(State.checking_dice)
                 self.show_status_message("Waiting to detect 1 to 6 dice pips.")
             else:  # The dice-roll operation has not produced a new result yet.
@@ -736,9 +785,9 @@ class BoardWindow(board_preview.BoardWindow):
         if has_no_value(self.dice_value):  # Use the shared lookback vote once the stable die has a full count window.
             dice_window = self.dice_window
             if (self.fresh_dice_frame()
-                    and dice_window.frame_received_timestamp > self.dice_observation_cutoff_timestamp):
-                if dice_window.sequence > self.last_checked_dice_sequence:
-                    self.last_checked_dice_sequence = dice_window.sequence
+                    and dice_window.recognition_received_timestamp > self.dice_observation_cutoff_timestamp):
+                if dice_window.recognition_sequence > self.last_checked_dice_sequence:
+                    self.last_checked_dice_sequence = dice_window.recognition_sequence
                     dice_value = dice_window.hough_preview.filtered_dice_value
                     if has_value(dice_value) and 1 <= dice_value <= 6:
                         self.dice_value = dice_value
@@ -1108,13 +1157,16 @@ class BoardWindow(board_preview.BoardWindow):
                 self.awaiting_piece_move_result = False
                 if has_value(self._preview_frame):
                     self.show_frame(self._preview_frame)
+                if completed_move_count:
+                    move_descriptions = [f"{color.capitalize()} #{index + 1}: field {source} to {destination}"
+                                         for color, index, source, destination in self.selected_game_moves[:completed_move_count]]
+                    self.record_completion_event(
+                        "piece_move_completed", result, description="; ".join(move_descriptions),
+                        piece_count=completed_move_count)
                 if result.success is not True:
                     raise RuntimeError(result.message)
                 if completed_move_count != len(self.selected_game_moves):
                     raise RuntimeError("The robot did not complete all prepared moves.")
-                move_descriptions = [f"{color.capitalize()} #{index + 1}: field {source} to {destination}"
-                                     for color, index, source, destination in self.selected_game_moves]
-                self.record_completion_event("piece_move_completed", result, description="; ".join(move_descriptions))
                 self.start_piece_correction(completed_turn=True)
         else:  # Verify the board and request the selected move.
             if not self.paused and self.piece_detection_enabled:

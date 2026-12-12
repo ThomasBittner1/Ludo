@@ -18,6 +18,14 @@ VIDEO_HEIGHT_PX = 720
 VIDEO_PART_DURATION_SECONDS = 11 * 60 * 60 + 59 * 60
 
 
+def format_session_time(elapsed_seconds):
+    total_milliseconds = round(max(0.0, elapsed_seconds) * 1000)
+    total_seconds, milliseconds = divmod(total_milliseconds, 1000)
+    total_minutes, seconds = divmod(total_seconds, 60)
+    hours, minutes = divmod(total_minutes, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
+
+
 def video_part_path(video_path, part_number):
     video_path = pathlib.Path(video_path)
     if part_number == 1:
@@ -354,9 +362,11 @@ class VideoPanel(QtWidgets.QGroupBox):
             self.current_elapsed_seconds = elapsed_seconds
             self.image.show_frame(frame)
             if self.live:
-                self.time_label.setText(f"Session time: {elapsed_seconds:.3f} s")
+                self.time_label.setText(f"Session time: {format_session_time(elapsed_seconds)}")
             else:  # Both values use the session clock, including the camera startup offset.
-                self.time_label.setText(f"Session time: {elapsed_seconds:.3f} / {self.frame_times_seconds[-1]:.3f} s")
+                self.time_label.setText(
+                    f"Session time: {format_session_time(elapsed_seconds)} / "
+                    f"{format_session_time(self.frame_times_seconds[-1])}")
             if not self.live and not self.seek_slider.isSliderDown():
                 self.seek_slider.blockSignals(True)
                 self.seek_slider.setValue(frame_index)
