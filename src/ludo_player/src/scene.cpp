@@ -32,6 +32,7 @@ constexpr double BOARD_FAR_EDGE_Y_M = -0.31475;
 constexpr double BOARD_SIDE_WALL_WIDTH_M = 0.28;
 constexpr double BOARD_SIDE_WALL_THICKNESS_M = 0.02;
 constexpr double BOARD_SIDE_WALL_HEIGHT_M = 0.38;
+constexpr double BOARD_SIDE_WALL_GAP_M = 0.02;
 constexpr double PIECE_COLLISION_EXTRA_HEIGHT_M = 0.005;
 // Separate the colored overlay from the collision surface to prevent flickering.
 constexpr double SHORT_EXTENSION_VISUAL_OFFSET_M = 0.0001;
@@ -131,7 +132,8 @@ moveit_msgs::msg::CollisionObject board_side_wall_object()
             BOARD_SIDE_WALL_THICKNESS_M, BOARD_SIDE_WALL_WIDTH_M + BOARD_SIDE_WALL_THICKNESS_M,
             BOARD_SIDE_WALL_HEIGHT_M};
         wall.primitive_poses[wall_index].position.x =
-            (wall_index == 1 ? -1.0 : 1.0) * (BOARD_SIDE_WALL_WIDTH_M + BOARD_SIDE_WALL_THICKNESS_M) / 2;
+            (wall_index == 1 ? -1.0 : 1.0) *
+            ((BOARD_SIDE_WALL_WIDTH_M + BOARD_SIDE_WALL_THICKNESS_M) / 2 + BOARD_SIDE_WALL_GAP_M);
         wall.primitive_poses[wall_index].position.y =
             BOARD_FAR_EDGE_Y_M + (BOARD_SIDE_WALL_WIDTH_M - BOARD_SIDE_WALL_THICKNESS_M) / 2;
     }

@@ -432,9 +432,9 @@ Each planner builds a private scene directly from its own inputs:
 
 The board walls form a U around the far (-Y), left, and right edges, leaving the
 robot-facing edge open. The far wall spans X = -0.14 to +0.14 m at
-Y = -0.31475 m. Both side walls sit outward from X = ±0.14 m and extend from
-Y = -0.33475 to -0.03475 m, meeting the far wall at its corners. Every wall is
-0.02 m thick outward from the board and 0.38 m high from Z = 0.
+Y = -0.31475 m. Both side walls have their inner faces at X = ±0.16 m, leaving
+a 0.02 m gap from each side of the board. They extend from Y = -0.33475 to
+-0.03475 m. Every wall is 0.02 m thick and 0.38 m high from Z = 0.
 Only **Move to destination** checks these walls against the gripper's finger links
 and pads; arm links and the carried piece are allowed to overlap them. All other
 stages ignore the walls. All three boxes share one collision-object ID so they use
