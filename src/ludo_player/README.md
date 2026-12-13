@@ -408,7 +408,8 @@ slow release starts from the measured gripper position.
 Dice and piece pickup approaches use the loose 5-degree completion tolerance so the arm can
 continue settling while the gripper gradually opens. Opening uses 0.2 scaling
 (about 2 seconds for a 14-to-30 mm gap change, or the reverse). Before lowering to a pickup, execution
-checks every arm joint against the planned approach pose within 1 degree, polling
+checks every arm joint against the planned approach pose within 0.5 degrees for
+pieces or 1 degree for dice, polling
 for up to 10 seconds and stopping if it does not settle. Lowering still requires
 1-degree completion for both dice and pieces.
 

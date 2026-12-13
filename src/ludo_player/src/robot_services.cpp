@@ -673,6 +673,10 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
             {
                 const auto& stage_name = subtrajectory_solution->creator()->name();
                 // Allow settling during opening, then require the precise approach pose before lowering.
+                double arm_settling_tolerance_degrees = 1.0;
+                if (stage_name == "Lower to pickup")
+                    arm_settling_tolerance_degrees = 0.5;
+                const double arm_settling_tolerance_radians = angles::from_degrees(arm_settling_tolerance_degrees);
                 const auto& arm_joints = trajectory->getGroup()->getActiveJointModels();
                 const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
                 while (true)
@@ -683,12 +687,16 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                         {
                             return joint->distance(actual_state->getJointPositions(joint),
                                                    trajectory->getFirstWayPoint().getJointPositions(joint))
-                                   <= angles::from_degrees(1.0);
+                                   <= arm_settling_tolerance_radians;
                         }))
                         break;
                     if (std::chrono::steady_clock::now() >= settling_deadline_timestamp)
                     {
-                        throw std::runtime_error(stage_name + ": arm did not settle within 1 degree of the approach target within 10 seconds.");
+                        std::ostringstream settling_error_message;
+                        settling_error_message << stage_name << ": arm did not settle within "
+                                               << arm_settling_tolerance_degrees
+                                               << " degrees of the approach target within 10 seconds.";
+                        throw std::runtime_error(settling_error_message.str());
                     }
                     if (!rclcpp::sleep_for(std::chrono::milliseconds(20)))
                         throw std::runtime_error(stage_name + ": interrupted while waiting for the arm to settle.");
