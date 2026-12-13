@@ -9,6 +9,7 @@
     692
   ],
   "display_state": {
+    "always_calculate": false,
     "show_arucos": true,
     "show_robot_base": true,
     "show_bowl_outlines": true,
@@ -17,6 +18,6 @@
     "show_dice_pips": true,
     "show_fps": true
   },
-  "window_geometry": "AdnQywADAAAAAAZXAAAAuwAADL8AAAggAAAGVwAAAQUAAAy/AAAIIAAAAAAAAAAADwAAAAZXAAABBQAADL8AAAgg",
+  "window_geometry": "AdnQywADAAAAAAZXAAABBQAABpAAAAGKAAAGVwAAAQUAAAy/AAAIIAAAAAAAAAAADwAAAAZXAAABBQAADL8AAAgg",
   "yellow_mask_blend_percent": 16
 }

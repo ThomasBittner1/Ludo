@@ -31,6 +31,7 @@ import piece_move_queue
 import preview_dialog
 import ros_scene
 import setup.piece_detection
+import source_video
 
 # Share the standalone LCD transport and background worker with the game.
 sys.path.append(str(pathlib.Path(__file__).resolve().parents[1] / "arduino_lcd"))
@@ -40,7 +41,7 @@ import lcd_worker
 BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_game_preview.json"
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_game_preview.json"
 PIECES_PER_COLOR = 4
-FIX_PIECE_THRESHOLD_MM = 5.0
+FIX_PIECE_THRESHOLD_MM = 8.0
 MODEL_CIRCLE_RADIUS_PX = 4.5
 PREPLAN_POSITION_TOLERANCE_MM = 3.0
 PREPLAN_TIMEOUT_SECONDS = 600.0
@@ -158,6 +159,19 @@ class BoardWindow(board_preview.BoardWindow):
         self.telemetry_recorder.recording_failed.connect(self.monitor_window.show_recording_error)
         self.telemetry_recorder.recording_failed.connect(self.append_service_message)
         self.telemetry_recorder.start()
+        self.source_video_recorders = [
+            source_video.SourceVideoRecorder(
+                telemetry_recording_path, self.telemetry_recorder.recording_start_timestamp,
+                self.source.capture, "board", self),
+            source_video.SourceVideoRecorder(
+                telemetry_recording_path, self.telemetry_recorder.recording_start_timestamp,
+                self.dice_window.source.capture, "dice", self),
+        ]
+        for recorder in self.source_video_recorders:
+            recorder.message.connect(self.append_service_message)
+            recorder.failed.connect(self.append_service_message)
+            recorder.failed.connect(self.monitor_window.show_video_recording_error)
+            recorder.start()
         self.append_service_message(f"Recording game telemetry to {telemetry_recording_path}.")
         self.motor_feedback_update_timer = QtCore.QTimer(self)
         self.motor_feedback_update_timer.setInterval(100)
@@ -1430,6 +1444,15 @@ class BoardWindow(board_preview.BoardWindow):
                                    setup.piece_detection.COLOR_BGR[color], 2, cv2.LINE_AA, shift=1)
         return result
 
+    def stop_source_video_recording(self):
+        for recorder in self.source_video_recorders:
+            recorder.requestInterruption()
+        recording_stopped = True
+        for recorder in self.source_video_recorders:
+            if not recorder.stop():
+                recording_stopped = False
+        return recording_stopped
+
     def closeEvent(self, event):
         self.cancel_queued_piece_moves()
         self.winner_announcement_timer.stop()
@@ -1439,7 +1462,10 @@ class BoardWindow(board_preview.BoardWindow):
         self.discard_next_dice_plan()
         self.lcd_display.requestInterruption()
         if self.lcd_display.wait(6500):
-            if self.telemetry_recorder.stop_recording() and self.monitor_window.finish_recording():
+            source_videos_stopped = self.stop_source_video_recording()
+            telemetry_stopped = self.telemetry_recorder.stop_recording()
+            monitor_stopped = self.monitor_window.finish_recording()
+            if source_videos_stopped and telemetry_stopped and monitor_stopped:
                 self.monitor_window.close()
                 for saved_window in self.monitor_window.saved_recording_windows:
                     saved_window.close()

@@ -1,7 +1,7 @@
 # Monitor recordings
 
-Every start of `game.py` creates a new CSV in `game/logs/motors/` and opens
-the **Monitor** window. The full recording continues until the game window closes,
+Every start of `game.py` creates a new session directory in `game/monitor/`
+and opens the **Monitor** window. The full recording continues until the game window closes,
 including while the game is idle or the graph window is hidden.
 Reopen the window using **Windows → Monitor** in the board window.
 Press **Q** to close the viewer. During a live game this hides the window while
@@ -26,8 +26,8 @@ samples (about ten minutes). **Follow latest 2 minutes** keeps the newest data i
 view; disable it to zoom and pan through the retained history. The CSV keeps the
 entire session regardless of the graph's view or history limit.
 
-Files include the UTC timestamp, elapsed seconds, game state, player, and all five
-motors' current and temperature readings. Filenames also use UTC. A background
+The telemetry CSV includes the UTC timestamp, elapsed seconds, game state, player,
+and all five motors' current and temperature readings. Session directory names use UTC. A background
 writer flushes about once per second and saves all queued samples on normal exit.
 The recording path appears in both the graph window and the service log.
 
@@ -39,14 +39,18 @@ Sonix USB 2.0 Camera), shows its feed, and records up to 15 frames per second at
 run in background threads. Closing the live window hides it while recording
 continues; reopen it from **Windows → Monitor**.
 
-Each session keeps its related files together in `game/logs/motors/`:
+Each session keeps its related files in `game/monitor/<UTC timestamp>/`:
 
-- `motors_<timestamp>.csv`: sensor samples and completion events.
-- `motors_<timestamp>.mp4`: camera video.
-- `motors_<timestamp>.part002.mp4`, `.part003.mp4`, etc.: later video parts for
-  sessions longer than 11 hours 59 minutes.
-- `motors_<timestamp>.frames.csv`: each video frame's global index, session time,
-  and video part number.
+- `main.csv`: sensor samples and completion events.
+- `monitor.mp4` and `monitor.frames.csv`: external USB camera video and frame timing.
+- `board.mp4` and `board.frames.csv`: board camera video and frame timing.
+- `dice.mp4` and `dice.frames.csv`: dice camera video and frame timing.
+
+That is seven files when all three cameras record, or five with only the board
+and dice cameras. Each frame index stores the frame number, elapsed session time,
+and video part number. Longer sessions add `monitor.part002.mp4`,
+`board.part002.mp4`, `dice.part002.mp4`, and later numbered parts as needed.
+The board and dice recorders use the camera streams already opened by the game.
 
 Recording automatically starts a new MP4 after at most 11 hours 59 minutes of
 capture or encoded video. The game, camera recording, sensor CSV, and session clock
@@ -67,16 +71,28 @@ timing varies. Keep the CSV, frame index, and all MP4 parts together when moving
 or sharing a session.
 Normal game shutdown closes and finalizes the MP4 before the saved viewer opens it.
 
-Open the main CSV in the standalone viewer to load the matching video automatically.
-It starts paused. Drag the video slider or either black plot cursor to seek;
-both plot cursors and the time labels follow the displayed frame's session time.
+Open the session directory or its `main.csv` in the standalone viewer to load
+the matching videos automatically. It starts paused. Drag the video slider or
+either black plot cursor to seek; both plot cursors and the time labels follow
+the selected session time.
 **Play/Pause** follows the recorded frame timestamps. Clicking a completion event
 also seeks the video to that time and focuses the plots.
 
+Saved board and dice videos open in the actual board and dice calibration windows,
+using the same piece, HSV, blob, and pip controls as `board_calibrate.py` and
+`dice_calibrate.py`. Adjust settings while paused to inspect their effect on a frame.
+**Save** and **Reload** use the normal calibration settings files.
+These windows follow the Monitor's shared playback, timeline, and plot cursor.
+Press **Space** in either calibration window to toggle shared playback. While paused,
+**Left/Right** steps that camera one frame and moves the shared session cursor.
+Recorded calibration never connects to the robot or requests movement.
+
 Older recordings without video still show their sensor curves and events.
 If the USB camera is missing or disconnects, the window reports it and sensor/event
-recording continues. The standalone viewer opens recorded video files only and
-never connects to a USB camera or the robot.
+recording continues. If no USB recording is available, the saved Monitor uses the
+board video, or the dice video if no board video is available, for its playback controls.
+The standalone viewer opens recorded video files only and never connects to a USB
+camera or the robot.
 
 ## Completion events
 
@@ -106,11 +122,16 @@ From the workspace root, open a file chooser:
 game/.venv/bin/python game/monitor.py
 ```
 
-Or open a particular session:
+Or open a particular session directory:
 
 ```bash
-game/.venv/bin/python game/monitor.py game/logs/motors/motors_20261212_120000_000000.csv
+game/.venv/bin/python game/monitor.py game/monitor/20261213_120000_000000
 ```
+
+Passing that directory's `main.csv` also works. Session folders with the previous
+`telemetry.csv` filename also remain readable. Older flat recordings such as
+`game/logs/motors/motors_20261212_120000_000000.csv` remain readable with their
+matching timestamped MP4 and frame-index files; existing recordings are not moved.
 
 The standalone viewer loads the recording once and does not follow subsequent
 file changes. Video changes only when you seek or play it. The live window also has

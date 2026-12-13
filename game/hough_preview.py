@@ -386,15 +386,19 @@ class HoughPreview:
             self.blob_unchanged_seconds = 0.0
             self.blob_is_stable = False
 
-    def update(self, frame, points, reference_size, mask_points=None, *, region_key=None):
-        current_timestamp = time.monotonic()
+    def update(self, frame, points, reference_size, mask_points=None, *, region_key=None, observation_timestamp=None):
+        current_timestamp = time.monotonic() if observation_timestamp is None else float(observation_timestamp)
+        if not numpy.isfinite(current_timestamp):
+            raise ValueError("The dice observation timestamp must be finite.")
         has_new_frame = frame is not self.frame
         region_signature = ((tuple(tuple(point) for point in points), tuple(reference_size),
                   None if mask_points is None else tuple(tuple(point) for point in mask_points))
                   if region_key is None else (region_key, tuple(reference_size)))
         if self.region is not None and region_signature != self.region:
             self.reset_tracking()
-        if self.last_frame_timestamp is not None and current_timestamp - self.last_frame_timestamp > MAX_FRAME_GAP_SECONDS:
+        if (self.last_frame_timestamp is not None
+                and (current_timestamp < self.last_frame_timestamp
+                     or current_timestamp - self.last_frame_timestamp > MAX_FRAME_GAP_SECONDS)):
             self.reset_tracking()
         if has_new_frame and frame is not None:
             if self.frame is not None and frame.shape != self.frame.shape:

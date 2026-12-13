@@ -26,7 +26,7 @@ MOTOR_TEMPERATURE_MAX_AGE_SECONDS = 1.0
 
 
 class PieceSender:
-    def __init__(self):
+    def __init__(self, *, connect_to_ros=True):
         self.node = None
         self.context = None
         self.pending_operation_future = None
@@ -66,6 +66,13 @@ class PieceSender:
         self.motion_safety_request_future = None
         self.motion_safety_request_type = ""
         self.motion_safety_message = None
+        if connect_to_ros:
+            self.initialize_ros()
+        else:  # Recorded calibration uses the shared controls without creating a robot connection.
+            self.ros_initialization_error = "Recorded camera playback: robot commands are unavailable."
+
+    def initialize_ros(self):
+        """Create the ROS transport and service clients for live operation."""
         try:
             import rclpy.context
             import rclpy.executors

@@ -19,6 +19,21 @@ find_package(visualization_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 
+# Preserve the locations of MTC's indirect runtime dependencies even when the
+# launch shell has only sourced the main ROS installation and this workspace.
+set(runtime_dependency_prefixes "")
+foreach(dependency_package moveit_task_constructor_core moveit_task_constructor_msgs rviz_marker_tools)
+  get_filename_component(dependency_prefix "${${dependency_package}_DIR}/../../.." ABSOLUTE)
+  list(APPEND runtime_dependency_prefixes "${dependency_prefix}")
+endforeach()
+list(REMOVE_DUPLICATES runtime_dependency_prefixes)
+set(runtime_dependency_prefixes_yaml "prefixes:\n")
+foreach(dependency_prefix IN LISTS runtime_dependency_prefixes)
+  string(APPEND runtime_dependency_prefixes_yaml "  - \"${dependency_prefix}\"\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/runtime_dependency_prefixes.yaml"
+  CONTENT "${runtime_dependency_prefixes_yaml}")
+
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/TiltRange.msg"
   "msg/DetectedPiece.msg"
@@ -48,6 +63,8 @@ ament_target_dependencies(ludo_player_node moveit_ros_planning_interface moveit_
 target_link_libraries(ludo_player_node "${cpp_typesupport_target}" yaml-cpp::yaml-cpp)
 install(TARGETS ludo_player_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/runtime_dependency_prefixes.yaml"
+  DESTINATION share/${PROJECT_NAME}/config)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/bowl.yaml"
   DESTINATION share/${PROJECT_NAME}/config)
 ament_export_dependencies(rosidl_default_runtime)

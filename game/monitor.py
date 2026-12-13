@@ -1,6 +1,6 @@
 """Record game telemetry and display live or saved graphs and completion events.
 
-Run: python game/monitor.py [recording.csv]
+Run: python game/monitor.py [session-directory-or-recording.csv]
 """
 
 import argparse
@@ -22,9 +22,11 @@ from helpers import has_value
 import ros_scene
 import preview_dialog
 import monitor_video
+import recording_paths
+import source_video_windows
 
 
-RECORDING_DIRECTORY = pathlib.Path(__file__).resolve().parent / "logs" / "motors"
+RECORDING_DIRECTORY = pathlib.Path(__file__).resolve().parent / "monitor"
 CURRENT_COLUMNS = tuple(f"{joint}_current_ma" for joint, _label in ros_scene.MOTOR_LABELS)
 TEMPERATURE_COLUMNS = tuple(f"{joint}_temperature_celsius" for joint, _label in ros_scene.MOTOR_LABELS)
 CSV_COLUMNS = ("timestamp_utc", "elapsed_seconds", "game_state", "current_player", *CURRENT_COLUMNS,
@@ -43,8 +45,10 @@ SESSION_TOTALS_TOOLTIP = (
 
 
 def create_recording_path():
-    filename_timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-    return RECORDING_DIRECTORY / f"motors_{filename_timestamp}.csv"
+    session_timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    session_directory = RECORDING_DIRECTORY / session_timestamp
+    session_directory.mkdir(parents=True, exist_ok=False)
+    return session_directory / "main.csv"
 
 
 def numeric_reading(reading):
@@ -58,7 +62,7 @@ class TelemetryRecorder(QtCore.QThread):
 
     def __init__(self, recording_path, parent=None):
         super().__init__(parent)
-        self.recording_path = pathlib.Path(recording_path)
+        self.recording_path = recording_paths.telemetry_path(recording_path)
         self.recording_start_timestamp = time.monotonic()
         self.record_queue = queue.Queue()
         self.accepting_records = True
@@ -128,7 +132,7 @@ def load_recording(recording_path):
     samples = []
     events = []
     numeric_columns = ("elapsed_seconds", *CURRENT_COLUMNS, *TEMPERATURE_COLUMNS)
-    with pathlib.Path(recording_path).open(newline="", encoding="utf-8") as recording_file:
+    with recording_paths.telemetry_path(recording_path).open(newline="", encoding="utf-8") as recording_file:
         csv_reader = csv.DictReader(recording_file)
         if csv_reader.fieldnames is None or not set(numeric_columns).issubset(csv_reader.fieldnames):
             raise ValueError("The file does not contain the telemetry recording columns.")
@@ -164,7 +168,7 @@ def load_recording(recording_path):
 class MonitorWindow(QtWidgets.QWidget):
     def __init__(self, recording_path, *, live=False, recording_start_timestamp=None):
         super().__init__()
-        self.recording_path = pathlib.Path(recording_path)
+        self.recording_path = recording_paths.telemetry_path(recording_path)
         self.live = live
         if live:
             self.samples = collections.deque(maxlen=LIVE_SAMPLE_LIMIT)
@@ -179,7 +183,12 @@ class MonitorWindow(QtWidgets.QWidget):
         self.has_piece_moves_without_counts = False
         self.plots_dirty = True
         self.saved_recording_windows = []
-        self.setWindowTitle("Monitor — " + ("Live" if live else self.recording_path.name))
+        self.source_video_windows = None
+        if self.recording_path.name in ("main.csv", "telemetry.csv"):
+            session_name = self.recording_path.parent.name
+        else:  # Older recordings keep the session timestamp in the telemetry filename.
+            session_name = self.recording_path.stem
+        self.setWindowTitle("Monitor — " + ("Live" if live else session_name))
         self.setAttribute(QtCore.Qt.WA_QuitOnClose, not live)
         self.quit_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Q"), self)
         self.quit_shortcut.setAutoRepeat(False)
@@ -266,6 +275,11 @@ class MonitorWindow(QtWidgets.QWidget):
         if live:
             self.graph_update_timer.start()
         else:  # Saved files are loaded once and never refreshed from disk.
+            self.source_video_windows = source_video_windows.SourceVideoWindows(self.recording_path, self)
+            self.source_video_windows.failed.connect(self.show_video_recording_error)
+            self.source_video_windows.time_selected.connect(self.seek_from_calibration)
+            self.source_video_windows.playback_toggled.connect(self.video_panel.toggle_playback)
+            self.video_panel.playback_changed.connect(self.source_video_windows.set_playback_running)
             self.refresh_plots()
 
     def append_sample(self, sample):
@@ -357,6 +371,8 @@ class MonitorWindow(QtWidgets.QWidget):
         for cursor in self.time_cursors:
             cursor.setValue(elapsed_seconds)
         self.cursor_time_label.setText("Cursor time: " + monitor_video.format_session_time(elapsed_seconds))
+        if self.source_video_windows is not None:
+            self.source_video_windows.seek_time(elapsed_seconds)
         if not self.live:
             start_seconds, end_seconds = self.current_plot.viewRange()[0]
             if elapsed_seconds < start_seconds or elapsed_seconds > end_seconds:
@@ -364,6 +380,11 @@ class MonitorWindow(QtWidgets.QWidget):
                 start_seconds = max(0.0, elapsed_seconds - visible_duration_seconds / 2)
                 self.current_plot.setXRange(start_seconds, start_seconds + visible_duration_seconds, padding=0.02)
         self.updating_time_cursor = False
+
+    def seek_from_calibration(self, elapsed_seconds):
+        self.video_panel.pause_playback()
+        self.set_time_cursor(elapsed_seconds)
+        self.video_panel.seek_time(elapsed_seconds)
 
     def seek_from_plot_cursor(self, cursor):
         if not self.updating_time_cursor:
@@ -396,6 +417,11 @@ class MonitorWindow(QtWidgets.QWidget):
         self.status_label.setText(message + " · graphs continue without saving.")
         self.status_label.setStyleSheet("color: #b00020;")
 
+    def show_video_recording_error(self, message):
+        status_detail = "Other recordings continue." if self.live else "Other views remain available."
+        self.status_label.setText(message + " · " + status_detail)
+        self.status_label.setStyleSheet("color: #b00020;")
+
     def finish_recording(self):
         self.live = False
         self.graph_update_timer.stop()
@@ -406,7 +432,9 @@ class MonitorWindow(QtWidgets.QWidget):
         if self.live:
             super().closeEvent(event)
         else:  # A saved viewer owns a decoder thread; stop it before closing.
-            if self.video_panel.stop():
+            main_video_stopped = self.video_panel.stop()
+            source_videos_stopped = self.source_video_windows.close() if self.source_video_windows is not None else True
+            if main_video_stopped and source_videos_stopped:
                 for saved_window in self.saved_recording_windows:
                     saved_window.close()
                 super().closeEvent(event)
@@ -429,7 +457,7 @@ class MonitorWindow(QtWidgets.QWidget):
 
 def main():
     parser = argparse.ArgumentParser(description="View saved game telemetry without connecting to the robot.")
-    parser.add_argument("recording", nargs="?", help="CSV recording; omit to choose a file.")
+    parser.add_argument("recording", nargs="?", help="Session directory or telemetry CSV; omit to choose a file.")
     arguments = parser.parse_args()
     application = preview_dialog.create_application()
     recording_path = arguments.recording

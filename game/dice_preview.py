@@ -344,7 +344,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
             region_key = (tuple(tuple(point) for point in self.image.circles["bowl_tip"]),
                           self.image.heights["bowl_tip"])
             detection_updated = self.hough_preview.update(self.frame, points, self.image.reference_size,
-                                                         mask_points=circle, region_key=region_key)
+                                                         mask_points=circle, region_key=region_key,
+                                                         observation_timestamp=self.frame_received_timestamp)
         return detection_updated
 
     def update_robot_controls(self):

@@ -9,6 +9,7 @@
     349
   ],
   "display_state": {
+    "always_calculate": false,
     "mask_enabled": false,
     "show_fields": false,
     "show_arucos": true,
@@ -40,5 +41,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAPxAAAAdwAACpgAAAfzAAAD8QAAAMEAAAqYAAAH8wAAAAAAAAAADwAAAAPxAAAAwQAACpgAAAfz"
+  "window_geometry": "AdnQywADAAAAAAhUAAAAfQAADvsAAAf5AAAIVAAAAMcAAA77AAAH+QAAAAAAAAAADwAAAAhUAAAAxwAADvsAAAf5"
 }

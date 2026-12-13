@@ -11,6 +11,8 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
+import recording_paths
+
 
 VIDEO_FPS = 15.0
 VIDEO_WIDTH_PX = 1280
@@ -94,8 +96,8 @@ class FrameWorker(QtCore.QThread):
 class CameraRecorder(FrameWorker):
     def __init__(self, recording_path, recording_start_timestamp, camera_device, parent=None):
         super().__init__(parent)
-        self.video_path = pathlib.Path(recording_path).with_suffix(".mp4")
-        self.frame_index_path = pathlib.Path(recording_path).with_suffix(".frames.csv")
+        self.video_path = recording_paths.camera_video_path(recording_path, "monitor")
+        self.frame_index_path = recording_paths.camera_frame_index_path(recording_path, "monitor")
         self.recording_start_timestamp = recording_start_timestamp
         self.camera_device = str(camera_device)
 
@@ -266,6 +268,7 @@ class VideoImage(QtWidgets.QWidget):
 
 class VideoPanel(QtWidgets.QGroupBox):
     time_selected = QtCore.pyqtSignal(float)
+    playback_changed = QtCore.pyqtSignal(bool)
     recording_failed = QtCore.pyqtSignal(str)
 
     def __init__(self, recording_path, *, live, recording_start_timestamp=None, parent=None):
@@ -278,6 +281,7 @@ class VideoPanel(QtWidgets.QGroupBox):
         self.playback_start_timestamp = 0.0
         self.playback_start_elapsed_seconds = 0.0
         self.current_elapsed_seconds = 0.0
+        self.pending_seek_elapsed_seconds = None
         layout = QtWidgets.QVBoxLayout(self)
         self.image = VideoImage()
         layout.addWidget(self.image, 1)
@@ -323,9 +327,15 @@ class VideoPanel(QtWidgets.QGroupBox):
                 self.request_frame(0)
 
     def load_video(self, recording_path):
-        video_path = pathlib.Path(recording_path).with_suffix(".mp4")
-        index_path = pathlib.Path(recording_path).with_suffix(".frames.csv")
-        if video_path.exists() and index_path.exists():
+        selected_camera_name = None
+        for camera_name in ("monitor", "board", "dice"):
+            video_path = recording_paths.camera_video_path(recording_path, camera_name)
+            index_path = recording_paths.camera_frame_index_path(recording_path, camera_name)
+            if video_path.exists() and index_path.exists():
+                selected_camera_name = camera_name
+                break
+        if selected_camera_name is not None:
+            self.setTitle(selected_camera_name.capitalize() + " camera")
             try:
                 self.frame_times_seconds, part_first_frame_indices = load_frame_index(index_path)
             except (OSError, TypeError, ValueError, KeyError, csv.Error) as error:
@@ -345,19 +355,31 @@ class VideoPanel(QtWidgets.QGroupBox):
             self.worker.request_frame(frame_index)
             self.last_requested_frame_index = frame_index
 
-    def seek_frame(self, frame_index):
+    def seek_frame(self, frame_index, *, elapsed_seconds=None):
         self.pause_playback()
+        self.pending_seek_elapsed_seconds = elapsed_seconds
+        if elapsed_seconds is not None:
+            self.current_elapsed_seconds = elapsed_seconds
+            self.time_label.setText(
+                f"Session time: {format_session_time(elapsed_seconds)} / "
+                f"{format_session_time(self.frame_times_seconds[-1])}")
         self.request_frame(frame_index)
 
     def seek_time(self, elapsed_seconds):
         if not self.live and len(self.frame_times_seconds):
             frame_index = int(numpy.searchsorted(self.frame_times_seconds, elapsed_seconds, side="right")) - 1
-            self.seek_frame(max(0, min(frame_index, len(self.frame_times_seconds) - 1)))
+            self.seek_frame(max(0, min(frame_index, len(self.frame_times_seconds) - 1)),
+                            elapsed_seconds=float(elapsed_seconds))
 
     def update_frame(self):
         frame_data = self.worker.latest_frame() if self.worker is not None else None
-        if frame_data is not None and frame_data[0] != self.last_displayed_frame_index:
+        if (frame_data is not None and frame_data[0] != self.last_displayed_frame_index
+                and (self.live or self.playback_timer.isActive()
+                     or frame_data[0] == self.last_requested_frame_index)):
             frame_index, elapsed_seconds, frame = frame_data
+            if not self.live and self.pending_seek_elapsed_seconds is not None:
+                elapsed_seconds = self.pending_seek_elapsed_seconds
+                self.pending_seek_elapsed_seconds = None
             self.last_displayed_frame_index = frame_index
             self.current_elapsed_seconds = elapsed_seconds
             self.image.show_frame(frame)
@@ -377,6 +399,7 @@ class VideoPanel(QtWidgets.QGroupBox):
         if self.playback_timer.isActive():
             self.pause_playback()
         elif len(self.frame_times_seconds):
+            self.pending_seek_elapsed_seconds = None
             self.playback_start_elapsed_seconds = self.current_elapsed_seconds
             if self.last_displayed_frame_index == len(self.frame_times_seconds) - 1:
                 self.playback_start_elapsed_seconds = self.frame_times_seconds[0]
@@ -384,10 +407,14 @@ class VideoPanel(QtWidgets.QGroupBox):
             self.playback_start_timestamp = time.monotonic()
             self.play_button.setText("Pause")
             self.playback_timer.start()
+            self.playback_changed.emit(True)
 
     def pause_playback(self):
+        playback_was_running = self.playback_timer.isActive()
         self.playback_timer.stop()
         self.play_button.setText("Play")
+        if playback_was_running:
+            self.playback_changed.emit(False)
 
     def advance_playback(self):
         elapsed_seconds = self.playback_start_elapsed_seconds + time.monotonic() - self.playback_start_timestamp
