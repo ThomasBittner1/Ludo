@@ -18,3 +18,4 @@ __pycache__
 /game/cpp/_piece_symmetry*.so
 /game/logs/motors/
 /game/monitor/
+/game/clear_board_images/

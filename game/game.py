@@ -497,6 +497,23 @@ class BoardWindow(board_preview.BoardWindow):
             position_tolerance_mm=PREPLAN_POSITION_TOLERANCE_MM)
         self.set_state(State.resetting_game)
 
+    def restart_finished_game(self):
+        motion_block_reason = self.sender.motion_safety_block_reason()
+        if not self.paused and not motion_block_reason:
+            if has_no_value(self.sender.pending_operation_future):
+                self.set_current_player(None)
+                self.dice_value = None
+                self.use_existing_dice_value = False
+                self.finished_player_colors.clear()
+                self.completed_turn_before_winner_announcement = False
+                self.operation_result_counter_before_roll = None
+                self.start_game_reset()
+                self.show_status_message("Starting a new game: returning all pieces to their home areas.")
+            else:  # Finish the current robot request before resetting the board.
+                self.show_status_message("Game over. Waiting for the current robot request before restarting.")
+        else:  # Resume only when the preview and motion protection allow movement.
+            self.show_status_message(motion_block_reason or "Game over. Resume the preview to start a new game.")
+
     def home_piece_targets(self, observed_pieces, pending_targets):
         return game_reset.home_piece_targets(self, observed_pieces, pending_targets, HOME_FIELDS)
 
@@ -625,6 +642,8 @@ class BoardWindow(board_preview.BoardWindow):
                     self.handle_checking_dice()
                 elif self.state is State.moving_piece:
                     self.handle_moving_piece()
+                elif self.state is State.game_over:
+                    self.restart_finished_game()
             except (OSError, ValueError, RuntimeError) as error:
                 self.state_machine_timer.stop()
                 self.restore_idle_controls(f"Stopped: {error}")
@@ -899,8 +918,9 @@ class BoardWindow(board_preview.BoardWindow):
             remaining_player_colors = set(self.participating_player_colors()) - self.finished_player_colors
             if len(remaining_player_colors) <= 1:
                 self.set_state(State.game_over)
-                self.restore_idle_controls("Game over.")
+                self.restore_idle_controls("Game over. Starting a new game automatically.")
                 self.lcd_display.submit("text", ("Game Over", ""))
+                self.state_machine_timer.start()
             elif has_no_value(self.current_player):
                 self.restore_idle_controls("Pieces are centered. Choose the first player.")
                 self.select_first_player()

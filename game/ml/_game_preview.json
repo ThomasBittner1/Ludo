@@ -1,0 +1,47 @@
+{
+  "image_scale": 1.4641000000000033,
+  "window_size": [
+    2870,
+    1843
+  ],
+  "scroll_position": [
+    0,
+    665
+  ],
+  "display_state": {
+    "always_calculate": false,
+    "mask_enabled": true,
+    "show_fields": false,
+    "show_arucos": false,
+    "piece_detection_enabled": true,
+    "show_piece_labels": true,
+    "show_joint_offsets": false,
+    "show_fps": true,
+    "display_elements": {
+      "contours": true,
+      "axes": false,
+      "bounds": false,
+      "base_edges": false,
+      "midpoints": false,
+      "labels": false,
+      "detected_base_centers": false,
+      "tracked_base_centers": true
+    },
+    "blend_percents": {
+      "yellow": 0,
+      "blue": 0,
+      "green": 0,
+      "red": 0
+    },
+    "active_color": "green",
+    "enabled_colors": {
+      "yellow": true,
+      "blue": true,
+      "green": true,
+      "red": true
+    }
+  },
+  "window_geometry": "AdnQywADAAAAAADBAAAAUwAAC/YAAAfPAAAAwQAAAJ0AAAv2AAAHzwAAAAAAAAAADwAAAADBAAAAnQAAC/YAAAfP",
+  "zoom_scale": 1.4641000000000033,
+  "splitter_state": "AAAA/wAAAAEAAAACAAAFvQAAA58B/////wEAAAABAA=="
+}

@@ -427,16 +427,20 @@ move report `-1`.
 
 Each planner builds a private scene directly from its own inputs:
 
-- Piece planning uses the ceiling, detected pieces, transfer floor, and board-side wall.
+- Piece planning uses the ceiling, detected pieces, transfer floor, and three board walls.
 - Dice planning uses the ceiling and the calibrated bowl and extensions.
 
-The board-side wall spans the far (-Y) board edge at Y = -0.31475 m. Its box is
-0.28 m wide, 0.02 m thick outward from that edge, and 0.38 m high from the board.
-Only **Move to destination** checks this wall against the gripper's finger links
-and pads; arm links and the carried piece are allowed to overlap it. All other
-stages ignore the wall. Its translucent orange cube stays visible in RViz through
-the existing **Scene markers** display, including while idle. Wall dimensions are
-defined beside the ceiling constants in `scene.cpp`.
+The board walls form a U around the far (-Y), left, and right edges, leaving the
+robot-facing edge open. The far wall spans X = -0.14 to +0.14 m at
+Y = -0.31475 m. Both side walls sit outward from X = ±0.14 m and extend from
+Y = -0.33475 to -0.03475 m, meeting the far wall at its corners. Every wall is
+0.02 m thick outward from the board and 0.38 m high from Z = 0.
+Only **Move to destination** checks these walls against the gripper's finger links
+and pads; arm links and the carried piece are allowed to overlap them. All other
+stages ignore the walls. All three boxes share one collision-object ID so they use
+the same stage permissions. Their translucent orange cubes stay visible in RViz
+through the existing **Scene markers** display, including while idle. Wall
+dimensions are defined beside the ceiling constants in `scene.cpp`.
 
 Planning never reads another operation's mutable execution scene. Intermediate
 steps of a piece sequence share their own predicted state; no scene or state

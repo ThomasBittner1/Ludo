@@ -50,7 +50,7 @@ void configure_environment_collisions(collision_detection::AllowedCollisionMatri
                               false);
     collision_matrix.setEntry(TALL_BOWL_EXTENSION_ID, true);
     collision_matrix.setDefaultEntry(TALL_BOWL_EXTENSION_ID, true);
-    // Piece transfer enables wall contact checks for the gripper only.
+    // Piece transfer enables checks for all three board walls against the gripper only.
     collision_matrix.setEntry(BOARD_SIDE_WALL_ID, true);
     collision_matrix.setDefaultEntry(BOARD_SIDE_WALL_ID, true);
 }
@@ -110,13 +110,31 @@ moveit_msgs::msg::CollisionObject board_side_wall_object()
     wall.id = BOARD_SIDE_WALL_ID;
     wall.header.frame_id = "world";
     wall.operation = wall.ADD;
-    wall.pose.position.y = BOARD_FAR_EDGE_Y_M - BOARD_SIDE_WALL_THICKNESS_M / 2;
-    wall.pose.position.z = BOARD_SIDE_WALL_HEIGHT_M / 2;
+    // All primitive poses use world coordinates in this identity object frame.
     wall.pose.orientation.w = 1.0;
-    wall.primitives.resize(1);
-    wall.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
+    wall.primitives.resize(3);
+    wall.primitive_poses.resize(3);
+    for (std::size_t wall_index = 0; wall_index < wall.primitives.size(); ++wall_index)
+    {
+        wall.primitives[wall_index].type = shape_msgs::msg::SolidPrimitive::BOX;
+        wall.primitive_poses[wall_index].position.z = BOARD_SIDE_WALL_HEIGHT_M / 2;
+        wall.primitive_poses[wall_index].orientation.w = 1.0;
+    }
+    // Retain the original far wall and extend both sides outward from the board edges.
     wall.primitives[0].dimensions = {
         BOARD_SIDE_WALL_WIDTH_M, BOARD_SIDE_WALL_THICKNESS_M, BOARD_SIDE_WALL_HEIGHT_M};
+    wall.primitive_poses[0].position.y = BOARD_FAR_EDGE_Y_M - BOARD_SIDE_WALL_THICKNESS_M / 2;
+    for (std::size_t wall_index = 1; wall_index < wall.primitives.size(); ++wall_index)
+    {
+        // The side walls reach the far wall's outer face and leave the robot-facing edge open.
+        wall.primitives[wall_index].dimensions = {
+            BOARD_SIDE_WALL_THICKNESS_M, BOARD_SIDE_WALL_WIDTH_M + BOARD_SIDE_WALL_THICKNESS_M,
+            BOARD_SIDE_WALL_HEIGHT_M};
+        wall.primitive_poses[wall_index].position.x =
+            (wall_index == 1 ? -1.0 : 1.0) * (BOARD_SIDE_WALL_WIDTH_M + BOARD_SIDE_WALL_THICKNESS_M) / 2;
+        wall.primitive_poses[wall_index].position.y =
+            BOARD_FAR_EDGE_Y_M + (BOARD_SIDE_WALL_WIDTH_M - BOARD_SIDE_WALL_THICKNESS_M) / 2;
+    }
     return wall;
 }
 
@@ -331,7 +349,7 @@ void Scene::initialize()
         initial_collision_objects.push_back(removal);
     }
     if (!planning_scene_interface_.applyCollisionObjects(initial_collision_objects))
-        throw std::runtime_error("Could not initialize the collision ceiling and board-side wall.");
+        throw std::runtime_error("Could not initialize the collision ceiling and board walls.");
 
     auto collision_matrix_request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     collision_matrix_request->components.components =
@@ -462,7 +480,7 @@ planning_scene::PlanningScenePtr Scene::environment_scene(const moveit::core::Ro
     if (!environment_planning_scene->processCollisionObjectMsg(ceiling_object()))
         throw std::runtime_error("Could not construct the planning ceiling.");
     if (!environment_planning_scene->processCollisionObjectMsg(board_side_wall_object()))
-        throw std::runtime_error("Could not construct the planning board-side wall.");
+        throw std::runtime_error("Could not construct the planning board walls.");
     auto& collision_matrix = environment_planning_scene->getAllowedCollisionMatrixNonConst();
     configure_environment_collisions(collision_matrix);
     return environment_planning_scene;
@@ -725,23 +743,26 @@ void Scene::publish_environment_markers()
     ceiling_marker.color.b = 1.0;
     ceiling_marker.color.a = 0.2;
     environment_markers.markers.push_back(ceiling_marker);
-    // Keep the transfer-only wall visible while its collision checks are disabled.
+    // Keep every transfer-only wall visible while its collision checks are disabled.
     const auto wall = board_side_wall_object();
-    visualization_msgs::msg::Marker wall_marker;
-    wall_marker.header = ceiling_marker.header;
-    wall_marker.ns = "board_side_wall";
-    wall_marker.id = 0;
-    wall_marker.type = wall_marker.CUBE;
-    wall_marker.action = wall_marker.ADD;
-    wall_marker.pose = wall.pose;
-    wall_marker.scale.x = wall.primitives[0].dimensions[0];
-    wall_marker.scale.y = wall.primitives[0].dimensions[1];
-    wall_marker.scale.z = wall.primitives[0].dimensions[2];
-    wall_marker.color.r = 1.0;
-    wall_marker.color.g = 0.4;
-    wall_marker.color.b = 0.1;
-    wall_marker.color.a = 0.3;
-    environment_markers.markers.push_back(wall_marker);
+    for (std::size_t wall_index = 0; wall_index < wall.primitives.size(); ++wall_index)
+    {
+        visualization_msgs::msg::Marker wall_marker;
+        wall_marker.header = ceiling_marker.header;
+        wall_marker.ns = "board_side_wall";
+        wall_marker.id = static_cast<int>(wall_index);
+        wall_marker.type = wall_marker.CUBE;
+        wall_marker.action = wall_marker.ADD;
+        wall_marker.pose = wall.primitive_poses[wall_index];
+        wall_marker.scale.x = wall.primitives[wall_index].dimensions[0];
+        wall_marker.scale.y = wall.primitives[wall_index].dimensions[1];
+        wall_marker.scale.z = wall.primitives[wall_index].dimensions[2];
+        wall_marker.color.r = 1.0;
+        wall_marker.color.g = 0.4;
+        wall_marker.color.b = 0.1;
+        wall_marker.color.a = 0.3;
+        environment_markers.markers.push_back(wall_marker);
+    }
     environment_marker_publisher_->publish(environment_markers);
 }
 }  // namespace ludo_player
