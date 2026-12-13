@@ -100,11 +100,14 @@ void RobotMotion::execute_arm_trajectory(const trajectory_msgs::msg::JointTrajec
     arm_goal.trajectory = arm_trajectory;
     if (require_precise_goal)
     {
+        double arm_goal_tolerance_degrees = 1.0;
+        if (stage_name == "Lower to pickup")
+            arm_goal_tolerance_degrees = 0.5;
         for (const auto& joint_name : arm_trajectory.joint_names)
         {
             control_msgs::msg::JointTolerance goal_tolerance;
             goal_tolerance.name = joint_name;
-            goal_tolerance.position = angles::from_degrees(1.0);
+            goal_tolerance.position = angles::from_degrees(arm_goal_tolerance_degrees);
             arm_goal.goal_tolerance.push_back(goal_tolerance);
         }
     }

@@ -400,8 +400,9 @@ on normal gripping and needs tuning under supervised use.
 
 Arm movements use 5-degree start and completion tolerances by default,
 including home, lift, transfer and pickup approach movements.
-Piece pickup and placement, dice pickup and release, and manual calibration moves require
-1-degree completion through a per-goal controller override. Set
+Piece pickup lowering requires 0.5-degree completion. Piece placement, dice pickup
+and release, and manual calibration moves require 1-degree completion through a
+per-goal controller override. Set
 `require_precise_goal=true` when adding an arm stage that needs that accuracy.
 Stopped-velocity checks and the goal grace period are unchanged. Gripper
 stages command their target opening independently of the preplanned start;
@@ -412,8 +413,8 @@ continue settling while the gripper gradually opens. Opening uses 0.2 scaling
 (about 2 seconds for a 14-to-30 mm gap change, or the reverse). Before lowering to a pickup, execution
 checks every arm joint against the planned approach pose within 0.5 degrees for
 pieces or 1 degree for dice, polling
-for up to 10 seconds and stopping if it does not settle. Lowering still requires
-1-degree completion for both dice and pieces.
+for up to 10 seconds and stopping if it does not settle. Lowering completes within
+0.5 degrees for pieces or 1 degree for dice.
 
 `MovePiecePlan.moves` contains one to four `PieceMove` entries. A capture puts
 the opponent's return move first and the player's move second; game resets can
@@ -426,8 +427,16 @@ move report `-1`.
 
 Each planner builds a private scene directly from its own inputs:
 
-- Piece planning uses the ceiling, detected pieces, and the transfer floor.
+- Piece planning uses the ceiling, detected pieces, transfer floor, and board-side wall.
 - Dice planning uses the ceiling and the calibrated bowl and extensions.
+
+The board-side wall spans the far (-Y) board edge at Y = -0.31475 m. Its box is
+0.28 m wide, 0.02 m thick outward from that edge, and 0.38 m high from the board.
+Only **Move to destination** checks this wall against the gripper's finger links
+and pads; arm links and the carried piece are allowed to overlap it. All other
+stages ignore the wall. Its translucent orange cube stays visible in RViz through
+the existing **Scene markers** display, including while idle. Wall dimensions are
+defined beside the ceiling constants in `scene.cpp`.
 
 Planning never reads another operation's mutable execution scene. Intermediate
 steps of a piece sequence share their own predicted state; no scene or state

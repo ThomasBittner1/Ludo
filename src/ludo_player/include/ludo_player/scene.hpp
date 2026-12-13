@@ -21,6 +21,7 @@ inline constexpr double PIECE_HEIGHT_M = 0.024;
 // Collision footprint only; grasp positions and gripper openings are configured separately.
 inline constexpr double PIECE_COLLISION_RADIUS_M = 0.0065; // 13 mm diameter.
 inline constexpr double PIECE_CENTER_HEIGHT_M = PIECE_HEIGHT_M / 2;
+inline constexpr char BOARD_SIDE_WALL_ID[] = "ludo_board_side_wall";
 // Zero-based bowl corner labels shared by the release position and the tall guide.
 inline constexpr std::array<std::size_t, 2> DICE_RELEASE_CORNERS = {1, 2};
 // Scale bowl_tip about its centre for the release curve: 1.0 is the rim, smaller is inward.

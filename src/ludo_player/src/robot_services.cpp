@@ -32,7 +32,7 @@ namespace
 {
 // Clear distance between the inner pad faces, in millimetres. Edit each pose independently.
 constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_POSE_GAPS_MM{{
-    {"open_piece", 16.0}, // used to be 20, but in crowded areas it's too much
+    {"open_piece", 16.0}, // 14: used to be 20, but in crowded areas it's too much
     {"open_dice", 30.0},
     {"close_piece", 8.0},
     {"close_dice", 15.0},
@@ -40,7 +40,7 @@ constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_POSE_GAPS_MM{{
 }};
 
 constexpr double DICE_RELEASE_HEIGHT_OFFSET_M = 0.15;
-constexpr double PIECE_TRANSFER_RADIUS_SCALE = 0.70;
+constexpr double PIECE_TRANSFER_RADIUS_SCALE = 0.50;
 
 std::string describe_piece_pose(const std::string& stage_description, const geometry_msgs::msg::Point& position_m,
                                 double gripper_tilt_radians)
@@ -554,6 +554,9 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         // Preserve the fixed-base exemption configured by Scene::initialize().
         piece_move_collisions.setEntry(collision_object_id, "link1", true);
     }
+    // Piece rows update symmetric pairs too; keep their wall contacts ignored.
+    piece_move_collisions.setEntry(BOARD_SIDE_WALL_ID, true);
+    piece_move_collisions.setDefaultEntry(BOARD_SIDE_WALL_ID, true);
     // Gripper contact is enabled separately by the stage below.
     motion->initial_planning_scene->getAllowedCollisionMatrixNonConst() = piece_move_collisions;
     if (!request.pieces.empty())
@@ -582,7 +585,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         motion->add_collision_propagator("Allow gripper contact", piece_move_collisions);
     motion->add_arm_propagator(task_container, "Approach pickup", lifted_joint_radians, 0.5, 0.1);
     motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.2, 0.2);
-    motion->add_piece_radius_propagator("Reduce piece radii to 70%",
+    motion->add_piece_radius_propagator("Reduce piece radii to 50%",
                                        PIECE_COLLISION_RADIUS_M * PIECE_TRANSFER_RADIUS_SCALE);
     motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01, true);
     if (!request.move_to_pickup_only)
@@ -596,6 +599,9 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     motion->add_piece_radius_propagator("Restore full piece radii", PIECE_COLLISION_RADIUS_M);
     if (!request.move_to_pickup_only)
     {
+        auto transfer_collisions = piece_move_collisions;
+        transfer_collisions.setEntry(BOARD_SIDE_WALL_ID, gripper_interface_.getLinkNames(), false);
+        motion->add_collision_propagator("Check board-side wall against gripper", transfer_collisions);
         motion->add_arm_propagator(task_container, "Move to destination", release_joint_radians, 0.1, 0.1, true);
         motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05, 0.05);

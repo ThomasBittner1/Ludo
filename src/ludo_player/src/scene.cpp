@@ -22,11 +22,16 @@ namespace ludo_player
 {
 namespace
 {
-constexpr double CEILING_HEIGHT_M = 0.38;
+constexpr double CEILING_HEIGHT_M = 0.4255;
 constexpr double CEILING_SIZE_M = 1.0;
 constexpr double CEILING_THICKNESS_M = 0.2;
 // The board is on -Y after rotating the mounted robot base by 180 degrees.
 constexpr double CEILING_MAX_Y_M = -0.01425;
+// The far board edge includes the same -12 mm Y offset as board_helpers.py.
+constexpr double BOARD_FAR_EDGE_Y_M = -0.31475;
+constexpr double BOARD_SIDE_WALL_WIDTH_M = 0.28;
+constexpr double BOARD_SIDE_WALL_THICKNESS_M = 0.02;
+constexpr double BOARD_SIDE_WALL_HEIGHT_M = 0.38;
 constexpr double PIECE_COLLISION_EXTRA_HEIGHT_M = 0.005;
 // Separate the colored overlay from the collision surface to prevent flickering.
 constexpr double SHORT_EXTENSION_VISUAL_OFFSET_M = 0.0001;
@@ -45,6 +50,9 @@ void configure_environment_collisions(collision_detection::AllowedCollisionMatri
                               false);
     collision_matrix.setEntry(TALL_BOWL_EXTENSION_ID, true);
     collision_matrix.setDefaultEntry(TALL_BOWL_EXTENSION_ID, true);
+    // Piece transfer enables wall contact checks for the gripper only.
+    collision_matrix.setEntry(BOARD_SIDE_WALL_ID, true);
+    collision_matrix.setDefaultEntry(BOARD_SIDE_WALL_ID, true);
 }
 
 std::vector<geometry_msgs::msg::Point>
@@ -94,6 +102,22 @@ moveit_msgs::msg::CollisionObject ceiling_object()
     ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
     ceiling.primitives[0].dimensions = {CEILING_SIZE_M, CEILING_SIZE_M, CEILING_THICKNESS_M};
     return ceiling;
+}
+
+moveit_msgs::msg::CollisionObject board_side_wall_object()
+{
+    moveit_msgs::msg::CollisionObject wall;
+    wall.id = BOARD_SIDE_WALL_ID;
+    wall.header.frame_id = "world";
+    wall.operation = wall.ADD;
+    wall.pose.position.y = BOARD_FAR_EDGE_Y_M - BOARD_SIDE_WALL_THICKNESS_M / 2;
+    wall.pose.position.z = BOARD_SIDE_WALL_HEIGHT_M / 2;
+    wall.pose.orientation.w = 1.0;
+    wall.primitives.resize(1);
+    wall.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
+    wall.primitives[0].dimensions = {
+        BOARD_SIDE_WALL_WIDTH_M, BOARD_SIDE_WALL_THICKNESS_M, BOARD_SIDE_WALL_HEIGHT_M};
+    return wall;
 }
 
 bool is_piece(const std::string& collision_object_id)
@@ -297,7 +321,7 @@ Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
 void Scene::initialize()
 {
     const auto ceiling = ceiling_object();
-    std::vector<moveit_msgs::msg::CollisionObject> initial_collision_objects{ceiling};
+    std::vector<moveit_msgs::msg::CollisionObject> initial_collision_objects{ceiling, board_side_wall_object()};
     // Clear the previous transfer floor and old bowl IDs if only this node was restarted.
     for (const auto& [collision_object_id, object] :
          planning_scene_interface_.getObjects({TRANSFER_FLOOR_ID, "ludo_box", "ludo_box_extension"}))
@@ -307,7 +331,7 @@ void Scene::initialize()
         initial_collision_objects.push_back(removal);
     }
     if (!planning_scene_interface_.applyCollisionObjects(initial_collision_objects))
-        throw std::runtime_error("Could not initialize the collision ceiling.");
+        throw std::runtime_error("Could not initialize the collision ceiling and board-side wall.");
 
     auto collision_matrix_request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     collision_matrix_request->components.components =
@@ -437,6 +461,8 @@ planning_scene::PlanningScenePtr Scene::environment_scene(const moveit::core::Ro
     auto environment_planning_scene = std::make_shared<planning_scene::PlanningScene>(robot_model);
     if (!environment_planning_scene->processCollisionObjectMsg(ceiling_object()))
         throw std::runtime_error("Could not construct the planning ceiling.");
+    if (!environment_planning_scene->processCollisionObjectMsg(board_side_wall_object()))
+        throw std::runtime_error("Could not construct the planning board-side wall.");
     auto& collision_matrix = environment_planning_scene->getAllowedCollisionMatrixNonConst();
     configure_environment_collisions(collision_matrix);
     return environment_planning_scene;
@@ -699,6 +725,23 @@ void Scene::publish_environment_markers()
     ceiling_marker.color.b = 1.0;
     ceiling_marker.color.a = 0.2;
     environment_markers.markers.push_back(ceiling_marker);
+    // Keep the transfer-only wall visible while its collision checks are disabled.
+    const auto wall = board_side_wall_object();
+    visualization_msgs::msg::Marker wall_marker;
+    wall_marker.header = ceiling_marker.header;
+    wall_marker.ns = "board_side_wall";
+    wall_marker.id = 0;
+    wall_marker.type = wall_marker.CUBE;
+    wall_marker.action = wall_marker.ADD;
+    wall_marker.pose = wall.pose;
+    wall_marker.scale.x = wall.primitives[0].dimensions[0];
+    wall_marker.scale.y = wall.primitives[0].dimensions[1];
+    wall_marker.scale.z = wall.primitives[0].dimensions[2];
+    wall_marker.color.r = 1.0;
+    wall_marker.color.g = 0.4;
+    wall_marker.color.b = 0.1;
+    wall_marker.color.a = 0.3;
+    environment_markers.markers.push_back(wall_marker);
     environment_marker_publisher_->publish(environment_markers);
 }
 }  // namespace ludo_player

@@ -135,22 +135,6 @@ class BoardWindow(board_preview.BoardWindow):
         self.winner_announcement_timer.setInterval(2000)
         self.winner_announcement_timer.timeout.connect(self.finish_winner_announcement)
         self.set_game_state(self.state.value)
-        current_panel = QtWidgets.QGroupBox("Motor current (mA)")
-        current_layout = QtWidgets.QHBoxLayout(current_panel)
-        self.motor_current_labels = {}
-        for joint, name in ros_scene.MOTOR_LABELS:
-            label = QtWidgets.QLabel(f"{name}: unavailable")
-            current_layout.addWidget(label)
-            self.motor_current_labels[joint] = label
-        self.controls_layout.addWidget(current_panel)
-        temperature_panel = QtWidgets.QGroupBox("Motor temperature (°C)")
-        temperature_layout = QtWidgets.QHBoxLayout(temperature_panel)
-        self.motor_temperature_labels = {}
-        for joint, name in ros_scene.MOTOR_LABELS:
-            label = QtWidgets.QLabel(f"{name}: unavailable")
-            temperature_layout.addWidget(label)
-            self.motor_temperature_labels[joint] = label
-        self.controls_layout.addWidget(temperature_panel)
         telemetry_recording_path = monitor.create_recording_path()
         self.telemetry_recorder = monitor.TelemetryRecorder(telemetry_recording_path, self)
         self.monitor_window = monitor.MonitorWindow(
@@ -160,7 +144,8 @@ class BoardWindow(board_preview.BoardWindow):
         self.telemetry_recorder.recording_failed.connect(self.monitor_window.show_recording_error)
         self.telemetry_recorder.recording_failed.connect(self.append_service_message)
         self.telemetry_recorder.start()
-        self.source_video_recorders = [
+        self.dice_roll_image_recorder = None
+        self.source_recorders = [
             source_video.SourceVideoRecorder(
                 telemetry_recording_path, self.telemetry_recorder.recording_start_timestamp,
                 self.source.capture, "board", self),
@@ -168,7 +153,7 @@ class BoardWindow(board_preview.BoardWindow):
                 telemetry_recording_path, self.telemetry_recorder.recording_start_timestamp,
                 self.dice_window.source.capture, "dice", self),
         ]
-        for recorder in self.source_video_recorders:
+        for recorder in self.source_recorders:
             recorder.message.connect(self.append_service_message)
             recorder.failed.connect(self.append_service_message)
             recorder.failed.connect(self.monitor_window.show_video_recording_error)
@@ -232,13 +217,6 @@ class BoardWindow(board_preview.BoardWindow):
             motor_currents_ma, motor_temperatures_celsius,
             game_state=self.state.value, current_player=self.current_player)
         self.monitor_window.append_sample(motor_sample)
-        for joint, name in ros_scene.MOTOR_LABELS:
-            motor_current_ma = motor_currents_ma.get(joint)
-            current_text = "unavailable" if has_no_value(motor_current_ma) else f"{motor_current_ma:+.0f} mA"
-            self.motor_current_labels[joint].setText(f"{name}: {current_text}")
-            motor_temperature_celsius = motor_temperatures_celsius.get(joint)
-            temperature_text = "unavailable" if has_no_value(motor_temperature_celsius) else f"{motor_temperature_celsius:.0f} °C"
-            self.motor_temperature_labels[joint].setText(f"{name}: {temperature_text}")
 
     def synchronize_motion_safety(self):
         """Stop game sequencing on a robot-side trip; reset leaves restart to the user."""
@@ -325,17 +303,46 @@ class BoardWindow(board_preview.BoardWindow):
         self.service_log_window.activateWindow()
 
     def set_state(self, state):
+        state_changed = self.state is not state
+        if state_changed:
+            self.stop_dice_roll_image_recording()
         self.state = state
         self.set_game_state(state.value)
         self.dice_window.set_game_state(state.value)
         player_text = self.current_player.upper() if has_value(self.current_player) else ""
         if state is State.rolling_dice:
+            if state_changed:
+                self.start_dice_roll_image_recording()
             self.lcd_display.submit("border", "lines")
             self.lcd_display.submit("reveal_text", ((player_text, "rolling dice.."), 1, 0))
         elif state is State.moving_piece:
             self.lcd_display.submit("reveal_text", ((player_text, "moving piece.."), 1, None))
         elif state is State.resetting_game:
             self.lcd_display.submit("reveal_text", (("", "resetting game.."), 1, None))
+
+    def start_dice_roll_image_recording(self):
+        recording_directory = pathlib.Path(__file__).resolve().parent / "clear_board_images"
+        recorder = source_video.DiceRollImageRecorder(
+            recording_directory, time.monotonic(), self.source.capture, self)
+        self.dice_roll_image_recorder = recorder
+        self.source_recorders.append(recorder)
+        recorder.message.connect(self.append_service_message)
+        recorder.failed.connect(self.append_service_message)
+        recorder.finished.connect(lambda: self.release_dice_roll_image_recorder(recorder))
+        recorder.start()
+
+    def stop_dice_roll_image_recording(self):
+        if has_value(self.dice_roll_image_recorder):
+            self.dice_roll_image_recorder.requestInterruption()
+            self.dice_roll_image_recorder = None
+
+    def release_dice_roll_image_recorder(self, recorder):
+        if self.dice_roll_image_recorder is recorder:
+            self.dice_roll_image_recorder = None
+        self.source_recorders.remove(recorder)
+        if recorder.saved_frame_counter == 0:
+            self.append_service_message(f"No board camera frames recorded for {recorder.image_directory}.")
+        recorder.deleteLater()
 
     def create_menus(self):
         value = self.saved_settings.get("show_model", True)
@@ -548,6 +555,7 @@ class BoardWindow(board_preview.BoardWindow):
         self.show_status_message(f"Continuing {self.current_player.capitalize()}'s turn with dice value {self.dice_value}.")
 
     def restore_idle_controls(self, message):
+        self.stop_dice_roll_image_recording()
         self.cancel_queued_piece_moves()
         self.awaiting_first_roll_after_reset = False
         self.discard_piece_plans()
@@ -1455,16 +1463,17 @@ class BoardWindow(board_preview.BoardWindow):
                                    setup.piece_detection.COLOR_BGR[color], 2, cv2.LINE_AA, shift=1)
         return result
 
-    def stop_source_video_recording(self):
-        for recorder in self.source_video_recorders:
+    def stop_source_recording(self):
+        for recorder in self.source_recorders:
             recorder.requestInterruption()
         recording_stopped = True
-        for recorder in self.source_video_recorders:
+        for recorder in self.source_recorders:
             if not recorder.stop():
                 recording_stopped = False
         return recording_stopped
 
     def closeEvent(self, event):
+        self.stop_dice_roll_image_recording()
         self.cancel_queued_piece_moves()
         self.winner_announcement_timer.stop()
         self.motor_feedback_update_timer.stop()
@@ -1473,10 +1482,10 @@ class BoardWindow(board_preview.BoardWindow):
         self.discard_next_dice_plan()
         self.lcd_display.requestInterruption()
         if self.lcd_display.wait(6500):
-            source_videos_stopped = self.stop_source_video_recording()
+            source_recordings_stopped = self.stop_source_recording()
             telemetry_stopped = self.telemetry_recorder.stop_recording()
             monitor_stopped = self.monitor_window.finish_recording()
-            if source_videos_stopped and telemetry_stopped and monitor_stopped:
+            if source_recordings_stopped and telemetry_stopped and monitor_stopped:
                 self.monitor_window.close()
                 for saved_window in self.monitor_window.saved_recording_windows:
                     saved_window.close()

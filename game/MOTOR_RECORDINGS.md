@@ -52,6 +52,18 @@ and video part number. Longer sessions add `monitor.part002.mp4`,
 `board.part002.mp4`, `dice.part002.mp4`, and later numbered parts as needed.
 The board and dice recorders use the camera streams already opened by the game.
 
+Each entry into `rolling_dice` also saves raw board-camera training images as lossless
+PNGs at up to 15 frames per second. Each roll gets a folder named after its local
+start time, such as `game/clear_board_images/2026_12_13__10_01_33/`. Images use
+that folder's timestamp followed by a frame number starting at zero:
+`2026_12_13__10_01_33_0.png`, `2026_12_13__10_01_33_1.png`, and so on. If the timestamp
+is already used, microseconds are appended with an underscore to keep the folder
+and image names unique. Training folders contain PNG images only.
+Capture includes the whole rolling state, including planning waits, and ends when
+that state ends, the game stops after an error, or the game window closes. Pausing
+or hiding a preview keeps the same sequence recording from the camera, without
+detection overlays. Images are written in a background thread.
+
 Recording automatically starts a new MP4 after at most 11 hours 59 minutes of
 capture or encoded video. The game, camera recording, sensor CSV, and session clock
 continue across the boundary. The standalone viewer treats all parts as one
