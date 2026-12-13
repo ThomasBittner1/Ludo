@@ -255,6 +255,8 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
             marker = self.image.marker_at(image_position)
             delete = menu.addAction("delete marker") if marker is not None else None
             if delete is not None:
+                marker_position_m = board_helpers.FIELD_POSITIONS[marker.record["field_id"]]
+                add_move_action("move to marker", lambda: self.move_robot_to(marker_position_m), True)
                 menu.addSeparator()
             projection = self.image.projection
             field = self.image.field_at(image_position)

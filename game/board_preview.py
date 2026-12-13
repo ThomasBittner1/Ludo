@@ -120,6 +120,9 @@ def make_preview(frame, matches, camera_matrix, distortion,
                 x, y = point.round().astype(int)
                 size = board_helpers.OFFSET_MARKER_HALF_SIZE
                 cv2.rectangle(preview, (x - size, y - size), (x + size, y + size), (0, 0, 0), cv2.FILLED)
+                joint_offsets_text = "(" + ",".join(
+                    f"{record['joint_offsets_deg'][joint_name]:.2f}" for joint_name in board_helpers.ARM_JOINTS) + ")"
+                preview_dialog.draw_label(preview, joint_offsets_text, (x + size + 5, y - size - 5))
                 offset_marker_views.append(board_helpers.OffsetMarker(record, numpy.array([x, y])))
     if offset_markers is not None:
         offset_markers[:] = offset_marker_views

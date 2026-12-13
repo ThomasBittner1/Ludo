@@ -85,6 +85,8 @@ using the same piece, HSV, blob, and pip controls as `board_calibrate.py` and
 These windows follow the Monitor's shared playback, timeline, and plot cursor.
 Press **Space** in either calibration window to toggle shared playback. While paused,
 **Left/Right** steps that camera one frame and moves the shared session cursor.
+Pausing preserves detected pips. Seeking or changing dice-detection sliders rebuilds
+stability from preceding recorded frames, using their original session timestamps.
 Recorded calibration never connects to the robot or requests movement.
 
 Older recordings without video still show their sensor curves and events.

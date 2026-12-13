@@ -31,6 +31,22 @@ constexpr double PIECE_COLLISION_EXTRA_HEIGHT_M = 0.005;
 // Separate the colored overlay from the collision surface to prevent flickering.
 constexpr double SHORT_EXTENSION_VISUAL_OFFSET_M = 0.0001;
 
+void configure_environment_collisions(collision_detection::AllowedCollisionMatrix& collision_matrix)
+{
+    // Every task scene must retain the same baseline as startup, including
+    // permissions for bowl objects that may be added after a piece task ends.
+    collision_matrix.setEntry("link1", true);
+    collision_matrix.setDefaultEntry("link1", true);
+    collision_matrix.setDefaultEntry("ludo_bowl", false);
+    collision_matrix.setEntry("ludo_bowl", std::vector<std::string>{"link1", "link2", "link3"}, true);
+    collision_matrix.setEntry("ludo_bowl",
+                              std::vector<std::string>{"link4", "link5", "gripper_left_link", "gripper_right_link",
+                                                       "gripper_left_pad", "gripper_right_pad"},
+                              false);
+    collision_matrix.setEntry(TALL_BOWL_EXTENSION_ID, true);
+    collision_matrix.setDefaultEntry(TALL_BOWL_EXTENSION_ID, true);
+}
+
 std::vector<geometry_msgs::msg::Point>
 short_extension_marker_points(const moveit_msgs::msg::CollisionObject& bowl_collision_object, double rim_height_m)
 {
@@ -306,9 +322,7 @@ void Scene::initialize()
     }
     collision_detection::AllowedCollisionMatrix collision_matrix(
         collision_matrix_future.get()->scene.allowed_collision_matrix);
-    // link1 is fixed to world: ignore it for existing pairs and future objects.
-    collision_matrix.setEntry("link1", true);
-    collision_matrix.setDefaultEntry("link1", true);
+    configure_environment_collisions(collision_matrix);
     // Pieces and their floor are ignored unless a piece task enables their checks.
     auto collision_object_ids = planning_scene_interface_.getKnownObjectNames();
     for (const auto& [collision_object_id, attachment] : planning_scene_interface_.getAttachedObjects())
@@ -321,16 +335,6 @@ void Scene::initialize()
         collision_matrix.setEntry(collision_object_id, true);
         collision_matrix.setDefaultEntry(collision_object_id, true);
     }
-    // The whole bowl, including its extension, checks only the final arm sections.
-    collision_matrix.setDefaultEntry("ludo_bowl", false);
-    collision_matrix.setEntry("ludo_bowl", std::vector<std::string>{"link1", "link2", "link3"}, true);
-    collision_matrix.setEntry("ludo_bowl",
-                              std::vector<std::string>{"link4", "link5", "gripper_left_link", "gripper_right_link",
-                                                       "gripper_left_pad", "gripper_right_pad"},
-                              false);
-    // The separate tall arc is enabled only for the pads during transfer.
-    collision_matrix.setEntry(TALL_BOWL_EXTENSION_ID, true);
-    collision_matrix.setDefaultEntry(TALL_BOWL_EXTENSION_ID, true);
     moveit_msgs::msg::PlanningScene collision_scene_diff;
     collision_scene_diff.is_diff = true;
     collision_matrix.getMessage(collision_scene_diff.allowed_collision_matrix);
@@ -434,8 +438,7 @@ planning_scene::PlanningScenePtr Scene::environment_scene(const moveit::core::Ro
     if (!environment_planning_scene->processCollisionObjectMsg(ceiling_object()))
         throw std::runtime_error("Could not construct the planning ceiling.");
     auto& collision_matrix = environment_planning_scene->getAllowedCollisionMatrixNonConst();
-    collision_matrix.setEntry("link1", true);
-    collision_matrix.setDefaultEntry("link1", true);
+    configure_environment_collisions(collision_matrix);
     return environment_planning_scene;
 }
 
@@ -473,10 +476,6 @@ planning_scene::PlanningScenePtr Scene::dice_scene(const moveit::core::RobotMode
     {
         throw std::runtime_error("Cannot load bowl collisions from " + bowl_yaml_path_ + ": " + error.what());
     }
-    auto& collision_matrix = dice_planning_scene->getAllowedCollisionMatrixNonConst();
-    collision_matrix.setEntry("ludo_bowl", std::vector<std::string>{"link1", "link2", "link3"}, true);
-    collision_matrix.setEntry(TALL_BOWL_EXTENSION_ID, true);
-    collision_matrix.setDefaultEntry(TALL_BOWL_EXTENSION_ID, true);
     return dice_planning_scene;
 }
 

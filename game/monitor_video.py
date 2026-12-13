@@ -192,11 +192,21 @@ class VideoReader(FrameWorker):
         self.part_first_frame_indices = part_first_frame_indices
         self.seek_condition = threading.Condition()
         self.requested_frame_index = None
+        self.requested_first_frame_index = None
+        self.latest_frame_batch_data = None
 
-    def request_frame(self, frame_index):
+    def request_frame(self, frame_index, *, first_frame_index=None):
         with self.seek_condition:
             self.requested_frame_index = frame_index
+            self.requested_first_frame_index = frame_index if first_frame_index is None else first_frame_index
+            with self.frame_lock:
+                self.latest_frame_batch_data = None
             self.seek_condition.notify()
+
+    def latest_frames(self):
+        with self.frame_lock:
+            frame_batch = self.latest_frame_batch_data
+        return frame_batch
 
     def stop(self):
         self.requestInterruption()
@@ -213,29 +223,42 @@ class VideoReader(FrameWorker):
                 with self.seek_condition:
                     self.seek_condition.wait_for(
                         lambda: self.requested_frame_index is not None or self.isInterruptionRequested())
-                    frame_index = self.requested_frame_index
+                    target_frame_index = self.requested_frame_index
+                    first_frame_index = self.requested_first_frame_index
                     self.requested_frame_index = None
-                if frame_index is not None and not self.isInterruptionRequested():
-                    part_index = int(numpy.searchsorted(self.part_first_frame_indices, frame_index, side="right")) - 1
-                    part_number = part_index + 1
-                    if part_number != opened_part_number:
-                        if capture is not None:
-                            capture.release()
-                        part_path = video_part_path(self.video_path, part_number)
-                        capture = cv2.VideoCapture(str(part_path))
-                        if not capture.isOpened():
-                            raise OSError(
-                                f"Cannot open saved video {part_path.name}. Finish recording before opening it separately.")
-                        opened_part_number = part_number
-                        last_decoded_frame_index = -1
-                    part_frame_index = frame_index - int(self.part_first_frame_indices[part_index])
-                    if frame_index != last_decoded_frame_index + 1:
-                        capture.set(cv2.CAP_PROP_POS_FRAMES, part_frame_index)
-                    success, frame = capture.read()
-                    if not success:
-                        raise OSError(f"Cannot decode recorded video frame {frame_index}.")
-                    last_decoded_frame_index = frame_index
-                    self.publish_frame(frame_index, self.frame_times_seconds[frame_index], frame)
+                if target_frame_index is not None and not self.isInterruptionRequested():
+                    decoded_frames = []
+                    for frame_index in range(first_frame_index, target_frame_index + 1):
+                        with self.seek_condition:
+                            newer_request_pending = self.requested_frame_index is not None
+                        if self.isInterruptionRequested() or newer_request_pending:
+                            break
+                        part_index = int(numpy.searchsorted(self.part_first_frame_indices, frame_index, side="right")) - 1
+                        part_number = part_index + 1
+                        if part_number != opened_part_number:
+                            if capture is not None:
+                                capture.release()
+                            part_path = video_part_path(self.video_path, part_number)
+                            capture = cv2.VideoCapture(str(part_path))
+                            if not capture.isOpened():
+                                raise OSError(
+                                    f"Cannot open saved video {part_path.name}. Finish recording before opening it separately.")
+                            opened_part_number = part_number
+                            last_decoded_frame_index = -1
+                        part_frame_index = frame_index - int(self.part_first_frame_indices[part_index])
+                        if frame_index != last_decoded_frame_index + 1:
+                            capture.set(cv2.CAP_PROP_POS_FRAMES, part_frame_index)
+                        success, frame = capture.read()
+                        if not success:
+                            raise OSError(f"Cannot decode recorded video frame {frame_index}.")
+                        last_decoded_frame_index = frame_index
+                        decoded_frames.append((frame_index, self.frame_times_seconds[frame_index], frame))
+                    with self.seek_condition:
+                        if (self.requested_frame_index is None and decoded_frames
+                                and decoded_frames[-1][0] == target_frame_index and not self.isInterruptionRequested()):
+                            with self.frame_lock:
+                                self.latest_frame_data = decoded_frames[-1]
+                                self.latest_frame_batch_data = tuple(decoded_frames)
         except (OSError, cv2.error) as error:
             self.failed.emit(str(error))
         finally:

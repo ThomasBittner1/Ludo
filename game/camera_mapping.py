@@ -31,8 +31,14 @@ def draw_pose_overlay(image, base_corners, pose, camera_matrix, distortion, axis
     if projected_pixels is not None and (numpy.abs(projected_pixels).max() <= 10000000.0):
         cv2.polylines(image, [projected_pixels[:4].reshape(4, 2).round().astype(numpy.int32)],
                       True, (0, 255, 0), 3, cv2.LINE_AA)
-        rotation_vector, translation_vector_m, _error = pose
-        cv2.drawFrameAxes(image, camera_matrix, distortion, rotation_vector, translation_vector_m, axis_length, 3)
+        height_px, width_px = image.shape[:2]
+        axis_origin_px = tuple(projected_pixels[4].round().astype(int))
+        for axis_endpoint_px, axis_color in zip(projected_pixels[5:], ((0, 0, 255), (0, 255, 0), (255, 0, 0))):
+            axis_endpoint_px = tuple(axis_endpoint_px.round().astype(int))
+            axis_visible, clipped_origin_px, clipped_endpoint_px = cv2.clipLine(
+                (0, 0, width_px, height_px), axis_origin_px, axis_endpoint_px)
+            if axis_visible:
+                cv2.line(image, clipped_origin_px, clipped_endpoint_px, axis_color, 3, cv2.LINE_AA)
 
 
 def position_on_plane(center, pose, camera_matrix, distortion, height):

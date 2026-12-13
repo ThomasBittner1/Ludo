@@ -9,6 +9,7 @@ from PyQt5 import QtWidgets
 
 import board_calibrate
 import dice_calibrate
+import hough_preview
 import monitor_video
 import recording_paths
 import ros_scene
@@ -52,6 +53,12 @@ class RecordedCalibrationControls:
             self.pause_changed.emit(self.paused)
             self.update_menu_state()
 
+    def on_pause_changed(self, _paused):
+        # Recorded observations keep their timestamps and detection history while paused.
+        self.last_frame_timestamp = time.perf_counter()
+        self.preview_dirty = True
+        self.update_menu_state()
+
     def show_recorded_frame(self, frame, observation_sequence, observation_timestamp, *, reset_detection):
         self.sequence = observation_sequence
         self.frame = frame
@@ -80,6 +87,15 @@ class RecordedBoardCalibrationWindow(RecordedCalibrationControls, board_calibrat
 class RecordedDiceCalibrationWindow(RecordedCalibrationControls, dice_calibrate.DiceCalibrationWindow):
     """The dice calibration UI driven by saved camera frames."""
 
+    def update_hough_preview(self):
+        if (self.frame is not None and self.source.detection_settings_at_request is not None
+                and self.hough_preview.settings != self.source.detection_settings_at_request):
+            self.source.replay_detection_history()
+            detection_updated = False
+        else:  # Ordinary playback and redraws use the same detector as live calibration.
+            detection_updated = super().update_hough_preview()
+        return detection_updated
+
 
 class RecordedCameraSource(QtCore.QObject):
     failed = QtCore.pyqtSignal(str)
@@ -102,6 +118,7 @@ class RecordedCameraSource(QtCore.QObject):
         self.observation_clock_origin_timestamp = time.monotonic()
         self.requested_elapsed_seconds = 0.0
         self.reset_detection_before_frame = True
+        self.detection_settings_at_request = None
         self.frame_update_timer = QtCore.QTimer(self)
         self.frame_update_timer.setInterval(33)
         self.frame_update_timer.timeout.connect(self.update_frame)
@@ -132,14 +149,33 @@ class RecordedCameraSource(QtCore.QObject):
                 self.frame_times_seconds, self.requested_elapsed_seconds, side="right")) - 1
             frame_index = max(0, min(frame_index, len(self.frame_times_seconds) - 1))
             if frame_index != self.last_requested_frame_index:
-                if (not self.playback_running or frame_index < self.last_requested_frame_index
+                if (frame_index != self.last_requested_frame_index + 1
                         or (self.last_requested_frame_index >= 0
                             and self.frame_times_seconds[frame_index]
-                            - self.frame_times_seconds[self.last_requested_frame_index] > 1.0)):
+                            - self.frame_times_seconds[self.last_requested_frame_index] > hough_preview.MAX_FRAME_GAP_SECONDS)):
                     self.reset_detection_before_frame = True
                 self.last_requested_frame_index = frame_index
-                self.worker.request_frame(frame_index)
+                self.request_selected_frame()
             self.update_time_label()
+
+    def request_selected_frame(self):
+        first_frame_index = self.last_requested_frame_index
+        if self.camera_name == "dice":
+            settings = self.window.hough_preview.settings
+            self.detection_settings_at_request = dict(settings)
+            if self.reset_detection_before_frame:
+                history_duration_seconds = ((settings["blob_stable_time_ms"] + settings["dice_count_lookback_ms"]) / 1000
+                                            + hough_preview.MAX_FRAME_GAP_SECONDS)
+                history_cutoff_timestamp = self.frame_times_seconds[self.last_requested_frame_index] - history_duration_seconds
+                first_frame_index = max(0, int(numpy.searchsorted(
+                    self.frame_times_seconds, history_cutoff_timestamp, side="right")) - 1)
+        self.worker.request_frame(self.last_requested_frame_index, first_frame_index=first_frame_index)
+
+    def replay_detection_history(self):
+        if not self.closed and not self.playback_failed and self.last_requested_frame_index >= 0:
+            self.reset_detection_before_frame = True
+            self.last_displayed_frame_index = -1
+            self.request_selected_frame()
 
     def request_adjacent_frame(self, direction):
         if direction not in (-1, 1):
@@ -167,16 +203,16 @@ class RecordedCameraSource(QtCore.QObject):
             self.window.recording_time_label.setText(f"Session time: {requested_time} · Loading frame…")
 
     def update_frame(self):
-        frame_data = self.worker.latest_frame() if self.worker is not None else None
-        if (not self.closed and frame_data is not None
-                and frame_data[0] == self.last_requested_frame_index
-                and frame_data[0] != self.last_displayed_frame_index):
-            self.last_displayed_frame_index = frame_data[0]
-            self.observation_sequence += 1
-            self.window.show_recorded_frame(
-                frame_data[2], self.observation_sequence,
-                self.observation_clock_origin_timestamp + frame_data[1],
-                reset_detection=self.reset_detection_before_frame)
+        frame_batch = self.worker.latest_frames() if self.worker is not None else None
+        if (not self.closed and frame_batch
+                and frame_batch[-1][0] == self.last_requested_frame_index
+                and frame_batch[-1][0] != self.last_displayed_frame_index):
+            for frame_index, elapsed_seconds, frame in frame_batch:
+                self.observation_sequence += 1
+                self.window.show_recorded_frame(
+                    frame, self.observation_sequence, self.observation_clock_origin_timestamp + elapsed_seconds,
+                    reset_detection=self.reset_detection_before_frame and frame_index == frame_batch[0][0])
+            self.last_displayed_frame_index = frame_batch[-1][0]
             self.reset_detection_before_frame = False
             self.update_time_label()
 

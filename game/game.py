@@ -41,6 +41,7 @@ import lcd_worker
 BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_game_preview.json"
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_game_preview.json"
 PIECES_PER_COLOR = 4
+MOVE_PIECE_OUT_OF_HOME_WHEN_NO_PIECES_OUT = True
 FIX_PIECE_THRESHOLD_MM = 8.0
 MODEL_CIRCLE_RADIUS_PX = 4.5
 PREPLAN_POSITION_TOLERANCE_MM = 3.0
@@ -450,14 +451,21 @@ class BoardWindow(board_preview.BoardWindow):
                                         self.winner_announcement_timer.stop()
                                         self.operation_result_counter_before_roll = None
                                         self.state_machine_timer.stop()
-                                        reset_choice = QtWidgets.QMessageBox.question(
-                                            self, "Reset game", "Move all pieces to their own home areas before starting?",
-                                            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
-                                            QtWidgets.QMessageBox.No)
-                                        if reset_choice == QtWidgets.QMessageBox.Yes:
-                                            self.start_game_reset()
-                                        else:  # Keep the observed game positions and center them as usual.
+                                        all_pieces_in_home_areas = all(
+                                            field_index < 0 or field_index in HOME_FIELDS[color]
+                                            for color, field_indices in self.piece_fields_by_color.items()
+                                            for field_index in field_indices)
+                                        if all_pieces_in_home_areas:
                                             self.start_piece_correction()
+                                        else:  # Offer a reset when at least one piece is outside its own home area.
+                                            reset_choice = QtWidgets.QMessageBox.question(
+                                                self, "Reset game", "Move all pieces to their own home areas before starting?",
+                                                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                                                QtWidgets.QMessageBox.No)
+                                            if reset_choice == QtWidgets.QMessageBox.Yes:
+                                                self.start_game_reset()
+                                            else:  # Keep the observed game positions and center them as usual.
+                                                self.start_piece_correction()
                                     else:  # No tilt tables or pending tilt-table request are available.
                                         self.show_status_message(self.sender.ros_initialization_error or self.sender.tilt_table_status_message)
                                 else:  # Wait for the current robot request before initializing.
@@ -930,8 +938,11 @@ class BoardWindow(board_preview.BoardWindow):
                       if field >= 0 and field not in FINISH_FIELDS[color]]
         if not candidates:
             raise RuntimeError(f"No unfinished {color} piece has a known field. Update the model and initialize again.")
+        can_leave_home = dice_value == 6 or (
+            MOVE_PIECE_OUT_OF_HOME_WHEN_NO_PIECES_OUT
+            and not any(field_index in MAIN_PATH_FIELDS for field_index in self.piece_fields_by_color[color]))
         candidates = [(index, field) for index, field in candidates
-                      if field not in HOME_FIELDS[color] or dice_value == 6]
+                      if field not in HOME_FIELDS[color] or can_leave_home]
         if START_FIELDS[color] in self.piece_fields_by_color[color]:
             candidates = [(index, field) for index, field in candidates if field not in HOME_FIELDS[color]]
         piece_by_occupied_field = {
