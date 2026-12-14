@@ -6,7 +6,7 @@
   ],
   "scroll_position": [
     0,
-    665
+    676
   ],
   "display_state": {
     "always_calculate": false,
@@ -33,7 +33,7 @@
       "green": 0,
       "red": 0
     },
-    "active_color": "green",
+    "active_color": "yellow",
     "enabled_colors": {
       "yellow": true,
       "blue": true,
@@ -41,7 +41,12 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAADBAAAAUwAAC/YAAAfPAAAAwQAAAJ0AAAv2AAAHzwAAAAAAAAAADwAAAADBAAAAnQAAC/YAAAfP",
+  "window_geometry": "AdnQywADAAAAAAD7AAAAcgAADDAAAAfuAAAA+wAAALwAAAwwAAAH7gAAAAAAAAAADwAAAAD7AAAAvAAADDAAAAfu",
   "zoom_scale": 1.4641000000000033,
-  "splitter_state": "AAAA/wAAAAEAAAACAAAFvQAAA58B/////wEAAAABAA=="
+  "splitter_state": "AAAA/wAAAAEAAAACAAAFvQAAA58B/////wEAAAABAA==",
+  "key_image_paths": [
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__15_43_54/2026_12_13__15_43_54_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__16_11_24/2026_12_13__16_11_24_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_14__05_24_07/2026_12_14__05_24_07_0.png"
+  ]
 }

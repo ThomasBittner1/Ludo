@@ -142,13 +142,13 @@ SHARED_SLIDER_GROUPS = (
 )
 DEFAULT_GROUP_COUNT = 1
 MAX_GROUP_COUNT = 4
-GROUP_SPECS = {spec.key: spec for _, group in (*COLOR_RANGE_GROUPS.values(), *COLOR_SLIDER_GROUPS)
-               for spec in group}
+GROUP_SPECS = {spec.key: spec for _, group in COLOR_RANGE_GROUPS.values() for spec in group}
+COLOR_SPECS = {spec.key: spec for _, group in COLOR_SLIDER_GROUPS for spec in group}
 SHARED_SPECS = {spec.key: spec for _, group in SHARED_SLIDER_GROUPS for spec in group}
 
 
 def default_settings():
-    settings = {"version": 2, "colors": {}}
+    settings = {"version": 3, "colors": {}}
     hsv_ranges = {
         "yellow": (20, 40, 80, 255, 70, 255),
         "blue": (95, 130, 70, 255, 50, 255),
@@ -161,11 +161,11 @@ def default_settings():
         )
         group_values.update(
             enabled=True, color_space="hsv", **LAB_DEFAULTS,
-            min_area=75, max_area=3000, min_circularity=0,
         )
         settings["colors"][color] = dict(
             group_count=DEFAULT_GROUP_COUNT,
             groups=[dict(group_values) for _group_index in range(MAX_GROUP_COUNT)],
+            min_area=75, max_area=3000, min_circularity=0,
             opening_radius=1, closing_radius=1, blur_kernel=5,
             axis_angle_step=5, axis_offset_percent=8, axis_profile_weight=0.25,
             base_offset_percent=50,
@@ -223,7 +223,7 @@ def validate_slider_values(values, specs, settings_location):
 
 
 def validate_group_settings(group_values, settings_location):
-    """Validate one independently enabled color range and its contour filters."""
+    """Validate one independently enabled color range."""
     if not isinstance(group_values, dict):
         raise ValueError(f"{settings_location} must be a settings object.")
     group_values = {"enabled": True, "color_space": "hsv", **LAB_DEFAULTS, **group_values}
@@ -234,7 +234,7 @@ def validate_group_settings(group_values, settings_location):
         raise ValueError(f"{settings_location}.color_space must be hsv, lab or hsv*lab.")
     normalized_values = validate_slider_values(group_values, GROUP_SPECS, settings_location)
     for lower, upper in (
-        ("s_min", "s_max"), ("v_min", "v_max"), ("min_area", "max_area"),
+        ("s_min", "s_max"), ("v_min", "v_max"),
         ("l_min", "l_max"), ("a_min", "a_max"), ("b_min", "b_max"),
     ):
         if normalized_values[lower] > normalized_values[upper]:
@@ -244,8 +244,8 @@ def validate_group_settings(group_values, settings_location):
 
 def validate_settings(settings):
     """Migrate old calibrations and reject invalid files before changing controls."""
-    if not isinstance(settings, dict) or settings.get("version") not in (1, 2):
-        raise ValueError("Expected a settings object with version 1 or 2.")
+    if not isinstance(settings, dict) or settings.get("version") not in (1, 2, 3):
+        raise ValueError("Expected a settings object with version 1, 2 or 3.")
     color_settings = settings.get("colors")
     if not isinstance(color_settings, dict):
         raise ValueError("Missing color settings.")
@@ -261,7 +261,8 @@ def validate_settings(settings):
             first_group_values = validate_group_settings(values, f"{color}.groups[0]")
             groups = [dict(first_group_values) for _group_index in range(MAX_GROUP_COUNT)]
             group_count = DEFAULT_GROUP_COUNT
-        else:  # Version 2 saves every group slot, including temporarily hidden groups.
+            contour_values = values
+        else:  # Group-based versions save every slot, including temporarily hidden groups.
             group_count = values.get("group_count")
             if type(group_count) is not int or not DEFAULT_GROUP_COUNT <= group_count <= MAX_GROUP_COUNT:
                 raise ValueError(f"{color}.group_count must be an integer from 1 to {MAX_GROUP_COUNT}.")
@@ -270,8 +271,16 @@ def validate_settings(settings):
                 raise ValueError(f"{color}.groups must contain {MAX_GROUP_COUNT} groups.")
             groups = [validate_group_settings(group_values, f"{color}.groups[{group_index}]")
                       for group_index, group_values in enumerate(saved_groups)]
+            if settings["version"] == 3:
+                contour_values = values
+            else:  # Promote Group 1's contour filters from the previous per-group format.
+                contour_values = saved_groups[0]
+        contour_values = validate_slider_values(contour_values, COLOR_SPECS, color)
+        if contour_values["min_area"] > contour_values["max_area"]:
+            raise ValueError(f"{color}.min_area must not exceed max_area.")
         colors[color] = {
             "group_count": group_count, "groups": groups,
+            **contour_values,
             **validate_slider_values(values, SHARED_SPECS, color),
         }
     # Shared mask cleanup, geometry and tracking use yellow's saved values for all colors.
@@ -279,7 +288,7 @@ def validate_settings(settings):
     for values in colors.values():
         values.update(shared_values)
     # Older files also stored display preferences; only calibration belongs here.
-    return {"version": 2, "colors": colors}
+    return {"version": 3, "colors": colors}
 
 
 def load_settings(path):
@@ -300,8 +309,8 @@ def save_settings(path, settings):
         temporary_path.unlink(missing_ok=True)
 
 
-def detect_group_pieces(frame, values, shared_values, *, region=None):
-    """Clean and filter one group before its mask is combined with other groups."""
+def create_group_mask(frame, values):
+    """Threshold one group's color ranges before combining the enabled masks."""
     color_space = values.get("color_space", "hsv")
     if color_space not in COLOR_SPACES:
         raise ValueError(f"Unknown color space: {color_space}")
@@ -323,16 +332,27 @@ def detect_group_pieces(frame, values, shared_values, *, region=None):
         # Normalize the product so matching pixels stay 255 rather than overflowing.
         mask = cv2.multiply(mask, lab_mask, scale=1 / 255) if color_space == "hsv*lab" else lab_mask
 
+    return mask
+
+
+def detect_pieces(frame, values, *, region=None):
+    """Combine enabled group masks, then clean and filter their contours once per color."""
+    combined_mask = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
+    for group_values in values["groups"][:values["group_count"]]:
+        if group_values["enabled"]:
+            combined_mask = cv2.bitwise_or(combined_mask, create_group_mask(frame, group_values))
+    mask = combined_mask
+
     if region is not None:
         mask = cv2.bitwise_and(mask, region)
     for key, operation in (
         ("opening_radius", cv2.MORPH_OPEN), ("closing_radius", cv2.MORPH_CLOSE),
     ):
-        radius = shared_values[key]
+        radius = values[key]
         if radius:
             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
             mask = cv2.morphologyEx(mask, operation, kernel)
-    mask = cv2.medianBlur(mask, shared_values["blur_kernel"])
+    mask = cv2.medianBlur(mask, values["blur_kernel"])
     if region is not None:
         mask = cv2.bitwise_and(mask, region)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -349,91 +369,6 @@ def detect_group_pieces(frame, values, shared_values, *, region=None):
         elif contour_area_px2 > values["max_area"]:
             oversized_contours.append(contour)
     return mask, accepted_contours, oversized_contours
-
-
-def contours_share_piece(first_contour_data, second_contour_data):
-    """Treat strong overlap as alternate masks of one piece, rather than neighbors."""
-    first_x_px, first_y_px, first_width_px, first_height_px = first_contour_data["bounds_px"]
-    second_x_px, second_y_px, second_width_px, second_height_px = second_contour_data["bounds_px"]
-    left_px = max(first_x_px, second_x_px)
-    top_px = max(first_y_px, second_y_px)
-    right_px = min(first_x_px + first_width_px, second_x_px + second_width_px)
-    bottom_px = min(first_y_px + first_height_px, second_y_px + second_height_px)
-    share_piece = False
-    if left_px < right_px and top_px < bottom_px:
-        first_overlap_mask = first_contour_data["mask"][
-            top_px - first_y_px:bottom_px - first_y_px, left_px - first_x_px:right_px - first_x_px]
-        second_overlap_mask = second_contour_data["mask"][
-            top_px - second_y_px:bottom_px - second_y_px, left_px - second_x_px:right_px - second_x_px]
-        overlap_area_px2 = cv2.countNonZero(cv2.bitwise_and(first_overlap_mask, second_overlap_mask))
-        smaller_area_px2 = min(first_contour_data["area_px2"], second_contour_data["area_px2"])
-        share_piece = overlap_area_px2 >= smaller_area_px2 * 0.5
-    return share_piece
-
-
-def merge_overlapping_piece_contours(contours):
-    """Union strongly overlapping accepted masks without joining touching neighbors."""
-    contour_clusters = []
-    for contour in contours:
-        x_px, y_px, width_px, height_px = cv2.boundingRect(contour)
-        contour_mask = numpy.zeros((height_px, width_px), dtype=numpy.uint8)
-        cv2.drawContours(contour_mask, [contour], -1, 255, cv2.FILLED, offset=(-x_px, -y_px))
-        contour_data = {"contour": contour, "bounds_px": (x_px, y_px, width_px, height_px),
-                        "mask": contour_mask, "area_px2": cv2.countNonZero(contour_mask)}
-        matching_cluster_indices = {
-            cluster_index for cluster_index, contour_cluster in enumerate(contour_clusters)
-            if any(contours_share_piece(contour_data, existing_contour_data)
-                   for existing_contour_data in contour_cluster)
-        }
-        merged_cluster = [contour_data]
-        for cluster_index in sorted(matching_cluster_indices):
-            merged_cluster.extend(contour_clusters[cluster_index])
-        contour_clusters = [contour_cluster for cluster_index, contour_cluster in enumerate(contour_clusters)
-                            if cluster_index not in matching_cluster_indices]
-        contour_clusters.append(merged_cluster)
-
-    merged_contours = []
-    for contour_cluster in contour_clusters:
-        if len(contour_cluster) == 1:
-            merged_contours.append(contour_cluster[0]["contour"])
-        else:  # Alternate masks of the same piece contribute their complete silhouette.
-            left_px = min(contour_data["bounds_px"][0] for contour_data in contour_cluster)
-            top_px = min(contour_data["bounds_px"][1] for contour_data in contour_cluster)
-            right_px = max(contour_data["bounds_px"][0] + contour_data["bounds_px"][2]
-                           for contour_data in contour_cluster)
-            bottom_px = max(contour_data["bounds_px"][1] + contour_data["bounds_px"][3]
-                            for contour_data in contour_cluster)
-            cluster_mask = numpy.zeros((bottom_px - top_px, right_px - left_px), dtype=numpy.uint8)
-            for contour_data in contour_cluster:
-                cv2.drawContours(cluster_mask, [contour_data["contour"]], -1, 255, cv2.FILLED,
-                                 offset=(-left_px, -top_px))
-            cluster_contours, _ = cv2.findContours(cluster_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE,
-                                                   offset=(left_px, top_px))
-            merged_contours.extend(cluster_contours)
-    return merged_contours
-
-
-def detect_pieces(frame, values, *, region=None):
-    """OR enabled group masks and return independently filtered, distinct contours."""
-    active_groups = [group_values for group_values in values["groups"][:values["group_count"]]
-                     if group_values["enabled"]]
-    combined_mask = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
-    accepted_contours = []
-    oversized_contours = []
-    for group_values in active_groups:
-        group_mask, group_contours, group_oversized_contours = detect_group_pieces(
-            frame, group_values, values, region=region)
-        combined_mask = cv2.bitwise_or(combined_mask, group_mask)
-        accepted_contours.extend(group_contours)
-        oversized_contours.extend(group_oversized_contours)
-    if len(active_groups) > 1:
-        accepted_contours = merge_overlapping_piece_contours(accepted_contours)
-        if oversized_contours:
-            oversized_mask = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
-            for contour in oversized_contours:
-                cv2.drawContours(oversized_mask, [contour], -1, 255, cv2.FILLED)
-            oversized_contours, _ = cv2.findContours(oversized_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    return combined_mask, accepted_contours, oversized_contours
 
 
 def find_covered_field_centers_px(mask, oversized_contours, field_centers_px):
@@ -749,7 +684,7 @@ class ColorMaskGroupControls(QtWidgets.QGroupBox):
         self.color_range_groups = {}
         layout = QtWidgets.QVBoxLayout(self)
         self.copy_from_button = QtWidgets.QPushButton("Copy from…")
-        self.copy_from_button.setToolTip("Copy color space, HSV/Lab ranges and contour filters from another current group.")
+        self.copy_from_button.setToolTip("Copy color space and HSV/Lab ranges from another current group.")
         self.copy_from_menu = QtWidgets.QMenu(self.copy_from_button)
         self.copy_from_button.setMenu(self.copy_from_menu)
         copy_controls = QtWidgets.QHBoxLayout()
@@ -767,8 +702,6 @@ class ColorMaskGroupControls(QtWidgets.QGroupBox):
             range_group = self.create_parameter_group(title, specs)
             self.color_range_groups[color_space] = range_group
             layout.addWidget(range_group)
-        for title, specs in COLOR_SLIDER_GROUPS:
-            layout.addWidget(self.create_parameter_group(title, specs))
         self.color_space_combo.currentIndexChanged.connect(self.color_space_changed)
         self.toggled.connect(lambda _checked: self.settings_changed.emit())
         self.update_color_range_visibility()
@@ -793,7 +726,7 @@ class ColorMaskGroupControls(QtWidgets.QGroupBox):
         self.settings_changed.emit()
 
     def parameter_changed(self, parameter_key):
-        pairs = (("s_min", "s_max"), ("v_min", "v_max"), ("min_area", "max_area"),
+        pairs = (("s_min", "s_max"), ("v_min", "v_max"),
                  ("l_min", "l_max"), ("a_min", "a_max"), ("b_min", "b_max"))
         for lower_key, upper_key in pairs:
             if parameter_key in (lower_key, upper_key) and self.parameter_rows[lower_key].value() > self.parameter_rows[upper_key].value():
@@ -833,6 +766,7 @@ class ControlsDialog(QtWidgets.QWidget):
         self.mask_blend_values = {}
         self.mask_group_controls_by_color = {}
         self.group_count_inputs_by_color = {}
+        self.contour_rows_by_color = {}
         layout = QtWidgets.QVBoxLayout(self)
         instructions = QtWidgets.QLabel(
             "Per-color Mask: 0% hides its mask, 100% shows it white; overlays stay visible.\n"
@@ -842,7 +776,7 @@ class ControlsDialog(QtWidgets.QWidget):
             "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
             "White dot: detected base center | Larger colored ring: tracked base center\n"
             "Enable 1–4 mask groups per color; enabled groups are combined with OR.\n"
-            "Color ranges and contour filters are independent for each group.\n"
+            "Color ranges are independent; contour filters apply to each color's combined mask.\n"
             "Mask cleanup, mirror axis, base center and tracking settings apply to all four colors."
         )
         instructions.setWordWrap(True)
@@ -898,6 +832,9 @@ class ControlsDialog(QtWidgets.QWidget):
                     self.populate_group_copy_menu(selected_color, selected_group_index))
                 self.mask_group_controls_by_color[color].append(mask_group_controls)
                 tab_layout.addWidget(mask_group_controls)
+            self.contour_rows_by_color[color] = {}
+            for title, specs in COLOR_SLIDER_GROUPS:
+                tab_layout.addWidget(self.create_color_slider_group(color, title, specs))
             group_count_input.valueChanged.connect(lambda _count, c=color: self._group_count_changed(c))
             tab_layout.addStretch()
             scroll = QtWidgets.QScrollArea()
@@ -956,6 +893,25 @@ class ControlsDialog(QtWidgets.QWidget):
             f"{destination_color.title()} Group {destination_group_index + 1}. Use Save to keep these settings.")
         self.settings_changed.emit()
 
+    def create_color_slider_group(self, color, title, specs):
+        parameter_group = QtWidgets.QGroupBox(title)
+        group_layout = QtWidgets.QVBoxLayout(parameter_group)
+        for spec in specs:
+            slider_row = SliderRow(spec)
+            slider_row.changed.connect(
+                lambda selected_color=color, parameter_key=spec.key:
+                self.contour_parameter_changed(selected_color, parameter_key))
+            self.contour_rows_by_color[color][spec.key] = slider_row
+            group_layout.addWidget(slider_row)
+        return parameter_group
+
+    def contour_parameter_changed(self, color, parameter_key):
+        contour_rows = self.contour_rows_by_color[color]
+        if parameter_key in ("min_area", "max_area") and contour_rows["min_area"].value() > contour_rows["max_area"].value():
+            other_parameter_key = "max_area" if parameter_key == "min_area" else "min_area"
+            contour_rows[other_parameter_key].set_value(contour_rows[parameter_key].value())
+        self.settings_changed.emit()
+
     def create_shared_slider_group(self, title, specs):
         box = QtWidgets.QGroupBox(title)
         group_layout = QtWidgets.QVBoxLayout(box)
@@ -978,10 +934,11 @@ class ControlsDialog(QtWidgets.QWidget):
 
     def settings(self):
         return {
-            "version": 2,
+            "version": 3,
             "colors": {
                 color: {"group_count": self.group_count_inputs_by_color[color].value(),
                         "groups": [group.settings() for group in self.mask_group_controls_by_color[color]],
+                        **{key: row.value() for key, row in self.contour_rows_by_color[color].items()},
                         **{key: row.value() for key, row in self.shared_rows.items()}}
                 for color in COLORS
             },
@@ -1028,6 +985,10 @@ class ControlsDialog(QtWidgets.QWidget):
             group_count_input.blockSignals(False)
             for group_controls, group_settings in zip(self.mask_group_controls_by_color[color], color_settings["groups"]):
                 group_controls.apply_settings(group_settings)
+            for key, row in self.contour_rows_by_color[color].items():
+                row.blockSignals(True)
+                row.set_value(color_settings[key])
+                row.blockSignals(False)
             self._group_count_changed(color)
         for key, row in self.shared_rows.items():
             row.blockSignals(True)

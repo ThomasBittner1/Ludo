@@ -1,11 +1,11 @@
 {
-  "version": 2,
+  "version": 3,
   "colors": {
     "yellow": {
       "group_count": 2,
       "groups": [
         {
-          "enabled": true,
+          "enabled": false,
           "color_space": "hsv",
           "h_min": 12,
           "h_max": 40,
@@ -18,17 +18,14 @@
           "a_min": 0,
           "a_max": 255,
           "b_min": 0,
-          "b_max": 255,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 255
         },
         {
-          "enabled": false,
+          "enabled": true,
           "color_space": "hsv",
           "h_min": 12,
           "h_max": 40,
-          "s_min": 78,
+          "s_min": 74,
           "s_max": 255,
           "v_min": 70,
           "v_max": 255,
@@ -37,10 +34,7 @@
           "a_min": 105,
           "a_max": 150,
           "b_min": 155,
-          "b_max": 235,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 235
         },
         {
           "enabled": true,
@@ -56,10 +50,7 @@
           "a_min": 105,
           "a_max": 150,
           "b_min": 155,
-          "b_max": 235,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 235
         },
         {
           "enabled": true,
@@ -75,12 +66,12 @@
           "a_min": 105,
           "a_max": 150,
           "b_min": 155,
-          "b_max": 235,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 235
         }
       ],
+      "min_area": 1022,
+      "max_area": 3000,
+      "min_circularity": 0.0,
       "opening_radius": 2,
       "closing_radius": 3,
       "blur_kernel": 13,
@@ -107,10 +98,7 @@
           "a_min": 115,
           "a_max": 225,
           "b_min": 15,
-          "b_max": 122,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 122
         },
         {
           "enabled": true,
@@ -126,10 +114,7 @@
           "a_min": 0,
           "a_max": 255,
           "b_min": 0,
-          "b_max": 126,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 126
         },
         {
           "enabled": true,
@@ -145,10 +130,7 @@
           "a_min": 115,
           "a_max": 225,
           "b_min": 15,
-          "b_max": 122,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 122
         },
         {
           "enabled": true,
@@ -164,12 +146,12 @@
           "a_min": 115,
           "a_max": 225,
           "b_min": 15,
-          "b_max": 122,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 122
         }
       ],
+      "min_area": 1022,
+      "max_area": 3000,
+      "min_circularity": 0.0,
       "opening_radius": 2,
       "closing_radius": 3,
       "blur_kernel": 13,
@@ -196,10 +178,7 @@
           "a_min": 35,
           "a_max": 124,
           "b_min": 106,
-          "b_max": 168,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 168
         },
         {
           "enabled": true,
@@ -215,10 +194,7 @@
           "a_min": 35,
           "a_max": 124,
           "b_min": 106,
-          "b_max": 168,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 168
         },
         {
           "enabled": true,
@@ -234,10 +210,7 @@
           "a_min": 35,
           "a_max": 124,
           "b_min": 106,
-          "b_max": 168,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 168
         },
         {
           "enabled": true,
@@ -253,12 +226,12 @@
           "a_min": 35,
           "a_max": 124,
           "b_min": 106,
-          "b_max": 168,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 168
         }
       ],
+      "min_area": 1022,
+      "max_area": 3000,
+      "min_circularity": 0.0,
       "opening_radius": 2,
       "closing_radius": 3,
       "blur_kernel": 13,
@@ -285,10 +258,7 @@
           "a_min": 0,
           "a_max": 255,
           "b_min": 0,
-          "b_max": 255,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 255
         },
         {
           "enabled": true,
@@ -304,10 +274,7 @@
           "a_min": 0,
           "a_max": 255,
           "b_min": 0,
-          "b_max": 255,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 255
         },
         {
           "enabled": true,
@@ -323,10 +290,7 @@
           "a_min": 0,
           "a_max": 255,
           "b_min": 0,
-          "b_max": 255,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 255
         },
         {
           "enabled": true,
@@ -342,12 +306,12 @@
           "a_min": 0,
           "a_max": 255,
           "b_min": 0,
-          "b_max": 255,
-          "min_area": 1022,
-          "max_area": 3000,
-          "min_circularity": 0.0
+          "b_max": 255
         }
       ],
+      "min_area": 1022,
+      "max_area": 3000,
+      "min_circularity": 0.0,
       "opening_radius": 2,
       "closing_radius": 3,
       "blur_kernel": 13,

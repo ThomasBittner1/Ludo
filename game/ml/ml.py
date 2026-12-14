@@ -72,6 +72,32 @@ def create_application():
     return application
 
 
+class KeyImageSlider(QtWidgets.QSlider):
+    def __init__(self, parent=None):
+        super().__init__(QtCore.Qt.Horizontal, parent)
+        self.key_image_indices = []
+
+    def set_key_image_indices(self, key_image_indices):
+        self.key_image_indices = sorted(set(key_image_indices))
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        slider_style_option = QtWidgets.QStyleOptionSlider()
+        self.initStyleOption(slider_style_option)
+        painter = QtGui.QPainter(self)
+        painter.setPen(QtGui.QPen(QtGui.QColor("red"), 2))
+        for key_image_index in self.key_image_indices:
+            slider_style_option.sliderPosition = key_image_index
+            slider_style_option.sliderValue = key_image_index
+            handle_rectangle_px = self.style().subControlRect(
+                QtWidgets.QStyle.CC_Slider, slider_style_option, QtWidgets.QStyle.SC_SliderHandle, self)
+            marker_center_px = handle_rectangle_px.center()
+            painter.drawLine(marker_center_px.x(), marker_center_px.y() - 6,
+                             marker_center_px.x(), marker_center_px.y() + 6)
+        painter.end()
+
+
 class MLWindow(QtWidgets.QMainWindow):
     def __init__(self, image_directory=IMAGE_DIRECTORY, *, piece_settings_path=PIECE_SETTINGS_PATH,
                  preview_settings_path=PREVIEW_SETTINGS_PATH, board_configuration_path=BOARD_CONFIGURATION_PATH):
@@ -97,6 +123,11 @@ class MLWindow(QtWidgets.QMainWindow):
         except (OSError, ValueError) as error:
             self.saved_preview_settings = {}
             settings_message = f"Using default display settings: {error}"
+        saved_key_image_paths = self.saved_preview_settings.get("key_image_paths", [])
+        self.key_image_paths = set()
+        if isinstance(saved_key_image_paths, list):
+            self.key_image_paths = {pathlib.Path(image_path) for image_path in saved_key_image_paths
+                                    if isinstance(image_path, str)}
         try:
             piece_settings = piece_detection.load_settings(self.piece_settings_path)
         except (OSError, ValueError) as error:
@@ -130,17 +161,34 @@ class MLWindow(QtWidgets.QMainWindow):
         image_panel = QtWidgets.QWidget()
         image_layout = QtWidgets.QVBoxLayout(image_panel)
         navigation_layout = QtWidgets.QHBoxLayout()
-        self.previous_button = QtWidgets.QPushButton("Previous")
+        self.previous_key_button = QtWidgets.QPushButton("<<")
+        self.previous_key_button.setToolTip("Jump to the previous key or the beginning of the sequence")
+        self.previous_key_button.clicked.connect(lambda: self.jump_to_key(-1))
+        navigation_layout.addWidget(self.previous_key_button)
+        self.previous_button = QtWidgets.QPushButton("<")
+        self.previous_button.setToolTip("Previous image")
         self.previous_button.clicked.connect(lambda: self.image_slider.setValue(self.image_slider.value() - 1))
         navigation_layout.addWidget(self.previous_button)
-        self.image_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.image_slider = KeyImageSlider()
         self.image_slider.valueChanged.connect(self.queue_image_load)
         self.image_slider.sliderPressed.connect(self.begin_image_browse)
         self.image_slider.sliderReleased.connect(self.finish_image_browse)
         navigation_layout.addWidget(self.image_slider, 1)
-        self.next_button = QtWidgets.QPushButton("Next")
+        self.next_button = QtWidgets.QPushButton(">")
+        self.next_button.setToolTip("Next image")
         self.next_button.clicked.connect(lambda: self.image_slider.setValue(self.image_slider.value() + 1))
         navigation_layout.addWidget(self.next_button)
+        self.set_key_button = QtWidgets.QPushButton("Set key")
+        self.set_key_button.setToolTip("Mark the current image with a red line on the slider")
+        self.set_key_button.clicked.connect(self.set_current_image_key)
+        navigation_layout.addWidget(self.set_key_button)
+        self.next_key_button = QtWidgets.QPushButton(">>")
+        self.next_key_button.setToolTip("Jump to the next key or the end of the sequence")
+        self.next_key_button.clicked.connect(lambda: self.jump_to_key(1))
+        navigation_layout.addWidget(self.next_key_button)
+        for navigation_button in (self.previous_key_button, self.previous_button,
+                                  self.next_button, self.next_key_button):
+            navigation_button.setFixedWidth(32)
         self.image_counter_label = QtWidgets.QLabel("0 / 0")
         navigation_layout.addWidget(self.image_counter_label)
         self.refresh_button = QtWidgets.QPushButton("Refresh folders")
@@ -201,7 +249,9 @@ class MLWindow(QtWidgets.QMainWindow):
         splitter.setStretchFactor(1, 0)
         splitter.setSizes([1000, 480])
         self.shortcuts = []
-        for key, callback in (("S", self.save_piece_settings), ("R", self.reload_piece_settings), ("Q", self.close)):
+        for key, callback in (("S", self.save_piece_settings), ("R", self.reload_piece_settings),
+                              ("Q", self.close), ("Left", lambda: self.jump_to_key(-1)),
+                              ("Right", lambda: self.jump_to_key(1))):
             shortcut = QtWidgets.QShortcut(QtGui.QKeySequence(key), self)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(callback)
@@ -265,9 +315,44 @@ class MLWindow(QtWidgets.QMainWindow):
             self.image_slider.setValue(selected_index)
             self.image_slider.setEnabled(bool(image_paths))
             self.image_slider.blockSignals(False)
+            self.update_key_markers()
             self.load_selected_image()
 
+    def update_key_markers(self):
+        self.image_slider.set_key_image_indices(
+            image_index for image_index, image_path in enumerate(self.image_paths)
+            if image_path in self.key_image_paths)
+
+    def set_current_image_key(self):
+        if self.image_paths:
+            self.key_image_paths.add(self.image_paths[self.image_slider.value()])
+            self.update_key_markers()
+
+    def jump_to_key(self, direction):
+        if self.image_paths:
+            selected_index = self.image_slider.value()
+            if direction > 0:
+                next_key_indices = [image_index for image_index in self.image_slider.key_image_indices
+                                    if image_index > selected_index]
+                destination_index = min(next_key_indices, default=len(self.image_paths) - 1)
+            else:  # Backward navigation skips the current key and falls back to the first image.
+                previous_key_indices = [image_index for image_index in self.image_slider.key_image_indices
+                                        if image_index < selected_index]
+                destination_index = max(previous_key_indices, default=0)
+            self.image_slider.setValue(destination_index)
+
+    def update_navigation_controls(self):
+        selected_index = self.image_slider.value()
+        can_select_previous_image = bool(self.image_paths) and selected_index > 0
+        can_select_next_image = bool(self.image_paths) and selected_index + 1 < len(self.image_paths)
+        self.previous_button.setEnabled(can_select_previous_image)
+        self.previous_key_button.setEnabled(can_select_previous_image)
+        self.next_button.setEnabled(can_select_next_image)
+        self.next_key_button.setEnabled(can_select_next_image)
+        self.set_key_button.setEnabled(bool(self.image_paths))
+
     def queue_image_load(self):
+        self.update_navigation_controls()
         self.render_timer.stop()
         if self.image_slider.isSliderDown():
             if not self.image_load_timer.isActive():
@@ -300,8 +385,7 @@ class MLWindow(QtWidgets.QMainWindow):
         self.preview_pixmap = None
         self.image_label.clear()
         selected_index = self.image_slider.value()
-        self.previous_button.setEnabled(bool(self.image_paths) and selected_index > 0)
-        self.next_button.setEnabled(bool(self.image_paths) and selected_index + 1 < len(self.image_paths))
+        self.update_navigation_controls()
         self.image_counter_label.setText(f"{selected_index + 1 if self.image_paths else 0} / {len(self.image_paths)}")
         if self.image_paths:
             self.selected_image_path = self.image_paths[selected_index]
@@ -465,6 +549,7 @@ class MLWindow(QtWidgets.QMainWindow):
         self.saved_preview_settings["window_size"] = [self.width(), self.height()]
         self.saved_preview_settings["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode("ascii")
         self.saved_preview_settings["splitter_state"] = bytes(self.preview_splitter.saveState().toBase64()).decode("ascii")
+        self.saved_preview_settings["key_image_paths"] = sorted(str(image_path) for image_path in self.key_image_paths)
         self.remember_scroll_position()
         self.saved_preview_settings["scroll_position"] = self.pending_scroll_position_px
         self.saved_preview_settings["display_state"] = {

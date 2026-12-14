@@ -9,7 +9,13 @@ game/.venv/bin/python game/ml/ml.py
 The image slider selects the first image from each folder in
 `game/clear_board_images/`, sorted by folder name. **Refresh folders** picks up new
 recordings. Dragging the image slider shows raw images as you move; piece calibration
-runs once when you release it. **Previous/Next** step through folders. Zoom to **100%** to inspect
+runs once when you release it. **<** and **>** step through folders. **Set key** marks
+the current image with a small red vertical line on the slider. **<<** and **>>**
+jump to the previous or next key, skipping the current key; when no key remains
+in that direction, they jump to the beginning or end of the sequence. The keyboard's
+**Left** and **Right** arrow keys perform the same jumps as **<<** and **>>**. Keys are
+saved on close and restored on the next launch, and remain attached to their
+images when folders are refreshed. Zoom to **100%** to inspect
 individual pixels, or use **Fit to window** to see the complete board.
 **Ctrl++** (or **Ctrl+=**) and **Ctrl+-** zoom in and out by 10%, from 10% to 400%.
 Window size/position, sidebar width, zoom mode/scale, and image scroll position are
@@ -18,18 +24,22 @@ images or changing calibration settings.
 
 The color, mask cleanup, symmetry, base-center, and display controls are copied
 from piece calibration. Below each color's Mask slider, **Mask groups** selects
-1–4 independent color-space, HSV/Lab range, and contour-filter groups. Each
-group's checkbox enables or disables it. Enabled groups combine with **OR**;
-overlapping detections of the same piece are counted once. Mask cleanup remains
-shared in **All piece colors**.
+1–4 independent color-space and HSV/Lab range groups. Each group's checkbox
+enables or disables it. Enabled masks combine with **OR**, then mask cleanup
+and contour detection run on the combined mask. Each color has one **Contour
+filters** section below its groups, so area and circularity limits apply to the
+complete contours across all enabled groups. Mask cleanup remains shared in
+**All piece colors**.
 
 Existing calibration starts as Group 1, with matching copies for additional groups.
 Reducing the group count hides those groups without losing their settings;
 Save/Reload preserves all groups and their checkboxes.
+Older files with contour filters inside each group use Group 1's filter values
+for that color's combined mask; the next Save writes the new format.
 
 Each group has a **Copy from…** button below its checkbox. Its menu lists the
 other current groups across all colors, including unchecked groups. Choosing one
-copies its color space, HSV/Lab ranges and contour filters. The destination's
+copies its color space and HSV/Lab ranges. The destination's
 checkbox stays unchanged. Hidden groups beyond the current group count are
 excluded. Copied values are independent; use **Save** to keep them.
 
