@@ -20,6 +20,7 @@ from PyQt5 import QtWidgets
 import board_detection
 import camera_mapping
 import piece_detection
+import image_sequence_browser
 from helpers import has_value
 
 
@@ -28,33 +29,7 @@ IMAGE_DIRECTORY = APP_DIRECTORY.parent / "clear_board_images"
 PREVIEW_SETTINGS_PATH = APP_DIRECTORY / "_game_preview.json"
 PIECE_SETTINGS_PATH = APP_DIRECTORY / "pieces_colors.json"
 BOARD_CONFIGURATION_PATH = APP_DIRECTORY / "board.yaml"
-IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
 EXPECTED_PIECES_PER_COLOR = 4
-
-
-def image_sequence_sort_key(image_path):
-    frame_suffix = image_path.stem.rsplit("_", 1)[-1]
-    if frame_suffix.isdigit():
-        sort_key = (0, int(frame_suffix), image_path.name)
-    else:  # Older or manually supplied image names use filename order.
-        sort_key = (1, 0, image_path.name)
-    return sort_key
-
-
-def discover_first_images(image_directory):
-    image_paths = []
-    image_directory = pathlib.Path(image_directory)
-    if image_directory.is_dir():
-        for recording_directory in sorted(path for path in image_directory.iterdir() if path.is_dir()):
-            first_image_path = recording_directory / f"{recording_directory.name}_0.png"
-            if first_image_path.is_file():
-                image_paths.append(first_image_path)
-            else:  # A sequence without frame zero still exposes its earliest available image.
-                candidates = [path for path in recording_directory.iterdir()
-                              if path.suffix.lower() in IMAGE_EXTENSIONS and path.is_file()]
-                if candidates:
-                    image_paths.append(min(candidates, key=image_sequence_sort_key))
-    return image_paths
 
 
 def create_application():
@@ -71,32 +46,6 @@ def create_application():
         else:  # Restore the environment after Qt has selected its platform plugin.
             os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = plugin_path
     return application
-
-
-class KeyImageSlider(QtWidgets.QSlider):
-    def __init__(self, parent=None):
-        super().__init__(QtCore.Qt.Horizontal, parent)
-        self.key_image_indices = []
-
-    def set_key_image_indices(self, key_image_indices):
-        self.key_image_indices = sorted(set(key_image_indices))
-        self.update()
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        slider_style_option = QtWidgets.QStyleOptionSlider()
-        self.initStyleOption(slider_style_option)
-        painter = QtGui.QPainter(self)
-        painter.setPen(QtGui.QPen(QtGui.QColor("red"), 2))
-        for key_image_index in self.key_image_indices:
-            slider_style_option.sliderPosition = key_image_index
-            slider_style_option.sliderValue = key_image_index
-            handle_rectangle_px = self.style().subControlRect(
-                QtWidgets.QStyle.CC_Slider, slider_style_option, QtWidgets.QStyle.SC_SliderHandle, self)
-            marker_center_px = handle_rectangle_px.center()
-            painter.drawLine(marker_center_px.x(), marker_center_px.y() - 6,
-                             marker_center_px.x(), marker_center_px.y() + 6)
-        painter.end()
 
 
 class BadCountScanThread(QtCore.QThread):
@@ -231,7 +180,7 @@ class MLWindow(QtWidgets.QMainWindow):
         self.previous_button.setToolTip("Previous image")
         self.previous_button.clicked.connect(lambda: self.image_slider.setValue(self.image_slider.value() - 1))
         navigation_layout.addWidget(self.previous_button)
-        self.image_slider = KeyImageSlider()
+        self.image_slider = image_sequence_browser.KeyImageSlider()
         self.image_slider.valueChanged.connect(self.queue_image_load)
         self.image_slider.sliderPressed.connect(self.begin_image_browse)
         self.image_slider.sliderReleased.connect(self.finish_image_browse)
@@ -454,7 +403,7 @@ class MLWindow(QtWidgets.QMainWindow):
         self.image_load_timer.stop()
         self.render_timer.stop()
         try:
-            image_paths = discover_first_images(self.image_directory)
+            image_paths = image_sequence_browser.discover_images(self.image_directory, first_images_only=True)
         except OSError as error:
             self.statusBar().showMessage(f"Cannot scan training folders: {error}")
         else:  # Reuse the selected folder when new recordings are discovered.

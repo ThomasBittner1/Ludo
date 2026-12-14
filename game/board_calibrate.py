@@ -3,6 +3,7 @@
 Run: python game/board_calibrate.py
 """
 
+import contextlib
 import pathlib
 import sys
 
@@ -13,6 +14,7 @@ from PyQt5 import QtWidgets
 
 import board_helpers
 import board_preview
+import calibration_images
 import joint_offsets
 import preview_dialog
 import ros_scene
@@ -22,9 +24,8 @@ import yaml_helpers
 
 GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_game_preview.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
-DO_RECORD = False
-PLAY_FROM_RECORDING = False # "early_morning.mp4"  # Or a filename in setup, e.g. "morning_darkness.mp4".
-RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "recording.mp4"
+IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_images_preview.json"
+CLEAR_BOARD_IMAGES = pathlib.Path(__file__).resolve().parent / "clear_board_images"
 
 
 def write_joint_offsets(records):
@@ -311,18 +312,31 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
         super().closeEvent(event)
 
 
+class ImageBoardCalibrationWindow(calibration_images.ImageCalibrationControls, BoardCalibrationWindow):
+    """Board calibration tools with the saved-image browser."""
+
+
 def main():
     application = preview_dialog.create_application()
-    video_file = RECORDING_FILE.parent / PLAY_FROM_RECORDING if PLAY_FROM_RECORDING else RECORDING_FILE
-    with preview_dialog.VideoSource(board_preview.CAMERA_URL, do_record=DO_RECORD, play_from_recording=bool(PLAY_FROM_RECORDING),
-                                    recording_file=video_file) as source:
-        sender = ros_scene.PieceSender()
-        try:
-            window = BoardCalibrationWindow(source, sender)
+    input_mode = calibration_images.choose_input_mode("Board")
+    exit_code = 0
+    if input_mode is not None:
+        with contextlib.ExitStack() as cleanup:
+            if input_mode == "live":
+                source = cleanup.enter_context(preview_dialog.VideoSource(board_preview.CAMERA_URL))
+                sender = ros_scene.PieceSender()
+                cleanup.callback(sender.close)
+                window = BoardCalibrationWindow(source, sender)
+            else:  # Saved images use the actual calibration tools without camera or robot connections.
+                sender = ros_scene.PieceSender(connect_to_ros=False)
+                cleanup.callback(sender.close)
+                window = ImageBoardCalibrationWindow(
+                    calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,
+                    title="Board calibration — saved images", image_directory=CLEAR_BOARD_IMAGES,
+                    first_images_only=input_mode == "first")
             window.show()
-            return application.exec_()
-        finally:
-            sender.close()
+            exit_code = application.exec_()
+    return exit_code
 
 
 if __name__ == "__main__":

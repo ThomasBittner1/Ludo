@@ -3,6 +3,7 @@
 Run: python game/dice_calibrate.py
 """
 
+import contextlib
 import json
 import logging
 import pathlib
@@ -15,6 +16,7 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 import circle_preview
+import calibration_images
 import dice_preview
 import hough_preview
 import joint_offsets
@@ -26,9 +28,8 @@ import yaml_helpers
 
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_preview.json"
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
-DO_RECORD = False
-PLAY_FROM_RECORDING = False #"dice_recording.mp4" #False # "early_morning.mp4"
-RECORDING_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "dice_recording.mp4"
+IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_images_preview.json"
+CLEAR_DICE_IMAGES = pathlib.Path(__file__).resolve().parent / "clear_dice_images"
 
 
 class DiceCalibrationWindow(dice_preview.DiceWindow):
@@ -379,15 +380,56 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         super().closeEvent(event)
 
 
+class StillImageHoughPreview(hough_preview.HoughPreview):
+    """A still image has no motion history to wait for before displaying pips."""
+
+    def update_blob_stability(self, blob_mask, observation_timestamp):
+        super().update_blob_stability(blob_mask, observation_timestamp)
+        self.blob_is_stable = self.blob_unchanged_since_timestamp is not None
+
+    def update_dice_observation(self, detected_dot_count, observed_dice_center_px, observation_timestamp):
+        self.filtered_dice_value = detected_dot_count
+        self.center = observed_dice_center_px if 1 <= detected_dot_count <= 6 else None
+
+
+class ImageDiceCalibrationWindow(calibration_images.ImageCalibrationControls, DiceCalibrationWindow):
+    """Dice calibration tools driven by independent saved stills."""
+
+    def create_hough_preview(self):
+        return StillImageHoughPreview(self, show_preview=False, create_controls=True)
+
+    def update_hough_preview(self):
+        region_key = (tuple(tuple(point) for point in self.image.circles["bowl_tip"]),
+                      self.image.heights["bowl_tip"])
+        region_signature = (region_key, tuple(self.image.reference_size))
+        if self.hough_preview.dirty or self.hough_preview.region != region_signature:
+            # Re-evaluate the selected still after controls or bowl geometry change.
+            self.hough_preview.frame = None
+        return super().update_hough_preview()
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     application = preview_dialog.create_application()
-    video_file = RECORDING_FILE.parent / PLAY_FROM_RECORDING if PLAY_FROM_RECORDING else RECORDING_FILE
-    with preview_dialog.VideoSource(dice_preview.CAMERA_URL, do_record=DO_RECORD, play_from_recording=bool(PLAY_FROM_RECORDING),
-                                    recording_file=video_file) as source:
-        window = DiceCalibrationWindow(source)
-        window.show()
-        return application.exec_()
+    input_mode = calibration_images.choose_input_mode("Dice")
+    exit_code = 0
+    if input_mode is not None:
+        with contextlib.ExitStack() as cleanup:
+            if input_mode == "live":
+                source = cleanup.enter_context(preview_dialog.VideoSource(dice_preview.CAMERA_URL))
+                sender = ros_scene.PieceSender()
+                cleanup.callback(sender.close)
+                window = DiceCalibrationWindow(source, sender)
+            else:  # Saved dice images share the browser and keep all detector controls available.
+                sender = ros_scene.PieceSender(connect_to_ros=False)
+                cleanup.callback(sender.close)
+                window = ImageDiceCalibrationWindow(
+                    calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,
+                    title="Dice calibration — saved images", image_directory=CLEAR_DICE_IMAGES,
+                    first_images_only=input_mode == "first")
+            window.show()
+            exit_code = application.exec_()
+    return exit_code
 
 
 if __name__ == "__main__":

@@ -20,3 +20,7 @@ __pycache__
 /game/monitor/
 /game/clear_board_images/
 /game/clear_dice_images/
+/game/_board_images_preview.json
+/game/_board_images_preview.json.tmp
+/game/_dice_images_preview.json
+/game/_dice_images_preview.json.tmp
