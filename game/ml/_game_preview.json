@@ -1,12 +1,12 @@
 {
-  "image_scale": 1.4641000000000033,
+  "image_scale": 1.7715610000000044,
   "window_size": [
-    2870,
+    2794,
     1843
   ],
   "scroll_position": [
     0,
-    676
+    867
   ],
   "display_state": {
     "always_calculate": false,
@@ -19,10 +19,10 @@
     "show_fps": true,
     "display_elements": {
       "contours": true,
-      "axes": false,
-      "bounds": false,
+      "axes": true,
+      "bounds": true,
       "base_edges": false,
-      "midpoints": false,
+      "midpoints": true,
       "labels": false,
       "detected_base_centers": false,
       "tracked_base_centers": true
@@ -30,10 +30,10 @@
     "blend_percents": {
       "yellow": 0,
       "blue": 0,
-      "green": 0,
+      "green": 22,
       "red": 0
     },
-    "active_color": "yellow",
+    "active_color": "green",
     "enabled_colors": {
       "yellow": true,
       "blue": true,
@@ -41,12 +41,28 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAAD7AAAAcgAADDAAAAfuAAAA+wAAALwAAAwwAAAH7gAAAAAAAAAADwAAAAD7AAAAvAAADDAAAAfu",
-  "zoom_scale": 1.4641000000000033,
+  "window_geometry": "AdnQywADAAAAAAEfAAAAbwAADAgAAAfrAAABHwAAALkAAAwIAAAH6wAAAAAAAAAADwAAAAEfAAAAuQAADAgAAAfr",
+  "zoom_scale": 1.7715610000000044,
   "splitter_state": "AAAA/wAAAAEAAAACAAAFvQAAA58B/////wEAAAABAA==",
   "key_image_paths": [
-    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__15_43_54/2026_12_13__15_43_54_0.png",
-    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__16_11_24/2026_12_13__16_11_24_0.png",
-    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_14__05_24_07/2026_12_14__05_24_07_0.png"
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__11_38_08/2026_12_13__11_38_08_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__11_47_42/2026_12_13__11_47_42_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__11_50_08/2026_12_13__11_50_08_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__11_58_47/2026_12_13__11_58_47_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__12_09_59/2026_12_13__12_09_59_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__12_24_20/2026_12_13__12_24_20_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__12_45_33/2026_12_13__12_45_33_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__12_47_18/2026_12_13__12_47_18_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__13_31_20/2026_12_13__13_31_20_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__15_56_39/2026_12_13__15_56_39_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__15_57_15/2026_12_13__15_57_15_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__15_57_50/2026_12_13__15_57_50_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__15_58_25/2026_12_13__15_58_25_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__15_59_03/2026_12_13__15_59_03_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__16_16_40/2026_12_13__16_16_40_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__16_17_14/2026_12_13__16_17_14_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__16_17_46/2026_12_13__16_17_46_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_13__16_18_19/2026_12_13__16_18_19_0.png",
+    "/home/tbittner/ludo_ws/game/clear_board_images/2026_12_14__05_32_56/2026_12_14__05_32_56_0.png"
   ]
 }
