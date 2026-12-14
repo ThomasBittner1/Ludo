@@ -43,6 +43,57 @@ constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_POSE_GAPS_MM{{
 constexpr double DICE_RELEASE_HEIGHT_OFFSET_M = 0.15;
 constexpr double PIECE_TRANSFER_RADIUS_SCALE = 0.50;
 
+class CollisionReportingSceneStage : public mtc::stages::ModifyPlanningScene
+{
+public:
+    using mtc::stages::ModifyPlanningScene::ModifyPlanningScene;
+
+    void reset() override
+    {
+        mtc::stages::ModifyPlanningScene::reset();
+        failure_reason_.clear();
+    }
+
+    void computeForward(const mtc::InterfaceState& from) override
+    {
+        auto scene_change_result = apply(from, false);
+        if (scene_change_result.second.isFailure())
+            failure_reason_ = scene_change_result.second.comment();
+        sendForward(from, std::move(scene_change_result.first), std::move(scene_change_result.second));
+    }
+
+    void computeBackward(const mtc::InterfaceState& to) override
+    {
+        auto scene_change_result = apply(to, true);
+        if (scene_change_result.second.isFailure())
+            failure_reason_ = scene_change_result.second.comment();
+        sendBackward(std::move(scene_change_result.first), to, std::move(scene_change_result.second));
+    }
+
+    const std::string& failure_reason() const
+    {
+        return failure_reason_;
+    }
+
+private:
+    // MTC drops failure trajectories when task introspection is disabled; retain just the reason.
+    std::string failure_reason_;
+};
+
+std::string describe_planning_failure(const mtc::Task& task)
+{
+    std::ostringstream failure_description;
+    task.explainFailure(failure_description);
+    task.stages()->traverseRecursively([&failure_description](const mtc::Stage& stage, unsigned int)
+    {
+        const auto* scene_change_stage = dynamic_cast<const CollisionReportingSceneStage*>(&stage);
+        if (scene_change_stage && stage.solutions().empty() && !scene_change_stage->failure_reason().empty())
+            failure_description << "  " << stage.name() << ": " << scene_change_stage->failure_reason() << '\n';
+        return true;
+    });
+    return failure_description.str();
+}
+
 std::string describe_piece_pose(const std::string& stage_description, const geometry_msgs::msg::Point& position_m,
                                 double gripper_tilt_radians)
 {
@@ -119,7 +170,7 @@ struct RobotMotion::MotionTask
     void add_collision_propagator(const std::string& stage_name,
                                   const collision_detection::AllowedCollisionMatrix& collision_matrix)
     {
-        auto collision_update_stage = std::make_unique<mtc::stages::ModifyPlanningScene>(stage_name);
+        auto collision_update_stage = std::make_unique<CollisionReportingSceneStage>(stage_name);
         collision_update_stage->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
         collision_update_stage->setCallback([collision_matrix](const auto& scene, const auto&)
                                             { scene->getAllowedCollisionMatrixNonConst() = collision_matrix; });
@@ -128,7 +179,7 @@ struct RobotMotion::MotionTask
 
     void add_piece_radius_propagator(const std::string& stage_name, double radius_m)
     {
-        auto radius_update_stage = std::make_unique<mtc::stages::ModifyPlanningScene>(stage_name);
+        auto radius_update_stage = std::make_unique<CollisionReportingSceneStage>(stage_name);
         radius_update_stage->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
         radius_update_stage->setCallback([radius_m](const auto& scene, const auto&)
                                         { set_piece_collision_radius(*scene, radius_m); });
@@ -328,9 +379,7 @@ void RobotMotion::plan_task(const std::shared_ptr<MotionTask>& motion_task, cons
     }
     if (planning_result != moveit::core::MoveItErrorCode::SUCCESS || motion_task->task.solutions().empty())
     {
-        std::ostringstream planning_failure_description;
-        motion_task->task.explainFailure(planning_failure_description);
-        throw std::runtime_error("No complete motion plan. " + planning_failure_description.str());
+        throw std::runtime_error("No complete motion plan. " + describe_planning_failure(motion_task->task));
     }
 }
 
@@ -563,11 +612,14 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         // Preserve the fixed-base exemption configured by Scene::initialize().
         piece_move_collisions.setEntry(collision_object_id, "link1", true);
     }
+    // The virtual floor constrains the gripper and carried piece; arm links may cross it.
+    const auto gripper_links = gripper_interface_.getLinkNames();
+    piece_move_collisions.setEntry(TRANSFER_FLOOR_ID, robot_model->getLinkModelNames(), true);
+    piece_move_collisions.setEntry(TRANSFER_FLOOR_ID, gripper_links, false);
     // Gripper contact is enabled separately by the stage below.
     motion->initial_planning_scene->getAllowedCollisionMatrixNonConst() = piece_move_collisions;
     if (!request.pieces.empty())
     {
-        const auto gripper_links = gripper_interface_.getLinkNames();
         piece_move_collisions.setEntry("ludo_piece_0", gripper_links, true);
     }
     collision_matrix_before_motion.getMessage(motion->collision_matrix_to_restore);
@@ -597,7 +649,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     if (!request.move_to_pickup_only)
     {
         motion->add_gripper_propagator("Close gripper", gripper_joint_target("close_piece"), 0.3, 0.3);
-        auto attach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Attach piece");
+        auto attach_propagator = std::make_unique<CollisionReportingSceneStage>("Attach piece");
         attach_propagator->attachObject("ludo_piece_0", "piece_grasp_frame");
         motion->task.add(std::move(attach_propagator));
         motion->add_arm_propagator(task_container, "Lift 30%", transfer_lift_joint_radians, 0.025, 0.025);
@@ -605,11 +657,8 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     motion->add_piece_radius_propagator("Restore full piece radii", PIECE_COLLISION_RADIUS_M);
     if (!request.move_to_pickup_only)
     {
-        moveit_msgs::msg::CollisionObject pickup_transfer_floor;
-        if (!motion->initial_planning_scene->getCollisionObjectMsg(pickup_transfer_floor, TRANSFER_FLOOR_ID))
-            throw std::runtime_error("The piece transfer floor is missing from the pickup scene.");
         auto raised_floor_propagator =
-            std::make_unique<mtc::stages::ModifyPlanningScene>("Raise transfer floor after lift");
+            std::make_unique<CollisionReportingSceneStage>("Raise transfer floor after lift");
         raised_floor_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
         raised_floor_propagator->setCallback([destination_piece_transform](const auto& scene, const auto&)
         {
@@ -628,14 +677,9 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         auto* transfer_stage = motion->add_arm_propagator(
             task_container, "Move to destination", release_joint_radians, 0.1, 0.1, true);
         transfer_stage->setPathConstraints(piece_transfer_constraints);
-        auto restore_floor_propagator =
-            std::make_unique<mtc::stages::ModifyPlanningScene>("Restore pickup transfer floor");
-        restore_floor_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
-        restore_floor_propagator->addObject(pickup_transfer_floor);
-        motion->task.add(std::move(restore_floor_propagator));
         motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05, 0.05);
-        auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
+        auto detach_propagator = std::make_unique<CollisionReportingSceneStage>("Place piece");
         detach_propagator->detachObject("ludo_piece_0", "piece_grasp_frame");
         motion->task.add(std::move(detach_propagator));
         motion->add_piece_radius_propagator("Restore placed piece radius", PIECE_COLLISION_RADIUS_M);

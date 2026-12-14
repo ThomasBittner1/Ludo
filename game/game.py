@@ -377,9 +377,8 @@ class BoardWindow(board_preview.BoardWindow):
 
     def save_dice_check_image(self, dice_value):
         try:
-            crop_geometry = self.dice_window.frame_crop.snapshot()
-            if has_value(crop_geometry):
-                snapshot_frame = crop_geometry.extract(self.dice_window.frame).copy()
+            snapshot_frame = self.dice_window.hough_preview.crop_dice_image()
+            if has_value(snapshot_frame):
                 recording_directory = pathlib.Path(__file__).resolve().parent / "dice_checks"
                 image_writer = source_video.DiceCheckImageWriter(
                     recording_directory, snapshot_frame, dice_value, self)
@@ -388,8 +387,8 @@ class BoardWindow(board_preview.BoardWindow):
                 image_writer.failed.connect(self.append_service_message)
                 image_writer.finished.connect(lambda: self.release_dice_check_image_writer(image_writer))
                 image_writer.start()
-            else:  # Keep playing without saving a full-frame fallback.
-                self.append_service_message("Dice check image skipped: waiting for the bowl crop.")
+            else:  # Keep playing without saving an image that does not contain a detected die.
+                self.append_service_message("Dice check image skipped: die outline unavailable.")
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.append_service_message(f"Dice check image: {error}")
 

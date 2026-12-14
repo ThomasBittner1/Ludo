@@ -13,7 +13,7 @@ import recording_paths
 
 
 class DiceCheckImageWriter(monitor_video.FrameWorker):
-    """Save a raw cropped decision frame in its accepted dice-value folder."""
+    """Save a raw die-only image in its accepted dice-value folder."""
 
     def __init__(self, recording_directory, snapshot_frame, dice_value, parent=None):
         super().__init__(parent)

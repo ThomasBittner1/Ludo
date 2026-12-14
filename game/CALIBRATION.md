@@ -34,7 +34,8 @@ training images. When opening a cropped training PNG, calibration places it at
 its original offset on an original-sized black canvas, then shows and analyzes
 only the saved crop. Camera intrinsics stay
 unchanged. Existing full-frame images without metadata continue opening normally.
-Dice-check PNGs are saved for visual review without JSON sidecars.
+Dice-check PNGs contain just the detected die with a 3-pixel margin, saved for
+visual review without labels or JSON sidecars.
 
 Saved-image mode opens neither a camera nor a ROS connection. Robot controls are
 disabled. The tools use the normal calibration settings, so **Save (S)** updates

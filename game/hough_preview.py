@@ -474,6 +474,21 @@ class HoughPreview:
                     self.windows[self.GRAY_WINDOW].show_image(grayscale_crop)
             return True
 
+    def crop_dice_image(self, padding_px=3):
+        """Copy the raw die image using the current silhouette in camera coordinates."""
+        dice_image = None
+        if self.frame is not None and self.blob_contours:
+            dice_outline_px = numpy.concatenate(self.blob_contours).astype(numpy.float32)
+            left_px, top_px, width_px, height_px = cv2.boundingRect(dice_outline_px)
+            frame_height_px, frame_width_px = self.frame.shape[:2]
+            right_px = min(frame_width_px, left_px + width_px + padding_px)
+            bottom_px = min(frame_height_px, top_px + height_px + padding_px)
+            left_px = max(0, left_px - padding_px)
+            top_px = max(0, top_px - padding_px)
+            if width_px > 0 and height_px > 0 and right_px > left_px and bottom_px > top_px:
+                dice_image = self.frame[top_px:bottom_px, left_px:right_px].copy()
+        return dice_image
+
     def draw_yellow_mask(self, image, blend_percent):
         """Blend the yellow HSV mask into the original camera coordinates."""
         if blend_percent > 0 and self.yellow_mask is not None and self.inverse_transform is not None:

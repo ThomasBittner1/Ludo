@@ -84,14 +84,16 @@ Each accepted dice reading also saves one cropped PNG in
 `game/dice_checks/<count>/`, with subfolders `1` through `6` created as needed.
 The folder is chosen using the accepted lookback count. Existing images in the
 root folder stay in place.
-It captures the raw cropped dice-camera frame at the moment the game accepts the
-reading, without labels or detection overlays. The folder and filename use the
+It captures just the detected die at the moment the game accepts the reading,
+using the current yellow-die outline's bounding box with a 3-pixel margin clipped
+to the camera image. The PNG keeps the original pixels, without resizing, labels,
+or detection overlays. The folder and filename use the
 accepted lookback count, which can differ from the pip count in that single
 frame. Filenames include the
 local date, time, microseconds, and accepted value, such as
 `6/2026_12_14__10_01_33_123456_dice_6.png`. New dice checks save only the PNG;
 existing JSON sidecars stay in place.
-A reading before the bowl crop is available is logged and skipped. Saving runs in the background, continues
+A reading without a detected die outline is logged and skipped. Saving runs in the background, continues
 with the Monitor hidden, and reports errors in the service log without stopping
 play. This folder is also ignored by Git.
 
