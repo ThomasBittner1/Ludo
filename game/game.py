@@ -328,7 +328,7 @@ class BoardWindow(board_preview.BoardWindow):
         recording_directory = pathlib.Path(__file__).resolve().parent / "clear_board_images"
         recorder = source_video.TrainingImageRecorder(
             recording_directory, time.monotonic(), self.source.capture, self,
-            camera_name="board", activity_description="dice rolling")
+            camera_name="board", activity_description="dice rolling", crop_snapshot_provider=self.frame_crop.snapshot)
         self.dice_roll_image_recorder = recorder
         self.source_recorders.append(recorder)
         recorder.message.connect(self.append_service_message)
@@ -353,7 +353,8 @@ class BoardWindow(board_preview.BoardWindow):
         recording_directory = pathlib.Path(__file__).resolve().parent / "clear_dice_images"
         recorder = source_video.TrainingImageRecorder(
             recording_directory, time.monotonic(), self.dice_window.source.capture, self,
-            camera_name="dice", activity_description="piece movement", maximum_duration_seconds=3.0)
+            camera_name="dice", activity_description="piece movement",
+            crop_snapshot_provider=self.dice_window.frame_crop.snapshot, maximum_duration_seconds=3.0)
         self.piece_move_image_recorder = recorder
         self.source_recorders.append(recorder)
         recorder.message.connect(self.append_service_message)
@@ -376,18 +377,19 @@ class BoardWindow(board_preview.BoardWindow):
 
     def save_dice_check_image(self, dice_value):
         try:
-            snapshot_frame = self.dice_window.frame.copy()
-            pip_preview = self.dice_window.hough_preview
-            dice_preview.draw_dice_value(
-                snapshot_frame, dice_value, pip_preview.blob_contours, pip_preview.center)
-            recording_directory = pathlib.Path(__file__).resolve().parent / "dice_checks"
-            image_writer = source_video.DiceCheckImageWriter(
-                recording_directory, snapshot_frame, dice_value, self)
-            self.source_recorders.append(image_writer)
-            image_writer.message.connect(self.append_service_message)
-            image_writer.failed.connect(self.append_service_message)
-            image_writer.finished.connect(lambda: self.release_dice_check_image_writer(image_writer))
-            image_writer.start()
+            crop_geometry = self.dice_window.frame_crop.snapshot()
+            if has_value(crop_geometry):
+                snapshot_frame = crop_geometry.extract(self.dice_window.frame).copy()
+                recording_directory = pathlib.Path(__file__).resolve().parent / "dice_checks"
+                image_writer = source_video.DiceCheckImageWriter(
+                    recording_directory, snapshot_frame, dice_value, self)
+                self.source_recorders.append(image_writer)
+                image_writer.message.connect(self.append_service_message)
+                image_writer.failed.connect(self.append_service_message)
+                image_writer.finished.connect(lambda: self.release_dice_check_image_writer(image_writer))
+                image_writer.start()
+            else:  # Keep playing without saving a full-frame fallback.
+                self.append_service_message("Dice check image skipped: waiting for the bowl crop.")
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.append_service_message(f"Dice check image: {error}")
 

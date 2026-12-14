@@ -86,11 +86,12 @@ def draw_markers(preview, corners, ids):
                         0.6, (0, 255, 255), 1, cv2.LINE_AA)
 
 
-def draw_dice_value(preview, dice_value, blob_contours, dice_center_px=None):
+def draw_dice_value(preview, dice_value, blob_contours, dice_center_px=None,
+                    *, label_prefix="Dice: ", font_scale=0.9, thickness=1):
     """Label the accepted count beside the die without covering its pips."""
-    dice_label = f"Dice: {dice_value}"
+    dice_label = f"{label_prefix}{dice_value}"
     (_label_width_px, label_height_px), label_baseline_px = cv2.getTextSize(
-        dice_label, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 1)
+        dice_label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness)
     if blob_contours:
         dice_outline_px = numpy.concatenate(blob_contours).reshape(-1, 2)
         dice_left_px, dice_top_px = numpy.floor(dice_outline_px.min(axis=0)).astype(int)
@@ -103,7 +104,7 @@ def draw_dice_value(preview, dice_value, blob_contours, dice_center_px=None):
         label_position_px = (dice_center_px[0], dice_center_px[1] - label_baseline_px - 20)
     else:  # Keep the accepted count visible even if the die outline is unavailable.
         label_position_px = (10, 30)
-    preview_dialog.draw_label(preview, dice_label, label_position_px)
+    preview_dialog.draw_label(preview, dice_label, label_position_px, font_scale=font_scale, thickness=thickness)
 
 
 class DiceWindow(preview_dialog.PreviewWindow):

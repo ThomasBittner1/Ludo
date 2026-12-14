@@ -478,7 +478,6 @@ class BoardWindow(preview_dialog.PreviewWindow):
                 if self.frame is not None and self.preview_dirty:
                     frame_size = (self.frame.shape[1], self.frame.shape[0])
                     if self.camera_size != frame_size:
-                        self.frame_crop.reset()
                         self.last_four_marker_pose = None
                         self.last_four_marker_mapping = None
                         self.piece_tracker.reset()

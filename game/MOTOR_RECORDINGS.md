@@ -51,31 +51,47 @@ and dice cameras. Each frame index stores the frame number, elapsed session time
 and video part number. Longer sessions add `monitor.part002.mp4`,
 `board.part002.mp4`, `dice.part002.mp4`, and later numbered parts as needed.
 The board and dice recorders use the camera streams already opened by the game.
+All MP4 videos retain the full camera frame.
 
-Each entry into `rolling_dice` also saves raw board-camera training images as lossless
+Each entry into `rolling_dice` also saves cropped board-camera training images as lossless
 PNGs at up to 15 frames per second. Each roll gets a folder named after its local
 start time, such as `game/clear_board_images/2026_12_13__10_01_33/`. Images use
 that folder's timestamp followed by a frame number starting at zero:
 `2026_12_13__10_01_33_0.png`, `2026_12_13__10_01_33_1.png`, and so on. If the timestamp
 is already used, microseconds are appended with an underscore to keep the folder
-and image names unique. Training folders contain PNG images only.
+and image names unique. Each folder also contains `crop.json`, storing the
+original image dimensions and fixed crop bounds in pixels.
 Capture includes the whole rolling state, including planning waits, and ends when
 that state ends, the game stops after an error, or the game window closes. Pausing
 or hiding a preview keeps the same sequence recording from the camera, without
 detection overlays. Images are written in a background thread.
 
-Each entry into `moving_piece` similarly saves raw dice-camera PNGs under
+Each entry into `moving_piece` similarly saves cropped dice-camera PNGs under
 `game/clear_dice_images/`, with the same timestamped folders, numbered filenames,
 and frame rate. Only the first three seconds of that phase are recorded. The
 sequence also stops if the piece-moving state ends sooner, the game stops, or the
 game window closes. Both training-image roots are ignored by Git.
 
-Each accepted dice reading also saves one annotated PNG in `game/dice_checks/`.
-It captures the raw dice-camera frame at the moment the game accepts the reading,
-with `Dice: N` beside the die. The label is the lookback count used by the game,
-which can differ from the pip count in that single frame. Filenames include the
+PNG capture waits until the corresponding preview has acquired its fixed crop;
+it never falls back to saving full frames. The three-second dice-image deadline
+still starts when the piece-moving phase begins. Each sequence keeps one crop;
+a changed crop reports an error and ends that image sequence without stopping
+play. Keep `crop.json` with the images so calibration can restore the original
+pixel coordinates without changing camera intrinsics. Older full-frame PNGs
+without metadata remain supported.
+
+Each accepted dice reading also saves one cropped PNG in
+`game/dice_checks/<count>/`, with subfolders `1` through `6` created as needed.
+The folder is chosen using the accepted lookback count. Existing images in the
+root folder stay in place.
+It captures the raw cropped dice-camera frame at the moment the game accepts the
+reading, without labels or detection overlays. The folder and filename use the
+accepted lookback count, which can differ from the pip count in that single
+frame. Filenames include the
 local date, time, microseconds, and accepted value, such as
-`2026_12_14__10_01_33_123456_dice_6.png`. Saving runs in the background, continues
+`6/2026_12_14__10_01_33_123456_dice_6.png`. New dice checks save only the PNG;
+existing JSON sidecars stay in place.
+A reading before the bowl crop is available is logged and skipped. Saving runs in the background, continues
 with the Monitor hidden, and reports errors in the service log without stopping
 play. This folder is also ignored by Git.
 

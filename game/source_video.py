@@ -13,11 +13,11 @@ import recording_paths
 
 
 class DiceCheckImageWriter(monitor_video.FrameWorker):
-    """Write one annotated decision frame without blocking the game."""
+    """Save a raw cropped decision frame in its accepted dice-value folder."""
 
     def __init__(self, recording_directory, snapshot_frame, dice_value, parent=None):
         super().__init__(parent)
-        self.recording_directory = pathlib.Path(recording_directory)
+        self.recording_directory = pathlib.Path(recording_directory) / str(dice_value)
         self.snapshot_frame = snapshot_frame
         self.dice_value = dice_value
         self.local_capture_timestamp = datetime.datetime.now()
@@ -47,10 +47,10 @@ class DiceCheckImageWriter(monitor_video.FrameWorker):
 
 
 class TrainingImageRecorder(monitor_video.FrameWorker):
-    """Save raw camera frames for one game phase in a timestamped directory."""
+    """Save cropped camera frames for one game phase in a timestamped directory."""
 
     def __init__(self, recording_directory, recording_start_timestamp, camera_source, parent=None,
-                 *, camera_name, activity_description, maximum_duration_seconds=None):
+                 *, camera_name, activity_description, crop_snapshot_provider, maximum_duration_seconds=None):
         super().__init__(parent)
         if camera_name not in ("board", "dice"):
             raise ValueError("Training images must identify the board or dice camera.")
@@ -66,6 +66,9 @@ class TrainingImageRecorder(monitor_video.FrameWorker):
         self.local_start_timestamp = datetime.datetime.now()
         self.image_directory = self.recording_directory / self.local_start_timestamp.strftime("%Y_%m_%d__%H_%M_%S")
         self.camera_source = camera_source
+        self.crop_snapshot_provider = crop_snapshot_provider
+        self.crop_geometry = None
+        self.waiting_for_crop = False
         self.saved_frame_counter = 0
 
     def create_image_directory(self):
@@ -80,6 +83,29 @@ class TrainingImageRecorder(monitor_video.FrameWorker):
                 collision_timestamp += datetime.timedelta(microseconds=1)
             else:  # This recording exclusively owns the new timestamped directory.
                 image_directory_created = True
+
+    def save_training_frame(self, frame):
+        crop_geometry = self.crop_snapshot_provider()
+        image_saved = False
+        if crop_geometry is not None and frame.shape[1::-1] == crop_geometry.source_size_px:
+            self.waiting_for_crop = False
+            if self.crop_geometry is None:
+                crop_geometry.save_metadata(self.image_directory / "crop.json")
+                self.crop_geometry = crop_geometry
+            if crop_geometry == self.crop_geometry:
+                cropped_frame = crop_geometry.extract(frame)
+                image_path = self.image_directory / f"{self.image_directory.name}_{self.saved_frame_counter}.png"
+                if not cv2.imwrite(str(image_path), cropped_frame, [cv2.IMWRITE_PNG_COMPRESSION, 1]):
+                    raise OSError(f"Cannot save {self.camera_name} training image: {image_path}")
+                self.saved_frame_counter += 1
+                image_saved = True
+            else:  # A sequence must keep the same crop and metadata for every image.
+                raise ValueError("Camera crop changed during training image recording.")
+        else:  # Wait for the preview to publish a crop for this camera resolution.
+            if not self.waiting_for_crop:
+                self.message.emit(f"Waiting for the {self.camera_name} crop before saving training images.")
+                self.waiting_for_crop = True
+        return image_saved
 
     def run(self):
         try:
@@ -98,11 +124,8 @@ class TrainingImageRecorder(monitor_video.FrameWorker):
                         raise ValueError(f"The {self.camera_name} camera supplied an invalid frame timestamp.")
                     if (capture_timestamp + 1e-9 >= next_frame_timestamp
                             and (self.recording_end_timestamp is None or capture_timestamp < self.recording_end_timestamp)):
-                        image_path = self.image_directory / f"{self.image_directory.name}_{self.saved_frame_counter}.png"
-                        if not cv2.imwrite(str(image_path), camera_frame.image, [cv2.IMWRITE_PNG_COMPRESSION, 1]):
-                            raise OSError(f"Cannot save {self.camera_name} training image: {image_path}")
-                        self.saved_frame_counter += 1
-                        next_frame_timestamp = capture_timestamp + 1 / monitor_video.VIDEO_FPS
+                        if self.save_training_frame(camera_frame.image):
+                            next_frame_timestamp = capture_timestamp + 1 / monitor_video.VIDEO_FPS
                 self.msleep(5)
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.failed.emit(f"{self.camera_name.capitalize()} training images during {self.activity_description}: {error}")

@@ -7,6 +7,7 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 import image_sequence_browser
+import frame_crop
 
 
 def choose_input_mode(camera_label):
@@ -86,9 +87,9 @@ class ImageCalibrationControls:
         self.reset_image_detection()
         if image_path is not None:
             try:
-                selected_frame = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
-                if selected_frame is None:
-                    raise ValueError(f"Cannot decode image: {image_path}")
+                selected_frame, saved_crop_geometry = frame_crop.load_image(image_path)
+                if saved_crop_geometry is not None:
+                    self.frame_crop.restore(saved_crop_geometry)
                 self.frame = selected_frame
                 self.sequence += 1
                 self.frame_received_timestamp = time.monotonic()

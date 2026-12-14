@@ -404,13 +404,13 @@ class VideoSource:
         self.close()
 
 
-def draw_label(image, text, position):
-    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.9
-    (width, height), baseline = cv2.getTextSize(text, font, scale, 1)
+def draw_label(image, text, position, *, font_scale=0.9, thickness=1):
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    (width, height), baseline = cv2.getTextSize(text, font, font_scale, thickness)
     x = max(3, min(int(position[0]), image.shape[1] - width - 4))
     y = max(height + 3, min(int(position[1]), image.shape[0] - baseline - 4))
     cv2.rectangle(image, (x - 3, y - height - 3), (x + width + 3, y + baseline + 3), (0, 0, 0), -1)
-    cv2.putText(image, text, (x, y), font, scale, (0, 255, 255), 1, cv2.LINE_AA)
+    cv2.putText(image, text, (x, y), font, font_scale, (0, 255, 255), thickness, cv2.LINE_AA)
 
 
 def create_application():

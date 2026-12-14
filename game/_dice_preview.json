@@ -6,7 +6,7 @@
   ],
   "scroll_position": [
     0,
-    692
+    0
   ],
   "display_state": {
     "always_calculate": true,
@@ -18,6 +18,6 @@
     "show_dice_pips": true,
     "show_fps": true
   },
-  "window_geometry": "AdnQywADAAAAAAVmAAAAigAAC84AAAelAAAFZgAAAIoAAAvOAAAHpQAAAAAAAAAADwAAAAVmAAAAigAAC84AAAel",
+  "window_geometry": "AdnQywADAAAAAAVmAAAAQAAAC84AAAelAAAFZgAAAIoAAAvOAAAHpQAAAAAAAAAADwAAAAVmAAAAigAAC84AAAel",
   "yellow_mask_blend_percent": 16
 }

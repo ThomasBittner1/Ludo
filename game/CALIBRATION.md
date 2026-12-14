@@ -26,7 +26,15 @@ then the full image is used. Covered markers and camera movement do not change
 the crop; restart the input after moving the camera. A resolution change resets
 it, and each independent saved image gets its own crop when analyzed. Cropping
 preserves the original pixel scale and camera coordinates. Game, calibration,
-and Monitor previews share this behavior; saved images and videos stay full-frame.
+and Monitor previews share this behavior. New game PNGs save this cropped region;
+MP4 videos continue recording the full camera image.
+
+Cropped training folders include `crop.json`. Keep this metadata with the
+training images. When opening a cropped training PNG, calibration places it at
+its original offset on an original-sized black canvas, then shows and analyzes
+only the saved crop. Camera intrinsics stay
+unchanged. Existing full-frame images without metadata continue opening normally.
+Dice-check PNGs are saved for visual review without JSON sidecars.
 
 Saved-image mode opens neither a camera nor a ROS connection. Robot controls are
 disabled. The tools use the normal calibration settings, so **Save (S)** updates
