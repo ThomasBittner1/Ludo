@@ -132,6 +132,8 @@ def launch_robot(context):
     }
     # Keep collision checks finer than the OMPL default of 0.01.
     moveit_parameters["ompl"].setdefault("arm", {})["longest_valid_segment_fraction"] = 0.001
+    # Keep grasp-frame path constraints in joint space, including fixed links outside the arm group.
+    moveit_parameters["ompl"]["arm"]["enforce_joint_model_state_space"] = True
     state_publisher_node = launch_ros.actions.Node(
         package="robot_state_publisher", executable="robot_state_publisher", output="screen",
         name="ludo_robot_state_publisher",

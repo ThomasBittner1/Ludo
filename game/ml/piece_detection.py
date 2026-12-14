@@ -125,11 +125,11 @@ SHARED_SLIDER_GROUPS = (
         )),
     )),
     ("Base center", (
-        SliderSpec("base_offset_percent", "Offset at ratio 1.75 (%)", 0, 100, tooltip=(
-            "Distance from the symmetry-line midpoint towards its base endpoint at ratio 1.75.\n"
-            "0% stays at the midpoint; 100% reaches the endpoint. Default: 50%.\n"
-            "The offset is zero up to ratio 1.05, blends linearly up to 1.75,\n"
-            "and stays at this value for higher ratios."
+        SliderSpec("base_offset_percent", "Base center position (%)", 0, 100, tooltip=(
+            "Position along the symmetry line towards the base-side endpoint.\n"
+            "0% = midpoint; 50% = halfway to the base; 100% = base-side endpoint.\n"
+            "The percentage applies directly, regardless of the height/width ratio.\n"
+            "If the base side is ambiguous, use the midpoint. Default: 50%."
         )),
     )),
     ("Base center tracking", (
@@ -485,26 +485,21 @@ def measure_rectangle(rectangle, contour, mask):
 
 
 def estimate_base_center(axis, measurement, offset_percent):
-    """Interpolate on the mirror line using the rectangle's height/width ratio."""
-    start, end = numpy.asarray(axis.start, dtype=float), numpy.asarray(axis.end, dtype=float)
-    center = (start + end) / 2
-    ratio = measurement.height / measurement.width
-    blend = float(numpy.clip((ratio - 1.05) / (1.75 - 1.05), 0, 1))
-    t = blend * offset_percent / 100.0
-    if t == 0:
-        return center
-    else:  # The base-center offset needs a reliable base direction.
-        if measurement.base_edge is not None:
-            # Use the endpoint towards the heavier half, keeping the point on the mirror line.
-            base_midpoint = measurement.base_edge.mean(axis=0)
-            towards_base = float((base_midpoint - center) @ (end - start))
-            if not abs(towards_base) <= 1e-06:
-                base = end if towards_base > 0 else start
-                return center + t * (base - center)
-            else:  # The base direction is too close to the axis midpoint.
-                return None
-        else:  # The heavier rectangle edge could not be determined.
-            return None
+    """Position directly between the axis midpoint and base endpoint, falling back to the midpoint."""
+    axis_start_px = numpy.asarray(axis.start, dtype=float)
+    axis_end_px = numpy.asarray(axis.end, dtype=float)
+    axis_midpoint_px = (axis_start_px + axis_end_px) / 2
+    if offset_percent > 0 and measurement.base_edge is not None:
+        base_midpoint_px = measurement.base_edge.mean(axis=0)
+        base_direction_projection = float((base_midpoint_px - axis_midpoint_px) @ (axis_end_px - axis_start_px))
+        if abs(base_direction_projection) > 1e-06:
+            base_endpoint_px = axis_end_px if base_direction_projection > 0 else axis_start_px
+            base_center_px = axis_midpoint_px + offset_percent / 100.0 * (base_endpoint_px - axis_midpoint_px)
+        else:  # The measured base edge does not identify a usable axis direction.
+            base_center_px = axis_midpoint_px
+    else:  # Zero offset or an ambiguous base side keeps a valid piece at the midpoint.
+        base_center_px = axis_midpoint_px
+    return base_center_px
 
 
 def draw_rectangle_measurements(image, rectangle, measurement, *,

@@ -79,6 +79,12 @@ and provides field centers just as the original calibration tool does. Each imag
 starts fresh; the tracking disappearance setting has no temporal effect on these
 independent still images.
 
+Under **All piece colors → Base center**, **Base center position (%)** directly
+sets the position along the symmetry line: **0%** is the midpoint, **50%** is
+halfway towards the base-side endpoint, and **100%** is that endpoint. Height/width
+ratio does not scale this percentage. When the base side is ambiguous, the piece
+uses the midpoint and remains detected. Saved percentages use this direct scale.
+
 **Save (S)** and **Reload (R)** use only `game/ml/pieces_colors.json`. Display
 preferences are saved on close to `game/ml/_game_preview.json`. Both files were
 copied from the current calibration settings. `board.yaml` is a local snapshot

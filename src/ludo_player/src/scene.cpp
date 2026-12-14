@@ -51,7 +51,7 @@ void configure_environment_collisions(collision_detection::AllowedCollisionMatri
                               false);
     collision_matrix.setEntry(TALL_BOWL_EXTENSION_ID, true);
     collision_matrix.setDefaultEntry(TALL_BOWL_EXTENSION_ID, true);
-    // Piece transfer enables checks for all three board walls against the gripper only.
+    // Board walls are visual guides; transfer constrains only the grasp-frame origin.
     collision_matrix.setEntry(BOARD_SIDE_WALL_ID, true);
     collision_matrix.setDefaultEntry(BOARD_SIDE_WALL_ID, true);
 }
@@ -302,6 +302,33 @@ std::array<geometry_msgs::msg::Point, 4> circle_corners(const YAML::Node& circle
     return corner_positions_m;
 }
 }  // namespace
+
+moveit_msgs::msg::Constraints make_piece_transfer_constraints()
+{
+    moveit_msgs::msg::Constraints transfer_constraints;
+    transfer_constraints.name = "piece_transfer_workspace";
+    transfer_constraints.position_constraints.resize(1);
+    auto& grasp_position_constraint = transfer_constraints.position_constraints.front();
+    grasp_position_constraint.header.frame_id = "world";
+    grasp_position_constraint.link_name = "piece_grasp_frame";
+    grasp_position_constraint.target_point_offset.x = 0.0;
+    grasp_position_constraint.target_point_offset.y = 0.0;
+    grasp_position_constraint.target_point_offset.z = 0.0;
+    grasp_position_constraint.weight = 1.0;
+
+    // Match the inner wall faces, close the robot-facing edge, and extend up to the ceiling.
+    auto& workspace_region = grasp_position_constraint.constraint_region;
+    workspace_region.primitives.resize(1);
+    workspace_region.primitives.front().type = shape_msgs::msg::SolidPrimitive::BOX;
+    workspace_region.primitives.front().dimensions = {
+        BOARD_SIDE_WALL_WIDTH_M + 2 * BOARD_SIDE_WALL_GAP_M, BOARD_SIDE_WALL_WIDTH_M, CEILING_HEIGHT_M};
+    workspace_region.primitive_poses.resize(1);
+    auto& workspace_pose = workspace_region.primitive_poses.front();
+    workspace_pose.position.y = BOARD_FAR_EDGE_Y_M + BOARD_SIDE_WALL_WIDTH_M / 2;
+    workspace_pose.position.z = CEILING_HEIGHT_M / 2;
+    workspace_pose.orientation.w = 1.0;
+    return transfer_constraints;
+}
 
 void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, double radius_m)
 {
@@ -745,7 +772,7 @@ void Scene::publish_environment_markers()
     ceiling_marker.color.b = 1.0;
     ceiling_marker.color.a = 0.2;
     environment_markers.markers.push_back(ceiling_marker);
-    // Keep every transfer-only wall visible while its collision checks are disabled.
+    // Keep the original board walls as visual guides for the transfer workspace.
     const auto wall = board_side_wall_object();
     for (std::size_t wall_index = 0; wall_index < wall.primitives.size(); ++wall_index)
     {
@@ -765,6 +792,24 @@ void Scene::publish_environment_markers()
         wall_marker.color.a = 0.3;
         environment_markers.markers.push_back(wall_marker);
     }
+    // Visualize the permitted region using exactly the geometry passed to MoveIt.
+    const auto transfer_constraints = make_piece_transfer_constraints();
+    const auto& workspace_region = transfer_constraints.position_constraints.front().constraint_region;
+    visualization_msgs::msg::Marker workspace_marker;
+    workspace_marker.header = ceiling_marker.header;
+    workspace_marker.ns = "piece_transfer_workspace";
+    workspace_marker.id = 0;
+    workspace_marker.type = workspace_marker.CUBE;
+    workspace_marker.action = workspace_marker.ADD;
+    workspace_marker.pose = workspace_region.primitive_poses.front();
+    workspace_marker.scale.x = workspace_region.primitives.front().dimensions[0];
+    workspace_marker.scale.y = workspace_region.primitives.front().dimensions[1];
+    workspace_marker.scale.z = workspace_region.primitives.front().dimensions[2];
+    workspace_marker.color.r = 0.1;
+    workspace_marker.color.g = 1.0;
+    workspace_marker.color.b = 0.3;
+    workspace_marker.color.a = 0.1;
+    environment_markers.markers.push_back(workspace_marker);
     environment_marker_publisher_->publish(environment_markers);
 }
 }  // namespace ludo_player

@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <future>
 #include <iomanip>
@@ -554,7 +555,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         // Preserve the fixed-base exemption configured by Scene::initialize().
         piece_move_collisions.setEntry(collision_object_id, "link1", true);
     }
-    // Piece rows update symmetric pairs too; keep their wall contacts ignored.
+    // The transfer workspace constrains the grasp point; the walls remain visual guides.
     piece_move_collisions.setEntry(BOARD_SIDE_WALL_ID, true);
     piece_move_collisions.setDefaultEntry(BOARD_SIDE_WALL_ID, true);
     // Gripper contact is enabled separately by the stage below.
@@ -599,10 +600,9 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     motion->add_piece_radius_propagator("Restore full piece radii", PIECE_COLLISION_RADIUS_M);
     if (!request.move_to_pickup_only)
     {
-        auto transfer_collisions = piece_move_collisions;
-        transfer_collisions.setEntry(BOARD_SIDE_WALL_ID, gripper_interface_.getLinkNames(), false);
-        motion->add_collision_propagator("Check board-side wall against gripper", transfer_collisions);
-        motion->add_arm_propagator(task_container, "Move to destination", release_joint_radians, 0.1, 0.1, true);
+        auto* transfer_stage = motion->add_arm_propagator(
+            task_container, "Move to destination", release_joint_radians, 0.1, 0.1, true);
+        transfer_stage->setPathConstraints(make_piece_transfer_constraints());
         motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05, 0.05);
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");

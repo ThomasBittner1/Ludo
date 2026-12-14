@@ -13,6 +13,7 @@
 #include <moveit/planning_scene_interface/planning_scene_interface.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
+#include <moveit_msgs/msg/constraints.hpp>
 #include <moveit_msgs/srv/get_planning_scene.hpp>
 
 namespace ludo_player
@@ -35,6 +36,9 @@ static_assert(DICE_RELEASE_CORNERS[0] < 4 && DICE_RELEASE_CORNERS[1] < 4 &&
 
 // Set cylinder radii for world and attached pieces, preserving attachments, poses and heights.
 void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, double radius_m);
+
+// Bound the grasp-frame origin during transfer without containing the complete gripper.
+moveit_msgs::msg::Constraints make_piece_transfer_constraints();
 
 class Scene
 {

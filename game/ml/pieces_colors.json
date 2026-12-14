@@ -145,7 +145,7 @@
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "base_offset_percent": 33,
+      "base_offset_percent": 19,
       "tracking_disappear_time_ms": 250
     },
     "blue": {
@@ -156,7 +156,7 @@
           "color_space": "hsv*lab",
           "h_min": 79,
           "h_max": 159,
-          "s_min": 68,
+          "s_min": 53,
           "s_max": 255,
           "v_min": 0,
           "v_max": 255,
@@ -292,7 +292,7 @@
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "base_offset_percent": 33,
+      "base_offset_percent": 19,
       "tracking_disappear_time_ms": 250
     },
     "green": {
@@ -439,7 +439,7 @@
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "base_offset_percent": 33,
+      "base_offset_percent": 19,
       "tracking_disappear_time_ms": 250
     },
     "red": {
@@ -586,7 +586,7 @@
       "axis_angle_step": 5,
       "axis_offset_percent": 8,
       "axis_profile_weight": 0.25,
-      "base_offset_percent": 33,
+      "base_offset_percent": 19,
       "tracking_disappear_time_ms": 250
     }
   }
