@@ -24,6 +24,8 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
+import frame_crop
+
 LOG = logging.getLogger(__name__)
 CAMERA_USERNAME = "tbittner"
 CAMERA_PASSWORD = "eben55555"
@@ -428,10 +430,22 @@ class ImagePreview(QtWidgets.QLabel):
     def __init__(self):
         super().__init__()
         self.display_scale = (1.0, 1.0)
+        self.source_origin_px = (0, 0)
         self.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop)
         self.setStyleSheet("background: black;")
 
-    def show_frame(self, frame, image_scale=1.0):
+    def source_position(self, view_position):
+        return QtCore.QPointF(
+            (view_position.x() + 0.5) / self.display_scale[0] - 0.5 + self.source_origin_px[0],
+            (view_position.y() + 0.5) / self.display_scale[1] - 0.5 + self.source_origin_px[1])
+
+    def view_position(self, source_position):
+        return QtCore.QPointF(
+            (source_position.x() - self.source_origin_px[0] + 0.5) * self.display_scale[0] - 0.5,
+            (source_position.y() - self.source_origin_px[1] + 0.5) * self.display_scale[1] - 0.5)
+
+    def show_frame(self, frame, image_scale=1.0, *, source_origin_px=(0, 0)):
+        self.source_origin_px = source_origin_px
         original_height, original_width = frame.shape[:2]
         if image_scale != 1.0:
             size = (max(1, round(original_width * image_scale)),
@@ -440,6 +454,7 @@ class ImagePreview(QtWidgets.QLabel):
                 cv2.INTER_AREA if image_scale < 1 else cv2.INTER_LINEAR))
         height, width = frame.shape[:2]
         self.display_scale = (width / original_width, height / original_height)
+        frame = numpy.ascontiguousarray(frame)
         image = QtGui.QImage(frame.data, width, height, frame.strides[0], QtGui.QImage.Format_BGR888)
         self.setPixmap(QtGui.QPixmap.fromImage(image.copy()))
         self.resize(width, height)
@@ -483,6 +498,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         super().__init__()
         self.setStatusBar(SelectableStatusBar(self))
         self.source = source
+        self.frame_crop = frame_crop.FixedFrameCrop()
         self.sequence = 0
         self.frame = None
         self.frame_received_timestamp = None
@@ -623,7 +639,8 @@ class PreviewWindow(QtWidgets.QMainWindow):
 
     def show_frame(self, frame):
         self._preview_frame = frame
-        self.image.show_frame(self.draw_model(frame), self.image_scale)
+        preview_frame = self.frame_crop.extract(self.draw_model(frame))
+        self.image.show_frame(preview_frame, self.image_scale, source_origin_px=self.frame_crop.origin_px)
         if self.saved_scroll_position is not None:
             # The scroll ranges become available after Qt lays out the image.
             QtCore.QTimer.singleShot(0, self.restore_scroll)

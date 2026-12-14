@@ -279,6 +279,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             return None
 
     def show_offset_preview(self):
+        crop_left_px, crop_top_px = self.frame_crop.origin_px
         if self.camera_preview is not None and self.recognition_frame_is_ready():
             preview = self.camera_preview.copy()
             self.hough_preview.draw_yellow_mask(preview, self.yellow_mask_blend_percent)
@@ -305,7 +306,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                     cv2.circle(preview, center, 5, (255, 0, 0), -1, cv2.LINE_AA)
                 pip_preview.draw_circles(preview)
             for index, label in enumerate(labels):
-                preview_dialog.draw_label(preview, label, (10, 30 + index * 36))
+                preview_dialog.draw_label(preview, label, (crop_left_px + 10, crop_top_px + 30 + index * 36))
             filtered_dice_value = pip_preview.filtered_dice_value
             if filtered_dice_value and pip_preview.blob_contours:
                 draw_dice_value(preview, filtered_dice_value, pip_preview.blob_contours)
@@ -313,7 +314,8 @@ class DiceWindow(preview_dialog.PreviewWindow):
         elif self.frame is not None:
             preview = self.frame.copy()
             if self.show_fps:
-                preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
+                preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
+                                          (crop_left_px + 10, crop_top_px + 30))
             self.show_frame(preview)
 
     def dice_position(self, image_position):
@@ -379,9 +381,11 @@ class DiceWindow(preview_dialog.PreviewWindow):
                         self.last_frame_timestamp = current_timestamp
                         self.preview_dirty = True
                 if self.frame is not None and self.preview_dirty:
+                    marker_detection_frame = self.frame_crop.extract(self.frame)
                     if self.recognition_frame_is_ready():
-                        grayscale_frame = cv2.cvtColor(self.frame, cv2.COLOR_BGR2GRAY)
+                        grayscale_frame = cv2.cvtColor(marker_detection_frame, cv2.COLOR_BGR2GRAY)
                         corners, detected_marker_ids, _ = self.detector.detectMarkers(grayscale_frame)
+                        corners = [self.frame_crop.to_source_points(points) for points in corners]
                         preview = self.frame.copy()
                         if detected_marker_ids is not None and self.show_arucos:
                             draw_markers(preview, corners, detected_marker_ids)
@@ -407,6 +411,11 @@ class DiceWindow(preview_dialog.PreviewWindow):
                         elif self.pose is None:
                             self.position_status = "Pose unavailable: invalid camera geometry"
                         else:  # All four bowl markers define a valid camera pose.
+                            if self.frame_crop.bounds_px is None and len(visible_ids) == len(self.marker_positions):
+                                bowl_points_px = self.image.image_points("bowl_tip")
+                                if len(bowl_points_px) == 4:
+                                    self.frame_crop.establish(
+                                        self.frame, bowl_points_px, list(self.marker_image_corners.values()))
                             self.position_status = (f"Pose: 4/4 markers ({len(visible_ids)} visible, {4 - len(visible_ids)} cached), "
                                                     f"{self.pose[2]:.1f} px error | "
                                                     f"{self.calibration.description}")

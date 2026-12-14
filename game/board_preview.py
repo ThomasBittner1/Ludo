@@ -34,23 +34,39 @@ def make_preview(frame, matches, camera_matrix, distortion,
                  *, pose, mapping, mask_enabled=False, show_fields=True, show_arucos=True,
                  piece_detection_enabled=True, detected_piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
                  field_points=None, camera_label="Approximate camera", piece_settings=None,
-                 show_joint_offsets=True):
+                 show_joint_offsets=True, frame_crop=None):
     annotated_frame = frame.copy()
     pieces = []
     contour_count = axis_count = 0
     if piece_detection_enabled:
         if piece_settings is None:
             piece_settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
-        # Exclude marker polygons before contour and shape checks; the view mask only crops the display.
+        # Crop before color conversion and mask cleanup, then restore source-image coordinates.
         if mapping is not None:
-            region = camera_mapping.create_piece_detection_region(frame.shape, mapping[1], matches)
+            detection_frame = frame
+            detection_origin_px = numpy.zeros(2, dtype=numpy.int32)
+            if frame_crop is not None:
+                detection_frame = frame_crop.extract(frame)
+                detection_origin_px = numpy.asarray(frame_crop.origin_px, dtype=numpy.int32)
+            detection_matches = [(dictionary_name, marker_id, corners - detection_origin_px)
+                                 for dictionary_name, marker_id, corners in matches]
+            region = camera_mapping.create_piece_detection_region(
+                detection_frame.shape, numpy.asarray(mapping[1]) - detection_origin_px, detection_matches)
             detection, pieces, contour_count, axis_count = setup.piece_detection.detection_preview(
-                frame, piece_settings["colors"], region=region, field_centers_px=mapping[0],
+                detection_frame, piece_settings["colors"], region=region,
+                field_centers_px=numpy.asarray(mapping[0]) - detection_origin_px,
                 display_elements=piece_settings.get("display_elements"),
                 enabled_colors=piece_settings.get("enabled_colors"),
                 blend_percents=piece_settings.get("blend_percents"),
                 isolated_group_selection=piece_settings.get("isolated_group_selection"))
-            annotated_frame[region != 0] = detection[region != 0]
+            detection_left_px, detection_top_px = detection_origin_px
+            detection_height_px, detection_width_px = detection_frame.shape[:2]
+            annotated_region = annotated_frame[
+                detection_top_px:detection_top_px + detection_height_px,
+                detection_left_px:detection_left_px + detection_width_px]
+            annotated_region[region != 0] = detection[region != 0]
+            pieces = [(color, contour + detection_origin_px, center + detection_origin_px)
+                      for color, contour, center in pieces]
     if pose is not None:
         camera_mapping.draw_pose_overlay(annotated_frame, board_helpers.BASE_CORNERS, pose, camera_matrix, distortion)
     # Keep the camera orientation for both recognition and display.
@@ -171,9 +187,7 @@ class BoardImagePreview(preview_dialog.ImagePreview):
         return selected_marker
 
     def contextMenuEvent(self, event):
-        position = QtCore.QPointF(
-            (event.pos().x() + 0.5) / self.display_scale[0] - 0.5,
-            (event.pos().y() + 0.5) / self.display_scale[1] - 0.5)
+        position = self.source_position(event.pos())
         piece = self.piece_at(position)
         self.context_menu.emit(piece, position, event.globalPos())
         event.accept()
@@ -464,6 +478,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
                 if self.frame is not None and self.preview_dirty:
                     frame_size = (self.frame.shape[1], self.frame.shape[0])
                     if self.camera_size != frame_size:
+                        self.frame_crop.reset()
                         self.last_four_marker_pose = None
                         self.last_four_marker_mapping = None
                         self.piece_tracker.reset()
@@ -475,7 +490,10 @@ class BoardWindow(preview_dialog.PreviewWindow):
                         detected_piece_views = []
                         markers = []
                         field_centers_px = []
-                        matches = board_helpers.detect_markers(self.frame, self.detectors)
+                        marker_frame = self.frame_crop.extract(self.frame)
+                        crop_matches = board_helpers.detect_markers(marker_frame, self.detectors)
+                        matches = [(dictionary_name, marker_id, self.frame_crop.to_source_points(corners))
+                                   for dictionary_name, marker_id, corners in crop_matches]
                         marker_count = len({marker_id for _name, marker_id, _corners in matches if marker_id in board_helpers.ARUCOS})
                         has_four_markers = marker_count >= 4
                         if not has_four_markers and self.last_four_marker_pose is not None:
@@ -494,6 +512,11 @@ class BoardWindow(preview_dialog.PreviewWindow):
                             mapping_source = "recalculated" if mapping is not None else "recalculated (unavailable)"
                             if has_four_markers and mapping is not None:
                                 self.last_four_marker_mapping = mapping
+                        if (self.frame_crop.bounds_px is None and has_four_markers
+                                and pose is not None and mapping is not None):
+                            marker_corners_px = [corners for _dictionary_name, marker_id, corners in matches
+                                                 if marker_id in board_helpers.ARUCOS]
+                            self.frame_crop.establish(self.frame, mapping[1], marker_corners_px)
                         self.tracking_status = (f"Pose: {pose_source} | Board: {mapping_source} | "
                                                 f"Markers: {marker_count}/4")
                         piece_settings = self.piece_settings()
@@ -503,7 +526,8 @@ class BoardWindow(preview_dialog.PreviewWindow):
                             show_arucos=self.show_arucos, piece_detection_enabled=self.piece_detection_enabled,
                             detected_piece_views=detected_piece_views, saved_offsets=self.saved_offsets, offset_markers=markers,
                             offset_mapping=self.offset_mapping, field_points=field_centers_px, camera_label=self.calibration.description,
-                            piece_settings=piece_settings, show_joint_offsets=self.show_joint_offsets)
+                            piece_settings=piece_settings, show_joint_offsets=self.show_joint_offsets,
+                            frame_crop=self.frame_crop)
                         tracked_piece_views = self.track_piece_observations(detected_piece_views, piece_settings)
                         if piece_settings["display_elements"]["tracked_base_centers"]:
                             for piece in tracked_piece_views:
@@ -512,7 +536,9 @@ class BoardWindow(preview_dialog.PreviewWindow):
                                 cv2.circle(preview, center_px, 9, setup.piece_detection.COLOR_BGR[piece.color], 2, cv2.LINE_AA)
                         self.draw_robot_overlay(preview, projection)
                         if self.show_fps:
-                            preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
+                            crop_left_px, crop_top_px = self.frame_crop.origin_px
+                            preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
+                                                      (crop_left_px + 10, crop_top_px + 30))
                         self.image.set_targets(tracked_piece_views, projection, markers, field_centers_px)
                         self.show_frame(preview)
                         self.observation_sequence = self.sequence
@@ -521,7 +547,9 @@ class BoardWindow(preview_dialog.PreviewWindow):
                     else:  # Keep showing current frames without turning them into board observations.
                         preview = self.frame.copy()
                         if self.show_fps:
-                            preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}", (10, 30))
+                            crop_left_px, crop_top_px = self.frame_crop.origin_px
+                            preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
+                                                      (crop_left_px + 10, crop_top_px + 30))
                         self.show_frame(preview)
                         recognition_status = "Detection paused" if not self.recognition_enabled else "Waiting for a fresh frame"
                         self.setWindowTitle(f"{self.window_title} | {recognition_status}")

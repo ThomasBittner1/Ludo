@@ -109,6 +109,7 @@ class ImageCalibrationControls:
             self.statusBar().showMessage("No saved images found.")
 
     def reset_image_detection(self):
+        self.frame_crop.reset()
         if hasattr(self, "piece_tracker"):
             self.piece_tracker.reset()
             self.last_four_marker_pose = None

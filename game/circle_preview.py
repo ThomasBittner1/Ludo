@@ -104,8 +104,7 @@ class CirclePreview(preview_dialog.ImagePreview):
         self.update()
 
     def view_points(self, points, name):
-        return [QtCore.QPointF((pixel[0] + 0.5) * self.display_scale[0] - 0.5,
-                              (pixel[1] + 0.5) * self.display_scale[1] - 0.5)
+        return [self.view_position(QtCore.QPointF(float(pixel[0]), float(pixel[1])))
                 for pixel in self.project(points, name)]
 
     def view_point(self, point, name=None):
@@ -114,10 +113,9 @@ class CirclePreview(preview_dialog.ImagePreview):
 
     def image_point(self, position):
         if self.pose is not None:
-            pixel = [max(0.0, min((position.x() + 0.5) / self.display_scale[0] - 0.5,
-                                 self.reference_size[0] - 1.0)),
-                     max(0.0, min((position.y() + 0.5) / self.display_scale[1] - 0.5,
-                                 self.reference_size[1] - 1.0))]
+            source_position = self.source_position(position)
+            pixel = [max(0.0, min(source_position.x(), self.reference_size[0] - 1.0)),
+                     max(0.0, min(source_position.y(), self.reference_size[1] - 1.0))]
             point = camera_mapping.position_on_plane(pixel, self.pose, self.camera_matrix,
                                                     self.distortion, self.heights[self.active_circle])
             return None if point is None else point[:2].tolist()
@@ -288,7 +286,6 @@ class CirclePreview(preview_dialog.ImagePreview):
 
     def contextMenuEvent(self, event):
         if self.editable and self.pixmap() is not None and (not self.pixmap().isNull()):
-            position = QtCore.QPointF((event.pos().x() + 0.5) / self.display_scale[0] - 0.5,
-                                     (event.pos().y() + 0.5) / self.display_scale[1] - 0.5)
+            position = self.source_position(event.pos())
             self.context_menu.emit(position, event.globalPos())
             event.accept()

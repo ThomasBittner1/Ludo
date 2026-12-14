@@ -191,8 +191,9 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
         if (watched is self.image and self.pending_color_pick_group is not None
                 and event.type() == QtCore.QEvent.MouseButtonPress):
             if event.button() == QtCore.Qt.LeftButton:
-                image_x_px = int(event.pos().x() / self.image.display_scale[0])
-                image_y_px = int(event.pos().y() / self.image.display_scale[1])
+                source_position = self.image.source_position(event.pos())
+                image_x_px = int(round(source_position.x()))
+                image_y_px = int(round(source_position.y()))
                 if (0 <= image_x_px < self.color_pick_frame.shape[1]
                         and 0 <= image_y_px < self.color_pick_frame.shape[0]):
                     color = self.pending_color_pick_color

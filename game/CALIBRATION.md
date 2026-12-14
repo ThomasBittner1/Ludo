@@ -19,6 +19,15 @@ the slider shows raw images; calibration runs when you release it. Calibration
 sliders continue to update the selected still. **Ctrl++/Ctrl+-** control zoom.
 Window size, zoom, pan, selected image, and keys are restored on the next launch.
 
+Board and dice previews automatically crop to the board or bowl and all four
+ArUco markers, with a 5% margin on each side. The crop is acquired when all four
+markers and valid geometry are available, then stays fixed for that input. Until
+then the full image is used. Covered markers and camera movement do not change
+the crop; restart the input after moving the camera. A resolution change resets
+it, and each independent saved image gets its own crop when analyzed. Cropping
+preserves the original pixel scale and camera coordinates. Game, calibration,
+and Monitor previews share this behavior; saved images and videos stay full-frame.
+
 Saved-image mode opens neither a camera nor a ROS connection. Robot controls are
 disabled. The tools use the normal calibration settings, so **Save (S)** updates
 the real board/piece or dice calibration; **Reload (R)** reloads them. The dice
