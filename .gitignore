@@ -19,3 +19,4 @@ __pycache__
 /game/logs/motors/
 /game/monitor/
 /game/clear_board_images/
+/game/clear_dice_images/

@@ -27,12 +27,7 @@ constexpr double CEILING_SIZE_M = 1.0;
 constexpr double CEILING_THICKNESS_M = 0.2;
 // The board is on -Y after rotating the mounted robot base by 180 degrees.
 constexpr double CEILING_MAX_Y_M = -0.01425;
-// The far board edge includes the same -12 mm Y offset as board_helpers.py.
-constexpr double BOARD_FAR_EDGE_Y_M = -0.31475;
-constexpr double BOARD_SIDE_WALL_WIDTH_M = 0.28;
-constexpr double BOARD_SIDE_WALL_THICKNESS_M = 0.02;
-constexpr double BOARD_SIDE_WALL_HEIGHT_M = 0.38;
-constexpr double BOARD_SIDE_WALL_GAP_M = 0.02;
+constexpr double PIECE_TRANSFER_XY_PADDING_M = 0.05;
 constexpr double PIECE_COLLISION_EXTRA_HEIGHT_M = 0.005;
 // Separate the colored overlay from the collision surface to prevent flickering.
 constexpr double SHORT_EXTENSION_VISUAL_OFFSET_M = 0.0001;
@@ -51,9 +46,6 @@ void configure_environment_collisions(collision_detection::AllowedCollisionMatri
                               false);
     collision_matrix.setEntry(TALL_BOWL_EXTENSION_ID, true);
     collision_matrix.setDefaultEntry(TALL_BOWL_EXTENSION_ID, true);
-    // Board walls are visual guides; transfer constrains only the grasp-frame origin.
-    collision_matrix.setEntry(BOARD_SIDE_WALL_ID, true);
-    collision_matrix.setDefaultEntry(BOARD_SIDE_WALL_ID, true);
 }
 
 std::vector<geometry_msgs::msg::Point>
@@ -103,41 +95,6 @@ moveit_msgs::msg::CollisionObject ceiling_object()
     ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
     ceiling.primitives[0].dimensions = {CEILING_SIZE_M, CEILING_SIZE_M, CEILING_THICKNESS_M};
     return ceiling;
-}
-
-moveit_msgs::msg::CollisionObject board_side_wall_object()
-{
-    moveit_msgs::msg::CollisionObject wall;
-    wall.id = BOARD_SIDE_WALL_ID;
-    wall.header.frame_id = "world";
-    wall.operation = wall.ADD;
-    // All primitive poses use world coordinates in this identity object frame.
-    wall.pose.orientation.w = 1.0;
-    wall.primitives.resize(3);
-    wall.primitive_poses.resize(3);
-    for (std::size_t wall_index = 0; wall_index < wall.primitives.size(); ++wall_index)
-    {
-        wall.primitives[wall_index].type = shape_msgs::msg::SolidPrimitive::BOX;
-        wall.primitive_poses[wall_index].position.z = BOARD_SIDE_WALL_HEIGHT_M / 2;
-        wall.primitive_poses[wall_index].orientation.w = 1.0;
-    }
-    // Retain the original far wall and extend both sides outward from the board edges.
-    wall.primitives[0].dimensions = {
-        BOARD_SIDE_WALL_WIDTH_M, BOARD_SIDE_WALL_THICKNESS_M, BOARD_SIDE_WALL_HEIGHT_M};
-    wall.primitive_poses[0].position.y = BOARD_FAR_EDGE_Y_M - BOARD_SIDE_WALL_THICKNESS_M / 2;
-    for (std::size_t wall_index = 1; wall_index < wall.primitives.size(); ++wall_index)
-    {
-        // The side walls reach the far wall's outer face and leave the robot-facing edge open.
-        wall.primitives[wall_index].dimensions = {
-            BOARD_SIDE_WALL_THICKNESS_M, BOARD_SIDE_WALL_WIDTH_M + BOARD_SIDE_WALL_THICKNESS_M,
-            BOARD_SIDE_WALL_HEIGHT_M};
-        wall.primitive_poses[wall_index].position.x =
-            (wall_index == 1 ? -1.0 : 1.0) *
-            ((BOARD_SIDE_WALL_WIDTH_M + BOARD_SIDE_WALL_THICKNESS_M) / 2 + BOARD_SIDE_WALL_GAP_M);
-        wall.primitive_poses[wall_index].position.y =
-            BOARD_FAR_EDGE_Y_M + (BOARD_SIDE_WALL_WIDTH_M - BOARD_SIDE_WALL_THICKNESS_M) / 2;
-    }
-    return wall;
 }
 
 bool is_piece(const std::string& collision_object_id)
@@ -303,7 +260,8 @@ std::array<geometry_msgs::msg::Point, 4> circle_corners(const YAML::Node& circle
 }
 }  // namespace
 
-moveit_msgs::msg::Constraints make_piece_transfer_constraints()
+moveit_msgs::msg::Constraints make_piece_transfer_constraints(const Eigen::Vector3d& pickup_grasp_position_m,
+                                                             const Eigen::Vector3d& destination_grasp_position_m)
 {
     moveit_msgs::msg::Constraints transfer_constraints;
     transfer_constraints.name = "piece_transfer_workspace";
@@ -316,15 +274,18 @@ moveit_msgs::msg::Constraints make_piece_transfer_constraints()
     grasp_position_constraint.target_point_offset.z = 0.0;
     grasp_position_constraint.weight = 1.0;
 
-    // Match the inner wall faces, close the robot-facing edge, and extend up to the ceiling.
+    // Fit the calibrated endpoints in robot XY, with room on every horizontal side.
     auto& workspace_region = grasp_position_constraint.constraint_region;
     workspace_region.primitives.resize(1);
     workspace_region.primitives.front().type = shape_msgs::msg::SolidPrimitive::BOX;
     workspace_region.primitives.front().dimensions = {
-        BOARD_SIDE_WALL_WIDTH_M + 2 * BOARD_SIDE_WALL_GAP_M, BOARD_SIDE_WALL_WIDTH_M, CEILING_HEIGHT_M};
+        std::abs(destination_grasp_position_m.x() - pickup_grasp_position_m.x()) + 2 * PIECE_TRANSFER_XY_PADDING_M,
+        std::abs(destination_grasp_position_m.y() - pickup_grasp_position_m.y()) + 2 * PIECE_TRANSFER_XY_PADDING_M,
+        CEILING_HEIGHT_M};
     workspace_region.primitive_poses.resize(1);
     auto& workspace_pose = workspace_region.primitive_poses.front();
-    workspace_pose.position.y = BOARD_FAR_EDGE_Y_M + BOARD_SIDE_WALL_WIDTH_M / 2;
+    workspace_pose.position.x = (pickup_grasp_position_m.x() + destination_grasp_position_m.x()) / 2;
+    workspace_pose.position.y = (pickup_grasp_position_m.y() + destination_grasp_position_m.y()) / 2;
     workspace_pose.position.z = CEILING_HEIGHT_M / 2;
     workspace_pose.orientation.w = 1.0;
     return transfer_constraints;
@@ -368,17 +329,18 @@ Scene::Scene(const rclcpp::Node::SharedPtr& node) : node_(node)
 void Scene::initialize()
 {
     const auto ceiling = ceiling_object();
-    std::vector<moveit_msgs::msg::CollisionObject> initial_collision_objects{ceiling, board_side_wall_object()};
-    // Clear the previous transfer floor and old bowl IDs if only this node was restarted.
+    std::vector<moveit_msgs::msg::CollisionObject> initial_collision_objects{ceiling};
+    // Clear the previous transfer floor, old bowl IDs and obsolete board walls on node restart.
     for (const auto& [collision_object_id, object] :
-         planning_scene_interface_.getObjects({TRANSFER_FLOOR_ID, "ludo_box", "ludo_box_extension"}))
+         planning_scene_interface_.getObjects(
+             {TRANSFER_FLOOR_ID, "ludo_box", "ludo_box_extension", "ludo_board_side_wall"}))
     {
         auto removal = object;
         removal.operation = removal.REMOVE;
         initial_collision_objects.push_back(removal);
     }
     if (!planning_scene_interface_.applyCollisionObjects(initial_collision_objects))
-        throw std::runtime_error("Could not initialize the collision ceiling and board walls.");
+        throw std::runtime_error("Could not initialize the collision ceiling and clear obsolete objects.");
 
     auto collision_matrix_request = std::make_shared<moveit_msgs::srv::GetPlanningScene::Request>();
     collision_matrix_request->components.components =
@@ -467,6 +429,7 @@ void Scene::update_bowl()
 
 void Scene::clear_pieces()
 {
+    clear_piece_transfer_workspace();
     moveit_msgs::msg::PlanningScene piece_removal_scene_diff;
     piece_removal_scene_diff.is_diff = true;
     piece_removal_scene_diff.robot_state.is_diff = true;
@@ -508,8 +471,6 @@ planning_scene::PlanningScenePtr Scene::environment_scene(const moveit::core::Ro
     auto environment_planning_scene = std::make_shared<planning_scene::PlanningScene>(robot_model);
     if (!environment_planning_scene->processCollisionObjectMsg(ceiling_object()))
         throw std::runtime_error("Could not construct the planning ceiling.");
-    if (!environment_planning_scene->processCollisionObjectMsg(board_side_wall_object()))
-        throw std::runtime_error("Could not construct the planning board walls.");
     auto& collision_matrix = environment_planning_scene->getAllowedCollisionMatrixNonConst();
     configure_environment_collisions(collision_matrix);
     return environment_planning_scene;
@@ -697,6 +658,7 @@ void Scene::allow_calibration_contact(bool include_bowl)
 
 void Scene::restore_collisions()
 {
+    clear_piece_transfer_workspace();
     if (collision_matrix_before_contact_)
     {
         moveit_msgs::msg::PlanningScene collision_restore_scene_diff;
@@ -720,7 +682,17 @@ void Scene::restore_collisions()
     }
 }
 
-void Scene::publish_environment_markers()
+void Scene::show_piece_transfer_workspace(const moveit_msgs::msg::Constraints& transfer_constraints)
+{
+    publish_environment_markers(&transfer_constraints);
+}
+
+void Scene::clear_piece_transfer_workspace()
+{
+    publish_environment_markers();
+}
+
+void Scene::publish_environment_markers(const moveit_msgs::msg::Constraints* transfer_constraints)
 {
     visualization_msgs::msg::MarkerArray environment_markers;
     // Mark the saved rim's XY curve at the top of the first extension.
@@ -772,43 +744,38 @@ void Scene::publish_environment_markers()
     ceiling_marker.color.b = 1.0;
     ceiling_marker.color.a = 0.2;
     environment_markers.markers.push_back(ceiling_marker);
-    // Keep the original board walls as visual guides for the transfer workspace.
-    const auto wall = board_side_wall_object();
-    for (std::size_t wall_index = 0; wall_index < wall.primitives.size(); ++wall_index)
+    // Clear guide markers retained by RViz from versions that displayed three board walls.
+    for (int legacy_wall_index = 0; legacy_wall_index < 3; ++legacy_wall_index)
     {
         visualization_msgs::msg::Marker wall_marker;
         wall_marker.header = ceiling_marker.header;
         wall_marker.ns = "board_side_wall";
-        wall_marker.id = static_cast<int>(wall_index);
-        wall_marker.type = wall_marker.CUBE;
-        wall_marker.action = wall_marker.ADD;
-        wall_marker.pose = wall.primitive_poses[wall_index];
-        wall_marker.scale.x = wall.primitives[wall_index].dimensions[0];
-        wall_marker.scale.y = wall.primitives[wall_index].dimensions[1];
-        wall_marker.scale.z = wall.primitives[wall_index].dimensions[2];
-        wall_marker.color.r = 1.0;
-        wall_marker.color.g = 0.4;
-        wall_marker.color.b = 0.1;
-        wall_marker.color.a = 0.3;
+        wall_marker.id = legacy_wall_index;
+        wall_marker.action = wall_marker.DELETE;
         environment_markers.markers.push_back(wall_marker);
     }
-    // Visualize the permitted region using exactly the geometry passed to MoveIt.
-    const auto transfer_constraints = make_piece_transfer_constraints();
-    const auto& workspace_region = transfer_constraints.position_constraints.front().constraint_region;
+    // Show only the executing transfer's exact permitted region; static snapshots clear it.
     visualization_msgs::msg::Marker workspace_marker;
     workspace_marker.header = ceiling_marker.header;
     workspace_marker.ns = "piece_transfer_workspace";
     workspace_marker.id = 0;
     workspace_marker.type = workspace_marker.CUBE;
-    workspace_marker.action = workspace_marker.ADD;
-    workspace_marker.pose = workspace_region.primitive_poses.front();
-    workspace_marker.scale.x = workspace_region.primitives.front().dimensions[0];
-    workspace_marker.scale.y = workspace_region.primitives.front().dimensions[1];
-    workspace_marker.scale.z = workspace_region.primitives.front().dimensions[2];
+    workspace_marker.pose.orientation.w = 1.0;
+    if (transfer_constraints)
+    {
+        const auto& workspace_region = transfer_constraints->position_constraints.front().constraint_region;
+        workspace_marker.action = workspace_marker.ADD;
+        workspace_marker.pose = workspace_region.primitive_poses.front();
+        workspace_marker.scale.x = workspace_region.primitives.front().dimensions[0];
+        workspace_marker.scale.y = workspace_region.primitives.front().dimensions[1];
+        workspace_marker.scale.z = workspace_region.primitives.front().dimensions[2];
+    }
+    else // No executing transfer means the previous workspace must disappear from RViz.
+        workspace_marker.action = workspace_marker.DELETE;
     workspace_marker.color.r = 0.1;
     workspace_marker.color.g = 1.0;
     workspace_marker.color.b = 0.3;
-    workspace_marker.color.a = 0.1;
+    workspace_marker.color.a = 0.3;
     environment_markers.markers.push_back(workspace_marker);
     environment_marker_publisher_->publish(environment_markers);
 }

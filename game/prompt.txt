@@ -1,10 +1,3 @@
+in the scene, those left/right/front walls don't do anything anymore, right? shall we just remove them?
+And the box for the constraint is too transparent. make it a bit more visible
 
-
-On beginning before the first message box asking which player etc, do another message box to ask if we should reset the game.
-And if the player says yes, move all the pieces into the the players' home areas. I want up to 4 moves in one planning.
-This may need some fixes in the services, since right now I think it's locked to either one or two moves?
-Also, if any planning breaks, move the failed pieces to the end of the list, so it can get planned again once the other piece are done.
-And pieces that failed planning before, should be done one by one
-
-
-in the end, when only one player is left, reset the game. Don't ask anything. Just reset the game and start playing from beginning

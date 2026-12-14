@@ -64,6 +64,25 @@ that state ends, the game stops after an error, or the game window closes. Pausi
 or hiding a preview keeps the same sequence recording from the camera, without
 detection overlays. Images are written in a background thread.
 
+Each entry into `moving_piece` similarly saves raw dice-camera PNGs under
+`game/clear_dice_images/`, with the same timestamped folders, numbered filenames,
+and frame rate. This sequence ends when the piece-moving state ends, the game
+stops, or the game window closes. Both training-image roots are ignored by Git.
+
+To extract dice training images from saved Monitor sessions, run:
+
+```bash
+game/.venv/bin/python game/extract_dice_images.py
+```
+
+This exports the recorded dice frames from the first three seconds of each
+`moving_piece` period into `clear_dice_images` (or its full length if shorter).
+It matches telemetry samples to the dice frame index, supports split videos, and
+uses local timestamps for folder names. Unreadable videos are reported and skipped.
+A hidden manifest records each image's source and lets repeat runs skip existing
+exports. `--seconds-per-period` changes the time limit. `--recordings` and
+`--output` select different roots.
+
 Recording automatically starts a new MP4 after at most 11 hours 59 minutes of
 capture or encoded video. The game, camera recording, sensor CSV, and session clock
 continue across the boundary. The standalone viewer treats all parts as one

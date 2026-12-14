@@ -22,7 +22,6 @@ inline constexpr double PIECE_HEIGHT_M = 0.024;
 // Collision footprint only; grasp positions and gripper openings are configured separately.
 inline constexpr double PIECE_COLLISION_RADIUS_M = 0.0065; // 13 mm diameter.
 inline constexpr double PIECE_CENTER_HEIGHT_M = PIECE_HEIGHT_M / 2;
-inline constexpr char BOARD_SIDE_WALL_ID[] = "ludo_board_side_wall";
 // Zero-based bowl corner labels shared by the release position and the tall guide.
 inline constexpr std::array<std::size_t, 2> DICE_RELEASE_CORNERS = {1, 2};
 // Scale bowl_tip about its centre for the release curve: 1.0 is the rim, smaller is inward.
@@ -38,7 +37,8 @@ static_assert(DICE_RELEASE_CORNERS[0] < 4 && DICE_RELEASE_CORNERS[1] < 4 &&
 void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, double radius_m);
 
 // Bound the grasp-frame origin during transfer without containing the complete gripper.
-moveit_msgs::msg::Constraints make_piece_transfer_constraints();
+moveit_msgs::msg::Constraints make_piece_transfer_constraints(const Eigen::Vector3d& pickup_grasp_position_m,
+                                                             const Eigen::Vector3d& destination_grasp_position_m);
 
 class Scene
 {
@@ -47,6 +47,8 @@ public:
     void initialize();
     void update_bowl();
     void clear_pieces();
+    void show_piece_transfer_workspace(const moveit_msgs::msg::Constraints& transfer_constraints);
+    void clear_piece_transfer_workspace();
     // Private planning worlds never read another task's mutable execution scene.
     planning_scene::PlanningScenePtr environment_scene(const moveit::core::RobotModelConstPtr& robot_model) const;
     planning_scene::PlanningScenePtr dice_scene(const moveit::core::RobotModelConstPtr& robot_model,
@@ -69,7 +71,7 @@ public:
     void restore_collisions();
 
 private:
-    void publish_environment_markers();
+    void publish_environment_markers(const moveit_msgs::msg::Constraints* transfer_constraints = nullptr);
 
     rclcpp::Node::SharedPtr node_;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr environment_marker_publisher_;

@@ -1,4 +1,4 @@
-"""Record camera streams as session videos and board images during dice rolling."""
+"""Record camera streams as session videos and raw training image sequences."""
 
 import csv
 import datetime
@@ -12,11 +12,16 @@ import monitor_video
 import recording_paths
 
 
-class DiceRollImageRecorder(monitor_video.FrameWorker):
-    """Save raw board-camera frames while the game is rolling the dice."""
+class TrainingImageRecorder(monitor_video.FrameWorker):
+    """Save raw camera frames for one game phase in a timestamped directory."""
 
-    def __init__(self, recording_directory, recording_start_timestamp, camera_source, parent=None):
+    def __init__(self, recording_directory, recording_start_timestamp, camera_source, parent=None,
+                 *, camera_name, activity_description):
         super().__init__(parent)
+        if camera_name not in ("board", "dice"):
+            raise ValueError("Training images must identify the board or dice camera.")
+        self.camera_name = camera_name
+        self.activity_description = activity_description
         self.recording_directory = pathlib.Path(recording_directory)
         self.recording_start_timestamp = recording_start_timestamp
         self.local_start_timestamp = datetime.datetime.now()
@@ -34,13 +39,14 @@ class DiceRollImageRecorder(monitor_video.FrameWorker):
             except FileExistsError:
                 self.image_directory = self.recording_directory / collision_timestamp.strftime("%Y_%m_%d__%H_%M_%S_%f")
                 collision_timestamp += datetime.timedelta(microseconds=1)
-            else:  # This roll exclusively owns the new timestamped directory.
+            else:  # This recording exclusively owns the new timestamped directory.
                 image_directory_created = True
 
     def run(self):
         try:
             self.create_image_directory()
-            self.message.emit(f"Recording board training images during dice rolling to {self.image_directory}.")
+            self.message.emit(
+                f"Recording {self.camera_name} training images during {self.activity_description} to {self.image_directory}.")
             last_checked_frame_sequence = 0
             next_frame_timestamp = self.recording_start_timestamp
             while not self.isInterruptionRequested():
@@ -49,16 +55,16 @@ class DiceRollImageRecorder(monitor_video.FrameWorker):
                     last_checked_frame_sequence = camera_frame.sequence
                     capture_timestamp = camera_frame.received_timestamp
                     if not math.isfinite(capture_timestamp):
-                        raise ValueError("The board camera supplied an invalid frame timestamp.")
+                        raise ValueError(f"The {self.camera_name} camera supplied an invalid frame timestamp.")
                     if capture_timestamp + 1e-9 >= next_frame_timestamp:
                         image_path = self.image_directory / f"{self.image_directory.name}_{self.saved_frame_counter}.png"
                         if not cv2.imwrite(str(image_path), camera_frame.image, [cv2.IMWRITE_PNG_COMPRESSION, 1]):
-                            raise OSError(f"Cannot save board training image: {image_path}")
+                            raise OSError(f"Cannot save {self.camera_name} training image: {image_path}")
                         self.saved_frame_counter += 1
                         next_frame_timestamp = capture_timestamp + 1 / monitor_video.VIDEO_FPS
                 self.msleep(5)
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
-            self.failed.emit(f"Board training images during dice rolling: {error}")
+            self.failed.emit(f"{self.camera_name.capitalize()} training images during {self.activity_description}: {error}")
 
 
 class SourceVideoRecorder(monitor_video.FrameWorker):

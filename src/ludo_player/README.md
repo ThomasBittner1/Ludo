@@ -427,20 +427,16 @@ move report `-1`.
 
 Each planner builds a private scene directly from its own inputs:
 
-- Piece planning uses the ceiling, detected pieces, transfer floor, and three board walls.
+- Piece planning uses the ceiling, detected pieces, transfer floor, and grasp-point transfer constraints.
 - Dice planning uses the ceiling and the calibrated bowl and extensions.
 
-The board walls form a U around the far (-Y), left, and right edges, leaving the
-robot-facing edge open. The far wall spans X = -0.14 to +0.14 m at
-Y = -0.31475 m. Both side walls have their inner faces at X = ±0.16 m, leaving
-a 0.02 m gap from each side of the board. They extend from Y = -0.33475 to
--0.03475 m. Every wall is 0.02 m thick and 0.38 m high from Z = 0.
-Only **Move to destination** checks these walls against the gripper's finger links
-and pads; arm links and the carried piece are allowed to overlap them. All other
-stages ignore the walls. All three boxes share one collision-object ID so they use
-the same stage permissions. Their translucent orange cubes stay visible in RViz
-through the existing **Scene markers** display, including while idle. Wall
-dimensions are defined beside the ceiling constants in `scene.cpp`.
+**Move to destination** constrains the `piece_grasp_frame` origin to a box fitted
+around the pickup and destination XY coordinates, with 5 cm of padding on each
+horizontal side. The permitted height extends from Z = 0 to the ceiling. This
+constraint checks the grasp point rather than containing the whole gripper.
+During execution, its exact region appears as a green box at 30% opacity in
+RViz's **Scene markers** display and disappears after the transfer. The obsolete
+far, left and right wall objects and their orange guide markers are removed.
 
 Planning never reads another operation's mutable execution scene. Intermediate
 steps of a piece sequence share their own predicted state; no scene or state

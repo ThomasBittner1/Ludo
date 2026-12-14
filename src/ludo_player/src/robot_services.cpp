@@ -486,6 +486,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     }
 
     auto motion = std::make_shared<MotionTask>(node_, "piece_move", motion_safety_.stop_generation());
+    moveit_msgs::msg::Constraints piece_transfer_constraints;
     const auto robot_model = arm_interface_.getRobotModel();
     motion->task.setRobotModel(robot_model);
     motion->move_to_pickup_only = request.move_to_pickup_only;
@@ -531,8 +532,11 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
                 transfer_robot_state.getGlobalLinkTransform("piece_grasp_frame");
             transfer_robot_state.setVariablePositions(release_joint_radians);
             transfer_robot_state.update();
-            piece_transfer_transform =
-                transfer_robot_state.getGlobalLinkTransform("piece_grasp_frame") * pickup_grasp_transform.inverse();
+            const Eigen::Isometry3d destination_grasp_transform =
+                transfer_robot_state.getGlobalLinkTransform("piece_grasp_frame");
+            piece_transfer_transform = destination_grasp_transform * pickup_grasp_transform.inverse();
+            piece_transfer_constraints = make_piece_transfer_constraints(
+                pickup_grasp_transform.translation(), destination_grasp_transform.translation());
         }
         motion->initial_planning_scene = scene_.piece_scene(robot_model, piece_snapshots, corrected_piece_poses,
                                                             piece_transfer_transform, planning_scene_before_move);
@@ -555,9 +559,6 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         // Preserve the fixed-base exemption configured by Scene::initialize().
         piece_move_collisions.setEntry(collision_object_id, "link1", true);
     }
-    // The transfer workspace constrains the grasp point; the walls remain visual guides.
-    piece_move_collisions.setEntry(BOARD_SIDE_WALL_ID, true);
-    piece_move_collisions.setDefaultEntry(BOARD_SIDE_WALL_ID, true);
     // Gripper contact is enabled separately by the stage below.
     motion->initial_planning_scene->getAllowedCollisionMatrixNonConst() = piece_move_collisions;
     if (!request.pieces.empty())
@@ -602,7 +603,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     {
         auto* transfer_stage = motion->add_arm_propagator(
             task_container, "Move to destination", release_joint_radians, 0.1, 0.1, true);
-        transfer_stage->setPathConstraints(make_piece_transfer_constraints());
+        transfer_stage->setPathConstraints(piece_transfer_constraints);
         motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05, 0.05);
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
@@ -674,6 +675,10 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
         }
         else if (trajectory && !trajectory->empty())
         {
+            const bool is_piece_transfer = subtrajectory_solution->creator()->name() == "Move to destination";
+            if (is_piece_transfer)
+                scene_.show_piece_transfer_workspace(subtrajectory_solution->creator()->properties()
+                    .get<moveit_msgs::msg::Constraints>("path_constraints"));
             if (subtrajectory_solution->creator()->name() == "Lower to dice" ||
                 subtrajectory_solution->creator()->name() == "Lower to pickup")
             {
@@ -736,6 +741,8 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                                        subtrajectory_solution->creator()->name(),
                                        motion.precise_arm_stages.count(subtrajectory_solution->creator()));
             }
+            if (is_piece_transfer)
+                scene_.clear_piece_transfer_workspace();
         }
         else
         {

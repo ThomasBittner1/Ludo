@@ -145,6 +145,7 @@ class BoardWindow(board_preview.BoardWindow):
         self.telemetry_recorder.recording_failed.connect(self.append_service_message)
         self.telemetry_recorder.start()
         self.dice_roll_image_recorder = None
+        self.piece_move_image_recorder = None
         self.source_recorders = [
             source_video.SourceVideoRecorder(
                 telemetry_recording_path, self.telemetry_recorder.recording_start_timestamp,
@@ -306,6 +307,7 @@ class BoardWindow(board_preview.BoardWindow):
         state_changed = self.state is not state
         if state_changed:
             self.stop_dice_roll_image_recording()
+            self.stop_piece_move_image_recording()
         self.state = state
         self.set_game_state(state.value)
         self.dice_window.set_game_state(state.value)
@@ -316,14 +318,17 @@ class BoardWindow(board_preview.BoardWindow):
             self.lcd_display.submit("border", "lines")
             self.lcd_display.submit("reveal_text", ((player_text, "rolling dice.."), 1, 0))
         elif state is State.moving_piece:
+            if state_changed:
+                self.start_piece_move_image_recording()
             self.lcd_display.submit("reveal_text", ((player_text, "moving piece.."), 1, None))
         elif state is State.resetting_game:
             self.lcd_display.submit("reveal_text", (("", "resetting game.."), 1, None))
 
     def start_dice_roll_image_recording(self):
         recording_directory = pathlib.Path(__file__).resolve().parent / "clear_board_images"
-        recorder = source_video.DiceRollImageRecorder(
-            recording_directory, time.monotonic(), self.source.capture, self)
+        recorder = source_video.TrainingImageRecorder(
+            recording_directory, time.monotonic(), self.source.capture, self,
+            camera_name="board", activity_description="dice rolling")
         self.dice_roll_image_recorder = recorder
         self.source_recorders.append(recorder)
         recorder.message.connect(self.append_service_message)
@@ -342,6 +347,31 @@ class BoardWindow(board_preview.BoardWindow):
         self.source_recorders.remove(recorder)
         if recorder.saved_frame_counter == 0:
             self.append_service_message(f"No board camera frames recorded for {recorder.image_directory}.")
+        recorder.deleteLater()
+
+    def start_piece_move_image_recording(self):
+        recording_directory = pathlib.Path(__file__).resolve().parent / "clear_dice_images"
+        recorder = source_video.TrainingImageRecorder(
+            recording_directory, time.monotonic(), self.dice_window.source.capture, self,
+            camera_name="dice", activity_description="piece movement")
+        self.piece_move_image_recorder = recorder
+        self.source_recorders.append(recorder)
+        recorder.message.connect(self.append_service_message)
+        recorder.failed.connect(self.append_service_message)
+        recorder.finished.connect(lambda: self.release_piece_move_image_recorder(recorder))
+        recorder.start()
+
+    def stop_piece_move_image_recording(self):
+        if has_value(self.piece_move_image_recorder):
+            self.piece_move_image_recorder.requestInterruption()
+            self.piece_move_image_recorder = None
+
+    def release_piece_move_image_recorder(self, recorder):
+        if self.piece_move_image_recorder is recorder:
+            self.piece_move_image_recorder = None
+        self.source_recorders.remove(recorder)
+        if recorder.saved_frame_counter == 0:
+            self.append_service_message(f"No dice camera frames recorded for {recorder.image_directory}.")
         recorder.deleteLater()
 
     def create_menus(self):
@@ -573,6 +603,7 @@ class BoardWindow(board_preview.BoardWindow):
 
     def restore_idle_controls(self, message):
         self.stop_dice_roll_image_recording()
+        self.stop_piece_move_image_recording()
         self.cancel_queued_piece_moves()
         self.awaiting_first_roll_after_reset = False
         self.discard_piece_plans()
@@ -1494,6 +1525,7 @@ class BoardWindow(board_preview.BoardWindow):
 
     def closeEvent(self, event):
         self.stop_dice_roll_image_recording()
+        self.stop_piece_move_image_recording()
         self.cancel_queued_piece_moves()
         self.winner_announcement_timer.stop()
         self.motor_feedback_update_timer.stop()
