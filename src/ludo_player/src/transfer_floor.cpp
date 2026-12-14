@@ -20,27 +20,27 @@ double cylinder_extent(const Eigen::Isometry3d& piece_transform, const Eigen::Ve
 }
 }  // namespace
 
-moveit_msgs::msg::CollisionObject make_transfer_floor(const Eigen::Isometry3d& pickup_piece_transform,
+moveit_msgs::msg::CollisionObject make_transfer_floor(const Eigen::Isometry3d& start_piece_transform,
                                                       const Eigen::Isometry3d& destination_piece_transform)
 {
     // Aim directly between the calibrated base centers.
-    const Eigen::Vector3d pickup_base_position_m =
-        pickup_piece_transform * Eigen::Vector3d(0.0, 0.0, -PIECE_CENTER_HEIGHT_M);
+    const Eigen::Vector3d start_base_position_m =
+        start_piece_transform * Eigen::Vector3d(0.0, 0.0, -PIECE_CENTER_HEIGHT_M);
     const Eigen::Vector3d destination_base_position_m =
         destination_piece_transform * Eigen::Vector3d(0.0, 0.0, -PIECE_CENTER_HEIGHT_M);
 
-    Eigen::Vector3d forward_direction = destination_base_position_m - pickup_base_position_m;
+    Eigen::Vector3d forward_direction = destination_base_position_m - start_base_position_m;
     // Coincident or vertically aligned bases have no preferred horizontal heading.
     if (forward_direction.head<2>().norm() < 1e-6)
         forward_direction = Eigen::Vector3d::UnitX();
     forward_direction.normalize();
     const Eigen::Vector3d lateral_direction = Eigen::Vector3d::UnitZ().cross(forward_direction).normalized();
     const Eigen::Vector3d up_direction = forward_direction.cross(lateral_direction);
-    const Eigen::Vector3d base_midpoint_m = (pickup_base_position_m + destination_base_position_m) / 2;
+    const Eigen::Vector3d base_midpoint_m = (start_base_position_m + destination_base_position_m) / 2;
 
-    double floor_side_length_m = 1.5 * (destination_base_position_m - pickup_base_position_m).norm();
+    double floor_side_length_m = 1.5 * (destination_base_position_m - start_base_position_m).norm();
     double floor_top_projection_m = up_direction.dot(base_midpoint_m);
-    for (const auto* endpoint_piece_transform : {&pickup_piece_transform, &destination_piece_transform})
+    for (const auto* endpoint_piece_transform : {&start_piece_transform, &destination_piece_transform})
     {
         // Keep the slab clear of both complete endpoint cylinders, including tilt.
         floor_top_projection_m =

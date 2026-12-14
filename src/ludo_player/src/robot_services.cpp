@@ -487,6 +487,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
 
     auto motion = std::make_shared<MotionTask>(node_, "piece_move", motion_safety_.stop_generation());
     moveit_msgs::msg::Constraints piece_transfer_constraints;
+    std::optional<Eigen::Isometry3d> destination_piece_transform;
     const auto robot_model = arm_interface_.getRobotModel();
     motion->task.setRobotModel(robot_model);
     motion->move_to_pickup_only = request.move_to_pickup_only;
@@ -540,6 +541,9 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         }
         motion->initial_planning_scene = scene_.piece_scene(robot_model, piece_snapshots, corrected_piece_poses,
                                                             piece_transfer_transform, planning_scene_before_move);
+        if (piece_transfer_transform)
+            destination_piece_transform =
+                *piece_transfer_transform * motion->initial_planning_scene->getFrameTransform("ludo_piece_0");
     }
 
     const auto collision_matrix_before_motion = motion->initial_planning_scene->getAllowedCollisionMatrix();
@@ -601,9 +605,34 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     motion->add_piece_radius_propagator("Restore full piece radii", PIECE_COLLISION_RADIUS_M);
     if (!request.move_to_pickup_only)
     {
+        moveit_msgs::msg::CollisionObject pickup_transfer_floor;
+        if (!motion->initial_planning_scene->getCollisionObjectMsg(pickup_transfer_floor, TRANSFER_FLOOR_ID))
+            throw std::runtime_error("The piece transfer floor is missing from the pickup scene.");
+        auto raised_floor_propagator =
+            std::make_unique<mtc::stages::ModifyPlanningScene>("Raise transfer floor after lift");
+        raised_floor_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
+        raised_floor_propagator->setCallback([destination_piece_transform](const auto& scene, const auto&)
+        {
+            auto& lifted_robot_state = scene->getCurrentStateNonConst();
+            lifted_robot_state.update();
+            const auto* lifted_piece = lifted_robot_state.getAttachedBody("ludo_piece_0");
+            if (!lifted_piece)
+                throw std::runtime_error("Cannot raise the transfer floor without the attached piece.");
+            // Use the physical piece frame after the planned partial lift, including its actual tilt.
+            const auto raised_transfer_floor =
+                make_transfer_floor(lifted_piece->getGlobalPose(), destination_piece_transform.value());
+            if (!scene->processCollisionObjectMsg(raised_transfer_floor))
+                throw std::runtime_error("Could not raise the piece transfer floor after lifting.");
+        });
+        motion->task.add(std::move(raised_floor_propagator));
         auto* transfer_stage = motion->add_arm_propagator(
             task_container, "Move to destination", release_joint_radians, 0.1, 0.1, true);
         transfer_stage->setPathConstraints(piece_transfer_constraints);
+        auto restore_floor_propagator =
+            std::make_unique<mtc::stages::ModifyPlanningScene>("Restore pickup transfer floor");
+        restore_floor_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
+        restore_floor_propagator->addObject(pickup_transfer_floor);
+        motion->task.add(std::move(restore_floor_propagator));
         motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05, 0.05);
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
