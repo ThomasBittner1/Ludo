@@ -4,6 +4,7 @@ Run: python game/dice_calibrate.py
 """
 
 import contextlib
+import collections
 import json
 import logging
 import pathlib
@@ -395,6 +396,29 @@ class StillImageHoughPreview(hough_preview.HoughPreview):
 class ImageDiceCalibrationWindow(calibration_images.ImageCalibrationControls, DiceCalibrationWindow):
     """Dice calibration tools driven by independent saved stills."""
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.sequence_search_active = False
+        self.last_unstable_sequence_directory = None
+        self.last_sequence_search_settings = None
+        self.sequence_search_timer = QtCore.QTimer(self)
+        self.sequence_search_timer.setSingleShot(True)
+        self.sequence_search_timer.timeout.connect(self.check_next_sequence_frame)
+        if not self.image_browser.first_images_only:
+            search_layout = QtWidgets.QHBoxLayout()
+            self.sequence_search_button = QtWidgets.QPushButton("Find next unstable sequence")
+            self.sequence_search_button.setMinimumWidth(self.sequence_search_button.sizeHint().width())
+            self.sequence_search_button.setToolTip(
+                "Search forward from this sequence. A valid dice value must occupy more than 95% of its frames. "
+                "Frames without a valid reading count toward the total.")
+            self.sequence_search_button.clicked.connect(self.handle_sequence_search_button)
+            search_layout.addWidget(self.sequence_search_button)
+            self.sequence_search_status_label = QtWidgets.QLabel()
+            self.sequence_search_status_label.setWordWrap(True)
+            self.sequence_search_status_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+            search_layout.addWidget(self.sequence_search_status_label, 1)
+            self.controls_layout.insertLayout(1, search_layout)
+
     def create_hough_preview(self):
         return StillImageHoughPreview(self, show_preview=False, create_controls=True)
 
@@ -406,6 +430,127 @@ class ImageDiceCalibrationWindow(calibration_images.ImageCalibrationControls, Di
             # Re-evaluate the selected still after controls or bowl geometry change.
             self.hough_preview.frame = None
         return super().update_hough_preview()
+
+    def handle_sequence_search_button(self):
+        if self.sequence_search_active:
+            self.finish_sequence_search("Search stopped.")
+        elif self.image_browser.image_paths:
+            self.start_sequence_search()
+        else:  # New recordings can be discovered with Refresh folders.
+            self.sequence_search_status_label.setText("No saved images to search.")
+
+    def start_sequence_search(self):
+        browser = self.image_browser
+        current_image_path = browser.current_image_path()
+        search_settings = (dict(self.hough_preview.settings),
+                           tuple(tuple(point) for point in self.image.circles["bowl_tip"]),
+                           self.image.heights["bowl_tip"])
+        image_indices_by_sequence = {}
+        for image_index, image_path in enumerate(browser.image_paths):
+            image_indices_by_sequence.setdefault(image_path.parent, []).append(image_index)
+        sequence_directories = list(image_indices_by_sequence)
+        first_sequence_index = sequence_directories.index(current_image_path.parent)
+        if (current_image_path.parent == self.last_unstable_sequence_directory
+                and search_settings == self.last_sequence_search_settings):
+            first_sequence_index += 1
+        self.sequence_search_groups = [
+            (directory, image_indices_by_sequence[directory])
+            for directory in sequence_directories[first_sequence_index:]]
+        self.last_sequence_search_settings = search_settings
+        if self.sequence_search_groups:
+            self.sequence_search_group_index = 0
+            self.sequence_search_frame_index = 0
+            self.sequence_search_counts = collections.Counter()
+            self.sequence_search_active = True
+            self.sequence_search_timer_was_active = self.timer.isActive()
+            self.timer.stop()
+            self.sequence_search_enabled_states = [
+                (widget, widget.isEnabled()) for widget in
+                (browser, self.calibration_window, self.image, self.menuBar())]
+            self.sequence_search_enabled_states.extend(
+                (shortcut, shortcut.isEnabled()) for shortcut in self.shortcuts + browser.shortcuts)
+            self.sequence_search_enabled_states.extend(
+                (action, action.isEnabled()) for action in self.menuBar().findChildren(QtWidgets.QAction))
+            self.sequence_search_update_states = [
+                (widget, widget.updatesEnabled()) for widget in (self.image, self.calibration_window)]
+            for widget, _enabled in self.sequence_search_update_states:
+                widget.setUpdatesEnabled(False)
+            for widget, _enabled in self.sequence_search_enabled_states:
+                widget.setEnabled(False)
+            self.sequence_search_button.setText("Stop search")
+            self.sequence_search_timer.start(0)
+        else:  # The previous match was already the final recorded sequence.
+            self.sequence_search_status_label.setText("No later sequences to search.")
+
+    def select_sequence_search_cursor(self, image_index):
+        slider = self.image_browser.image_slider
+        signals_were_blocked = slider.blockSignals(True)
+        slider.setValue(image_index)
+        slider.blockSignals(signals_were_blocked)
+        self.image_browser.update_navigation_controls()
+
+    def check_next_sequence_frame(self):
+        if self.sequence_search_active:
+            sequence_directory, image_indices = self.sequence_search_groups[self.sequence_search_group_index]
+            if self.sequence_search_frame_index == 0:
+                # Evaluate the complete current sequence without moving the cursor backward.
+                self.select_sequence_search_cursor(max(self.image_browser.image_slider.value(), image_indices[0]))
+            image_index = image_indices[self.sequence_search_frame_index]
+            self.select_saved_image(self.image_browser.image_paths[image_index], False)
+            dice_value = self.hough_preview.filtered_dice_value if self.frame is not None else None
+            classification = dice_value if dice_value in (1, 2, 3, 4, 5, 6) else None
+            self.sequence_search_counts[classification] += 1
+            self.sequence_search_frame_index += 1
+            self.sequence_search_status_label.setText(
+                f"Searching {sequence_directory.name}: {self.sequence_search_frame_index}/{len(image_indices)} images "
+                f"(sequence {self.sequence_search_group_index + 1}/{len(self.sequence_search_groups)})")
+            if self.sequence_search_frame_index == len(image_indices):
+                largest_valid_count = max(self.sequence_search_counts[dice_value] for dice_value in range(1, 7))
+                if largest_valid_count * 100 <= len(image_indices) * 95:
+                    self.last_unstable_sequence_directory = sequence_directory
+                    classification_counts = [
+                        f"{dice_value}: {self.sequence_search_counts[dice_value]}"
+                        for dice_value in range(1, 7) if self.sequence_search_counts[dice_value]]
+                    if self.sequence_search_counts[None]:
+                        classification_counts.append(f"No valid reading: {self.sequence_search_counts[None]}")
+                    result_message = (
+                        f"Unstable sequence: {sequence_directory.name}\n"
+                        f"Largest dice-value share: {largest_valid_count}/{len(image_indices)} "
+                        f"({100 * largest_valid_count / len(image_indices):.1f}%; must exceed 95%).\n"
+                        + "; ".join(classification_counts))
+                    self.finish_sequence_search(result_message)
+                    QtWidgets.QMessageBox.information(self, "Unstable dice sequence found", result_message)
+                else:  # This sequence is stable; inspect only the next one.
+                    self.sequence_search_group_index += 1
+                    if self.sequence_search_group_index < len(self.sequence_search_groups):
+                        self.sequence_search_frame_index = 0
+                        self.sequence_search_counts = collections.Counter()
+                        self.sequence_search_timer.start(0)
+                    else:  # The forward search reached the end without a match.
+                        self.select_sequence_search_cursor(len(self.image_browser.image_paths) - 1)
+                        self.finish_sequence_search(
+                            f"No unstable sequence found in {len(self.sequence_search_groups)} sequence(s). Reached the end.")
+            else:  # Give Qt a chance to process Stop and repaint between images.
+                self.sequence_search_timer.start(0)
+
+    def finish_sequence_search(self, message, *, restore_preview=True):
+        self.sequence_search_timer.stop()
+        self.sequence_search_active = False
+        for widget, was_enabled in self.sequence_search_enabled_states:
+            widget.setEnabled(was_enabled)
+        for widget, updates_were_enabled in self.sequence_search_update_states:
+            widget.setUpdatesEnabled(updates_were_enabled)
+        self.sequence_search_button.setText("Find next unstable sequence")
+        if restore_preview:
+            self.select_saved_image(self.image_browser.current_image_path(), False)
+            if self.sequence_search_timer_was_active:
+                self.timer.start()
+        self.sequence_search_status_label.setText(message)
+
+    def closeEvent(self, event):
+        if self.sequence_search_active:
+            self.finish_sequence_search("Search stopped.", restore_preview=False)
+        super().closeEvent(event)
 
 
 def main():
