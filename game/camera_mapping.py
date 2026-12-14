@@ -144,6 +144,15 @@ class BoardMapping:
             return None
 
 
+def create_piece_detection_region(frame_shape, board_rectangle_px, marker_matches):
+    """Keep the board interior while excluding the detected ArUco marker polygons."""
+    detection_region = numpy.zeros(frame_shape[:2], dtype=numpy.uint8)
+    cv2.fillConvexPoly(detection_region, numpy.asarray(board_rectangle_px).round().astype(numpy.int32), 255)
+    for _dictionary_name, _marker_id, marker_corners_px in marker_matches:
+        cv2.fillConvexPoly(detection_region, marker_corners_px.reshape(-1, 2).round().astype(numpy.int32), 0)
+    return detection_region
+
+
 def mask_rectangle(image, rectangle):
     """Keep only the mapped rectangle, including clipping any overlays at its boundary."""
     mask = numpy.zeros(image.shape[:2], dtype=numpy.uint8)

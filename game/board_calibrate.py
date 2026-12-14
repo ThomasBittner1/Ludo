@@ -9,10 +9,12 @@ import sys
 
 import cv2
 import numpy
+from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 import board_helpers
+import board_image_scan
 import board_preview
 import calibration_images
 import joint_offsets
@@ -52,7 +54,19 @@ def draw_tilt_circle(image, projection, shoulder, radius):
 
 class BoardCalibrationWindow(board_preview.BoardWindow):
     def __init__(self, source, sender, *, settings_path=GAME_PREVIEW_JSON, title="Game"):
+        self.pending_color_pick_group = None
+        self.pending_color_pick_color = None
+        self.color_pick_frame = None
         super().__init__(source, sender, settings_path=settings_path, title=title)
+        self.image.installEventFilter(self)
+        self.color_pick_cancel_shortcuts = []
+        for parent in (self, self.piece_calibration_window):
+            shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Escape"), parent)
+            shortcut.setAutoRepeat(False)
+            shortcut.setEnabled(False)
+            shortcut.activated.connect(self.cancel_color_pick)
+            self.color_pick_cancel_shortcuts.append(shortcut)
+            self.shortcuts.append(shortcut)
 
     def create_controls(self, piece_settings, piece_message, display_state):
         self.piece_calibration_window = QtWidgets.QDialog(self)
@@ -65,6 +79,7 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
         calibration_layout = QtWidgets.QVBoxLayout(self.piece_calibration_window)
         calibration_layout.addWidget(self.piece_controls)
         self.piece_controls.settings_changed.connect(self.invalidate_pieces)
+        self.piece_controls.color_pick_requested.connect(self.begin_color_pick)
         self.piece_controls.save_requested.connect(self.save_piece_settings)
         self.piece_controls.reload_requested.connect(self.reload_piece_settings)
         self.image.context_menu.connect(self.show_context_menu)
@@ -121,7 +136,96 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
     def piece_settings(self):
         settings = self.piece_controls.settings()
         settings.update(self.piece_controls.display_settings())
+        settings["isolated_group_selection"] = self.piece_controls.isolated_group_selection
         return settings
+
+    def invalidate_pieces(self):
+        self.piece_tracker.reset()
+        super().invalidate_pieces()
+
+    def begin_color_pick(self, color, group_controls):
+        if self.pending_color_pick_group is group_controls:
+            self.cancel_color_pick()
+        else:  # Switch to this group and freeze the original image for sampling.
+            self.finish_color_pick()
+            if self.frame is not None:
+                self.pending_color_pick_group = group_controls
+                self.pending_color_pick_color = color
+                self.color_pick_frame = self.frame.copy()
+                self.color_pick_quit_shortcuts = self.quit_action.shortcuts()
+                self.quit_action.setShortcuts([
+                    key for key in self.color_pick_quit_shortcuts if key != QtGui.QKeySequence("Escape")])
+                for shortcut in self.color_pick_cancel_shortcuts:
+                    shortcut.setEnabled(True)
+                group_controls.pick_button.setChecked(True)
+                self.image.setCursor(QtCore.Qt.CrossCursor)
+                self.image.set_targets([], None)
+                self.show_frame(self.color_pick_frame)
+                self.preview_dirty = True
+                self.piece_controls.status.setText(
+                    f"Click one pixel for {color.title()} {group_controls.title()} (±10%). "
+                    "Escape or right-click cancels.")
+            else:  # A calibration group needs an image before its color can be sampled.
+                group_controls.pick_button.setChecked(False)
+                self.piece_controls.status.setText("Load an image before picking a color.")
+
+    def finish_color_pick(self):
+        if self.pending_color_pick_group is not None:
+            self.pending_color_pick_group.pick_button.setChecked(False)
+            self.pending_color_pick_group = None
+            self.pending_color_pick_color = None
+            self.color_pick_frame = None
+            self.image.unsetCursor()
+            self.quit_action.setShortcuts(self.color_pick_quit_shortcuts)
+            for shortcut in self.color_pick_cancel_shortcuts:
+                shortcut.setEnabled(False)
+            self.invalidate_pieces()
+
+    def cancel_color_pick(self):
+        if self.pending_color_pick_group is not None:
+            self.finish_color_pick()
+            self.piece_controls.status.setText("Color pick cancelled.")
+
+    def eventFilter(self, watched, event):
+        event_handled = False
+        if (watched is self.image and self.pending_color_pick_group is not None
+                and event.type() == QtCore.QEvent.MouseButtonPress):
+            if event.button() == QtCore.Qt.LeftButton:
+                image_x_px = int(event.pos().x() / self.image.display_scale[0])
+                image_y_px = int(event.pos().y() / self.image.display_scale[1])
+                if (0 <= image_x_px < self.color_pick_frame.shape[1]
+                        and 0 <= image_y_px < self.color_pick_frame.shape[0]):
+                    color = self.pending_color_pick_color
+                    group_title = self.pending_color_pick_group.title()
+                    sampled_channels = self.pending_color_pick_group.apply_picked_color(
+                        self.color_pick_frame[image_y_px, image_x_px])
+                    self.finish_color_pick()
+                    self.piece_controls.status.setText(
+                        f"Picked {color.title()} {group_title}: HSV {sampled_channels['hsv']}, "
+                        f"Lab {sampled_channels['lab']}. Limits set to ±10%. Use Save to keep them.")
+                event_handled = True
+            elif event.button() == QtCore.Qt.RightButton:
+                self.cancel_color_pick()
+                event_handled = True
+        if not event_handled:
+            event_handled = super().eventFilter(watched, event)
+        return event_handled
+
+    def tick(self):
+        if (self.pending_color_pick_group is not None
+                and (not self.pending_color_pick_group.isVisible() or not self.pending_color_pick_group.isChecked())):
+            self.cancel_color_pick()
+        if self.pending_color_pick_group is None:
+            super().tick()
+        else:  # Keep robot feedback responsive while the picker holds its image snapshot.
+            message = self.sender.process_ros_events()
+            if message:
+                self.statusBar().showMessage(message)
+            self.update_robot_controls()
+
+    def on_frame_stepped(self):
+        self.cancel_color_pick()
+        super().on_frame_stepped()
 
     def save_piece_settings(self):
         try:
@@ -132,6 +236,7 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
             self.piece_controls.status.setText("Saved color and algorithm settings for all four colors.")
 
     def reload_piece_settings(self):
+        self.cancel_color_pick()
         try:
             settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
         except (OSError, ValueError) as error:
@@ -306,6 +411,8 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
             draw_tilt_circle(preview, projection, self.sender.tilt_range_tables.shoulder, radius)
 
     def closeEvent(self, event):
+        self.finish_color_pick()
+        self.piece_controls.clear_group_isolation()
         self.timer.stop()
         self.piece_calibration_window.close()
         self.offset_window.close()
@@ -314,6 +421,117 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
 
 class ImageBoardCalibrationWindow(calibration_images.ImageCalibrationControls, BoardCalibrationWindow):
     """Board calibration tools with the saved-image browser."""
+
+    def __init__(self, *args, **kwargs):
+        self.bad_count_scan_thread = None
+        self.close_after_bad_count_scan = False
+        super().__init__(*args, **kwargs)
+        scan_layout = QtWidgets.QHBoxLayout()
+        self.bad_count_scan_button = QtWidgets.QPushButton("Set Key on bad counts")
+        self.bad_count_scan_button.setToolTip(
+            "Replace existing keys with images where any color has a nonzero piece count other than 4. "
+            "The scan uses a snapshot of the current calibration for every color.")
+        self.bad_count_scan_button.clicked.connect(self.handle_bad_count_scan_button)
+        scan_layout.addWidget(self.bad_count_scan_button)
+        self.bad_count_scan_status_label = QtWidgets.QLabel()
+        self.bad_count_scan_status_label.setWordWrap(True)
+        self.bad_count_scan_status_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        scan_layout.addWidget(self.bad_count_scan_status_label, 1)
+        self.controls_layout.insertLayout(1, scan_layout)
+        self.image_browser.selection_changed.connect(self.update_bad_count_scan_controls)
+        self.update_bad_count_scan_controls()
+
+    def select_saved_image(self, image_path, browsing):
+        self.cancel_color_pick()
+        super().select_saved_image(image_path, browsing)
+
+    def handle_bad_count_scan_button(self):
+        if self.bad_count_scan_thread is None:
+            if self.image_browser.image_paths:
+                try:
+                    color_settings = setup.piece_detection.validate_settings(self.piece_controls.settings())["colors"]
+                except (ValueError, TypeError, KeyError) as error:
+                    self.bad_count_scan_status_label.setText(f"Cannot start scan: {error}")
+                else:  # Start from one validated calibration snapshot and replace existing keys.
+                    if hasattr(self, "cancel_color_pick"):
+                        self.cancel_color_pick()
+                    self.image_browser.key_image_paths.clear()
+                    self.image_browser.update_key_markers()
+                    self.bad_count_scan_thread = board_image_scan.BadCountScanThread(
+                        self.image_browser.image_paths, color_settings, board_helpers.BOARD_YAML, parent=self)
+                    self.bad_count_scan_thread.image_processed.connect(self.report_bad_count_scan_progress)
+                    self.bad_count_scan_thread.finished.connect(self.finish_bad_count_scan)
+                    self.bad_count_scan_button.setText("Cancel scan")
+                    self.bad_count_scan_status_label.setToolTip("")
+                    self.bad_count_scan_status_label.setText(
+                        f"Scanning: 0 / {len(self.image_browser.image_paths)} images | 0 keys")
+                    self.update_bad_count_scan_controls()
+                    self.bad_count_scan_thread.start()
+            else:  # New saved images can be discovered with Refresh folders.
+                self.bad_count_scan_status_label.setText("No saved images to scan.")
+        else:  # Let the worker complete its current image before stopping safely.
+            self.bad_count_scan_thread.requestInterruption()
+            self.bad_count_scan_status_label.setText("Stopping scan after the current image…")
+            self.update_bad_count_scan_controls()
+
+    def report_bad_count_scan_progress(self, processed_image_counter, image_path, has_bad_piece_count):
+        if self.bad_count_scan_thread is not None:
+            if has_bad_piece_count:
+                self.image_browser.key_image_paths.add(image_path)
+                self.image_browser.update_key_markers()
+            if not self.bad_count_scan_thread.isInterruptionRequested():
+                self.bad_count_scan_status_label.setText(
+                    f"Scanning: {processed_image_counter} / {len(self.bad_count_scan_thread.image_paths)} images | "
+                    f"{len(self.image_browser.key_image_paths)} keys | "
+                    f"{len(self.bad_count_scan_thread.skipped_image_errors_by_path)} skipped")
+            self.update_bad_count_scan_controls()
+
+    def finish_bad_count_scan(self):
+        if self.bad_count_scan_thread is not None:
+            completed_scan_thread = self.bad_count_scan_thread
+            self.image_browser.key_image_paths = set(completed_scan_thread.key_image_paths)
+            self.image_browser.update_key_markers()
+            if completed_scan_thread.scan_error is None:
+                scan_outcome = "Scan stopped" if completed_scan_thread.scan_was_cancelled else "Scan complete"
+                scan_message = (
+                    f"{scan_outcome}: {completed_scan_thread.processed_image_counter} / "
+                    f"{len(completed_scan_thread.image_paths)} images | "
+                    f"{len(self.image_browser.key_image_paths)} keys | "
+                    f"{len(completed_scan_thread.skipped_image_errors_by_path)} skipped")
+            else:  # A configuration error prevented normal scanning.
+                scan_message = f"Scan failed: {completed_scan_thread.scan_error}"
+            self.bad_count_scan_status_label.setText(scan_message)
+            self.bad_count_scan_status_label.setToolTip("\n".join(
+                f"{image_path}: {error}"
+                for image_path, error in completed_scan_thread.skipped_image_errors_by_path.items()))
+            self.bad_count_scan_thread = None
+            self.bad_count_scan_button.setText("Set Key on bad counts")
+            self.update_bad_count_scan_controls()
+            completed_scan_thread.deleteLater()
+            if self.close_after_bad_count_scan:
+                self.close()
+
+    def update_bad_count_scan_controls(self, *_arguments):
+        scan_running = self.bad_count_scan_thread is not None
+        if scan_running:
+            for button in (self.image_browser.set_key_button, self.image_browser.delete_current_key_button,
+                           self.image_browser.delete_all_keys_button, self.image_browser.refresh_button):
+                button.setEnabled(False)
+            self.bad_count_scan_button.setEnabled(not self.bad_count_scan_thread.isInterruptionRequested())
+        else:  # Ordinary navigation restores the browser's own key and refresh controls.
+            self.image_browser.update_navigation_controls()
+            self.image_browser.refresh_button.setEnabled(True)
+            self.bad_count_scan_button.setEnabled(bool(self.image_browser.image_paths))
+
+    def closeEvent(self, event):
+        if self.bad_count_scan_thread is None:
+            super().closeEvent(event)
+        else:  # Keep the window alive until its background detector has stopped.
+            self.close_after_bad_count_scan = True
+            self.bad_count_scan_thread.requestInterruption()
+            self.bad_count_scan_status_label.setText("Stopping scan before closing…")
+            self.update_bad_count_scan_controls()
+            event.ignore()
 
 
 def main():

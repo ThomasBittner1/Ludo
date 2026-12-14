@@ -15,7 +15,7 @@
     "show_arucos": false,
     "piece_detection_enabled": true,
     "show_piece_labels": true,
-    "show_joint_offsets": false,
+    "show_joint_offsets": true,
     "show_fps": true,
     "display_elements": {
       "contours": false,
@@ -41,5 +41,5 @@
       "red": true
     }
   },
-  "window_geometry": "AdnQywADAAAAAARG////9gAACu0AAAdyAAAERgAAAEAAAArtAAAHcgAAAAAAAAAADwAAAARGAAAAQAAACu0AAAdy"
+  "window_geometry": "AdnQywADAAAAAARGAAAAQAAACu0AAAe8AAAERgAAAIoAAArtAAAHvAAAAAAAAAAADwAAAARGAAAAigAACu0AAAe8"
 }

@@ -43,16 +43,13 @@ def make_preview(frame, matches, camera_matrix, distortion,
             piece_settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
         # Exclude marker polygons before contour and shape checks; the view mask only crops the display.
         if mapping is not None:
-            region = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
-            cv2.fillConvexPoly(region, numpy.asarray(mapping[1]).round().astype(numpy.int32), 255)
-            for _name, _marker_id, corners in matches:
-                points = numpy.asarray(corners).reshape(-1, 2).round().astype(numpy.int32)
-                cv2.fillConvexPoly(region, points, 0)
+            region = camera_mapping.create_piece_detection_region(frame.shape, mapping[1], matches)
             detection, pieces, contour_count, axis_count = setup.piece_detection.detection_preview(
                 frame, piece_settings["colors"], region=region, field_centers_px=mapping[0],
                 display_elements=piece_settings.get("display_elements"),
                 enabled_colors=piece_settings.get("enabled_colors"),
-                blend_percents=piece_settings.get("blend_percents"))
+                blend_percents=piece_settings.get("blend_percents"),
+                isolated_group_selection=piece_settings.get("isolated_group_selection"))
             annotated_frame[region != 0] = detection[region != 0]
     if pose is not None:
         camera_mapping.draw_pose_overlay(annotated_frame, board_helpers.BASE_CORNERS, pose, camera_matrix, distortion)
@@ -367,6 +364,10 @@ class BoardWindow(preview_dialog.PreviewWindow):
             self.piece_detection_settings_at_tracking = detection_settings
         enabled_colors = tuple(color for color in piece_settings["colors"]
                                if self.piece_detection_enabled and piece_settings["enabled_colors"].get(color, True))
+        isolated_group_selection = piece_settings.get("isolated_group_selection")
+        if isolated_group_selection is not None:
+            self.piece_tracker.reset()
+            enabled_colors = (isolated_group_selection["color"],)
         disappear_time_seconds = (
             piece_settings["colors"][setup.piece_detection.COLORS[0]]["tracking_disappear_time_ms"] / 1000.0)
         tracked_piece_views = self.piece_tracker.update(
