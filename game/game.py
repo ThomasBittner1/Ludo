@@ -374,6 +374,27 @@ class BoardWindow(board_preview.BoardWindow):
             self.append_service_message(f"No dice camera frames recorded for {recorder.image_directory}.")
         recorder.deleteLater()
 
+    def save_dice_check_image(self, dice_value):
+        try:
+            snapshot_frame = self.dice_window.frame.copy()
+            pip_preview = self.dice_window.hough_preview
+            dice_preview.draw_dice_value(
+                snapshot_frame, dice_value, pip_preview.blob_contours, pip_preview.center)
+            recording_directory = pathlib.Path(__file__).resolve().parent / "dice_checks"
+            image_writer = source_video.DiceCheckImageWriter(
+                recording_directory, snapshot_frame, dice_value, self)
+            self.source_recorders.append(image_writer)
+            image_writer.message.connect(self.append_service_message)
+            image_writer.failed.connect(self.append_service_message)
+            image_writer.finished.connect(lambda: self.release_dice_check_image_writer(image_writer))
+            image_writer.start()
+        except (OSError, ValueError, RuntimeError, cv2.error) as error:
+            self.append_service_message(f"Dice check image: {error}")
+
+    def release_dice_check_image_writer(self, image_writer):
+        self.source_recorders.remove(image_writer)
+        image_writer.deleteLater()
+
     def create_menus(self):
         value = self.saved_settings.get("show_model", True)
         self.show_model = value if isinstance(value, bool) else True
@@ -871,6 +892,7 @@ class BoardWindow(board_preview.BoardWindow):
                     dice_value = dice_window.hough_preview.filtered_dice_value
                     if has_value(dice_value) and 1 <= dice_value <= 6:
                         self.dice_value = dice_value
+                        self.save_dice_check_image(dice_value)
                         self.lcd_display.submit("border", str(dice_value))
                     else:  # The lookback window is filling or its winning count is outside 1 to 6.
                         self.show_status_message("Waiting for the dice count over the lookback window.")

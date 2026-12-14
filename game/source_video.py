@@ -1,4 +1,4 @@
-"""Record camera streams as session videos and raw training image sequences."""
+"""Record camera streams, training sequences, and accepted dice snapshots."""
 
 import csv
 import datetime
@@ -10,6 +10,40 @@ import cv2
 
 import monitor_video
 import recording_paths
+
+
+class DiceCheckImageWriter(monitor_video.FrameWorker):
+    """Write one annotated decision frame without blocking the game."""
+
+    def __init__(self, recording_directory, snapshot_frame, dice_value, parent=None):
+        super().__init__(parent)
+        self.recording_directory = pathlib.Path(recording_directory)
+        self.snapshot_frame = snapshot_frame
+        self.dice_value = dice_value
+        self.local_capture_timestamp = datetime.datetime.now()
+
+    def run(self):
+        try:
+            self.recording_directory.mkdir(parents=True, exist_ok=True)
+            encoded_successfully, encoded_image = cv2.imencode(
+                ".png", self.snapshot_frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            if not encoded_successfully:
+                raise OSError("Cannot encode the dice check image.")
+            image_timestamp = self.local_capture_timestamp
+            image_saved = False
+            while not image_saved:
+                image_path = self.recording_directory / (
+                    f"{image_timestamp.strftime('%Y_%m_%d__%H_%M_%S_%f')}_dice_{self.dice_value}.png")
+                try:
+                    with image_path.open("xb") as image_file:
+                        image_file.write(encoded_image.tobytes())
+                except FileExistsError:
+                    image_timestamp += datetime.timedelta(microseconds=1)
+                else:  # This accepted reading now has its own uniquely named image.
+                    image_saved = True
+            self.message.emit(f"Saved dice check ({self.dice_value} pips): {image_path}")
+        except (OSError, ValueError, RuntimeError, cv2.error) as error:
+            self.failed.emit(f"Dice check image: {error}")
 
 
 class TrainingImageRecorder(monitor_video.FrameWorker):

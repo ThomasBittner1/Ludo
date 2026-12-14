@@ -70,6 +70,15 @@ and frame rate. Only the first three seconds of that phase are recorded. The
 sequence also stops if the piece-moving state ends sooner, the game stops, or the
 game window closes. Both training-image roots are ignored by Git.
 
+Each accepted dice reading also saves one annotated PNG in `game/dice_checks/`.
+It captures the raw dice-camera frame at the moment the game accepts the reading,
+with `Dice: N` beside the die. The label is the lookback count used by the game,
+which can differ from the pip count in that single frame. Filenames include the
+local date, time, microseconds, and accepted value, such as
+`2026_12_14__10_01_33_123456_dice_6.png`. Saving runs in the background, continues
+with the Monitor hidden, and reports errors in the service log without stopping
+play. This folder is also ignored by Git.
+
 To extract dice training images from saved Monitor sessions, run:
 
 ```bash

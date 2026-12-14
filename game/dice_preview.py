@@ -86,6 +86,26 @@ def draw_markers(preview, corners, ids):
                         0.6, (0, 255, 255), 1, cv2.LINE_AA)
 
 
+def draw_dice_value(preview, dice_value, blob_contours, dice_center_px=None):
+    """Label the accepted count beside the die without covering its pips."""
+    dice_label = f"Dice: {dice_value}"
+    (_label_width_px, label_height_px), label_baseline_px = cv2.getTextSize(
+        dice_label, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 1)
+    if blob_contours:
+        dice_outline_px = numpy.concatenate(blob_contours).reshape(-1, 2)
+        dice_left_px, dice_top_px = numpy.floor(dice_outline_px.min(axis=0)).astype(int)
+        dice_bottom_px = int(numpy.ceil(dice_outline_px[:, 1].max()))
+        label_y_px = dice_top_px - label_baseline_px - 8
+        if label_y_px < label_height_px + 3:
+            label_y_px = dice_bottom_px + label_height_px + 8
+        label_position_px = (dice_left_px, label_y_px)
+    elif dice_center_px is not None:
+        label_position_px = (dice_center_px[0], dice_center_px[1] - label_baseline_px - 20)
+    else:  # Keep the accepted count visible even if the die outline is unavailable.
+        label_position_px = (10, 30)
+    preview_dialog.draw_label(preview, dice_label, label_position_px)
+
+
 class DiceWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, *, settings_path, title="Dice"):
         bowl_configuration = yaml_helpers.load(BOWL_YAML)
@@ -288,18 +308,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                 preview_dialog.draw_label(preview, label, (10, 30 + index * 36))
             filtered_dice_value = pip_preview.filtered_dice_value
             if filtered_dice_value and pip_preview.blob_contours:
-                dice_outline_px = numpy.concatenate(pip_preview.blob_contours).reshape(-1, 2)
-                dice_left_px, dice_top_px = numpy.floor(dice_outline_px.min(axis=0)).astype(int)
-                dice_bottom_px = int(numpy.ceil(dice_outline_px[:, 1].max()))
-                dice_label = f"Dice: {filtered_dice_value}"
-                (_label_width_px, label_height_px), label_baseline_px = cv2.getTextSize(
-                    dice_label, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 1)
-                label_y_px = dice_top_px - label_baseline_px - 8
-                if label_y_px >= label_height_px + 3:
-                    preview_dialog.draw_label(preview, dice_label, (dice_left_px, label_y_px))
-                else:  # Keep the label below a die too close to the top edge.
-                    label_y_px = dice_bottom_px + label_height_px + 8
-                    preview_dialog.draw_label(preview, dice_label, (dice_left_px, label_y_px))
+                draw_dice_value(preview, filtered_dice_value, pip_preview.blob_contours)
             self.show_frame(preview)
         elif self.frame is not None:
             preview = self.frame.copy()
