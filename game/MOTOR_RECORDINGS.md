@@ -66,8 +66,9 @@ detection overlays. Images are written in a background thread.
 
 Each entry into `moving_piece` similarly saves raw dice-camera PNGs under
 `game/clear_dice_images/`, with the same timestamped folders, numbered filenames,
-and frame rate. This sequence ends when the piece-moving state ends, the game
-stops, or the game window closes. Both training-image roots are ignored by Git.
+and frame rate. Only the first three seconds of that phase are recorded. The
+sequence also stops if the piece-moving state ends sooner, the game stops, or the
+game window closes. Both training-image roots are ignored by Git.
 
 To extract dice training images from saved Monitor sessions, run:
 

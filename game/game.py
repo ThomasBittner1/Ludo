@@ -353,7 +353,7 @@ class BoardWindow(board_preview.BoardWindow):
         recording_directory = pathlib.Path(__file__).resolve().parent / "clear_dice_images"
         recorder = source_video.TrainingImageRecorder(
             recording_directory, time.monotonic(), self.dice_window.source.capture, self,
-            camera_name="dice", activity_description="piece movement")
+            camera_name="dice", activity_description="piece movement", maximum_duration_seconds=3.0)
         self.piece_move_image_recorder = recorder
         self.source_recorders.append(recorder)
         recorder.message.connect(self.append_service_message)

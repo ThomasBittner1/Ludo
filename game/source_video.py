@@ -16,14 +16,19 @@ class TrainingImageRecorder(monitor_video.FrameWorker):
     """Save raw camera frames for one game phase in a timestamped directory."""
 
     def __init__(self, recording_directory, recording_start_timestamp, camera_source, parent=None,
-                 *, camera_name, activity_description):
+                 *, camera_name, activity_description, maximum_duration_seconds=None):
         super().__init__(parent)
         if camera_name not in ("board", "dice"):
             raise ValueError("Training images must identify the board or dice camera.")
+        if maximum_duration_seconds is not None and (
+                not math.isfinite(maximum_duration_seconds) or maximum_duration_seconds <= 0):
+            raise ValueError("The training-image duration must be positive and finite.")
         self.camera_name = camera_name
         self.activity_description = activity_description
         self.recording_directory = pathlib.Path(recording_directory)
         self.recording_start_timestamp = recording_start_timestamp
+        self.recording_end_timestamp = (None if maximum_duration_seconds is None else
+                                        recording_start_timestamp + maximum_duration_seconds)
         self.local_start_timestamp = datetime.datetime.now()
         self.image_directory = self.recording_directory / self.local_start_timestamp.strftime("%Y_%m_%d__%H_%M_%S")
         self.camera_source = camera_source
@@ -49,14 +54,16 @@ class TrainingImageRecorder(monitor_video.FrameWorker):
                 f"Recording {self.camera_name} training images during {self.activity_description} to {self.image_directory}.")
             last_checked_frame_sequence = 0
             next_frame_timestamp = self.recording_start_timestamp
-            while not self.isInterruptionRequested():
+            while (not self.isInterruptionRequested()
+                   and (self.recording_end_timestamp is None or time.monotonic() < self.recording_end_timestamp)):
                 camera_frame = self.camera_source.latest(after_sequence=last_checked_frame_sequence)
                 if camera_frame is not None and camera_frame.sequence > last_checked_frame_sequence:
                     last_checked_frame_sequence = camera_frame.sequence
                     capture_timestamp = camera_frame.received_timestamp
                     if not math.isfinite(capture_timestamp):
                         raise ValueError(f"The {self.camera_name} camera supplied an invalid frame timestamp.")
-                    if capture_timestamp + 1e-9 >= next_frame_timestamp:
+                    if (capture_timestamp + 1e-9 >= next_frame_timestamp
+                            and (self.recording_end_timestamp is None or capture_timestamp < self.recording_end_timestamp)):
                         image_path = self.image_directory / f"{self.image_directory.name}_{self.saved_frame_counter}.png"
                         if not cv2.imwrite(str(image_path), camera_frame.image, [cv2.IMWRITE_PNG_COMPRESSION, 1]):
                             raise OSError(f"Cannot save {self.camera_name} training image: {image_path}")
