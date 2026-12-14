@@ -888,7 +888,7 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
 
     const auto collision_matrix_before_motion = motion.initial_planning_scene->getAllowedCollisionMatrix();
     auto pickup_collisions = collision_matrix_before_motion;
-    // Ignore the bowl and both extensions against robot links during lower, close, and lift.
+    // Ignore the bowl and tall guide against robot links during lower, close, and lift.
     pickup_collisions.setEntry(std::vector<std::string>{"ludo_bowl", TALL_BOWL_EXTENSION_ID},
                                robot_model->getLinkModelNames(), true);
     auto dice_carry_collisions = collision_matrix_before_motion;

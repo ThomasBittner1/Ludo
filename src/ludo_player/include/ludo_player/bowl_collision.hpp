@@ -12,7 +12,7 @@ namespace ludo_player
 inline constexpr double BOWL_OUTWARD_THICKNESS_M = 0.010; // Metres beyond the saved outline.
 inline constexpr double BOWL_INWARD_THICKNESS_M = 0.004;  // Metres into the saved opening.
 inline constexpr double BOWL_FLOOR_DEPTH_M = 0.050;       // Metres below ground (world Z=0).
-inline constexpr double BOWL_TOP_CLEARANCE_M = 0.025;     // Vertical extension above the saved rim.
+inline constexpr double BOWL_WALL_HEIGHT_OFFSET_M = 0.025; // Bowl walls end this far above the saved rim.
 inline constexpr char TALL_BOWL_EXTENSION_ID[] = "ludo_bowl_extension";
 inline constexpr double BOWL_TRANSFER_TOP_CLEARANCE_M = 0.150;     // Extension while carrying dice over the rim.
 inline constexpr double BOWL_TRANSFER_OUTWARD_THICKNESS_M = 0.020; // Outer face offset beyond the saved outline.
@@ -25,7 +25,7 @@ std::vector<geometry_msgs::msg::Point>
 sample_bowl_circle(const std::array<geometry_msgs::msg::Point, 4>& corner_positions_m);
 
 // Extrude the sampled tip outline vertically from ground (world Z=0) to the
-// saved rim plus its safety extension. Both thicknesses extend in global XY.
+// wall top above the saved rim. Both thicknesses extend in global XY.
 // A rectangular floor covers the footprint below ground; there is no lid.
 moveit_msgs::msg::CollisionObject
 make_bowl_collision(const std::array<geometry_msgs::msg::Point, 4>& rim_corner_positions_m);

@@ -29,8 +29,6 @@ constexpr double CEILING_THICKNESS_M = 0.2;
 constexpr double CEILING_MAX_Y_M = -0.01425;
 constexpr double PIECE_TRANSFER_XY_PADDING_M = 0.05;
 constexpr double PIECE_COLLISION_EXTRA_HEIGHT_M = 0.005;
-// Separate the colored overlay from the collision surface to prevent flickering.
-constexpr double SHORT_EXTENSION_VISUAL_OFFSET_M = 0.0001;
 
 void configure_environment_collisions(collision_detection::AllowedCollisionMatrix& collision_matrix)
 {
@@ -46,40 +44,6 @@ void configure_environment_collisions(collision_detection::AllowedCollisionMatri
                               false);
     collision_matrix.setEntry(TALL_BOWL_EXTENSION_ID, true);
     collision_matrix.setDefaultEntry(TALL_BOWL_EXTENSION_ID, true);
-}
-
-std::vector<geometry_msgs::msg::Point>
-short_extension_marker_points(const moveit_msgs::msg::CollisionObject& bowl_collision_object, double rim_height_m)
-{
-    std::vector<geometry_msgs::msg::Point> marker_vertices_m;
-    for (const auto& mesh : bowl_collision_object.meshes)
-        for (const auto& triangle : mesh.triangles)
-        {
-            const auto& triangle_vertex_indices = triangle.vertex_indices;
-            if (!std::all_of(triangle_vertex_indices.begin(), triangle_vertex_indices.end(),
-                             [&](auto index) { return mesh.vertices[index].z >= rim_height_m - 1e-9; }))
-                continue;
-            const auto vertex = [&](auto index)
-            {
-                const auto& marker_vertex_m = mesh.vertices[index];
-                return Eigen::Vector3d(marker_vertex_m.x, marker_vertex_m.y, marker_vertex_m.z);
-            };
-            const Eigen::Vector3d triangle_normal =
-                (vertex(triangle_vertex_indices[1]) - vertex(triangle_vertex_indices[0]))
-                    .cross(vertex(triangle_vertex_indices[2]) - vertex(triangle_vertex_indices[0]));
-            if (triangle_normal.norm() < 1e-12)
-                continue;
-            const Eigen::Vector3d visual_offset_m = triangle_normal.normalized() * SHORT_EXTENSION_VISUAL_OFFSET_M;
-            for (const auto index : triangle_vertex_indices)
-            {
-                auto marker_vertex_m = mesh.vertices[index];
-                marker_vertex_m.x += visual_offset_m.x();
-                marker_vertex_m.y += visual_offset_m.y();
-                marker_vertex_m.z += visual_offset_m.z();
-                marker_vertices_m.push_back(marker_vertex_m);
-            }
-        }
-    return marker_vertices_m;
 }
 
 moveit_msgs::msg::CollisionObject ceiling_object()
@@ -399,8 +363,6 @@ void Scene::update_bowl()
         const auto bowl_collision_object = make_bowl_collision(rim_corner_positions_m);
         const auto tall_extension_collision_object =
             make_tall_bowl_extension_collision(rim_corner_positions_m, DICE_RELEASE_CORNERS);
-        auto short_extension_marker_vertices_m =
-            short_extension_marker_points(bowl_collision_object, rim_corner_positions_m.front().z);
         moveit_msgs::msg::ObjectColor tall_extension_color;
         tall_extension_color.id = TALL_BOWL_EXTENSION_ID;
         tall_extension_color.color.r = 1.0;
@@ -410,11 +372,10 @@ void Scene::update_bowl()
         if (!planning_scene_interface_.applyCollisionObjects({bowl_collision_object, tall_extension_collision_object},
                                                              {tall_extension_color}))
             throw std::runtime_error("MoveIt rejected the bowl walls.");
-        short_extension_marker_vertices_m_ = std::move(short_extension_marker_vertices_m);
         cached_bowl_geometry_yaml_ = bowl_geometry_yaml;
         bowl_rim_outline_m_ = sample_bowl_circle(rim_corner_positions_m);
         for (auto& point : bowl_rim_outline_m_)
-            point.z += BOWL_TOP_CLEARANCE_M;
+            point.z += BOWL_WALL_HEIGHT_OFFSET_M;
         bowl_rim_outline_m_.push_back(bowl_rim_outline_m_.front());
         publish_environment_markers();
         RCLCPP_INFO(node_->get_logger(),
@@ -695,7 +656,7 @@ void Scene::clear_piece_transfer_workspace()
 void Scene::publish_environment_markers(const moveit_msgs::msg::Constraints* transfer_constraints)
 {
     visualization_msgs::msg::MarkerArray environment_markers;
-    // Mark the saved rim's XY curve at the top of the first extension.
+    // Outline the top of the taller bowl walls.
     visualization_msgs::msg::Marker rim_marker;
     rim_marker.header.frame_id = "world";
     rim_marker.header.stamp = node_->now();
@@ -708,23 +669,13 @@ void Scene::publish_environment_markers(const moveit_msgs::msg::Constraints* tra
     rim_marker.color.r = rim_marker.color.g = rim_marker.color.a = 1.0;
     rim_marker.points = bowl_rim_outline_m_;
     environment_markers.markers.push_back(rim_marker);
-    visualization_msgs::msg::Marker short_extension_marker;
-    // Highlight the short extension; the tall arc has its own object color.
-    const auto& short_extension_vertices_m = short_extension_marker_vertices_m_;
-    short_extension_marker.header = rim_marker.header;
-    short_extension_marker.ns = "bowl_extension";
-    short_extension_marker.id = 0;
-    short_extension_marker.type = short_extension_marker.TRIANGLE_LIST;
-    short_extension_marker.action =
-        short_extension_vertices_m.empty() ? short_extension_marker.DELETE : short_extension_marker.ADD;
-    short_extension_marker.pose.orientation.w = 1.0;
-    short_extension_marker.scale.x = short_extension_marker.scale.y = short_extension_marker.scale.z = 1.0;
-    short_extension_marker.color.r = 1.0;
-    short_extension_marker.color.g = 0.45;
-    short_extension_marker.color.b = 0.05;
-    short_extension_marker.color.a = 0.5;
-    short_extension_marker.points = short_extension_vertices_m;
-    environment_markers.markers.push_back(short_extension_marker);
+    // Clear the old overlay from RViz instances that were already displaying it.
+    visualization_msgs::msg::Marker obsolete_bowl_overlay_marker;
+    obsolete_bowl_overlay_marker.header = rim_marker.header;
+    obsolete_bowl_overlay_marker.ns = "bowl_extension";
+    obsolete_bowl_overlay_marker.id = 0;
+    obsolete_bowl_overlay_marker.action = obsolete_bowl_overlay_marker.DELETE;
+    environment_markers.markers.push_back(obsolete_bowl_overlay_marker);
     // Show the same finite ceiling used by collision checking.
     visualization_msgs::msg::Marker ceiling_marker;
     ceiling_marker.header.frame_id = "world";

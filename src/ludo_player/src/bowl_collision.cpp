@@ -22,11 +22,11 @@ constexpr std::size_t SAMPLES_PER_ARC = 32;
 static_assert(BOWL_OUTWARD_THICKNESS_M >= 0 && BOWL_INWARD_THICKNESS_M >= 0 &&
                   BOWL_OUTWARD_THICKNESS_M + BOWL_INWARD_THICKNESS_M > 0,
               "Bowl wall thickness must be positive.");
-static_assert(BOWL_TOP_CLEARANCE_M > 0, "Bowl top clearance must be positive.");
+static_assert(BOWL_WALL_HEIGHT_OFFSET_M > 0, "Bowl wall height offset must be positive.");
 static_assert(BOWL_TRANSFER_OUTWARD_THICKNESS_M + BOWL_TRANSFER_INWARD_THICKNESS_M > 0,
               "Tall bowl wall thickness must be positive.");
-static_assert(BOWL_TRANSFER_TOP_CLEARANCE_M > BOWL_TOP_CLEARANCE_M,
-              "Tall bowl extension must rise above the default extension.");
+static_assert(BOWL_TRANSFER_TOP_CLEARANCE_M > BOWL_WALL_HEIGHT_OFFSET_M,
+              "Tall bowl extension must rise above the bowl wall.");
 static_assert(BOWL_FLOOR_DEPTH_M > 0, "Bowl floor depth must be positive.");
 
 template<class Points>
@@ -212,15 +212,12 @@ moveit_msgs::msg::CollisionObject make_bowl_collision(const Corners& rim_corner_
     auto ground_corner_positions_m = rim_corner_positions_m;
     for (auto& point : ground_corner_positions_m)
         point.z = 0.0;
-    auto raised_rim_corner_positions_m = rim_corner_positions_m;
-    for (auto& point : raised_rim_corner_positions_m)
-        point.z += BOWL_TOP_CLEARANCE_M;
-    // Keep a rim-height seam so the existing short-extension marker can select
-    // the upper wall faces; all three rings have identical XY coordinates.
-    constexpr std::size_t ring_level_count = 3;
+    auto wall_top_corner_positions_m = rim_corner_positions_m;
+    for (auto& point : wall_top_corner_positions_m)
+        point.z += BOWL_WALL_HEIGHT_OFFSET_M;
+    constexpr std::size_t ring_level_count = 2;
     const std::array<Ring, ring_level_count> outline_rings_m{sample_bowl_circle(ground_corner_positions_m),
-                                                             sample_bowl_circle(rim_corner_positions_m),
-                                                             sample_bowl_circle(raised_rim_corner_positions_m)};
+                                                             sample_bowl_circle(wall_top_corner_positions_m)};
     std::array<Ring, ring_level_count> inner_rings_m;
     std::array<Ring, ring_level_count> outer_rings_m;
     for (std::size_t level = 0; level < outline_rings_m.size(); ++level)
@@ -319,7 +316,7 @@ moveit_msgs::msg::CollisionObject make_tall_bowl_extension_collision(const Corne
         (first_corner_index + 1) % 4 == second_corner_index ? first_corner_index : second_corner_index;
     auto extension_outline_m = sample_bowl_circle(rim_corner_positions_m);
     for (auto& point : extension_outline_m)
-        point.z += BOWL_TOP_CLEARANCE_M;
+        point.z += BOWL_WALL_HEIGHT_OFFSET_M;
     moveit_msgs::msg::CollisionObject extension_collision_object;
     extension_collision_object.id = TALL_BOWL_EXTENSION_ID;
     extension_collision_object.header.frame_id = "world";
@@ -328,7 +325,7 @@ moveit_msgs::msg::CollisionObject make_tall_bowl_extension_collision(const Corne
     extension_collision_object.meshes.push_back(
         tall_edge_wall(offset_ring(extension_outline_m, -BOWL_TRANSFER_INWARD_THICKNESS_M),
                        offset_ring(extension_outline_m, BOWL_TRANSFER_OUTWARD_THICKNESS_M), first_edge_corner_index,
-                       BOWL_TRANSFER_TOP_CLEARANCE_M - BOWL_TOP_CLEARANCE_M));
+                       BOWL_TRANSFER_TOP_CLEARANCE_M - BOWL_WALL_HEIGHT_OFFSET_M));
     extension_collision_object.mesh_poses.resize(1);
     extension_collision_object.mesh_poses.front().orientation.w = 1.0;
     return extension_collision_object;

@@ -80,7 +80,6 @@ private:
     std::string bowl_yaml_path_;
     std::string cached_bowl_geometry_yaml_;
     std::vector<geometry_msgs::msg::Point> bowl_rim_outline_m_;
-    std::vector<geometry_msgs::msg::Point> short_extension_marker_vertices_m_;
     std::set<std::string> known_piece_ids_;
     std::optional<std::string> attached_piece_id_;
     std::optional<moveit_msgs::msg::AllowedCollisionMatrix> collision_matrix_before_contact_;
