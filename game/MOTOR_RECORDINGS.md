@@ -97,20 +97,6 @@ A reading without a detected die outline is logged and skipped. Saving runs in t
 with the Monitor hidden, and reports errors in the service log without stopping
 play. This folder is also ignored by Git.
 
-To extract dice training images from saved Monitor sessions, run:
-
-```bash
-game/.venv/bin/python game/extract_dice_images.py
-```
-
-This exports the recorded dice frames from the first three seconds of each
-`moving_piece` period into `clear_dice_images` (or its full length if shorter).
-It matches samples from the session log to the dice frame index, supports split videos, and
-uses local timestamps for folder names. Unreadable videos are reported and skipped.
-A hidden manifest records each image's source and lets repeat runs skip existing
-exports. `--seconds-per-period` changes the time limit. `--recordings` and
-`--output` select different roots.
-
 Recording automatically starts a new MP4 after at most 11 hours 59 minutes of
 capture or encoded video. The game, camera recording, session log, and session clock
 continue across the boundary. The standalone viewer treats all parts as one
