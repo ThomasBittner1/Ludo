@@ -203,7 +203,6 @@ class SourceVideoRecorder(monitor_video.FrameWorker):
                             elapsed_seconds = capture_timestamp - self.recording_start_timestamp
                             video_writer.write(frame)
                             index_writer.writerow((frame_index, elapsed_seconds, part_number))
-                            self.publish_frame(frame_index, elapsed_seconds, frame)
                             frame_index += 1
                             part_frame_counter += 1
                             last_recorded_frame_timestamp = capture_timestamp

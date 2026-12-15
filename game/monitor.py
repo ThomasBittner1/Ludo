@@ -86,7 +86,7 @@ class TelemetryRecorder(QtCore.QThread):
             raise ValueError("Piece count must be a nonnegative integer when provided.")
         elapsed_seconds = max(0.0, event_timestamp - self.recording_start_timestamp)
         event = {"timestamp_utc": timestamp_utc, "elapsed_seconds": elapsed_seconds,
-                 "game_state": game_state, "current_player": current_player or "",
+                 "current_player": current_player or "",
                  "event_type": event_type, "event_description": event_description, "piece_count": piece_count}
         if self.accepting_records:
             empty_readings = ("",) * (len(CURRENT_COLUMNS) + len(TEMPERATURE_COLUMNS))
@@ -157,7 +157,7 @@ def load_recording(recording_path):
                         raise ValueError("Piece count must be a nonnegative integer when provided.")
                     events.append({"elapsed_seconds": elapsed_seconds, "piece_count": piece_count,
                                    **{column: csv_row.get(column, "") for column in
-                                      ("timestamp_utc", "game_state", "current_player", "event_type", "event_description")}})
+                                      ("timestamp_utc", "current_player", "event_type", "event_description")}})
                 else:  # Reject unrecognized records instead of silently losing data.
                     raise ValueError(f"Unknown record type: {record_type}")
             except (TypeError, ValueError) as error:

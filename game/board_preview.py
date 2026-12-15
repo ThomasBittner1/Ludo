@@ -96,7 +96,7 @@ def make_preview(frame, matches, camera_matrix, distortion,
         if show_fields:
             for index, point in enumerate(points):
                 position = tuple(point.round().astype(int))
-                color = board_helpers.field_color(index)
+                color = board_helpers.FIELD_COLOR
                 cv2.circle(preview, position, 4, color, 1, cv2.LINE_AA)
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 1.05, color, 3, cv2.LINE_AA)
@@ -433,7 +433,6 @@ class BoardWindow(preview_dialog.PreviewWindow):
             "destination_tilt_degrees": shared_grasp_tilt_degrees,
             "lifted_destination_tilt_degrees": lifted_destination_tilt_degrees,
             "destination_joint_offsets_degrees": destination_offsets_degrees,
-            "operation_description": f"Move {self.piece_name(piece)} to field {field_id}",
         }
 
     def move_piece(self, piece, *, field_id):
@@ -441,13 +440,11 @@ class BoardWindow(preview_dialog.PreviewWindow):
             piece_move_parameters = self.piece_move_parameters(piece, field_id=field_id)
         except ValueError as error:
             self.statusBar().showMessage(f"Move {self.piece_name(piece)} to field {field_id}: {error}")
-            return False
         else:  # The piece move parameters are ready for planning.
-            previous_operation_future = self.sender.pending_operation_future
-            message = self.sender.plan(**piece_move_parameters)
+            message = self.sender.plan(
+                operation_description=f"Move {self.piece_name(piece)} to field {field_id}", **piece_move_parameters)
             self.statusBar().showMessage(message)
             self.update_robot_controls()
-            return self.sender.pending_operation_future is not None and self.sender.pending_operation_future is not previous_operation_future
 
     def update_robot_controls(self):
         """Allow calibration windows to update manual robot controls."""

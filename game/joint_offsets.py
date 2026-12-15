@@ -137,20 +137,17 @@ def draw(image, offset_map, project, board_height):
 class JointOffsetControls(QtWidgets.QWidget):
     message = QtCore.pyqtSignal(str)
 
-    def __init__(self, sender, *, tilt_degrees_for_position, is_menu_open=None, compact=False, parent=None):
+    def __init__(self, sender, *, tilt_degrees_for_position, is_menu_open, parent=None):
         super().__init__(parent)
         self.sender = sender
         self.tilt_degrees_for_position = tilt_degrees_for_position
-        self.is_menu_open = is_menu_open or (lambda: getattr(self.window(), "menu_open", False))
+        self.is_menu_open = is_menu_open
         self.last_calibration_target_m = None
-        layout = QtWidgets.QGridLayout(self) if compact else QtWidgets.QHBoxLayout(self)
+        layout = QtWidgets.QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.position_label = QtWidgets.QLabel("Last move to position: —")
-        self.position_label.setWordWrap(compact)
-        if compact:
-            layout.addWidget(self.position_label, 0, 0, 1, 2)
-        else:  # The standard controls use a horizontal layout.
-            layout.addWidget(self.position_label, 1)
+        self.position_label.setWordWrap(True)
+        layout.addWidget(self.position_label, 0, 0, 1, 2)
         self.offset_apply_timer = QtCore.QTimer(self)
         self.offset_apply_timer.setSingleShot(True)
         self.offset_apply_timer.setInterval(350)
@@ -158,10 +155,7 @@ class JointOffsetControls(QtWidgets.QWidget):
         self.offset_edits = []
         for index, joint in enumerate(ARM_JOINTS, start=1):
             label = QtWidgets.QLabel(f"{joint} offset (°)")
-            if compact:
-                layout.addWidget(label, index, 0)
-            else:  # Place the joint label in the horizontal layout.
-                layout.addWidget(label)
+            layout.addWidget(label, index, 0)
             edit = QtWidgets.QLineEdit("0")
             edit.setObjectName(f"offset_{joint}")
             edit.setMaximumWidth(90)
@@ -171,17 +165,11 @@ class JointOffsetControls(QtWidgets.QWidget):
             edit.setValidator(validator)
             edit.setEnabled(False)
             edit.textChanged.connect(lambda _text: self.offset_apply_timer.start())
-            if compact:
-                layout.addWidget(edit, index, 1)
-            else:  # Place the offset input in the horizontal layout.
-                layout.addWidget(edit)
+            layout.addWidget(edit, index, 1)
             self.offset_edits.append(edit)
         self.save_button = QtWidgets.QPushButton("save offsets")
         self.save_button.setEnabled(False)
-        if compact:
-            layout.addWidget(self.save_button, len(ARM_JOINTS) + 1, 0, 1, 2)
-        else:  # Place the save button in the horizontal layout.
-            layout.addWidget(self.save_button)
+        layout.addWidget(self.save_button, len(ARM_JOINTS) + 1, 0, 1, 2)
 
     def values(self):
         if (self.last_calibration_target_m is not None and

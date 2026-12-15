@@ -88,7 +88,7 @@ class BoardCalibrationWindow(board_preview.BoardWindow):
         self.offset_window.resize(460, 250)
         self.offset_controls = joint_offsets.JointOffsetControls(
             self.sender, tilt_degrees_for_position=self.tilt_degrees_for_position,
-            is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
+            is_menu_open=lambda: self.menu_open, parent=self.offset_window)
         self.offset_controls.message.connect(self.statusBar().showMessage)
         self.offset_controls.save_button.clicked.connect(self.save_offsets)
         offset_layout = QtWidgets.QVBoxLayout(self.offset_window)

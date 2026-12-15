@@ -243,14 +243,12 @@ class HoughPreview:
         self.dirty = True
         self.frame = None
         self.region = None
-        self.gray = None
         self.circles = numpy.empty((0, 3), dtype=float)
         self.center = None
         self.inverse_transform = None
         self.circle_contours = []
         self.blob_contours = []
         self.crop_size = None
-        self.raw_circle_count = self.black_circle_count = self.inside_circle_count = 0
         self.last_frame_timestamp = None
         self.yellow_mask = None
         self.blob_mask = None
@@ -315,7 +313,6 @@ class HoughPreview:
         self.circle_contours = []
         self.blob_contours = []
         self.crop_size = None
-        self.raw_circle_count = self.black_circle_count = self.inside_circle_count = 0
         self.yellow_mask = None
         self.blob_mask = None
         self.blob_reference_mask = None
@@ -406,7 +403,6 @@ class HoughPreview:
             self.inverse_transform = None
             self.circle_contours = []
             self.blob_contours = []
-            self.raw_circle_count = self.black_circle_count = self.inside_circle_count = 0
             region_crop = (None if frame is None else
                            crop_rectangle(frame, points, reference_size, mask_points, output_size=self.crop_size))
             if region_crop is not None:
@@ -419,18 +415,14 @@ class HoughPreview:
                     grayscale_crop, circles = detect_circles(
                         crop, mask=self.blob_mask, **{key: self.settings[key] for key in
                                  ("distance", "edge", "votes", "min_radius", "max_radius")})
-                    self.raw_circle_count = len(circles)
                     circles = filter_circles_hsv(
                         crop, circles, **{key: self.settings[key] for key in
                                           ("min_h", "max_h", "min_s", "max_s", "min_v", "max_v", "circle_average")})
-                    self.black_circle_count = len(circles)
                     circles = filter_circles_inside_mask(circles, self.blob_mask)
-                    self.inside_circle_count = len(circles)
                 else:  # Moving or missing yellow dice cannot produce pip readings.
                     self.reset_dice_observations()
                     grayscale_crop = cv2.bitwise_and(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), self.blob_mask)
                     circles = numpy.empty((0, 3), dtype=float)
-                self.gray = grayscale_crop
                 self.inverse_transform = numpy.linalg.inv(image_to_crop_transform)
                 blob_contours, _ = cv2.findContours(self.blob_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
                 for contour in blob_contours:
@@ -459,7 +451,6 @@ class HoughPreview:
             else:  # The camera frame or bowl region is unavailable.
                 self.reset_tracking()
                 self.dirty = False
-                self.gray = None
                 if self.show_preview:
                     grayscale_crop = numpy.zeros((200, 500), dtype=numpy.uint8)
                     message = "Waiting for camera frame" if frame is None else "Draw circle > bowl_tip"

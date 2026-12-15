@@ -181,7 +181,6 @@ class IPhoneCamera:
                                   for target in (self._receive, self._decode))
             for worker in self._threads:
                 worker.start()
-        return self
 
     def close(self):
         self._stop.set()
@@ -277,44 +276,24 @@ def _configure_preview_fonts():
 
 
 class VideoSource:
-    """Own live capture or looping playback, with optional raw-frame recording."""
+    """Own live iPhone capture and report camera startup failures."""
 
-    def __init__(self, url=None, *, do_record=False, play_from_recording=False, recording_file=None):
-        if do_record and play_from_recording:
-            raise ValueError("DO_RECORD and PLAY_FROM_RECORDING cannot both be True.")
-        if (do_record or play_from_recording) and recording_file is None:
-            raise ValueError("A recording file is required for recording or playback.")
+    play_from_recording = False
+
+    def __init__(self, url=None):
         self.url = url
-        self.do_record = do_record
-        self.play_from_recording = play_from_recording
-        self.recording_file = str(recording_file) if recording_file is not None else None
-        self.capture = self.writer = None
-        self.recording_size = None
+        self.capture = None
         self.sequence = 0
         self.last_poll_timestamp = None
-        self.next_frame_timestamp = 0.0
         self.startup_deadline_timestamp = 0.0
-        self.fps = 30.0
-        self.frame_index = -1
-        self.frame_count = 0
 
     def start(self):
         if self.capture is not None:
             return self
         else:  # The source has not been opened yet.
             try:
-                if self.play_from_recording:
-                    self.capture = cv2.VideoCapture(self.recording_file)
-                    if not self.capture.isOpened():
-                        raise RuntimeError(f"Cannot open recording: {self.recording_file}")
-                    fps = self.capture.get(cv2.CAP_PROP_FPS)
-                    self.fps = fps if math.isfinite(fps) and fps > 0 else 30.0
-                    recording_frame_count = self.capture.get(cv2.CAP_PROP_FRAME_COUNT)
-                    self.frame_count = int(recording_frame_count) if math.isfinite(recording_frame_count) and recording_frame_count > 0 else 0
-                    self.frame_index = -1
-                else:  # The source uses the live iPhone stream.
-                    self.capture = IPhoneCamera(url=self.url)
-                    self.capture.start()
+                self.capture = IPhoneCamera(url=self.url)
+                self.capture.start()
                 self.startup_deadline_timestamp = time.monotonic() + STARTUP_TIMEOUT_SECONDS
             except Exception:
                 self.close()
@@ -330,72 +309,18 @@ class VideoSource:
         if self.last_poll_timestamp is None or current_timestamp - self.last_poll_timestamp > IO_TIMEOUT_SECONDS:
             self.startup_deadline_timestamp = current_timestamp + STARTUP_TIMEOUT_SECONDS
         self.last_poll_timestamp = current_timestamp
-        if self.play_from_recording:
-            if current_timestamp >= self.next_frame_timestamp:
-                success, frame = self.capture.read()
-                if not success:
-                    self.capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                    self.frame_index = -1
-                    success, frame = self.capture.read()
-                if not success:
-                    raise RuntimeError(f"Cannot read recording: {self.recording_file}")
-                frame_period_seconds = 1.0 / self.fps
-                if self.next_frame_timestamp < current_timestamp - frame_period_seconds:
-                    self.next_frame_timestamp = current_timestamp
-                self.next_frame_timestamp += frame_period_seconds
-                self.frame_index += 1
-                self.sequence = max(self.sequence, after_sequence) + 1
-                return CameraFrame(frame, self.sequence, current_timestamp)
-            else:  # Wait for the next recording playback timestamp.
-                return None
-        else:  # Read from the live camera instead of a recording.
-            camera_frame = self.capture.latest(after_sequence=max(self.sequence, after_sequence))
-            if camera_frame is not None:
-                self.sequence = camera_frame.sequence
-                if self.do_record:
-                    frame_size = camera_frame.image.shape[1::-1]
-                    if self.writer is None:
-                        self.writer = cv2.VideoWriter(self.recording_file, cv2.VideoWriter_fourcc(*"mp4v"), self.fps, frame_size)
-                        if not self.writer.isOpened():
-                            raise RuntimeError(f"Cannot write recording: {self.recording_file}")
-                        self.recording_size = frame_size
-                    if frame_size != self.recording_size:
-                        raise RuntimeError("Camera resolution changed while recording. Start a new recording.")
-                    self.writer.write(camera_frame.image)
-                return camera_frame
-            else:  # No decoded live frame is available yet.
-                error = self.capture.last_error
-                if error == "HTTP 401":
-                    raise RuntimeError("HTTP 401: check camera credentials in preview_dialog.py")
-                if self.sequence == 0 and current_timestamp >= self.startup_deadline_timestamp:
-                    raise RuntimeError(f"No camera frame: {error or 'stream stalled'}")
-                return None
-
-    def step(self, direction, *, after_sequence=0):
-        """Read an adjacent recording frame, clamping at the recording's ends."""
-        if not self.play_from_recording:
-            raise ValueError("Frame stepping requires recording playback.")
-        if direction not in (-1, 1):
-            raise ValueError("Frame direction must be -1 or 1.")
-        self.start()
-        target_frame_index = max(0, self.frame_index + direction)
-        if self.frame_count:
-            target_frame_index = min(target_frame_index, self.frame_count - 1)
-        if not self.capture.set(cv2.CAP_PROP_POS_FRAMES, target_frame_index):
-            raise RuntimeError(f"Cannot seek recording to frame {target_frame_index + 1}: {self.recording_file}")
-        success, frame = self.capture.read()
-        if not success:
-            raise RuntimeError(f"Cannot read recording frame {target_frame_index + 1}: {self.recording_file}")
-        current_timestamp = time.monotonic()
-        self.frame_index = target_frame_index
-        self.next_frame_timestamp = current_timestamp + 1.0 / self.fps
-        self.sequence = max(self.sequence, after_sequence) + 1
-        return CameraFrame(frame, self.sequence, current_timestamp)
+        camera_frame = self.capture.latest(after_sequence=max(self.sequence, after_sequence))
+        if camera_frame is not None:
+            self.sequence = camera_frame.sequence
+        else:  # No decoded live frame is available yet.
+            error = self.capture.last_error
+            if error == "HTTP 401":
+                raise RuntimeError("HTTP 401: check camera credentials in preview_dialog.py")
+            if self.sequence == 0 and current_timestamp >= self.startup_deadline_timestamp:
+                raise RuntimeError(f"No camera frame: {error or 'stream stalled'}")
+        return camera_frame
 
     def close(self):
-        if self.writer is not None:
-            self.writer.release()
-            self.writer = None
         if self.capture is not None:
             self.capture.release()
             self.capture = None
@@ -563,7 +488,6 @@ class PreviewWindow(QtWidgets.QMainWindow):
         action.setAutoRepeat(False)
         action.triggered.connect(self.close)
         self.quit_action = action
-        return menu
 
     def create_view_menu(self, options):
         for shortcut in self.shortcuts:
@@ -587,7 +511,6 @@ class PreviewWindow(QtWidgets.QMainWindow):
             action = menu.addAction(label)
             action.setShortcuts([QtGui.QKeySequence(key) for key in keys])
             action.triggered.connect(lambda _checked=False, factor=factor: self.zoom_image(factor))
-        return menu
 
     def update_frame_shortcuts(self):
         for shortcut in self.frame_shortcuts:
@@ -595,19 +518,6 @@ class PreviewWindow(QtWidgets.QMainWindow):
 
     def can_step_frame(self):
         return not getattr(self, "menu_open", False)
-
-    def step_frame(self, direction):
-        if self.paused and self.source is not None and self.source.play_from_recording and self.can_step_frame():
-            try:
-                camera_frame = self.source.step(direction, after_sequence=self.sequence)
-                self.sequence, self.frame = camera_frame.sequence, camera_frame.image
-                self.frame_received_timestamp = camera_frame.received_timestamp
-                self.on_frame_stepped()
-            except (OSError, ValueError, RuntimeError, cv2.error) as error:
-                self.statusBar().showMessage(str(error))
-
-    def on_frame_stepped(self):
-        self.show_frame(self.frame)
 
     def setWindowTitle(self, title):
         self._preview_title = title

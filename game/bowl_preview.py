@@ -46,10 +46,9 @@ class BowlPreview(preview_dialog.ImagePreview):
     context_menu = QtCore.pyqtSignal(object, object)
     message = QtCore.pyqtSignal(str)
 
-    def __init__(self, path, config, circle=False, *, editable=True):
+    def __init__(self, path, config, *, editable=True):
         super().__init__()
         self.path = pathlib.Path(path)
-        self.circle = circle
         self.editable = editable
         self.show_outlines = True
         circles = config.get("circles", {})
@@ -190,11 +189,10 @@ class BowlPreview(preview_dialog.ImagePreview):
                         polygon = QtGui.QPolygonF(points)
                         color = QtGui.QColor(CIRCLE_COLORS[name])
                         if len(circle) == 4:
-                            if self.circle:
-                                painter.setPen(QtGui.QPen(color, 1, QtCore.Qt.DashLine))
-                                painter.drawPolygon(polygon)
-                                curve = self.view_points(sample_bowl_outline(circle), name)
-                                polygon = QtGui.QPolygonF(curve)
+                            painter.setPen(QtGui.QPen(color, 1, QtCore.Qt.DashLine))
+                            painter.drawPolygon(polygon)
+                            curve = self.view_points(sample_bowl_outline(circle), name)
+                            polygon = QtGui.QPolygonF(curve)
                             painter.setPen(QtGui.QPen(QtGui.QColor("black"), 4))
                             painter.drawPolygon(polygon)
                             painter.setPen(QtGui.QPen(color, 2))

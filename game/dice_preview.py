@@ -86,25 +86,19 @@ def draw_markers(preview, corners, ids):
                         0.6, (0, 255, 255), 1, cv2.LINE_AA)
 
 
-def draw_dice_value(preview, dice_value, blob_contours, dice_center_px=None,
-                    *, label_prefix="Dice: ", font_scale=0.9, thickness=1):
+def draw_dice_value(preview, dice_value, blob_contours):
     """Label the accepted count beside the die without covering its pips."""
-    dice_label = f"{label_prefix}{dice_value}"
+    dice_label = f"Dice: {dice_value}"
     (_label_width_px, label_height_px), label_baseline_px = cv2.getTextSize(
-        dice_label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness)
-    if blob_contours:
-        dice_outline_px = numpy.concatenate(blob_contours).reshape(-1, 2)
-        dice_left_px, dice_top_px = numpy.floor(dice_outline_px.min(axis=0)).astype(int)
-        dice_bottom_px = int(numpy.ceil(dice_outline_px[:, 1].max()))
-        label_y_px = dice_top_px - label_baseline_px - 8
-        if label_y_px < label_height_px + 3:
-            label_y_px = dice_bottom_px + label_height_px + 8
-        label_position_px = (dice_left_px, label_y_px)
-    elif dice_center_px is not None:
-        label_position_px = (dice_center_px[0], dice_center_px[1] - label_baseline_px - 20)
-    else:  # Keep the accepted count visible even if the die outline is unavailable.
-        label_position_px = (10, 30)
-    preview_dialog.draw_label(preview, dice_label, label_position_px, font_scale=font_scale, thickness=thickness)
+        dice_label, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 1)
+    dice_outline_px = numpy.concatenate(blob_contours).reshape(-1, 2)
+    dice_left_px, dice_top_px = numpy.floor(dice_outline_px.min(axis=0)).astype(int)
+    dice_bottom_px = int(numpy.ceil(dice_outline_px[:, 1].max()))
+    label_y_px = dice_top_px - label_baseline_px - 8
+    if label_y_px < label_height_px + 3:
+        label_y_px = dice_bottom_px + label_height_px + 8
+    label_position_px = (dice_left_px, label_y_px)
+    preview_dialog.draw_label(preview, dice_label, label_position_px, font_scale=0.9, thickness=1)
 
 
 class DiceWindow(preview_dialog.PreviewWindow):
@@ -177,7 +171,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.timer.start()
 
     def create_image(self, bowl):
-        return bowl_preview.BowlPreview(BOWL_YAML, bowl, circle=True, editable=False)
+        return bowl_preview.BowlPreview(BOWL_YAML, bowl, editable=False)
 
     def create_hough_preview(self):
         return hough_preview.HoughPreview(self, show_preview=False, create_controls=False)
@@ -239,7 +233,6 @@ class DiceWindow(preview_dialog.PreviewWindow):
             self.hough_preview.reset_tracking()
             self.hough_preview.frame = None
             self.hough_preview.region = None
-            self.hough_preview.gray = None
             self.hough_preview.inverse_transform = None
             self.pose = None
             self.marker_image_corners.clear()

@@ -39,7 +39,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         super().__init__(source, settings_path=settings_path, title=title)
 
     def create_image(self, bowl):
-        return bowl_preview.BowlPreview(dice_preview.BOWL_YAML, bowl, circle=True, editable=True)
+        return bowl_preview.BowlPreview(dice_preview.BOWL_YAML, bowl, editable=True)
 
     def create_hough_preview(self):
         return hough_preview.HoughPreview(self, show_preview=False, create_controls=True)
@@ -81,7 +81,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         self.offset_window.resize(460, 250)
         self.offset_controls = joint_offsets.JointOffsetControls(
             self.sender, tilt_degrees_for_position=lambda _position: 0.0,
-            is_menu_open=lambda: self.menu_open, compact=True, parent=self.offset_window)
+            is_menu_open=lambda: self.menu_open, parent=self.offset_window)
         self.offset_controls.message.connect(self.show_robot_message)
         self.offset_controls.save_button.clicked.connect(self.save_offsets)
         offset_layout = QtWidgets.QVBoxLayout(self.offset_window)

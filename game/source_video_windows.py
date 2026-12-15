@@ -108,7 +108,6 @@ class RecordedCameraSource(QtCore.QObject):
         self.camera_name = camera_name
         self.window = None
         self.closed = False
-        self.playback_running = False
         self.playback_failed = False
         self.worker = None
         self.frame_times_seconds = numpy.empty(0, dtype=float)
@@ -185,7 +184,6 @@ class RecordedCameraSource(QtCore.QObject):
             self.time_selected.emit(float(self.frame_times_seconds[frame_index]))
 
     def set_playback_running(self, playback_running):
-        self.playback_running = playback_running
         if not self.closed:
             self.window.set_playback_running(playback_running)
 
@@ -236,7 +234,6 @@ class SourceVideoWindows(QtCore.QObject):
 
     def __init__(self, recording_path, parent=None):
         super().__init__(parent)
-        self.windows = []
         self.sources = []
         for camera_name in ("board", "dice"):
             video_path = recording_paths.camera_video_path(recording_path, camera_name)
@@ -258,7 +255,6 @@ class SourceVideoWindows(QtCore.QObject):
                     source.time_selected.connect(self.time_selected.emit)
                     source.playback_toggled.connect(self.playback_toggled.emit)
                     self.sources.append(source)
-                    self.windows.append(window)
                     window.show()
                     source.start()
                 except (OSError, TypeError, ValueError, KeyError, csv.Error) as error:

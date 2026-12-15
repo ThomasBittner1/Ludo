@@ -16,8 +16,7 @@ BOARD_DATA = yaml_helpers.load(BOARD_YAML)
 ARM_JOINTS = joint_offsets.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 BOARD_Y_OFFSET = -0.012  # Board is 12 mm farther away in -Y after the 180-degree base turn.
-COLORS = False
-PLAYER_COLORS = ((210, 139, 22), (64, 68, 215), (21, 173, 224), (91, 150, 36))  # BGR
+FIELD_COLOR = (0, 255, 0)  # BGR
 BASE_CORNERS = numpy.asarray(BOARD_DATA["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
 BOARD_HEIGHT = BOARD_DATA["robot_coordinates"]["board_height_mm"] / 1000
 FIELD_POSITIONS = numpy.asarray(BOARD_DATA["robot_coordinates"]["field_positions"], dtype=float).copy()
@@ -156,18 +155,3 @@ class BoardProjection:
                 return None
         else:  # There is no camera pose for this projection.
             return None
-
-
-def field_color(index):
-    if COLORS:
-        if index < 40 and index % 10 == 0:
-            color = PLAYER_COLORS[index // 10]
-        elif 40 <= index < 56:
-            color = PLAYER_COLORS[(index - 40) // 4]
-        elif 56 <= index < 72:
-            color = PLAYER_COLORS[(index - 56) // 4]
-        else:  # Ordinary track fields use the neutral board color.
-            color = (113, 97, 83)
-    else:  # The preview uses a single field color.
-        color = (0, 255, 0)
-    return color

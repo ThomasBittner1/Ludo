@@ -435,7 +435,7 @@ class PieceSender:
             joint_offsets_degrees, pieces, grasp_height, move_to_pickup_only=False,
             destination_position_m=None, lifted_destination_position_m=None,
             destination_tilt_degrees=None, lifted_destination_tilt_degrees=None,
-            destination_joint_offsets_degrees=None, operation_description=""):
+            destination_joint_offsets_degrees=None):
         """Build one ROS PieceMove: world positions in metres, angles in radians."""
         import ludo_player.msg
 
@@ -499,9 +499,8 @@ class PieceSender:
             move_message.destination_joint_offsets = numpy.deg2rad(destination_offsets_degrees).tolist()
         return move_message
 
-    def plan(self, pickup_position_m, lifted_position_m, **move_arguments):
+    def plan(self, pickup_position_m, lifted_position_m, *, operation_description="", **move_arguments):
         """Manual control: build one move, plan it, then execute on success."""
-        operation_description = move_arguments.get("operation_description", "")
         if has_value(self.node):
             request_error_message = self.request_error(self.piece_plan_client)
             if not request_error_message:

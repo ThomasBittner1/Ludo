@@ -440,7 +440,7 @@ class BoardWindow(board_preview.BoardWindow):
     def create_view_menu(self, options):
         options = tuple((label, attribute, "Shift+M" if attribute == "mask_enabled" else key)
                         for label, attribute, key in options)
-        return super().create_view_menu((*options, ("Model", "show_model", "M")))
+        super().create_view_menu((*options, ("Model", "show_model", "M")))
 
     def piece_settings(self):
         settings = super().piece_settings()
@@ -1120,7 +1120,7 @@ class BoardWindow(board_preview.BoardWindow):
         move_messages = []
         move_descriptions = []
         # Game moves are (color, piece index, source field, destination field) tuples.
-        for color, index, source, destination in game_moves:
+        for color, index, _source, destination in game_moves:
             piece = predicted_pieces[color, index]
             description = f"Move {color.capitalize()} #{index + 1} to field {destination}"
             try:
@@ -1165,7 +1165,6 @@ class BoardWindow(board_preview.BoardWindow):
                     try:
                         plan_response = plan_future.result()
                     except Exception as error:
-                        plan_response = None
                         message = str(error)
                     else:  # The planning future returned without an exception.
                         message = plan_response.message if has_value(plan_response) else "No planning response received."

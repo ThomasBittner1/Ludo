@@ -27,10 +27,6 @@ class CropGeometry:
             raise ValueError("Crop bounds must lie inside the original camera image.")
 
     @property
-    def origin_px(self):
-        return self.crop_bounds_px[:2]
-
-    @property
     def cropped_size_px(self):
         left_px, top_px, right_px, bottom_px = self.crop_bounds_px
         return right_px - left_px, bottom_px - top_px
@@ -139,6 +135,3 @@ class FixedFrameCrop:
 
     def to_source_points(self, points_px):
         return numpy.asarray(points_px) + numpy.asarray(self.origin_px, dtype=numpy.float32)
-
-    def to_crop_points(self, points_px):
-        return numpy.asarray(points_px) - numpy.asarray(self.origin_px, dtype=numpy.float32)
