@@ -28,9 +28,9 @@ import robot.robot_client
 import helpers
 
 
-DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_dice_preview.json"
+CALIBRATION_WINDOW_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config" / "ui" / "dice_calibration.json"
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
-IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_dice_images_preview.json"
+IMAGE_BROWSER_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config" / "ui" / "dice_images.json"
 
 
 class _DetectionImageWidget(QtWidgets.QLabel):
@@ -179,9 +179,13 @@ class DiceDetectionControls(QtCore.QObject):
 
 
 class DiceCalibrationWindow(camera.dice_window.DiceWindow):
-    def __init__(self, source, sender=None, *, settings_path=DICE_PREVIEW_JSON, title="Dice"):
+    def __init__(self, source, sender=None, *, settings_path=CALIBRATION_WINDOW_SETTINGS_JSON, title="Dice"):
         self.sender = sender if sender is not None else robot.robot_client.RobotClient()
         super().__init__(source, settings_path=settings_path, title=title)
+
+    def display_defaults(self):
+        return {attribute: default for attribute, default in super().display_defaults().items()
+                if attribute != "always_calculate"}
 
     def create_image(self, bowl):
         return camera.bowl_widget.BowlImageWidget(camera.dice_window.BOWL_YAML, bowl, editable=True)
@@ -721,7 +725,7 @@ def main():
                 sender = robot.robot_client.RobotClient(connect_to_ros=False)
                 cleanup.callback(sender.close)
                 window = ImageDiceCalibrationWindow(
-                    camera.calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,
+                    camera.calibration_images.SavedImageSource(), sender, settings_path=IMAGE_BROWSER_SETTINGS_JSON,
                     title="Dice calibration — saved images",
                     image_directory=monitoring.recording_paths.CLEAR_DICE_IMAGES_DIRECTORY,
                     first_images_only=input_mode == "first")

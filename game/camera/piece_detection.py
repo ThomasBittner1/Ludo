@@ -143,7 +143,16 @@ SHARED_SPECS = {spec.key: spec for _, group in SHARED_SLIDER_GROUPS for spec in 
 
 
 def default_settings():
-    settings = {"version": 4, "colors": {}}
+    settings = {
+        "version": 5,
+        "shared": {
+            "opening_radius": 1, "closing_radius": 1, "blur_kernel": 5,
+            "axis_angle_step": 5, "axis_offset_percent": 8, "axis_profile_weight": 0.25,
+            "base_offset_percent": 50,
+            "tracking_disappear_time_ms": DEFAULT_TRACKING_DISAPPEAR_TIME_MS,
+        },
+        "colors": {},
+    }
     hsv_ranges = {
         "yellow": (20, 40, 80, 255, 70, 255),
         "blue": (95, 130, 70, 255, 50, 255),
@@ -163,10 +172,6 @@ def default_settings():
             cancel_group_count=0,
             cancel_groups=[dict(group_values) for _group_index in range(MAX_GROUP_COUNT)],
             min_area=75, max_area=3000, min_circularity=0,
-            opening_radius=1, closing_radius=1, blur_kernel=5,
-            axis_angle_step=5, axis_offset_percent=8, axis_profile_weight=0.25,
-            base_offset_percent=50,
-            tracking_disappear_time_ms=DEFAULT_TRACKING_DISAPPEAR_TIME_MS,
         )
     return settings
 
@@ -241,18 +246,25 @@ def validate_group_settings(group_values, settings_location):
 
 def validate_settings(settings):
     """Migrate old calibrations and reject invalid files before changing controls."""
-    if not isinstance(settings, dict) or settings.get("version") not in (1, 2, 3, 4):
-        raise ValueError("Expected a settings object with version 1, 2, 3 or 4.")
+    if not isinstance(settings, dict) or settings.get("version") not in (1, 2, 3, 4, 5):
+        raise ValueError("Expected a settings object with version 1, 2, 3, 4 or 5.")
     color_settings = settings.get("colors")
     if not isinstance(color_settings, dict):
         raise ValueError("Missing color settings.")
+    shared_values = None
+    if settings["version"] == 5:
+        saved_shared_values = settings.get("shared")
+        if not isinstance(saved_shared_values, dict):
+            raise ValueError("Missing shared settings.")
+        shared_values = validate_slider_values(saved_shared_values, SHARED_SPECS, "shared")
     colors = {}
     for color in COLORS:
         values = color_settings.get(color)
         if not isinstance(values, dict):
             raise ValueError(f"Missing {color} settings.")
-        values = {"base_offset_percent": 50,
-                  "tracking_disappear_time_ms": DEFAULT_TRACKING_DISAPPEAR_TIME_MS, **values}
+        if settings["version"] < 5:
+            values = {"base_offset_percent": 50,
+                      "tracking_disappear_time_ms": DEFAULT_TRACKING_DISAPPEAR_TIME_MS, **values}
         if settings["version"] == 1:
             # Retain old calibration as the first group and independent hidden copies.
             first_group_values = validate_group_settings(values, f"{color}.groups[0]")
@@ -275,7 +287,7 @@ def validate_settings(settings):
         contour_values = validate_slider_values(contour_values, COLOR_SPECS, color)
         if contour_values["min_area"] > contour_values["max_area"]:
             raise ValueError(f"{color}.min_area must not exceed max_area.")
-        if settings["version"] == 4:
+        if settings["version"] >= 4:
             cancel_group_count = values.get("cancel_group_count")
             if type(cancel_group_count) is not int or not 0 <= cancel_group_count <= MAX_GROUP_COUNT:
                 raise ValueError(f"{color}.cancel_group_count must be an integer from 0 to {MAX_GROUP_COUNT}.")
@@ -291,14 +303,14 @@ def validate_settings(settings):
             "group_count": group_count, "groups": groups,
             "cancel_group_count": cancel_group_count, "cancel_groups": cancel_groups,
             **contour_values,
-            **validate_slider_values(values, SHARED_SPECS, color),
         }
-    # Shared mask cleanup, geometry and tracking use yellow's saved values for all colors.
-    shared_values = {key: colors[COLORS[0]][key] for key in SHARED_SPECS}
-    for values in colors.values():
-        values.update(shared_values)
+        if settings["version"] < 5:
+            legacy_shared_values = validate_slider_values(values, SHARED_SPECS, color)
+            if color == COLORS[0]:
+                # Legacy files used yellow's cleanup, geometry and tracking values for all colors.
+                shared_values = legacy_shared_values
     # Older files also stored display preferences; only calibration belongs here.
-    return {"version": 4, "colors": colors}
+    return {"version": 5, "shared": shared_values, "colors": colors}
 
 
 def load_settings(path):
@@ -528,7 +540,7 @@ class DetectedContour:
     center: numpy.ndarray | None
 
 
-def detection_preview(frame, colors, *, region=None, display_elements=None,
+def detection_preview(frame, colors, *, shared_settings, region=None, display_elements=None,
                       enabled_colors=None, blend_percents=None, field_centers_px=(), isolated_group_selection=None):
     """Check enabled colors and draw diagnostics and detected base centers."""
     display = normalize_display_settings({"display_elements": display_elements})["display_elements"]
@@ -547,7 +559,8 @@ def detection_preview(frame, colors, *, region=None, display_elements=None,
     detections = []
     diagnostic_contours = []
     axis_count = 0
-    for color, values in active_colors.items():
+    for color, color_values in active_colors.items():
+        values = {**color_values, **shared_settings}
         mask, contours, oversized_contours = detect_pieces(
             frame, values, region=region, isolated_group_values=isolated_group_values)
         diagnostic_contours.extend(contours)
@@ -1053,14 +1066,14 @@ class ControlsDialog(QtWidgets.QWidget):
 
     def settings(self):
         return {
-            "version": 4,
+            "version": 5,
+            "shared": {key: row.value() for key, row in self.shared_rows.items()},
             "colors": {
                 color: {"group_count": self.group_count_inputs_by_color[color].value(),
                         "groups": [group.settings() for group in self.mask_group_controls_by_color[color]],
                         "cancel_group_count": self.cancel_group_count_inputs_by_color[color].value(),
                         "cancel_groups": [group.settings() for group in self.cancel_group_controls_by_color[color]],
-                        **{key: row.value() for key, row in self.contour_rows_by_color[color].items()},
-                        **{key: row.value() for key, row in self.shared_rows.items()}}
+                        **{key: row.value() for key, row in self.contour_rows_by_color[color].items()}}
                 for color in COLORS
             },
         }
@@ -1117,7 +1130,7 @@ class ControlsDialog(QtWidgets.QWidget):
             self._group_count_changed(color)
         for key, row in self.shared_rows.items():
             row.blockSignals(True)
-            row.set_value(settings["colors"][COLORS[0]][key])
+            row.set_value(settings["shared"][key])
             row.blockSignals(False)
         self.blockSignals(signals_were_blocked)
         self.settings_changed.emit()

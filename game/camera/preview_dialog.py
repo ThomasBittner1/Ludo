@@ -428,6 +428,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         self.image_scale = 1.0
         self.saved_scroll_position = [0, 0]
         self.saved_settings = {}
+        self.settings_to_save = {}
         self._preview_frame = None
         window_size = self.load_settings()
         self.image = image if image is not None else ImagePreview()
@@ -576,13 +577,14 @@ class PreviewWindow(QtWidgets.QMainWindow):
             self.saved_scroll_position = None
 
     def closeEvent(self, event):
-        settings = {**self.saved_settings,
+        settings = {**self.settings_to_save,
                     "image_scale": self.image_scale,
                     "window_size": [self.width(), self.height()],
                     "window_geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
                     "scroll_position": self.saved_scroll_position if self.saved_scroll_position is not None else [
                         self.scroll.horizontalScrollBar().value(), self.scroll.verticalScrollBar().value()]}
         try:
+            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
             temporary_path = self.settings_path.with_suffix(".json.tmp")
             temporary_path.write_text(json.dumps(settings, indent=2) + "\n")
             temporary_path.replace(self.settings_path)

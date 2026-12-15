@@ -36,8 +36,8 @@ sys.path.append(str(pathlib.Path(__file__).resolve().parents[1] / "arduino_lcd")
 import lcd_worker
 
 
-BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_board_game_preview.json"
-DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_dice_game_preview.json"
+BOARD_WINDOW_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config" / "ui" / "game_board.json"
+DICE_WINDOW_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config" / "ui" / "game_dice.json"
 PIECES_PER_COLOR = 4
 MOVE_PIECE_OUT_OF_HOME_WHEN_NO_PIECES_OUT = True
 FIX_PIECE_THRESHOLD_MM = 8.0
@@ -446,6 +446,10 @@ class GameWindow(camera.board_window.BoardWindow):
                                      "base_edges": False, "midpoints": False,
                                      "labels": False, "detected_base_centers": False, "tracked_base_centers": True},
                 "blend_percents": {color: 0 for color in settings["colors"]}}
+
+    def display_settings(self):
+        return {name: value for name, value in super().display_settings().items()
+                if name not in ("display_elements", "blend_percents", "active_color")}
 
     def update_model_from_observation(self):
         """Replace the model using field assignments in the currently displayed snapshot."""
@@ -1783,7 +1787,7 @@ class GameWindow(camera.board_window.BoardWindow):
                 for saved_window in self.monitor_window.saved_recording_windows:
                     saved_window.close()
                 self.service_log_window.close()
-                self.saved_settings["show_model"] = self.show_model
+                self.settings_to_save["show_model"] = self.show_model
                 super().closeEvent(event)
             else:  # Flush queued motor samples before allowing the window to close.
                 event.ignore()
@@ -1803,12 +1807,12 @@ def main():
         sender = robot.robot_client.RobotClient()
         cleanup.callback(sender.close)
         dice_camera_window = camera.dice_window.DiceWindow(
-            dice_source, settings_path=DICE_PREVIEW_JSON, title="Dice")
+            dice_source, settings_path=DICE_WINDOW_SETTINGS_JSON, title="Dice")
         cleanup.callback(dice_camera_window.close)
         dice_camera_window.closed.connect(dice_source.close)
         game_window = GameWindow(
             board_source, sender, dice_window=dice_camera_window,
-            settings_path=BOARD_PREVIEW_JSON, title="Board")
+            settings_path=BOARD_WINDOW_SETTINGS_JSON, title="Board")
         cleanup.callback(game_window.close)
         game_window.closed.connect(board_source.close)
         dice_camera_window.set_game_state(game_window.state.value)

@@ -25,9 +25,9 @@ import camera.piece_detection
 import helpers
 
 
-GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_game_preview.json"
+CALIBRATION_WINDOW_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config" / "ui" / "board_calibration.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
-IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_board_images_preview.json"
+IMAGE_BROWSER_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config" / "ui" / "board_images.json"
 
 
 def write_joint_offsets(records):
@@ -53,7 +53,7 @@ def draw_tilt_circle(image, projection, shoulder, radius):
 
 
 class BoardCalibrationWindow(camera.board_window.BoardWindow):
-    def __init__(self, source, sender, *, settings_path=GAME_PREVIEW_JSON, title="Game"):
+    def __init__(self, source, sender, *, settings_path=CALIBRATION_WINDOW_SETTINGS_JSON, title="Game"):
         self.pending_color_pick_group = None
         self.pending_color_pick_color = None
         self.color_pick_frame = None
@@ -67,6 +67,10 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             shortcut.activated.connect(self.cancel_color_pick)
             self.color_pick_cancel_shortcuts.append(shortcut)
             self.shortcuts.append(shortcut)
+
+    def display_defaults(self):
+        return {attribute: default for attribute, default in super().display_defaults().items()
+                if attribute != "always_calculate"}
 
     def create_controls(self, piece_settings, piece_message, display_state):
         self.piece_calibration_window = QtWidgets.QDialog(self)
@@ -432,11 +436,11 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
 class BadCountScanThread(QtCore.QThread):
     image_processed = QtCore.pyqtSignal(int, object, bool)
 
-    def __init__(self, image_paths, color_settings, board_configuration_path,
+    def __init__(self, image_paths, piece_settings, board_configuration_path,
                  expected_piece_count=4, parent=None):
         super().__init__(parent)
         self.image_paths = list(image_paths)
-        self.color_settings = copy.deepcopy(color_settings)
+        self.piece_settings = copy.deepcopy(piece_settings)
         self.board_configuration_path = pathlib.Path(board_configuration_path)
         self.expected_piece_count = expected_piece_count
         self.processed_image_counter = 0
@@ -456,7 +460,8 @@ class BadCountScanThread(QtCore.QThread):
         detection_region = camera.camera_mapping.create_piece_detection_region(
             frame.shape, board_mapping[1], marker_matches)
         _preview_frame, detected_pieces, _contour_count, _axis_count = camera.piece_detection.detection_preview(
-            frame, self.color_settings, region=detection_region, field_centers_px=board_mapping[0],
+            frame, self.piece_settings["colors"], shared_settings=self.piece_settings["shared"],
+            region=detection_region, field_centers_px=board_mapping[0],
             display_elements={key: False for key, _label in camera.piece_detection.DISPLAY_ELEMENTS},
             blend_percents={color: 0 for color in camera.piece_detection.COLORS})
         piece_counts_by_color = {
@@ -519,7 +524,7 @@ class ImageBoardCalibrationWindow(camera.calibration_images.ImageCalibrationCont
         if self.bad_count_scan_thread is None:
             if self.image_browser.image_paths:
                 try:
-                    color_settings = camera.piece_detection.validate_settings(self.piece_controls.settings())["colors"]
+                    piece_settings = camera.piece_detection.validate_settings(self.piece_controls.settings())
                 except (ValueError, TypeError, KeyError) as error:
                     self.bad_count_scan_status_label.setText(f"Cannot start scan: {error}")
                 else:  # Start from one validated calibration snapshot and replace existing keys.
@@ -528,7 +533,7 @@ class ImageBoardCalibrationWindow(camera.calibration_images.ImageCalibrationCont
                     self.image_browser.key_image_paths.clear()
                     self.image_browser.update_key_markers()
                     self.bad_count_scan_thread = BadCountScanThread(
-                        self.image_browser.image_paths, color_settings, camera.board_window.BOARD_YAML, parent=self)
+                        self.image_browser.image_paths, piece_settings, camera.board_window.BOARD_YAML, parent=self)
                     self.bad_count_scan_thread.image_processed.connect(self.report_bad_count_scan_progress)
                     self.bad_count_scan_thread.finished.connect(self.finish_bad_count_scan)
                     self.bad_count_scan_button.setText("Cancel scan")
@@ -619,7 +624,7 @@ def main():
                 sender = robot.robot_client.RobotClient(connect_to_ros=False)
                 cleanup.callback(sender.close)
                 window = ImageBoardCalibrationWindow(
-                    camera.calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,
+                    camera.calibration_images.SavedImageSource(), sender, settings_path=IMAGE_BROWSER_SETTINGS_JSON,
                     title="Board calibration — saved images",
                     image_directory=monitoring.recording_paths.CLEAR_BOARD_IMAGES_DIRECTORY,
                     first_images_only=input_mode == "first")

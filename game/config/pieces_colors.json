@@ -1,5 +1,15 @@
 {
-  "version": 4,
+  "version": 5,
+  "shared": {
+    "opening_radius": 2,
+    "closing_radius": 3,
+    "blur_kernel": 13,
+    "axis_angle_step": 5,
+    "axis_offset_percent": 8,
+    "axis_profile_weight": 0.25,
+    "base_offset_percent": 19,
+    "tracking_disappear_time_ms": 250
+  },
   "colors": {
     "yellow": {
       "group_count": 1,
@@ -138,15 +148,7 @@
       ],
       "min_area": 1022,
       "max_area": 3000,
-      "min_circularity": 0.0,
-      "opening_radius": 2,
-      "closing_radius": 3,
-      "blur_kernel": 13,
-      "axis_angle_step": 5,
-      "axis_offset_percent": 8,
-      "axis_profile_weight": 0.25,
-      "base_offset_percent": 19,
-      "tracking_disappear_time_ms": 250
+      "min_circularity": 0.0
     },
     "blue": {
       "group_count": 1,
@@ -285,15 +287,7 @@
       ],
       "min_area": 1022,
       "max_area": 3000,
-      "min_circularity": 0.0,
-      "opening_radius": 2,
-      "closing_radius": 3,
-      "blur_kernel": 13,
-      "axis_angle_step": 5,
-      "axis_offset_percent": 8,
-      "axis_profile_weight": 0.25,
-      "base_offset_percent": 19,
-      "tracking_disappear_time_ms": 250
+      "min_circularity": 0.0
     },
     "green": {
       "group_count": 1,
@@ -432,15 +426,7 @@
       ],
       "min_area": 1022,
       "max_area": 3000,
-      "min_circularity": 0.0,
-      "opening_radius": 2,
-      "closing_radius": 3,
-      "blur_kernel": 13,
-      "axis_angle_step": 5,
-      "axis_offset_percent": 8,
-      "axis_profile_weight": 0.25,
-      "base_offset_percent": 19,
-      "tracking_disappear_time_ms": 250
+      "min_circularity": 0.0
     },
     "red": {
       "group_count": 1,
@@ -579,15 +565,7 @@
       ],
       "min_area": 1022,
       "max_area": 3000,
-      "min_circularity": 0.0,
-      "opening_radius": 2,
-      "closing_radius": 3,
-      "blur_kernel": 13,
-      "axis_angle_step": 5,
-      "axis_offset_percent": 8,
-      "axis_profile_weight": 0.25,
-      "base_offset_percent": 19,
-      "tracking_disappear_time_ms": 250
+      "min_circularity": 0.0
     }
   }
 }

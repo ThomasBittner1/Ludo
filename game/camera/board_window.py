@@ -218,7 +218,7 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose,
             region = camera.camera_mapping.create_piece_detection_region(
                 detection_frame.shape, numpy.asarray(mapping[1]) - detection_origin_px, detection_matches)
             detection, pieces, contour_count, axis_count = camera.piece_detection.detection_preview(
-                detection_frame, piece_settings["colors"], region=region,
+                detection_frame, piece_settings["colors"], shared_settings=piece_settings["shared"], region=region,
                 field_centers_px=numpy.asarray(mapping[0]) - detection_origin_px,
                 display_elements=piece_settings.get("display_elements"),
                 enabled_colors=piece_settings.get("enabled_colors"),
@@ -458,7 +458,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             display_state = {}
         if "piece_detection_enabled" not in display_state and "show_pieces" in display_state:
             display_state = dict(display_state, piece_detection_enabled=display_state["show_pieces"])
-        for name, default in DISPLAY_DEFAULTS.items():
+        for name, default in self.display_defaults().items():
             value = display_state.get(name, default)
             setattr(self, name, value if isinstance(value, bool) else default)
         self.menu_open = False
@@ -492,19 +492,33 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         """Add optional controls and return the initial status message."""
         return piece_message
 
+    def display_defaults(self):
+        return DISPLAY_DEFAULTS
+
+    def display_settings(self):
+        piece_settings = self.piece_settings()
+        return {
+            **{name: getattr(self, name) for name in self.display_defaults()},
+            "display_elements": piece_settings["display_elements"],
+            "blend_percents": piece_settings["blend_percents"],
+            "active_color": piece_settings["active_color"],
+            "enabled_colors": piece_settings["enabled_colors"],
+        }
+
     def create_menus(self):
         self.create_file_menu()
         self.create_board_view_menu()
 
     def create_board_view_menu(self):
-        self.create_view_menu((("Always calculate", "always_calculate", None),
-                               ("Mask", "mask_enabled", "M"),
-                               ("Fields", "show_fields", "F"),
-                               ("ArUco markers", "show_arucos", "A"),
-                               ("Pieces", "piece_detection_enabled", "P"),
-                               ("Piece labels", "show_piece_labels", None),
-                               ("Joint offset markers", "show_joint_offsets", "B"),
-                               ("FPS", "show_fps", None)))
+        options = (("Always calculate", "always_calculate", None),
+                   ("Mask", "mask_enabled", "M"),
+                   ("Fields", "show_fields", "F"),
+                   ("ArUco markers", "show_arucos", "A"),
+                   ("Pieces", "piece_detection_enabled", "P"),
+                   ("Piece labels", "show_piece_labels", None),
+                   ("Joint offset markers", "show_joint_offsets", "B"),
+                   ("FPS", "show_fps", None))
+        self.create_view_menu(tuple(option for option in options if option[1] in self.display_defaults()))
 
     def set_recognition_enabled(self, enabled):
         """Keep the preview live while requiring new observations after recognition resumes."""
@@ -612,8 +626,9 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
 
     def track_piece_observations(self, detected_piece_views, piece_settings):
         detection_settings = {
-            color: {key: value for key, value in values.items() if key != "tracking_disappear_time_ms"}
-            for color, values in piece_settings["colors"].items()
+            "shared": {key: value for key, value in piece_settings["shared"].items()
+                       if key != "tracking_disappear_time_ms"},
+            "colors": {color: dict(values) for color, values in piece_settings["colors"].items()},
         }
         if detection_settings != self.piece_detection_settings_at_tracking:
             self.piece_tracker.reset()
@@ -624,8 +639,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         if isolated_group_selection is not None:
             self.piece_tracker.reset()
             enabled_colors = (isolated_group_selection["color"],)
-        disappear_time_seconds = (
-            piece_settings["colors"][camera.piece_detection.COLORS[0]]["tracking_disappear_time_ms"] / 1000.0)
+        disappear_time_seconds = piece_settings["shared"]["tracking_disappear_time_ms"] / 1000.0
         tracked_piece_views = self.piece_tracker.update(
             detected_piece_views, observation_sequence=self.sequence,
             observation_timestamp=self.frame_received_timestamp,
@@ -815,12 +829,5 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
 
     def closeEvent(self, event):
         self.timer.stop()
-        piece_settings = self.piece_settings()
-        self.saved_settings["display_state"] = {
-            **{name: getattr(self, name) for name in DISPLAY_DEFAULTS},
-            "display_elements": piece_settings["display_elements"],
-            "blend_percents": piece_settings["blend_percents"],
-            "active_color": piece_settings["active_color"],
-            "enabled_colors": piece_settings["enabled_colors"],
-        }
+        self.settings_to_save["display_state"] = self.display_settings()
         super().closeEvent(event)

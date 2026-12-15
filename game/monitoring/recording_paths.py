@@ -3,11 +3,11 @@
 import pathlib
 
 
-RECORDED_TRAINING_IMAGES_DIRECTORY = pathlib.Path(__file__).resolve().parents[1] / "recorded_training_images"
+RECORDED_CAMERA_SAMPLES_DIRECTORY = pathlib.Path(__file__).resolve().parents[1] / "recorded_camera_samples"
 RECORDED_SESSIONS_DIRECTORY = pathlib.Path(__file__).resolve().parents[1] / "recorded_sessions"
-CLEAR_BOARD_IMAGES_DIRECTORY = RECORDED_TRAINING_IMAGES_DIRECTORY / "clear_board_images"
-CLEAR_DICE_IMAGES_DIRECTORY = RECORDED_TRAINING_IMAGES_DIRECTORY / "clear_dice_images"
-DICE_CHECKS_DIRECTORY = RECORDED_TRAINING_IMAGES_DIRECTORY / "dice_checks"
+CLEAR_BOARD_IMAGES_DIRECTORY = RECORDED_CAMERA_SAMPLES_DIRECTORY / "clear_board_images"
+CLEAR_DICE_IMAGES_DIRECTORY = RECORDED_CAMERA_SAMPLES_DIRECTORY / "clear_dice_images"
+DICE_CHECKS_DIRECTORY = RECORDED_CAMERA_SAMPLES_DIRECTORY / "dice_checks"
 
 
 def resolve_session_log_path(recording_path):

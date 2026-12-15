@@ -116,7 +116,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             display_state = {}
         if "show_bowl_outlines" not in display_state and "show_box_outlines" in display_state:
             display_state = dict(display_state, show_bowl_outlines=display_state["show_box_outlines"])
-        for name, default in DISPLAY_DEFAULTS.items():
+        for name, default in self.display_defaults().items():
             value = display_state.get(name, default)
             setattr(self, name, value if isinstance(value, bool) else default)
         self.image.show_outlines = self.show_bowl_outlines
@@ -199,8 +199,11 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         self.create_file_menu()
         self.create_dice_view_menu()
 
+    def display_defaults(self):
+        return DISPLAY_DEFAULTS
+
     def create_dice_view_menu(self):
-        self.create_view_menu((
+        options = (
             ("Always calculate", "always_calculate", None),
             ("ArUco markers", "show_arucos", "A"),
             ("Robot base and axes", "show_robot_base", None),
@@ -209,7 +212,8 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             ("Yellow die outline", "show_dice_blob", None),
             ("Dice pips", "show_dice_pips", None),
             ("FPS", "show_fps", None),
-        ))
+        )
+        self.create_view_menu(tuple(option for option in options if option[1] in self.display_defaults()))
 
     def update_menu_state(self):
         """Allow calibration windows to refresh their action states."""
@@ -471,6 +475,6 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
     def closeEvent(self, event):
         self.timer.stop()
         self.image.finish_drag()
-        self.saved_settings["display_state"] = {name: getattr(self, name) for name in DISPLAY_DEFAULTS}
-        self.saved_settings["yellow_mask_blend_percent"] = self.yellow_mask_blend_percent
+        self.settings_to_save["display_state"] = {name: getattr(self, name) for name in self.display_defaults()}
+        self.settings_to_save["yellow_mask_blend_percent"] = self.yellow_mask_blend_percent
         super().closeEvent(event)

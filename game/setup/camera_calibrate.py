@@ -22,7 +22,7 @@ import camera.preview_dialog
 
 
 MIN_VIEWS = 10
-PREVIEW_JSON = pathlib.Path(__file__).resolve().parents[1] / "config" / "_camera_calibration_preview.json"
+WINDOW_SETTINGS_JSON = pathlib.Path(__file__).resolve().parents[1] / "config" / "ui" / "camera_calibration.json"
 
 
 def find_corners(frame, pattern_size):
@@ -61,7 +61,7 @@ def calibrate_views(views, image_size, pattern_size, square_mm):
 
 class CalibrationWindow(camera.preview_dialog.PreviewWindow):
     def __init__(self, source):
-        super().__init__("Camera calibration", PREVIEW_JSON)
+        super().__init__("Camera calibration", WINDOW_SETTINGS_JSON)
         self.source = source
         self.sequence = 0
         self.frame = self.corners = self.image_size = None

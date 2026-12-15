@@ -1,5 +1,3 @@
-check the stuff inside of recorded_training_images, and then give suggestions for a better name
-
 
 
 
@@ -8,12 +6,3 @@ complexity just for a message thing. Can you remove it and then clean up the fun
 
 
 
-
-
-doesn't PieceSender inside ros_scene also handle dice stuff?
-
-
-
-
-could all the python files from monitoring be merged into monitor.py?
-or bad idea?
