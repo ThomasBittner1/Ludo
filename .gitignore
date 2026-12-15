@@ -5,8 +5,6 @@ install
 /symlink_install_manifest.txt
 game/.venv/
 __pycache__
-/game/setup/recording.mp4
-/game/setup/dice_recording.mp4
 /game/config/_game_preview.json.tmp
 /game/config/_dice_preview.json.tmp
 /game/config/_board_game_preview.json
@@ -16,8 +14,8 @@ __pycache__
 *.mp4
 /game/cpp/_piece_symmetry*.so
 /game/logs/motors/
-/game/monitor/
-/game/recordings/
+/game/recorded_sessions/
+/game/recorded_images/
 /game/config/_board_images_preview.json
 /game/config/_board_images_preview.json.tmp
 /game/config/_dice_images_preview.json

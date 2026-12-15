@@ -1,8 +1,4 @@
-remove the mp4 files inside setup. And their references if some do exist
 
-
-the recordings from monitor should probably go into recordings, and maybe they could have a useful prefix?
-Give suggestions
 
 
 in robot_services.cpp - CollisionReportingSceneStage is only for some messages, right? Might be too much
@@ -10,3 +6,12 @@ complexity just for a message thing. Can you remove it and then clean up the fun
 
 
 
+
+
+doesn't PieceSender inside ros_scene also handle dice stuff?
+
+
+
+
+could all the python files from monitoring be merged into monitor.py?
+or bad idea?

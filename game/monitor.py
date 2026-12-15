@@ -7,7 +7,6 @@ import argparse
 import collections
 import csv
 import datetime
-import pathlib
 import queue
 import sys
 import time
@@ -28,7 +27,6 @@ import dice_calibrate
 import camera.dice_detection
 
 
-RECORDING_DIRECTORY = pathlib.Path(__file__).resolve().parent / "monitor"
 CURRENT_COLUMNS = tuple(f"{joint}_current_ma" for joint, _label in robot.ros_scene.MOTOR_LABELS)
 TEMPERATURE_COLUMNS = tuple(f"{joint}_temperature_celsius" for joint, _label in robot.ros_scene.MOTOR_LABELS)
 CSV_COLUMNS = ("timestamp_utc", "elapsed_seconds", "game_state", "current_player", *CURRENT_COLUMNS,
@@ -47,8 +45,8 @@ SESSION_TOTALS_TOOLTIP = (
 
 
 def create_recording_path():
-    session_timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-    session_directory = RECORDING_DIRECTORY / session_timestamp
+    session_timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%fZ")
+    session_directory = monitoring.recording_paths.RECORDED_SESSIONS_DIRECTORY / f"session_{session_timestamp}"
     session_directory.mkdir(parents=True, exist_ok=False)
     return session_directory / "main.csv"
 
@@ -720,7 +718,8 @@ def main():
     recording_path = arguments.recording
     if not recording_path:
         recording_path, _selected_filter = QtWidgets.QFileDialog.getOpenFileName(
-            None, "Open session log", str(RECORDING_DIRECTORY), "Session logs (*.csv)")
+            None, "Open session log", str(monitoring.recording_paths.RECORDED_SESSIONS_DIRECTORY),
+            "Session logs (*.csv)")
     exit_code = 0
     if recording_path:
         try:
