@@ -16,7 +16,7 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-import circle_preview
+import bowl_preview
 import calibration_images
 import dice_preview
 import hough_preview
@@ -39,7 +39,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         super().__init__(source, settings_path=settings_path, title=title)
 
     def create_image(self, bowl):
-        return circle_preview.CirclePreview(dice_preview.BOWL_YAML, bowl, circle=True, editable=True)
+        return bowl_preview.BowlPreview(dice_preview.BOWL_YAML, bowl, circle=True, editable=True)
 
     def create_hough_preview(self):
         return hough_preview.HoughPreview(self, show_preview=False, create_controls=True)

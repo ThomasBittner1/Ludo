@@ -1,4 +1,4 @@
-"""Edit named robot-space circles projected onto the Dice image."""
+"""Display and edit robot-space bowl outlines projected onto the dice image."""
 
 import logging
 import pathlib
@@ -41,7 +41,7 @@ def sample_bowl_outline(corners):
     return points
 
 
-class CirclePreview(preview_dialog.ImagePreview):
+class BowlPreview(preview_dialog.ImagePreview):
     drawing_mode_changed = QtCore.pyqtSignal(bool)
     context_menu = QtCore.pyqtSignal(object, object)
     message = QtCore.pyqtSignal(str)

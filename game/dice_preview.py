@@ -12,7 +12,7 @@ from PyQt5 import QtCore
 import board_helpers
 import camera_mapping
 import camera_calibration
-import circle_preview
+import bowl_preview
 import hough_preview
 import joint_offsets
 import preview_dialog
@@ -177,7 +177,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.timer.start()
 
     def create_image(self, bowl):
-        return circle_preview.CirclePreview(BOWL_YAML, bowl, circle=True, editable=False)
+        return bowl_preview.BowlPreview(BOWL_YAML, bowl, circle=True, editable=False)
 
     def create_hough_preview(self):
         return hough_preview.HoughPreview(self, show_preview=False, create_controls=False)
