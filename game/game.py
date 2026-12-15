@@ -26,7 +26,6 @@ from helpers import has_no_value
 from helpers import has_value
 import joint_offsets
 import monitor
-import piece_move_queue
 import preview_dialog
 import ros_scene
 import setup.piece_detection
@@ -77,6 +76,25 @@ class State(enum.Enum):
     game_over = "game_over"
 
 
+@dataclasses.dataclass
+class PieceMoveBatch:
+    """Keep one batch's planning snapshot and result until fresh observations verify it."""
+
+    piece_targets: list
+    description: str = ""
+    plan_future: object = None
+    plan_id: str | None = None
+    planning_deadline_timestamp: float | None = None
+    piece_positions_at_planning: dict = dataclasses.field(default_factory=dict)
+    execution_result: object = None
+
+
+class PieceMovePreparationError(ValueError):
+    def __init__(self, message, failed_move_index):
+        super().__init__(message)
+        self.failed_move_index = failed_move_index
+
+
 class BoardWindow(board_preview.BoardWindow):
     def __init__(self, *args, dice_window, **kwargs):
         self.piece_fields_by_color = {
@@ -102,7 +120,10 @@ class BoardWindow(board_preview.BoardWindow):
         self.last_checked_dice_sequence = -1
         self.dice_observation_cutoff_timestamp = 0.0
         self.piece_correction_active = False
-        self.queued_piece_moves = None
+        # None requests the initial home assignment; an empty list means no targets remain.
+        self.pending_piece_targets = None
+        self.single_piece_retry_targets = set()
+        self.active_piece_batch = None
         self.awaiting_first_roll_after_reset = False
         self.completed_turn_before_piece_correction = False
         self.initial_homing_complete = False
@@ -198,7 +219,8 @@ class BoardWindow(board_preview.BoardWindow):
             elif self.state in (State.fixing_pieces, State.resetting_game) and self.piece_correction_active:
                 board_recognition_needed = (
                     self.initial_homing_complete and not self.awaiting_piece_move_result
-                    and has_value(self.queued_piece_moves) and has_no_value(self.queued_piece_moves.plan_future))
+                    and (has_no_value(self.active_piece_batch)
+                         or has_no_value(self.active_piece_batch.plan_future)))
         self.set_recognition_enabled((board_recognition_needed or self.always_calculate) and not self.paused)
         self.dice_window.set_recognition_enabled(
             (dice_recognition_needed or self.dice_window.always_calculate)
@@ -542,10 +564,6 @@ class BoardWindow(board_preview.BoardWindow):
 
     def start_game_reset(self):
         self.start_piece_correction()
-        self.queued_piece_moves = piece_move_queue.PieceMoveQueue(
-            self, refresh_targets=self.home_piece_targets, on_completed=self.finish_game_reset,
-            operation_description="Reset", planning_timeout_seconds=PREPLAN_TIMEOUT_SECONDS,
-            position_tolerance_mm=PREPLAN_POSITION_TOLERANCE_MM)
         self.set_state(State.resetting_game)
 
     def restart_finished_game(self):
@@ -593,19 +611,29 @@ class BoardWindow(board_preview.BoardWindow):
         return home_targets
 
     def finish_game_reset(self):
-        self.queued_piece_moves = None
         self.start_piece_correction()
         self.awaiting_first_roll_after_reset = True
         # Each reset batch already returns home, including the final batch.
         self.initial_homing_complete = True
 
     def cancel_queued_piece_moves(self):
-        if has_value(self.queued_piece_moves):
-            try:
-                self.queued_piece_moves.cancel()
-            except Exception as error:
-                self.append_service_message(f"Cancelling queued piece planning failed: {error}")
-            self.queued_piece_moves = None
+        try:
+            self.cancel_piece_batch_plan()
+        except Exception as error:
+            self.append_service_message(f"Cancelling queued piece planning failed: {error}")
+        self.pending_piece_targets = None
+        self.single_piece_retry_targets.clear()
+        self.active_piece_batch = None
+
+    def cancel_piece_batch_plan(self):
+        if has_value(self.active_piece_batch):
+            piece_batch = self.active_piece_batch
+            if has_value(piece_batch.plan_future):
+                self.sender.cancel_piece_plan(piece_batch.plan_future)
+                piece_batch.plan_future = None
+            if has_value(piece_batch.plan_id):
+                self.sender.discard_plans(plan_ids=(piece_batch.plan_id,))
+                piece_batch.plan_id = None
 
     def start_piece_correction(self, *, completed_turn=False):
         self.cancel_queued_piece_moves()
@@ -617,12 +645,6 @@ class BoardWindow(board_preview.BoardWindow):
         self.set_state(State.fixing_pieces)
         self.piece_correction_active = True
         self.completed_turn_before_piece_correction = completed_turn
-        self.queued_piece_moves = piece_move_queue.PieceMoveQueue(
-            self, refresh_targets=self.piece_correction_targets, on_completed=self.finish_piece_corrections,
-            operation_description="Piece correction", on_execution_started=self.show_piece_correction_motion,
-            on_targets_verified=self.record_fixed_pieces,
-            planning_timeout_seconds=PREPLAN_TIMEOUT_SECONDS,
-            position_tolerance_mm=PREPLAN_POSITION_TOLERANCE_MM)
         self.awaiting_piece_move_result = False
         # A completed game move has already returned the arm home.
         self.initial_homing_complete = completed_turn
@@ -1108,7 +1130,7 @@ class BoardWindow(board_preview.BoardWindow):
                 # The adapter converts degrees to radians and returns a ROS PieceMove.
                 move_message = self.sender.build_piece_move(**move_arguments)
             except ValueError as error:
-                raise piece_move_queue.PieceMovePreparationError(
+                raise PieceMovePreparationError(
                     f"{description}: {error}", failed_move_index=len(move_messages)) from error
             move_messages.append(move_message)
             move_descriptions.append(description)
@@ -1412,7 +1434,18 @@ class BoardWindow(board_preview.BoardWindow):
         if self.initial_homing_complete:
             if has_value(self.sender.node):
                 if has_value(self.sender.tilt_range_tables):
-                    self.queued_piece_moves.tick()
+                    if self.awaiting_piece_move_result:
+                        self.handle_piece_batch_execution_result()
+                    elif (has_value(self.active_piece_batch)
+                          and has_value(self.active_piece_batch.plan_future)):
+                        self.handle_piece_batch_planning_result()
+                    else:  # Prepare or execute only from a new, complete board observation.
+                        observed_pieces = self.fresh_observed_pieces_for_piece_moves()
+                        if has_value(observed_pieces):
+                            if has_value(self.active_piece_batch) and has_value(self.active_piece_batch.plan_id):
+                                self.execute_piece_batch(observed_pieces)
+                            else:  # Refresh targets and verify the previous batch before selecting another.
+                                self.refresh_queued_piece_targets(observed_pieces)
                 elif has_value(self.sender.tilt_range_tables_future):
                     self.show_status_message("Waiting for robot tilt ranges before moving pieces.")
                 else:  # Tilt ranges cannot be obtained; stop without attempting movement.
@@ -1421,6 +1454,172 @@ class BoardWindow(board_preview.BoardWindow):
                 raise RuntimeError(self.sender.ros_initialization_error)
         else:  # Return home so every pickup can be measured in a clear camera frame.
             self.handle_initial_homing()
+
+    def fresh_observed_pieces_for_piece_moves(self):
+        observed_pieces = None
+        if (not self.paused and self.piece_detection_enabled
+                and helpers.is_timestamp_recent(
+                    self.board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)
+                and self.board_observation_received_timestamp > self.board_observation_cutoff_timestamp
+                and self.observation_sequence > self.last_checked_observation_sequence
+                and has_no_value(self.sender.pending_operation_future)):
+            self.last_checked_observation_sequence = self.observation_sequence
+            corrections = self.measure_piece_corrections()
+            if has_value(corrections):
+                observed_pieces = {
+                    (piece.color, self.piece_fields_by_color[piece.color].index(field_index)): piece
+                    for _distance_mm, piece, field_index in corrections
+                }
+        return observed_pieces
+
+    def require_new_piece_move_observation(self):
+        self.board_observation_cutoff_timestamp = time.monotonic()
+        self.last_checked_observation_sequence = self.observation_sequence
+
+    def refresh_queued_piece_targets(self, observed_pieces):
+        if self.state is State.resetting_game:
+            self.pending_piece_targets = self.home_piece_targets(observed_pieces, self.pending_piece_targets)
+        else:  # Correction keeps displaced pieces and appends newly observed repairs.
+            self.pending_piece_targets = self.piece_correction_targets(observed_pieces, self.pending_piece_targets)
+        if has_value(self.active_piece_batch):
+            piece_batch = self.active_piece_batch
+            verified_targets = [target for target in piece_batch.piece_targets
+                                if target not in self.pending_piece_targets]
+            if verified_targets and self.state is State.fixing_pieces:
+                self.record_fixed_pieces(verified_targets, piece_batch.execution_result)
+            self.active_piece_batch = None
+        if self.pending_piece_targets:
+            self.request_next_piece_batch(observed_pieces)
+        elif self.state is State.resetting_game:
+            self.finish_game_reset()
+        else:  # All correction targets have been verified by the fresh observation.
+            self.finish_piece_corrections()
+
+    def defer_failed_piece_moves(self, failed_move_index, message):
+        piece_targets = self.active_piece_batch.piece_targets
+        if 0 <= failed_move_index < len(piece_targets):
+            failed_targets = [piece_targets[failed_move_index]]
+        else:  # Without an identified failure, retry each batch member individually.
+            failed_targets = piece_targets.copy()
+        failed_target_set = set(failed_targets)
+        self.pending_piece_targets = [target for target in self.pending_piece_targets
+                                      if target not in failed_target_set]
+        self.pending_piece_targets.extend(failed_targets)
+        self.single_piece_retry_targets.update(failed_targets)
+        self.active_piece_batch = None
+        self.require_new_piece_move_observation()
+        operation_description = "Reset" if self.state is State.resetting_game else "Piece correction"
+        self.show_status_message(
+            f"{operation_description} planning failed; moved {len(failed_targets)} piece(s) "
+            f"to the back for individual retries. {message}")
+
+    def request_next_piece_batch(self, observed_pieces):
+        piece_batch = PieceMoveBatch(piece_targets=[])
+        self.active_piece_batch = piece_batch
+        for target in self.pending_piece_targets:
+            if piece_batch.piece_targets and (
+                    target in self.single_piece_retry_targets or len(piece_batch.piece_targets) == 4):
+                break
+            piece_batch.piece_targets.append(target)
+            if target in self.single_piece_retry_targets:
+                break
+        game_moves = [(color, index, self.piece_fields_by_color[color][index], destination)
+                      for color, index, destination in piece_batch.piece_targets]
+        try:
+            piece_plan = self.build_piece_plan_option(game_moves, observed_pieces)
+        except PieceMovePreparationError as error:
+            self.defer_failed_piece_moves(error.failed_move_index, str(error))
+        else:  # Every move has a complete snapshot; submit one all-or-nothing batch.
+            piece_batch.description = piece_plan["description"]
+            piece_batch.piece_positions_at_planning = {
+                identity: numpy.asarray(piece.board_position, dtype=float).copy()
+                for identity, piece in observed_pieces.items()
+            }
+            try:
+                piece_batch.plan_future = self.sender.submit_piece_plan(
+                    piece_plan["move_messages"], start_from_home=False)
+            except (OSError, ValueError, RuntimeError) as error:
+                self.defer_failed_piece_moves(-1, str(error))
+            else:  # Wait for the complete batch before starting any physical movement.
+                piece_batch.planning_deadline_timestamp = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
+                self.require_new_piece_move_observation()
+                operation_description = "Reset" if self.state is State.resetting_game else "Piece correction"
+                self.show_status_message(
+                    f"Planning {operation_description.lower()} of {len(piece_batch.piece_targets)} piece(s): "
+                    f"{piece_batch.description}.")
+
+    def handle_piece_batch_planning_result(self):
+        piece_batch = self.active_piece_batch
+        operation_description = "Reset" if self.state is State.resetting_game else "Piece correction"
+        if piece_batch.plan_future.done():
+            completed_plan_future, piece_batch.plan_future = piece_batch.plan_future, None
+            try:
+                plan_result = completed_plan_future.result()
+            except Exception as error:
+                self.defer_failed_piece_moves(-1, str(error))
+            else:  # The response identifies the failed move when planning reached a piece.
+                if has_value(plan_result) and plan_result.success:
+                    if not plan_result.plan_id:
+                        raise RuntimeError(f"{operation_description} planning succeeded without a plan ID.")
+                    piece_batch.plan_id = plan_result.plan_id
+                else:  # No move from a failed batch has executed.
+                    self.defer_failed_piece_moves(
+                        getattr(plan_result, "failed_move_index", -1),
+                        plan_result.message if has_value(plan_result) else "No piece planning result received.")
+        elif helpers.has_timed_out(piece_batch.planning_deadline_timestamp):
+            self.cancel_piece_batch_plan()
+            self.defer_failed_piece_moves(-1, f"{operation_description} planning timed out.")
+
+    def execute_piece_batch(self, observed_pieces):
+        piece_batch = self.active_piece_batch
+        positions_unchanged = observed_pieces.keys() == piece_batch.piece_positions_at_planning.keys() and all(
+            numpy.linalg.norm(piece.board_position - piece_batch.piece_positions_at_planning[identity]) * 1000
+            <= PREPLAN_POSITION_TOLERANCE_MM for identity, piece in observed_pieces.items())
+        if positions_unchanged:
+            self.operation_result_counter_before_move = self.sender.operation_result_counter
+            message = self.sender.execute_piece_plan(piece_batch.plan_id, operation_description=piece_batch.description)
+            if has_no_value(self.sender.pending_operation_future):
+                raise RuntimeError(message)
+            piece_batch.plan_id = None
+            self.awaiting_piece_move_result = True
+            if self.state is State.fixing_pieces:
+                self.show_piece_correction_motion(len(piece_batch.piece_targets))
+            self.show_status_message(message)
+        else:  # The board changed during planning; rebuild from the next fresh observation.
+            self.cancel_piece_batch_plan()
+            self.active_piece_batch = None
+            self.require_new_piece_move_observation()
+            operation_description = "Reset" if self.state is State.resetting_game else "Piece correction"
+            self.show_status_message(
+                f"Board changed during {operation_description.lower()} planning; planning again from fresh positions.")
+
+    def handle_piece_batch_execution_result(self):
+        if (has_no_value(self.sender.pending_operation_future)
+                and self.sender.operation_result_counter > self.operation_result_counter_before_move):
+            piece_batch = self.active_piece_batch
+            result = self.sender.last_operation_result
+            if has_no_value(result) or has_no_value(result.success):
+                raise RuntimeError(result.message if has_value(result) else "No piece execution result; check the robot.")
+            if not 0 <= result.completed_moves <= len(piece_batch.piece_targets):
+                raise RuntimeError("The robot returned an invalid completed-move count.")
+            for color, index, destination in piece_batch.piece_targets[:result.completed_moves]:
+                self.piece_fields_by_color[color][index] = destination
+                completed_target = self.pending_piece_targets.pop(0)
+                # The fresh observation removes completed repairs and retains ineffective ones.
+                self.pending_piece_targets.append(completed_target)
+            operation_description = "Reset" if self.state is State.resetting_game else "Piece correction"
+            if result.completed_moves:
+                self.record_completion_event(
+                    "piece_move_completed", result, piece_count=result.completed_moves,
+                    description=operation_description + ": " + "; ".join(
+                        f"{color.capitalize()} #{index + 1} to field {destination}"
+                        for color, index, destination in piece_batch.piece_targets[:result.completed_moves]))
+            if result.success is not True or result.completed_moves != len(piece_batch.piece_targets):
+                raise RuntimeError(f"{operation_description} execution stopped; check the robot. " + result.message)
+            piece_batch.execution_result = result
+            self.awaiting_piece_move_result = False
+            self.require_new_piece_move_observation()
+            self.show_status_message(f"{operation_description} batch finished; waiting to see every piece again.")
 
     def handle_initial_homing(self):
         if has_value(self.operation_result_counter_before_homing):
@@ -1518,7 +1717,7 @@ class BoardWindow(board_preview.BoardWindow):
             description="Verified centered: " + description)
 
     def finish_piece_corrections(self):
-        self.queued_piece_moves = None
+        self.cancel_queued_piece_moves()
         self.piece_correction_active = False
         completed_turn = self.completed_turn_before_piece_correction
         self.completed_turn_before_piece_correction = False
