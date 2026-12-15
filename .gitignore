@@ -15,7 +15,7 @@ __pycache__
 /game/cpp/_piece_symmetry*.so
 /game/logs/motors/
 /game/recorded_sessions/
-/game/recorded_images/
+/game/recorded_training_images/
 /game/config/_board_images_preview.json
 /game/config/_board_images_preview.json.tmp
 /game/config/_dice_images_preview.json

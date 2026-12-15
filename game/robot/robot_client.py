@@ -1,4 +1,4 @@
-"""Send world positions in metres and convert tilt and arm offsets to ROS radians."""
+"""Request robot motion over ROS, track results and safety, and receive motor feedback."""
 
 import datetime
 import time
@@ -25,7 +25,7 @@ MOTOR_CURRENT_MAX_AGE_SECONDS = 1.0
 MOTOR_TEMPERATURE_MAX_AGE_SECONDS = 1.0
 
 
-class PieceSender:
+class RobotClient:
     def __init__(self, *, connect_to_ros=True):
         self.node = None
         self.context = None

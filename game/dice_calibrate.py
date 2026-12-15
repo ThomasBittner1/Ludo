@@ -24,7 +24,7 @@ import robot.joint_offsets
 import robot.motion_safety_controls
 import camera.preview_dialog
 import monitoring.recording_paths
-import robot.ros_scene
+import robot.robot_client
 import helpers
 
 
@@ -180,7 +180,7 @@ class DiceDetectionControls(QtCore.QObject):
 
 class DiceCalibrationWindow(camera.dice_window.DiceWindow):
     def __init__(self, source, sender=None, *, settings_path=DICE_PREVIEW_JSON, title="Dice"):
-        self.sender = sender if sender is not None else robot.ros_scene.PieceSender()
+        self.sender = sender if sender is not None else robot.robot_client.RobotClient()
         super().__init__(source, settings_path=settings_path, title=title)
 
     def create_image(self, bowl):
@@ -298,7 +298,7 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
         self.home_action = actions_menu.addAction("Home")
         self.home_action.setEnabled(not self.preview_only)
         self.home_action.triggered.connect(self.go_home)
-        for pose_name in robot.ros_scene.GRIPPER_POSE_NAMES:
+        for pose_name in robot.robot_client.GRIPPER_POSE_NAMES:
             action = actions_menu.addAction(f"gripper_{pose_name}")
             action.setEnabled(not self.preview_only)
             action.triggered.connect(lambda _checked=False, pose_name=pose_name:
@@ -714,11 +714,11 @@ def main():
         with contextlib.ExitStack() as cleanup:
             if input_mode == "live":
                 source = cleanup.enter_context(camera.preview_dialog.VideoSource(camera.dice_window.CAMERA_URL))
-                sender = robot.ros_scene.PieceSender()
+                sender = robot.robot_client.RobotClient()
                 cleanup.callback(sender.close)
                 window = DiceCalibrationWindow(source, sender)
             else:  # Saved dice images share the browser and keep all detector controls available.
-                sender = robot.ros_scene.PieceSender(connect_to_ros=False)
+                sender = robot.robot_client.RobotClient(connect_to_ros=False)
                 cleanup.callback(sender.close)
                 window = ImageDiceCalibrationWindow(
                     camera.calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,

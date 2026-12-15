@@ -20,7 +20,7 @@ import camera.camera_mapping
 import robot.joint_offsets
 import camera.preview_dialog
 import monitoring.recording_paths
-import robot.ros_scene
+import robot.robot_client
 import camera.piece_detection
 import helpers
 
@@ -111,7 +111,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         home_action = actions_menu.addAction("Home")
         home_action.triggered.connect(
             lambda _checked=False: self.statusBar().showMessage(self.sender.move_arm_home()))
-        for pose_name in robot.ros_scene.GRIPPER_POSE_NAMES:
+        for pose_name in robot.robot_client.GRIPPER_POSE_NAMES:
             action = actions_menu.addAction(f"gripper_{pose_name}")
             action.triggered.connect(lambda _checked=False, pose_name=pose_name:
                                      self.statusBar().showMessage(self.sender.gripper(pose_name)))
@@ -612,11 +612,11 @@ def main():
         with contextlib.ExitStack() as cleanup:
             if input_mode == "live":
                 source = cleanup.enter_context(camera.preview_dialog.VideoSource(camera.board_window.CAMERA_URL))
-                sender = robot.ros_scene.PieceSender()
+                sender = robot.robot_client.RobotClient()
                 cleanup.callback(sender.close)
                 window = BoardCalibrationWindow(source, sender)
             else:  # Saved images use the actual calibration tools without camera or robot connections.
-                sender = robot.ros_scene.PieceSender(connect_to_ros=False)
+                sender = robot.robot_client.RobotClient(connect_to_ros=False)
                 cleanup.callback(sender.close)
                 window = ImageBoardCalibrationWindow(
                     camera.calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,

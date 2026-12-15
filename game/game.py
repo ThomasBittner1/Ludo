@@ -27,7 +27,7 @@ import robot.joint_offsets
 import monitor
 import camera.preview_dialog
 import monitoring.recording_paths
-import robot.ros_scene
+import robot.robot_client
 import camera.piece_detection
 import monitoring.source_video
 
@@ -1800,7 +1800,7 @@ def main():
     with contextlib.ExitStack() as cleanup:
         board_source = cleanup.enter_context(camera.preview_dialog.VideoSource(camera.board_window.CAMERA_URL))
         dice_source = cleanup.enter_context(camera.preview_dialog.VideoSource(camera.dice_window.CAMERA_URL))
-        sender = robot.ros_scene.PieceSender()
+        sender = robot.robot_client.RobotClient()
         cleanup.callback(sender.close)
         dice_camera_window = camera.dice_window.DiceWindow(
             dice_source, settings_path=DICE_PREVIEW_JSON, title="Dice")

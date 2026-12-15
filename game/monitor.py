@@ -18,7 +18,7 @@ from PyQt5 import QtWidgets
 import pyqtgraph
 
 from helpers import has_value
-import robot.ros_scene
+import robot.robot_client
 import camera.preview_dialog
 import monitoring.monitor_video
 import monitoring.recording_paths
@@ -27,8 +27,8 @@ import dice_calibrate
 import camera.dice_detection
 
 
-CURRENT_COLUMNS = tuple(f"{joint}_current_ma" for joint, _label in robot.ros_scene.MOTOR_LABELS)
-TEMPERATURE_COLUMNS = tuple(f"{joint}_temperature_celsius" for joint, _label in robot.ros_scene.MOTOR_LABELS)
+CURRENT_COLUMNS = tuple(f"{joint}_current_ma" for joint, _label in robot.robot_client.MOTOR_LABELS)
+TEMPERATURE_COLUMNS = tuple(f"{joint}_temperature_celsius" for joint, _label in robot.robot_client.MOTOR_LABELS)
 CSV_COLUMNS = ("timestamp_utc", "elapsed_seconds", "game_state", "current_player", *CURRENT_COLUMNS,
                *TEMPERATURE_COLUMNS, "record_type", "event_type", "event_description", "piece_count")
 EVENT_LABELS = {"dice_roll_completed": "Dice roll completed", "piece_move_completed": "Piece move completed",
@@ -69,9 +69,9 @@ class SessionLogRecorder(QtCore.QThread):
 
     def record_sample(self, motor_currents_ma, motor_temperatures_celsius, *, game_state, current_player):
         elapsed_seconds = time.monotonic() - self.recording_start_timestamp
-        current_readings_ma = [numeric_reading(motor_currents_ma.get(joint)) for joint, _label in robot.ros_scene.MOTOR_LABELS]
+        current_readings_ma = [numeric_reading(motor_currents_ma.get(joint)) for joint, _label in robot.robot_client.MOTOR_LABELS]
         temperature_readings_celsius = [numeric_reading(motor_temperatures_celsius.get(joint))
-                                        for joint, _label in robot.ros_scene.MOTOR_LABELS]
+                                        for joint, _label in robot.robot_client.MOTOR_LABELS]
         graph_sample = (elapsed_seconds, *current_readings_ma, *temperature_readings_celsius)
         if self.accepting_records:
             timestamp_utc = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
@@ -382,7 +382,7 @@ class SourceVideoWindows(QtCore.QObject):
             if video_path.exists() and frame_index_path.exists():
                 try:
                     source = RecordedCameraSource(recording_path, camera_name, self)
-                    sender = robot.ros_scene.PieceSender(connect_to_ros=False)
+                    sender = robot.robot_client.RobotClient(connect_to_ros=False)
                     session_name = monitoring.recording_paths.resolve_session_log_path(recording_path).parent.name
                     title = f"{camera_name.capitalize()} calibration — {session_name}"
                     if camera_name == "board":
@@ -501,7 +501,7 @@ class MonitorWindow(QtWidgets.QWidget):
             plot.showGrid(x=True, y=True, alpha=0.2)
             plot.addLegend(labelTextColor="#333333")
             plot.setClipToView(True)
-            for (joint, label), color in zip(robot.ros_scene.MOTOR_LABELS, MOTOR_COLORS):
+            for (joint, label), color in zip(robot.robot_client.MOTOR_LABELS, MOTOR_COLORS):
                 curves_by_joint_name[joint] = plot.plot(name=label, pen=pyqtgraph.mkPen(color, width=2), connect="finite")
                 curves_by_joint_name[joint].setDownsampling(auto=True, method="peak")
             cursor = pyqtgraph.InfiniteLine(pos=0.0, angle=90, movable=not live,
@@ -653,12 +653,12 @@ class MonitorWindow(QtWidgets.QWidget):
 
     def refresh_plots(self):
         if self.plots_dirty:
-            sample_array = numpy.asarray(self.samples, dtype=float).reshape(-1, 1 + 2 * len(robot.ros_scene.MOTOR_LABELS))
+            sample_array = numpy.asarray(self.samples, dtype=float).reshape(-1, 1 + 2 * len(robot.robot_client.MOTOR_LABELS))
             elapsed_seconds = sample_array[:, 0]
-            for motor_index, (joint, _label) in enumerate(robot.ros_scene.MOTOR_LABELS):
+            for motor_index, (joint, _label) in enumerate(robot.robot_client.MOTOR_LABELS):
                 self.current_curves_by_joint_name[joint].setData(elapsed_seconds, sample_array[:, 1 + motor_index])
                 self.temperature_curves_by_joint_name[joint].setData(
-                    elapsed_seconds, sample_array[:, 1 + len(robot.ros_scene.MOTOR_LABELS) + motor_index])
+                    elapsed_seconds, sample_array[:, 1 + len(robot.robot_client.MOTOR_LABELS) + motor_index])
             if self.follow_latest_checkbox.isChecked() and len(elapsed_seconds):
                 latest_elapsed_seconds = elapsed_seconds[-1]
                 self.current_plot.setXRange(max(0.0, latest_elapsed_seconds - LIVE_VIEW_SECONDS),
