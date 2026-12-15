@@ -23,6 +23,7 @@ import dice_detection
 import joint_offsets
 import motion_safety_controls
 import preview_dialog
+import recording_paths
 import ros_scene
 import helpers
 
@@ -30,7 +31,6 @@ import helpers
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_preview.json"
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
 IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_images_preview.json"
-CLEAR_DICE_IMAGES = pathlib.Path(__file__).resolve().parent / "clear_dice_images"
 
 
 class _DetectionImageWidget(QtWidgets.QLabel):
@@ -722,7 +722,8 @@ def main():
                 cleanup.callback(sender.close)
                 window = ImageDiceCalibrationWindow(
                     calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,
-                    title="Dice calibration — saved images", image_directory=CLEAR_DICE_IMAGES,
+                    title="Dice calibration — saved images",
+                    image_directory=recording_paths.CLEAR_DICE_IMAGES_DIRECTORY,
                     first_images_only=input_mode == "first")
             window.show()
             exit_code = application.exec_()

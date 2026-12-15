@@ -19,6 +19,7 @@ import calibration_images
 import camera_mapping
 import joint_offsets
 import preview_dialog
+import recording_paths
 import ros_scene
 import setup.piece_detection
 import helpers
@@ -27,7 +28,6 @@ import helpers
 GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_game_preview.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
 IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_images_preview.json"
-CLEAR_BOARD_IMAGES = pathlib.Path(__file__).resolve().parent / "clear_board_images"
 
 
 def write_joint_offsets(records):
@@ -620,7 +620,8 @@ def main():
                 cleanup.callback(sender.close)
                 window = ImageBoardCalibrationWindow(
                     calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,
-                    title="Board calibration — saved images", image_directory=CLEAR_BOARD_IMAGES,
+                    title="Board calibration — saved images",
+                    image_directory=recording_paths.CLEAR_BOARD_IMAGES_DIRECTORY,
                     first_images_only=input_mode == "first")
             window.show()
             exit_code = application.exec_()

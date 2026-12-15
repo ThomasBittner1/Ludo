@@ -15,7 +15,7 @@ def choose_input_mode(camera_label):
     dialog.setWindowTitle(f"{camera_label} calibration source")
     dialog.setText("What would you like to calibrate with?")
     dialog.setInformativeText(
-        f"Saved images come from clear_{camera_label.lower()}_images.\n"
+        f"Saved images come from recordings/clear_{camera_label.lower()}_images.\n"
         "Choose one image per recorded sequence, or browse every saved image.")
     modes_by_button = {
         dialog.addButton("Live camera", QtWidgets.QMessageBox.AcceptRole): "live",

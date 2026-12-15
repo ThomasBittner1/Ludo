@@ -18,9 +18,7 @@ __pycache__
 /game/cpp/_piece_symmetry*.so
 /game/logs/motors/
 /game/monitor/
-/game/clear_board_images/
-/game/clear_dice_images/
-/game/dice_checks/
+/game/recordings/
 /game/_board_images_preview.json
 /game/_board_images_preview.json.tmp
 /game/_dice_images_preview.json

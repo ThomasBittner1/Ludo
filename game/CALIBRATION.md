@@ -7,8 +7,8 @@ Run `game/.venv/bin/python game/board_calibrate.py` or
 - **First image from each sequence** to sample each saved recording folder.
 - **All saved images** to browse every frame in those folders.
 
-Saved board images come from `game/clear_board_images/`; saved dice images come
-from `game/clear_dice_images/`. Neither calibration launcher records video or
+Saved board images come from `game/recordings/clear_board_images/`; saved dice images come
+from `game/recordings/clear_dice_images/`. Neither calibration launcher records video or
 uses a movie-playback switch. Monitor still opens recorded videos through its
 existing playback controls.
 

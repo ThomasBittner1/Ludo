@@ -55,7 +55,7 @@ All MP4 videos retain the full camera frame.
 
 Each entry into `rolling_dice` also saves cropped board-camera training images as lossless
 PNGs at up to 15 frames per second. Each roll gets a folder named after its local
-start time, such as `game/clear_board_images/2026_12_13__10_01_33/`. Images use
+start time, such as `game/recordings/clear_board_images/2026_12_13__10_01_33/`. Images use
 that folder's timestamp followed by a frame number starting at zero:
 `2026_12_13__10_01_33_0.png`, `2026_12_13__10_01_33_1.png`, and so on. If the timestamp
 is already used, microseconds are appended with an underscore to keep the folder
@@ -67,7 +67,7 @@ or hiding a preview keeps the same sequence recording from the camera, without
 detection overlays. Images are written in a background thread.
 
 Each entry into `moving_piece` similarly saves cropped dice-camera PNGs under
-`game/clear_dice_images/`, with the same timestamped folders, numbered filenames,
+`game/recordings/clear_dice_images/`, with the same timestamped folders, numbered filenames,
 and frame rate. Only the first three seconds of that phase are recorded. The
 sequence also stops if the piece-moving state ends sooner, the game stops, or the
 game window closes. Both training-image roots are ignored by Git.
@@ -81,7 +81,7 @@ pixel coordinates without changing camera intrinsics. Older full-frame PNGs
 without metadata remain supported.
 
 Each accepted dice reading also saves one cropped PNG in
-`game/dice_checks/<count>/`, with subfolders `1` through `6` created as needed.
+`game/recordings/dice_checks/<count>/`, with subfolders `1` through `6` created as needed.
 The folder is chosen using the accepted lookback count. Existing images in the
 root folder stay in place.
 It captures just the detected die at the moment the game accepts the reading,

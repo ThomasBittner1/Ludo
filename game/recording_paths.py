@@ -1,6 +1,12 @@
-"""Resolve session recordings and older flat recording filenames."""
+"""Locate recorded images, session recordings, and older flat recording filenames."""
 
 import pathlib
+
+
+RECORDINGS_DIRECTORY = pathlib.Path(__file__).resolve().parent / "recordings"
+CLEAR_BOARD_IMAGES_DIRECTORY = RECORDINGS_DIRECTORY / "clear_board_images"
+CLEAR_DICE_IMAGES_DIRECTORY = RECORDINGS_DIRECTORY / "clear_dice_images"
+DICE_CHECKS_DIRECTORY = RECORDINGS_DIRECTORY / "dice_checks"
 
 
 def resolve_session_log_path(recording_path):

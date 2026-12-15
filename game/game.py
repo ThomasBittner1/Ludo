@@ -26,6 +26,7 @@ from helpers import has_value
 import joint_offsets
 import monitor
 import preview_dialog
+import recording_paths
 import ros_scene
 import setup.piece_detection
 import source_video
@@ -345,9 +346,8 @@ class GameWindow(board_window.BoardWindow):
             self.lcd_display.submit("reveal_text", (("", "resetting game.."), 1, None))
 
     def start_dice_roll_image_recording(self):
-        recording_directory = pathlib.Path(__file__).resolve().parent / "clear_board_images"
         recorder = source_video.TrainingImageRecorder(
-            recording_directory, time.monotonic(), self.source.capture, self,
+            recording_paths.CLEAR_BOARD_IMAGES_DIRECTORY, time.monotonic(), self.source.capture, self,
             camera_name="board", activity_description="dice rolling", crop_snapshot_provider=self.frame_crop.snapshot)
         self.dice_roll_image_recorder = recorder
         self.source_recorders.append(recorder)
@@ -370,9 +370,8 @@ class GameWindow(board_window.BoardWindow):
         recorder.deleteLater()
 
     def start_piece_move_image_recording(self):
-        recording_directory = pathlib.Path(__file__).resolve().parent / "clear_dice_images"
         recorder = source_video.TrainingImageRecorder(
-            recording_directory, time.monotonic(), self.dice_window.source.capture, self,
+            recording_paths.CLEAR_DICE_IMAGES_DIRECTORY, time.monotonic(), self.dice_window.source.capture, self,
             camera_name="dice", activity_description="piece movement",
             crop_snapshot_provider=self.dice_window.frame_crop.snapshot, maximum_duration_seconds=3.0)
         self.piece_move_image_recorder = recorder
@@ -399,9 +398,8 @@ class GameWindow(board_window.BoardWindow):
         try:
             snapshot_frame = self.dice_window.dice_detector.crop_dice_image()
             if has_value(snapshot_frame):
-                recording_directory = pathlib.Path(__file__).resolve().parent / "dice_checks"
                 image_writer = source_video.DiceCheckImageWriter(
-                    recording_directory, snapshot_frame, dice_value, self)
+                    recording_paths.DICE_CHECKS_DIRECTORY, snapshot_frame, dice_value, self)
                 self.source_recorders.append(image_writer)
                 image_writer.message.connect(self.append_service_message)
                 image_writer.failed.connect(self.append_service_message)
