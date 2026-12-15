@@ -121,8 +121,8 @@ class RecordedCameraSource(QtCore.QObject):
         self.frame_update_timer = QtCore.QTimer(self)
         self.frame_update_timer.setInterval(33)
         self.frame_update_timer.timeout.connect(self.update_frame)
-        video_path = recording_paths.camera_video_path(recording_path, camera_name)
-        frame_index_path = recording_paths.camera_frame_index_path(recording_path, camera_name)
+        video_path = recording_paths.resolve_camera_video_path(recording_path, camera_name)
+        frame_index_path = recording_paths.resolve_camera_frame_index_path(recording_path, camera_name)
         self.frame_times_seconds, part_first_frame_indices = monitor_video.load_frame_index(frame_index_path)
         if len(self.frame_times_seconds):
             self.worker = monitor_video.VideoReader(
@@ -236,13 +236,13 @@ class SourceVideoWindows(QtCore.QObject):
         super().__init__(parent)
         self.sources = []
         for camera_name in ("board", "dice"):
-            video_path = recording_paths.camera_video_path(recording_path, camera_name)
-            frame_index_path = recording_paths.camera_frame_index_path(recording_path, camera_name)
+            video_path = recording_paths.resolve_camera_video_path(recording_path, camera_name)
+            frame_index_path = recording_paths.resolve_camera_frame_index_path(recording_path, camera_name)
             if video_path.exists() and frame_index_path.exists():
                 try:
                     source = RecordedCameraSource(recording_path, camera_name, self)
                     sender = ros_scene.PieceSender(connect_to_ros=False)
-                    session_name = recording_paths.telemetry_path(recording_path).parent.name
+                    session_name = recording_paths.resolve_session_log_path(recording_path).parent.name
                     title = f"{camera_name.capitalize()} calibration — {session_name}"
                     if camera_name == "board":
                         window = RecordedBoardCalibrationWindow(source, sender, title=title)

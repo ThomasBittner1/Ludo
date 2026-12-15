@@ -96,8 +96,8 @@ class FrameWorker(QtCore.QThread):
 class CameraRecorder(FrameWorker):
     def __init__(self, recording_path, recording_start_timestamp, camera_device, parent=None):
         super().__init__(parent)
-        self.video_path = recording_paths.camera_video_path(recording_path, "monitor")
-        self.frame_index_path = recording_paths.camera_frame_index_path(recording_path, "monitor")
+        self.video_path = recording_paths.resolve_camera_video_path(recording_path, "monitor")
+        self.frame_index_path = recording_paths.resolve_camera_frame_index_path(recording_path, "monitor")
         self.recording_start_timestamp = recording_start_timestamp
         self.camera_device = str(camera_device)
 
@@ -339,7 +339,7 @@ class VideoPanel(QtWidgets.QGroupBox):
                 self.worker = CameraRecorder(recording_path, recording_start_timestamp, camera_device, self)
                 self.worker.message.connect(self.camera_status_label.setText)
             else:  # Never substitute the integrated laptop camera for the requested USB camera.
-                self.camera_status_label.setText("No external USB camera found; telemetry recording continues.")
+                self.camera_status_label.setText("No external USB camera found; session log recording continues.")
         else:  # Playback uses recorded files only and never opens a USB device.
             self.load_video(recording_path)
         if self.worker is not None:
@@ -352,8 +352,8 @@ class VideoPanel(QtWidgets.QGroupBox):
     def load_video(self, recording_path):
         selected_camera_name = None
         for camera_name in ("monitor", "board", "dice"):
-            video_path = recording_paths.camera_video_path(recording_path, camera_name)
-            index_path = recording_paths.camera_frame_index_path(recording_path, camera_name)
+            video_path = recording_paths.resolve_camera_video_path(recording_path, camera_name)
+            index_path = recording_paths.resolve_camera_frame_index_path(recording_path, camera_name)
             if video_path.exists() and index_path.exists():
                 selected_camera_name = camera_name
                 break

@@ -1,4 +1,4 @@
-"""Record game telemetry and display live or saved graphs and completion events.
+"""Record session logs and display live or saved graphs and completion events.
 
 Run: python game/monitor.py [session-directory-or-recording.csv]
 """
@@ -55,14 +55,14 @@ def numeric_reading(reading):
     return float(reading) if has_value(reading) and numpy.isfinite(reading) else numpy.nan
 
 
-class TelemetryRecorder(QtCore.QThread):
-    """Write queued telemetry off the UI thread, flushing at least once per second."""
+class SessionLogRecorder(QtCore.QThread):
+    """Write queued session records off the UI thread, flushing at least once per second."""
 
     recording_failed = QtCore.pyqtSignal(str)
 
     def __init__(self, recording_path, parent=None):
         super().__init__(parent)
-        self.recording_path = recording_paths.telemetry_path(recording_path)
+        self.recording_path = recording_paths.resolve_session_log_path(recording_path)
         self.recording_start_timestamp = time.monotonic()
         self.record_queue = queue.Queue()
         self.accepting_records = True
@@ -124,7 +124,7 @@ class TelemetryRecorder(QtCore.QThread):
                         last_flush_timestamp = time.monotonic()
         except (OSError, csv.Error) as error:
             self.accepting_records = False
-            self.recording_failed.emit(f"Telemetry recording failed: {error}")
+            self.recording_failed.emit(f"Session log recording failed: {error}")
 
 
 def load_recording(recording_path):
@@ -132,10 +132,10 @@ def load_recording(recording_path):
     samples = []
     events = []
     numeric_columns = ("elapsed_seconds", *CURRENT_COLUMNS, *TEMPERATURE_COLUMNS)
-    with recording_paths.telemetry_path(recording_path).open(newline="", encoding="utf-8") as recording_file:
+    with recording_paths.resolve_session_log_path(recording_path).open(newline="", encoding="utf-8") as recording_file:
         csv_reader = csv.DictReader(recording_file)
         if csv_reader.fieldnames is None or not set(numeric_columns).issubset(csv_reader.fieldnames):
-            raise ValueError("The file does not contain the telemetry recording columns.")
+            raise ValueError("The file does not contain the session log columns.")
         for line_number, csv_row in enumerate(csv_reader, start=2):
             try:
                 elapsed_seconds = float(csv_row["elapsed_seconds"])
@@ -161,14 +161,14 @@ def load_recording(recording_path):
                 else:  # Reject unrecognized records instead of silently losing data.
                     raise ValueError(f"Unknown record type: {record_type}")
             except (TypeError, ValueError) as error:
-                raise ValueError(f"Invalid telemetry recording on line {line_number}: {error}") from error
+                raise ValueError(f"Invalid session log on line {line_number}: {error}") from error
     return numpy.asarray(samples, dtype=float).reshape(-1, len(numeric_columns)), events
 
 
 class MonitorWindow(QtWidgets.QWidget):
     def __init__(self, recording_path, *, live=False, recording_start_timestamp=None):
         super().__init__()
-        self.recording_path = recording_paths.telemetry_path(recording_path)
+        self.recording_path = recording_paths.resolve_session_log_path(recording_path)
         self.live = live
         if live:
             self.samples = collections.deque(maxlen=LIVE_SAMPLE_LIMIT)
@@ -186,7 +186,7 @@ class MonitorWindow(QtWidgets.QWidget):
         self.source_video_windows = None
         if self.recording_path.name in ("main.csv", "telemetry.csv"):
             session_name = self.recording_path.parent.name
-        else:  # Older recordings keep the session timestamp in the telemetry filename.
+        else:  # Older recordings keep the session timestamp in the log filename.
             session_name = self.recording_path.stem
         self.setWindowTitle("Monitor — " + ("Live" if live else session_name))
         self.setAttribute(QtCore.Qt.WA_QuitOnClose, not live)
@@ -444,7 +444,7 @@ class MonitorWindow(QtWidgets.QWidget):
 
     def open_saved_recording(self):
         recording_path, _selected_filter = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Open telemetry recording", str(self.recording_path.parent), "Telemetry recordings (*.csv)")
+            self, "Open session log", str(self.recording_path.parent), "Session logs (*.csv)")
         if recording_path:
             try:
                 saved_window = MonitorWindow(recording_path)
@@ -456,14 +456,14 @@ class MonitorWindow(QtWidgets.QWidget):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="View saved game telemetry without connecting to the robot.")
-    parser.add_argument("recording", nargs="?", help="Session directory or telemetry CSV; omit to choose a file.")
+    parser = argparse.ArgumentParser(description="View saved game session logs without connecting to the robot.")
+    parser.add_argument("recording", nargs="?", help="Session directory or session log CSV; omit to choose a file.")
     arguments = parser.parse_args()
     application = preview_dialog.create_application()
     recording_path = arguments.recording
     if not recording_path:
         recording_path, _selected_filter = QtWidgets.QFileDialog.getOpenFileName(
-            None, "Open telemetry recording", str(RECORDING_DIRECTORY), "Telemetry recordings (*.csv)")
+            None, "Open session log", str(RECORDING_DIRECTORY), "Session logs (*.csv)")
     exit_code = 0
     if recording_path:
         try:

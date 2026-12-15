@@ -27,17 +27,17 @@ MANIFEST_FILENAME = ".monitor_dice_extraction.json"
 MANIFEST_LOCK = threading.RLock()
 
 
-def load_moving_piece_periods(telemetry_path):
+def load_moving_piece_periods(session_log_path):
     periods = []
     current_period = None
     previous_elapsed_seconds = -1.0
-    with telemetry_path.open(newline="", encoding="utf-8") as telemetry_file:
-        for row in csv.DictReader(telemetry_file):
+    with session_log_path.open(newline="", encoding="utf-8") as session_log_file:
+        for row in csv.DictReader(session_log_file):
             # Completion events can be delivered later with older timestamps.
             if row.get("record_type", "sample") == "sample":
                 elapsed_seconds = float(row["elapsed_seconds"])
                 if not math.isfinite(elapsed_seconds) or elapsed_seconds < 0 or elapsed_seconds <= previous_elapsed_seconds:
-                    raise ValueError("Telemetry sample times must be finite and increasing.")
+                    raise ValueError("Session log sample times must be finite and increasing.")
                 if row["game_state"] == "moving_piece":
                     if current_period is None:
                         current_period = {"start_seconds": elapsed_seconds,
@@ -64,7 +64,7 @@ def write_manifest(manifest_path, manifest):
 def create_image_directory(output_directory, start_timestamp_utc, local_timezone):
     start_timestamp = datetime.datetime.fromisoformat(start_timestamp_utc)
     if start_timestamp.tzinfo is None:
-        raise ValueError("Telemetry timestamps must include their timezone.")
+        raise ValueError("Session log timestamps must include their timezone.")
     local_timestamp = start_timestamp.astimezone(local_timezone)
     image_directory = output_directory / local_timestamp.strftime("%Y_%m_%d__%H_%M_%S")
     directory_created = False
@@ -79,11 +79,11 @@ def create_image_directory(output_directory, start_timestamp_utc, local_timezone
     return image_directory
 
 
-def extract_session(telemetry_path, output_directory, manifest, local_timezone, period_duration_seconds):
-    periods = load_moving_piece_periods(telemetry_path)
-    frames_path = recording_paths.camera_frame_index_path(telemetry_path, "dice")
+def extract_session(session_log_path, output_directory, manifest, local_timezone, period_duration_seconds):
+    periods = load_moving_piece_periods(session_log_path)
+    frames_path = recording_paths.resolve_camera_frame_index_path(session_log_path, "dice")
     elapsed_times_seconds, part_first_frame_indices = monitor_video.load_frame_index(frames_path)
-    video_path = recording_paths.camera_video_path(telemetry_path, "dice")
+    video_path = recording_paths.resolve_camera_video_path(session_log_path, "dice")
     capture = None
     current_part_index = None
     next_part_frame_index = None
@@ -95,7 +95,7 @@ def extract_session(telemetry_path, output_directory, manifest, local_timezone, 
             end_frame_index = bisect.bisect_left(elapsed_times_seconds, selected_end_seconds)
             if first_frame_index < end_frame_index:
                 session_summary["periods"] += 1
-                period_key = f"{telemetry_path.resolve()}:{period['start_seconds']:.9f}"
+                period_key = f"{session_log_path.resolve()}:{period['start_seconds']:.9f}"
                 exported_period = manifest["periods"].get(period_key)
                 for frame_index in range(first_frame_index, end_frame_index):
                     output_frame_index = frame_index - first_frame_index
@@ -133,7 +133,7 @@ def extract_session(telemetry_path, output_directory, manifest, local_timezone, 
                             image_directory = create_image_directory(
                                 output_directory, period["start_timestamp_utc"], local_timezone)
                             exported_period = {
-                                **period, "session": str(telemetry_path.parent.resolve()),
+                                **period, "session": str(session_log_path.parent.resolve()),
                                 "directory": image_directory.name, "first_source_frame_index": first_frame_index,
                                 "selected_end_seconds": selected_end_seconds,
                                 "exported_images": 0,
@@ -186,7 +186,7 @@ def main():
     errors = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=arguments.workers) as executor:
         session_directories_by_future = {
-            executor.submit(extract_session, recording_paths.telemetry_path(session_directory), arguments.output,
+            executor.submit(extract_session, recording_paths.resolve_session_log_path(session_directory), arguments.output,
                             manifest, local_timezone, arguments.seconds_per_period): session_directory
             for session_directory in sorted(path for path in arguments.recordings.iterdir() if path.is_dir())
         }

@@ -12,7 +12,7 @@ color per motor. Feedback is sampled by the game's 100 ms timer; actual interval
 depend on processing load. Both currents and temperatures come passively from
 `/dynamic_joint_states`. The real-robot launch includes `Present Temperature` in
 each motor's normal grouped sensor feedback. Missing or stale readings appear as
-gaps, and their CSV cells are empty rather than zero.
+gaps, and their cells in the session log are empty rather than zero.
 
 Do not poll the DYNAMIXEL `get_dxl_data` service for telemetry with the installed
 driver: its service callback runs inside the control loop and can block it until
@@ -23,10 +23,10 @@ polling fallback.
 
 The live graph refreshes twice per second and retains the most recent 6,000
 samples (about ten minutes). **Follow latest 2 minutes** keeps the newest data in
-view; disable it to zoom and pan through the retained history. The CSV keeps the
+view; disable it to zoom and pan through the retained history. The session log keeps the
 entire session regardless of the graph's view or history limit.
 
-The telemetry CSV includes the UTC timestamp, elapsed seconds, game state, player,
+The session log (`main.csv`) includes the UTC timestamp, elapsed seconds, game state, player,
 and all five motors' current and temperature readings. Session directory names use UTC. A background
 writer flushes about once per second and saves all queued samples on normal exit.
 The recording path appears in both the graph window and the service log.
@@ -41,7 +41,7 @@ continues; reopen it from **Windows → Monitor**.
 
 Each session keeps its related files in `game/monitor/<UTC timestamp>/`:
 
-- `main.csv`: sensor samples and completion events.
+- `main.csv`: session log containing sensor samples and completion events.
 - `monitor.mp4` and `monitor.frames.csv`: external USB camera video and frame timing.
 - `board.mp4` and `board.frames.csv`: board camera video and frame timing.
 - `dice.mp4` and `dice.frames.csv`: dice camera video and frame timing.
@@ -105,14 +105,14 @@ game/.venv/bin/python game/extract_dice_images.py
 
 This exports the recorded dice frames from the first three seconds of each
 `moving_piece` period into `clear_dice_images` (or its full length if shorter).
-It matches telemetry samples to the dice frame index, supports split videos, and
+It matches samples from the session log to the dice frame index, supports split videos, and
 uses local timestamps for folder names. Unreadable videos are reported and skipped.
 A hidden manifest records each image's source and lets repeat runs skip existing
 exports. `--seconds-per-period` changes the time limit. `--recordings` and
 `--output` select different roots.
 
 Recording automatically starts a new MP4 after at most 11 hours 59 minutes of
-capture or encoded video. The game, camera recording, sensor CSV, and session clock
+capture or encoded video. The game, camera recording, session log, and session clock
 continue across the boundary. The standalone viewer treats all parts as one
 timeline and switches files automatically when playing or seeking. Older recordings
 without video part numbers still open normally as one MP4.
@@ -126,7 +126,7 @@ not impose a file-size cap.
 Frame times use the same monotonic session clock as sensor samples and events.
 They mark when a frame is received from the camera, rather than assuming a
 constant frame rate. This preserves alignment when frames are dropped or capture
-timing varies. Keep the CSV, frame index, and all MP4 parts together when moving
+timing varies. Keep the session log, frame index, and all MP4 parts together when moving
 or sharing a session.
 Normal game shutdown closes and finalizes the MP4 before the saved viewer opens it.
 
@@ -157,7 +157,7 @@ camera or the robot.
 
 ## Completion events
 
-Successful dice-roll and piece-move operations also create CSV rows with
+Successful dice-roll and piece-move operations also create rows in the session log with
 `record_type=event`, an `event_type` (`dice_roll_completed` or
 `piece_move_completed`), and an `event_description`. Regular sensor rows use
 `record_type=sample`. Event rows leave sensor columns empty and do not interrupt
@@ -173,7 +173,7 @@ Blue dashed lines on both plots mark dice-roll completions; orange dashed lines
 mark piece-move completions. The **Completed actions** table shows their UTC and
 elapsed times, player, and details. Click an entry to zoom around its time.
 The live window retains up to 200 events within its retained sample history;
-the CSV and saved viewer retain all events.
+the session log and saved viewer retain all events.
 
 ## Open a saved result
 
@@ -197,6 +197,6 @@ matching timestamped MP4 and frame-index files; existing recordings are not move
 The standalone viewer loads the recording once and does not follow subsequent
 file changes. Video changes only when you seek or play it. The live window also has
 an **Open saved recording…** button that opens a separate static viewer.
-Older CSVs without event columns can still be opened; they show only sensor curves.
+Older session logs without event columns can still be opened; they show only sensor curves.
 
 The graph dependency is included in `game/requirements.txt`.

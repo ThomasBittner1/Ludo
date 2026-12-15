@@ -136,8 +136,8 @@ class SourceVideoRecorder(monitor_video.FrameWorker):
         super().__init__(parent)
         if camera_name not in ("board", "dice"):
             raise ValueError("Source recordings must identify the board or dice camera.")
-        self.video_path = recording_paths.camera_video_path(recording_path, camera_name)
-        self.frame_index_path = recording_paths.camera_frame_index_path(recording_path, camera_name)
+        self.video_path = recording_paths.resolve_camera_video_path(recording_path, camera_name)
+        self.frame_index_path = recording_paths.resolve_camera_frame_index_path(recording_path, camera_name)
         self.recording_start_timestamp = recording_start_timestamp
         self.camera_source = camera_source
         self.camera_name = camera_name

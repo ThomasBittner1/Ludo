@@ -155,23 +155,23 @@ class BoardWindow(board_preview.BoardWindow):
         self.winner_announcement_timer.setInterval(2000)
         self.winner_announcement_timer.timeout.connect(self.finish_winner_announcement)
         self.set_game_state(self.state.value)
-        telemetry_recording_path = monitor.create_recording_path()
-        self.telemetry_recorder = monitor.TelemetryRecorder(telemetry_recording_path, self)
+        session_log_path = monitor.create_recording_path()
+        self.session_log_recorder = monitor.SessionLogRecorder(session_log_path, self)
         self.monitor_window = monitor.MonitorWindow(
-            telemetry_recording_path, live=True,
-            recording_start_timestamp=self.telemetry_recorder.recording_start_timestamp)
+            session_log_path, live=True,
+            recording_start_timestamp=self.session_log_recorder.recording_start_timestamp)
         self.monitor_window.video_panel.recording_failed.connect(self.append_service_message)
-        self.telemetry_recorder.recording_failed.connect(self.monitor_window.show_recording_error)
-        self.telemetry_recorder.recording_failed.connect(self.append_service_message)
-        self.telemetry_recorder.start()
+        self.session_log_recorder.recording_failed.connect(self.monitor_window.show_recording_error)
+        self.session_log_recorder.recording_failed.connect(self.append_service_message)
+        self.session_log_recorder.start()
         self.dice_roll_image_recorder = None
         self.piece_move_image_recorder = None
         self.source_recorders = [
             source_video.SourceVideoRecorder(
-                telemetry_recording_path, self.telemetry_recorder.recording_start_timestamp,
+                session_log_path, self.session_log_recorder.recording_start_timestamp,
                 self.source.capture, "board", self),
             source_video.SourceVideoRecorder(
-                telemetry_recording_path, self.telemetry_recorder.recording_start_timestamp,
+                session_log_path, self.session_log_recorder.recording_start_timestamp,
                 self.dice_window.source.capture, "dice", self),
         ]
         for recorder in self.source_recorders:
@@ -179,7 +179,7 @@ class BoardWindow(board_preview.BoardWindow):
             recorder.failed.connect(self.append_service_message)
             recorder.failed.connect(self.monitor_window.show_video_recording_error)
             recorder.start()
-        self.append_service_message(f"Recording game telemetry to {telemetry_recording_path}.")
+        self.append_service_message(f"Recording game session log to {session_log_path}.")
         self.motor_feedback_update_timer = QtCore.QTimer(self)
         self.motor_feedback_update_timer.setInterval(100)
         self.motor_feedback_update_timer.timeout.connect(self.update_motor_feedback)
@@ -235,7 +235,7 @@ class BoardWindow(board_preview.BoardWindow):
         self.synchronize_motion_safety()
         motor_currents_ma = self.sender.motor_current_values()
         motor_temperatures_celsius = self.sender.motor_temperature_values()
-        motor_sample = self.telemetry_recorder.record_sample(
+        motor_sample = self.session_log_recorder.record_sample(
             motor_currents_ma, motor_temperatures_celsius,
             game_state=self.state.value, current_player=self.current_player)
         self.monitor_window.append_sample(motor_sample)
@@ -266,7 +266,7 @@ class BoardWindow(board_preview.BoardWindow):
             self.show_status_message("Motion stop reset. Choose Initialize to restart the game.")
 
     def record_completion_event(self, event_type, operation_result, *, description, piece_count=None):
-        event = self.telemetry_recorder.record_event(
+        event = self.session_log_recorder.record_event(
             event_type, event_description=description, game_state=self.state.value,
             current_player=self.current_player, event_timestamp=operation_result.operation_completed_timestamp,
             timestamp_utc=operation_result.operation_completed_timestamp_utc, piece_count=piece_count)
@@ -1779,9 +1779,9 @@ class BoardWindow(board_preview.BoardWindow):
         self.lcd_display.requestInterruption()
         if self.lcd_display.wait(6500):
             source_recordings_stopped = self.stop_source_recording()
-            telemetry_stopped = self.telemetry_recorder.stop_recording()
+            session_log_stopped = self.session_log_recorder.stop_recording()
             monitor_stopped = self.monitor_window.finish_recording()
-            if source_recordings_stopped and telemetry_stopped and monitor_stopped:
+            if source_recordings_stopped and session_log_stopped and monitor_stopped:
                 self.monitor_window.close()
                 for saved_window in self.monitor_window.saved_recording_windows:
                     saved_window.close()
@@ -1790,7 +1790,7 @@ class BoardWindow(board_preview.BoardWindow):
                 super().closeEvent(event)
             else:  # Flush queued motor samples before allowing the window to close.
                 event.ignore()
-                self.show_status_message("Finishing telemetry recording…")
+                self.show_status_message("Finishing session log recording…")
                 QtCore.QTimer.singleShot(500, self.close)
         else:  # The LCD worker is still stopping; retry closing shortly.
             event.ignore()
