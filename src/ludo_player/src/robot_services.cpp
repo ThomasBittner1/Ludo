@@ -41,7 +41,6 @@ constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_POSE_GAPS_MM{{
 }};
 
 constexpr double DICE_RELEASE_HEIGHT_OFFSET_M = 0.15;
-constexpr double PIECE_TRANSFER_RADIUS_SCALE = 0.50;
 
 std::string describe_piece_pose(const std::string& stage_description, const geometry_msgs::msg::Point& position_m,
                                 double gripper_tilt_radians)
@@ -371,6 +370,9 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     if (request.moves.size() > 1 && std::any_of(request.moves.begin(), request.moves.end(),
             [](const auto& move) { return move.move_to_pickup_only; }))
         throw std::invalid_argument("A pickup-only calibration move must be requested on its own.");
+    if (!std::isfinite(request.piece_transfer_radius_multiplier) ||
+        request.piece_transfer_radius_multiplier < 0.0 || request.piece_transfer_radius_multiplier > 1.0)
+        throw std::invalid_argument("The piece collision radius multiplier must be finite and between 0 and 1.");
     const auto& plan_id = request.plan_id;
     if (plan_id.empty())
         throw std::invalid_argument("A caller-generated plan ID is required.");
@@ -390,7 +392,8 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
         std::shared_ptr<MotionTask> piece_motion_task;
         try
         {
-            piece_motion_task = prepare_piece_task(move, planning_scene_before_move);
+            piece_motion_task = prepare_piece_task(move, planning_scene_before_move,
+                                                   request.piece_transfer_radius_multiplier);
             if (motion_tasks.size() + 1 == request.moves.size() && !move.move_to_pickup_only)
                 piece_motion_task->add_home(home_joint_radians_);
             RCLCPP_INFO(node_->get_logger(), "Planning %s before execution.", move_label.c_str());
@@ -423,7 +426,8 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
 
 std::shared_ptr<RobotMotion::MotionTask>
 RobotMotion::prepare_piece_task(const msg::PieceMove& request,
-                                const planning_scene::PlanningSceneConstPtr& planning_scene_before_move)
+                                const planning_scene::PlanningSceneConstPtr& planning_scene_before_move,
+                                double piece_transfer_radius_multiplier)
 {
     if (!request.move_to_pickup_only && request.pieces.empty())
         throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
@@ -594,8 +598,11 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         motion->add_collision_propagator("Allow gripper contact", piece_move_collisions);
     motion->add_arm_propagator(task_container, "Approach pickup", lifted_joint_radians, 0.5, 0.1);
     motion->add_gripper_propagator("Open gripper", gripper_joint_target("open_piece"), 0.2, 0.2);
-    motion->add_piece_radius_propagator("Reduce piece radii to 50%",
-                                       PIECE_COLLISION_RADIUS_M * PIECE_TRANSFER_RADIUS_SCALE);
+    std::ostringstream radius_stage_name;
+    radius_stage_name << "Reduce piece radii to " << std::fixed << std::setprecision(1)
+                      << 100.0 * piece_transfer_radius_multiplier << "%";
+    motion->add_piece_radius_propagator(radius_stage_name.str(),
+                                       PIECE_COLLISION_RADIUS_M * piece_transfer_radius_multiplier);
     motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01, true);
     if (!request.move_to_pickup_only)
     {

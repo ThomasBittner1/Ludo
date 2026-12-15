@@ -514,6 +514,7 @@ class RobotClient:
                     plan_request = ludo_player.srv.MovePiecePlan.Request()
                     plan_request.plan_id = uuid.uuid4().hex
                     plan_request.start_from_home = False  # Manual calibration starts at the live robot position.
+                    plan_request.piece_transfer_radius_multiplier = 0.5
                     plan_request.moves = [move_message]
                     if move_message.move_to_pickup_only:
                         self.pending_calibration_target_m = numpy.asarray(pickup_position_m, dtype=float).copy()
@@ -533,8 +534,14 @@ class RobotClient:
                        if operation_description else self.ros_initialization_error)
         return message
 
-    def submit_piece_plan(self, move_messages, *, start_from_home=True):
+    def submit_piece_plan(self, move_messages, *, start_from_home=True, piece_transfer_radius_multiplier=0.5):
         """Send one to four already-built PieceMove messages; return the planning future."""
+        try:
+            piece_transfer_radius_multiplier = float(piece_transfer_radius_multiplier)
+        except (TypeError, ValueError) as error:
+            raise ValueError("The piece collision radius multiplier must be finite and between 0 and 1.") from error
+        if not numpy.isfinite(piece_transfer_radius_multiplier) or not 0 <= piece_transfer_radius_multiplier <= 1:
+            raise ValueError("The piece collision radius multiplier must be finite and between 0 and 1.")
         motion_block_reason = self.motion_safety_block_reason()
         if motion_block_reason:
             raise RuntimeError(motion_block_reason)
@@ -551,6 +558,7 @@ class RobotClient:
         plan_request = ludo_player.srv.MovePiecePlan.Request()
         plan_request.plan_id = uuid.uuid4().hex
         plan_request.start_from_home = start_from_home
+        plan_request.piece_transfer_radius_multiplier = piece_transfer_radius_multiplier
         # Messages already contain ROS units. Submit them without rebuilding or converting.
         plan_request.moves = move_messages
         plan_future = self.piece_plan_client.call_async(plan_request)

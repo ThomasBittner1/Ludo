@@ -314,6 +314,12 @@ If the selected piece plan fails before execution, the game allows up to 10 retr
 after the initial attempt. Each retry waits at least 0.3 seconds for a newer complete
 board observation matching the modeled fields, then rebuilds all measured positions
 while preserving the chosen move and capture sequence. Unused plans are discarded.
+Each retry reduces the temporary piece collision radius by one tenth of its starting
+value: the request multiplier goes from 0.5 initially through 0.45, 0.4, and so on,
+to exactly 0.0 on retry 10. These values directly multiply the full piece radius,
+which is restored before transfer. Manual and centering plans keep the default
+multiplier of 0.5. Zero collapses the cylinder radius while keeping its height and
+the other collision checks.
 Retry progress and the previous failure are logged; exhausting the budget stops the
 game with the final reason. Execution failures and planning timeouts still stop immediately.
 On a six, a move into the finish area takes priority. Otherwise, an own piece on

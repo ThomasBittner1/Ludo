@@ -57,7 +57,8 @@ private:
     void plan_task(const std::shared_ptr<MotionTask>& motion_task, const std::string& plan_id);
     std::shared_ptr<MotionTask>
     prepare_piece_task(const msg::PieceMove& request,
-                       const planning_scene::PlanningSceneConstPtr& planning_scene_before_move);
+                       const planning_scene::PlanningSceneConstPtr& planning_scene_before_move,
+                       double piece_transfer_radius_multiplier);
     std::shared_ptr<MotionTask>
     prepare_dice_task(const srv::RollDicePlan::Request& request,
                       const planning_scene::PlanningSceneConstPtr& planning_scene_before_move,

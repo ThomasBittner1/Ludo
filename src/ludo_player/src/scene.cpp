@@ -68,8 +68,8 @@ bool is_piece(const std::string& collision_object_id)
 
 bool set_piece_radius(moveit_msgs::msg::CollisionObject& piece, double radius_m)
 {
-    if (!std::isfinite(radius_m) || radius_m <= 0.0)
-        throw std::invalid_argument("Piece collision radius must be positive and finite.");
+    if (!std::isfinite(radius_m) || radius_m < 0.0)
+        throw std::invalid_argument("Piece collision radius must be nonnegative and finite.");
     bool radius_changed = false;
     if (is_piece(piece.id))
     {

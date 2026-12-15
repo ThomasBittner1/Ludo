@@ -265,6 +265,6 @@ joint_offsets:
   - field_id: 4
     joint_offsets_deg:
       joint1: -0.75
-      joint2: -1.335
+      joint2: -1.5
       joint3: 0.0
       joint4: 0.0

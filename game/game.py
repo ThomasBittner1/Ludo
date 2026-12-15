@@ -1151,11 +1151,15 @@ class GameWindow(camera.board_window.BoardWindow):
         piece_plan = self.piece_plans_by_dice_value[dice_value]
         move_messages = piece_plan["move_messages"]
         if move_messages:
+            retry_counter = piece_plan.get("planning_retry_counter", 0)
+            piece_transfer_radius_multiplier = 0.5 * max(0, PIECE_PLAN_MAX_RETRIES - retry_counter) / PIECE_PLAN_MAX_RETRIES
             self.append_service_message(
-                f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}.")
+                f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}. "
+                f"Temporary piece collision radius: {piece_transfer_radius_multiplier:.0%} of full radius.")
             # Submission returns a future; its successful response contains the plan ID.
             piece_plan["plan_future"] = self.sender.submit_piece_plan(
-                move_messages, start_from_home=self.state is State.rolling_dice)
+                move_messages, start_from_home=self.state is State.rolling_dice,
+                piece_transfer_radius_multiplier=piece_transfer_radius_multiplier)
             piece_plan["planning_deadline_timestamp"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
         else:  # A no-move outcome needs no ROS planning request.
             self.append_service_message(f"No legal move for dice value {dice_value}.")
