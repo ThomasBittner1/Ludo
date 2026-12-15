@@ -99,7 +99,9 @@ Service log once, alongside the timestamp and player label.
 Callers supply the message text without manually adding a state prefix.
 
 `game/helpers.py` contains shared presence, finite-vector, freshness, and
-timeout checks. The game and ROS adapter import `has_value` and `has_no_value`
+timeout checks, plus `load_yaml()` and `save_yaml()` for YAML configurations.
+The YAML writer keeps scalar lists compact and replaces files atomically.
+The game and ROS adapter import `has_value` and `has_no_value`
 directly and call the other checks through the `helpers` module. Freshness
 and timeout checks use the monotonic clock, matching the timestamps and
 deadlines recorded by the camera and request code.

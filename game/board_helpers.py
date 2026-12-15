@@ -8,11 +8,11 @@ import numpy
 
 import camera_mapping
 import joint_offsets
-import yaml_helpers
+import helpers
 
 
 BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
-BOARD_DATA = yaml_helpers.load(BOARD_YAML)
+BOARD_DATA = helpers.load_yaml(BOARD_YAML)
 ARM_JOINTS = joint_offsets.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 BOARD_Y_OFFSET = -0.012  # Board is 12 mm farther away in -Y after the 180-degree base turn.
@@ -32,7 +32,7 @@ ARUCOS = {marker["id"]: marker["corners"]
 
 
 def load_joint_offsets():
-    records = yaml_helpers.load(BOARD_YAML).get("joint_offsets", [])
+    records = helpers.load_yaml(BOARD_YAML).get("joint_offsets", [])
     if not isinstance(records, list):
         raise ValueError("Expected a list of field_id and joint_offsets_deg records.")
     for record in records:
@@ -82,7 +82,7 @@ def position_on_board(center, pose, camera_matrix, distortion):
 
 
 def load_detectors(path=BOARD_YAML):
-    board_configuration = yaml_helpers.load(path)
+    board_configuration = helpers.load_yaml(path)
     markers = board_configuration.get("robot_coordinates", board_configuration).get("aruco_markers")
     if not isinstance(markers, list) or not markers:
         raise ValueError(f"No saved ArUco markers in {path}. Save the board annotations first.")

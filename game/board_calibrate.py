@@ -21,7 +21,7 @@ import joint_offsets
 import preview_dialog
 import ros_scene
 import setup.piece_detection
-import yaml_helpers
+import helpers
 
 
 GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_game_preview.json"
@@ -31,9 +31,9 @@ CLEAR_BOARD_IMAGES = pathlib.Path(__file__).resolve().parent / "clear_board_imag
 
 
 def write_joint_offsets(records):
-    board_configuration = yaml_helpers.load(board_helpers.BOARD_YAML)
+    board_configuration = helpers.load_yaml(board_helpers.BOARD_YAML)
     board_configuration["joint_offsets"] = records
-    yaml_helpers.save(board_helpers.BOARD_YAML, board_configuration)
+    helpers.save_yaml(board_helpers.BOARD_YAML, board_configuration)
 
 
 def draw_tilt_circle(image, projection, shoulder, radius):

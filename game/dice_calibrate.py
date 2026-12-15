@@ -24,7 +24,7 @@ import joint_offsets
 import motion_safety_controls
 import preview_dialog
 import ros_scene
-import yaml_helpers
+import helpers
 
 
 DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_preview.json"
@@ -211,9 +211,9 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
             if not isinstance(records, list):
                 raise ValueError("Expected a list of position and joint_offsets_deg records.")
             joint_offsets.OffsetMap(records)
-            bowl_configuration = yaml_helpers.load(dice_preview.BOWL_YAML)
+            bowl_configuration = helpers.load_yaml(dice_preview.BOWL_YAML)
             bowl_configuration["joint_offsets"] = records
-            yaml_helpers.save(dice_preview.BOWL_YAML, bowl_configuration)
+            helpers.save_yaml(dice_preview.BOWL_YAML, bowl_configuration)
         super().set_saved_offsets(records)
 
     def offset_marker_at(self, image_position):
@@ -232,7 +232,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         if self.offset_controls.save_button.isEnabled():
             calibration_position_m = self.offset_controls.last_calibration_target_m
             try:
-                records = yaml_helpers.load(dice_preview.BOWL_YAML).get("joint_offsets", [])
+                records = helpers.load_yaml(dice_preview.BOWL_YAML).get("joint_offsets", [])
                 joint_offsets.OffsetMap(records)
                 existing = None
                 if records:
@@ -262,7 +262,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
 
     def delete_marker(self, record):
         try:
-            records = yaml_helpers.load(dice_preview.BOWL_YAML).get("joint_offsets", [])
+            records = helpers.load_yaml(dice_preview.BOWL_YAML).get("joint_offsets", [])
             records.remove(record)
             self.set_saved_offsets(records, persist=True)
             self.show_robot_message("Deleted marker and its saved joint offsets.")

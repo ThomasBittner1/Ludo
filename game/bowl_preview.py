@@ -7,7 +7,7 @@ import numpy
 from PyQt5 import QtCore
 from PyQt5 import QtGui
 
-import yaml_helpers
+import helpers
 import camera_mapping
 import preview_dialog
 
@@ -152,7 +152,7 @@ class BowlPreview(preview_dialog.ImagePreview):
     def save_circles(self):
         if self.editable:
             try:
-                bowl_configuration = yaml_helpers.load(self.path)
+                bowl_configuration = helpers.load_yaml(self.path)
                 for name, points in self.circles.items():
                     if len(points) == 4:
                         self.circles[name] = ordered_corners(points)
@@ -160,7 +160,7 @@ class BowlPreview(preview_dialog.ImagePreview):
                     name: {"z": round(self.heights[name], 5),
                            "corners": numpy.round(points, 5).tolist() if len(points) == 4 else []}
                     for name, points in self.circles.items()}
-                yaml_helpers.save(self.path, bowl_configuration)
+                helpers.save_yaml(self.path, bowl_configuration)
             except (OSError, ValueError) as error:
                 logging.error("Cannot save circle to %s: %s", self.path, error)
                 self.message.emit(f"Cannot save circle: {error}")

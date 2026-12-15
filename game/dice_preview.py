@@ -16,7 +16,7 @@ import bowl_preview
 import hough_preview
 import joint_offsets
 import preview_dialog
-import yaml_helpers
+import helpers
 
 
 CAMERA_URL = "http://192.168.178.106:8080/mjpeg"  # Dice iPhone's MJPEG address.
@@ -103,7 +103,7 @@ def draw_dice_value(preview, dice_value, blob_contours):
 
 class DiceWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, *, settings_path, title="Dice"):
-        bowl_configuration = yaml_helpers.load(BOWL_YAML)
+        bowl_configuration = helpers.load_yaml(BOWL_YAML)
         bowl_preview_widget = self.create_image(bowl_configuration)
         super().__init__(title, settings_path, image=bowl_preview_widget, source=source)
         self.recognition_enabled = True
