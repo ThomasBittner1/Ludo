@@ -81,4 +81,4 @@ image collection with a snapshot of the current calibration. It replaces keys
 with images where any color has a nonzero count other than four (zero is allowed).
 The scan ignores temporary Isolate previews, reports progress and skipped images,
 and supports **Cancel scan**. Closing waits for the current image to finish and
-saves the keys. The scanner lives in `board_image_scan.py` and has no ML dependency.
+saves the keys. The scanner lives in `board_calibrate.py` and has no ML dependency.

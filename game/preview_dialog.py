@@ -1,7 +1,4 @@
-"""Shared camera capture and Qt image preview with pause, zoom and saved state.
-
-Run: python game/preview_dialog.py
-"""
+"""Shared camera capture and Qt image preview with pause, zoom and saved state."""
 
 import base64
 import dataclasses
@@ -34,7 +31,6 @@ RECONNECT_DELAY_SECONDS = 0.5
 MAX_FRAME_AGE_SECONDS = 0.5
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 STARTUP_TIMEOUT_SECONDS = 15.0
-WINDOW_NAME = "GuardianEyeWebCamera"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -595,42 +591,3 @@ class PreviewWindow(QtWidgets.QMainWindow):
         super().closeEvent(event)
         if event.isAccepted():
             self.closed.emit()
-
-
-def main():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    _configure_preview_fonts()
-    window_open = False
-    try:
-        with VideoSource() as source:
-            frame_size = None
-            while True:
-                camera_frame = source.latest()
-                if camera_frame is not None:
-                    frame = camera_frame.image
-                    if not window_open:
-                        cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_AUTOSIZE)
-                        window_open = True
-                    height, width = frame.shape[:2]
-                    if frame_size != (width, height):
-                        frame_size = width, height
-                        LOG.info("Stream resolution: %dx%d", width, height)
-                        cv2.setWindowTitle(WINDOW_NAME, f"{WINDOW_NAME} | {width}x{height}")
-                    cv2.imshow(WINDOW_NAME, frame)
-                else:  # No new camera frame is available; briefly yield the polling loop.
-                    time.sleep(0.01)
-                if (cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27)
-                        or window_open and cv2.getWindowProperty(WINDOW_NAME, cv2.WND_PROP_VISIBLE) < 1):
-                    break
-    except KeyboardInterrupt:
-        pass
-    except (OSError, ValueError, RuntimeError) as error:
-        LOG.error("%s", error)
-        raise SystemExit(1)
-    finally:
-        if window_open:
-            cv2.destroyAllWindows()
-
-
-if __name__ == "__main__":
-    main()
