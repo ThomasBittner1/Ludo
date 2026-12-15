@@ -1,8 +1,5 @@
-why are things called telemetry? Can you suggest better names?
-
-Also, syouldn't the files inside recording_paths.py be in helpers? probably get better names for them then
-
-
+clear_board_images, clear_dice_images and dice_checks should be in an extra folder called
+recordings
 
 
 
