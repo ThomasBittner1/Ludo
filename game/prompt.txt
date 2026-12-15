@@ -1,9 +1,12 @@
-clear_board_images, clear_dice_images and dice_checks should be in an extra folder called
-recordings
+remove the mp4 files inside setup. And their references if some do exist
 
-also, there's a lot of files at the root of game. Give suggestions how we can split things into folders
 
+the recordings from monitor should probably go into recordings, and maybe they could have a useful prefix?
+Give suggestions
 
 
 in robot_services.cpp - CollisionReportingSceneStage is only for some messages, right? Might be too much
 complexity just for a message thing. Can you remove it and then clean up the functions accordingly?
+
+
+

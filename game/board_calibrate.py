@@ -14,32 +14,32 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-import board_window
-import calibration_images
-import camera_mapping
-import joint_offsets
-import preview_dialog
-import recording_paths
-import ros_scene
-import setup.piece_detection
+import camera.board_window
+import camera.calibration_images
+import camera.camera_mapping
+import robot.joint_offsets
+import camera.preview_dialog
+import monitoring.recording_paths
+import robot.ros_scene
+import camera.piece_detection
 import helpers
 
 
-GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_game_preview.json"
+GAME_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_game_preview.json"
 OFFSET_MATCH_DISTANCE = 0.01  # metres
-IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_images_preview.json"
+IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_board_images_preview.json"
 
 
 def write_joint_offsets(records):
-    board_configuration = helpers.load_yaml(board_window.BOARD_YAML)
+    board_configuration = helpers.load_yaml(camera.board_window.BOARD_YAML)
     board_configuration["joint_offsets"] = records
-    helpers.save_yaml(board_window.BOARD_YAML, board_configuration)
+    helpers.save_yaml(camera.board_window.BOARD_YAML, board_configuration)
 
 
 def draw_tilt_circle(image, projection, shoulder, radius):
     angles = numpy.linspace(0, 2 * numpy.pi, 181)
     points = [projection.preview_at([shoulder.x + radius * numpy.cos(angle),
-                                     shoulder.y + radius * numpy.sin(angle), board_window.BOARD_HEIGHT])
+                                     shoulder.y + radius * numpy.sin(angle), camera.board_window.BOARD_HEIGHT])
               for angle in angles]
     height, width = image.shape[:2]
     for start, end in zip(points, points[1:]):
@@ -52,7 +52,7 @@ def draw_tilt_circle(image, projection, shoulder, radius):
                     cv2.line(image, start, end, (0, 0, 0), 2, cv2.LINE_AA)
 
 
-class BoardCalibrationWindow(board_window.BoardWindow):
+class BoardCalibrationWindow(camera.board_window.BoardWindow):
     def __init__(self, source, sender, *, settings_path=GAME_PREVIEW_JSON, title="Game"):
         self.pending_color_pick_group = None
         self.pending_color_pick_color = None
@@ -72,8 +72,8 @@ class BoardCalibrationWindow(board_window.BoardWindow):
         self.piece_calibration_window = QtWidgets.QDialog(self)
         self.piece_calibration_window.setWindowTitle("Piece calibration")
         self.piece_calibration_window.resize(520, 900)
-        self.piece_controls = setup.piece_detection.ControlsDialog(
-            piece_settings, setup.piece_detection.SETTINGS_FILE, parent=self.piece_calibration_window,
+        self.piece_controls = camera.piece_detection.ControlsDialog(
+            piece_settings, camera.piece_detection.SETTINGS_FILE, parent=self.piece_calibration_window,
             display_settings=display_state)
         self.piece_controls.status.setText(piece_message)
         calibration_layout = QtWidgets.QVBoxLayout(self.piece_calibration_window)
@@ -86,7 +86,7 @@ class BoardCalibrationWindow(board_window.BoardWindow):
         self.offset_window = QtWidgets.QDialog(self)
         self.offset_window.setWindowTitle("Joint offsets")
         self.offset_window.resize(460, 250)
-        self.offset_controls = joint_offsets.JointOffsetControls(
+        self.offset_controls = robot.joint_offsets.JointOffsetControls(
             self.sender, tilt_degrees_for_position=self.tilt_degrees_for_position,
             is_menu_open=lambda: self.menu_open, parent=self.offset_window)
         self.offset_controls.message.connect(self.statusBar().showMessage)
@@ -111,7 +111,7 @@ class BoardCalibrationWindow(board_window.BoardWindow):
         home_action = actions_menu.addAction("Home")
         home_action.triggered.connect(
             lambda _checked=False: self.statusBar().showMessage(self.sender.move_arm_home()))
-        for pose_name in ros_scene.GRIPPER_POSE_NAMES:
+        for pose_name in robot.ros_scene.GRIPPER_POSE_NAMES:
             action = actions_menu.addAction(f"gripper_{pose_name}")
             action.triggered.connect(lambda _checked=False, pose_name=pose_name:
                                      self.statusBar().showMessage(self.sender.gripper(pose_name)))
@@ -239,7 +239,7 @@ class BoardCalibrationWindow(board_window.BoardWindow):
 
     def save_piece_settings(self):
         try:
-            setup.piece_detection.save_settings(setup.piece_detection.SETTINGS_FILE, self.piece_controls.settings())
+            camera.piece_detection.save_settings(camera.piece_detection.SETTINGS_FILE, self.piece_controls.settings())
         except (OSError, ValueError) as error:
             self.piece_controls.status.setText(f"Could not save piece settings: {error}")
         else:  # The piece settings were saved successfully.
@@ -248,7 +248,7 @@ class BoardCalibrationWindow(board_window.BoardWindow):
     def reload_piece_settings(self):
         self.cancel_color_pick()
         try:
-            settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
+            settings = camera.piece_detection.load_settings(camera.piece_detection.SETTINGS_FILE)
         except (OSError, ValueError) as error:
             self.piece_controls.status.setText(f"Could not reload piece settings: {error}")
         else:  # The piece settings were loaded successfully.
@@ -266,14 +266,14 @@ class BoardCalibrationWindow(board_window.BoardWindow):
 
     def tilt_degrees_for_position(self, position):
         try:
-            return self.sender.choose_tilt_degrees([(position, board_window.TILT_TABLE_HEIGHTS[0])])
+            return self.sender.choose_tilt_degrees([(position, camera.board_window.TILT_TABLE_HEIGHTS[0])])
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return None
 
     def set_saved_offsets(self, records, *, persist=False):
         if persist:
-            joint_offsets.OffsetMap(records, board_window.FIELD_POSITIONS)
+            robot.joint_offsets.OffsetMap(records, camera.board_window.FIELD_POSITIONS)
             write_joint_offsets(records)
         super().set_saved_offsets(records)
 
@@ -281,23 +281,23 @@ class BoardCalibrationWindow(board_window.BoardWindow):
         gripper_tilt_degrees = self.tilt_degrees_for_position(position)
         if gripper_tilt_degrees is not None:
             pickup_position_m = numpy.asarray(position, dtype=float).copy()
-            pickup_position_m[2] += board_window.PICKUP_HEIGHT
+            pickup_position_m[2] += camera.board_window.PICKUP_HEIGHT
             lifted_position_m = pickup_position_m.copy()
-            lifted_position_m[2] += board_window.LIFT_HEIGHT
+            lifted_position_m[2] += camera.board_window.LIFT_HEIGHT
             try:
                 lifted_tilt_degrees = self.sender.choose_tilt_degrees(
-                    [(lifted_position_m, board_window.TILT_TABLE_HEIGHTS[1])], preferred_tilt_degrees=gripper_tilt_degrees)
+                    [(lifted_position_m, camera.board_window.TILT_TABLE_HEIGHTS[1])], preferred_tilt_degrees=gripper_tilt_degrees)
                 pieces = self.piece_snapshot(piece, gripper_tilt_degrees) if piece is not None else ()
             except ValueError as error:
                 self.statusBar().showMessage(f"Cannot move robot: {error}.")
             else:  # The target and its tilt angles are ready for planning.
                 # Match the three decimals displayed by the degree controls.
-                joint_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
+                joint_offsets_degrees = numpy.round(robot.joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
                 previous_operation_future = self.sender.pending_operation_future
                 message = self.sender.plan(pickup_position_m, lifted_position_m, pickup_tilt_degrees=gripper_tilt_degrees,
                                            lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets_degrees=joint_offsets_degrees,
                                            move_to_pickup_only=True,
-                                           pieces=pieces, grasp_height=board_window.PICKUP_HEIGHT)
+                                           pieces=pieces, grasp_height=camera.board_window.PICKUP_HEIGHT)
                 self.statusBar().showMessage(message)
                 if self.sender.pending_operation_future is not previous_operation_future:
                     self.offset_controls.update_offsets()
@@ -308,7 +308,7 @@ class BoardCalibrationWindow(board_window.BoardWindow):
 
     def move_piece_to_field(self, piece):
         field_id, accepted = QtWidgets.QInputDialog.getInt(
-            self, "Move piece to field", "Destination field ID:", 0, 0, len(board_window.FIELD_POSITIONS) - 1)
+            self, "Move piece to field", "Destination field ID:", 0, 0, len(camera.board_window.FIELD_POSITIONS) - 1)
         if accepted:
             self.move_piece(piece, field_id=field_id)
 
@@ -318,14 +318,14 @@ class BoardCalibrationWindow(board_window.BoardWindow):
             measured_position_xy_m = self.offset_controls.last_calibration_target_m[:2].copy()
             joint_offsets_degrees = self.sender.confirmed_joint_offsets_degrees.copy()
             try:
-                distances = numpy.linalg.norm(board_window.FIELD_POSITIONS[:, :2] - measured_position_xy_m, axis=1)
+                distances = numpy.linalg.norm(camera.board_window.FIELD_POSITIONS[:, :2] - measured_position_xy_m, axis=1)
                 field_id = int(numpy.argmin(distances))
                 if distances[field_id] > OFFSET_MATCH_DISTANCE:
                     raise ValueError("Move the robot to a field before saving offsets.")
-                saved_offset_records = board_window.load_joint_offsets()
+                saved_offset_records = camera.board_window.load_joint_offsets()
                 existing = next((index for index, offset_record in enumerate(saved_offset_records) if offset_record["field_id"] == field_id), None)
                 offset_record = {"field_id": field_id,
-                        "joint_offsets_deg": dict(zip(board_window.ARM_JOINTS, joint_offsets_degrees.tolist()))}
+                        "joint_offsets_deg": dict(zip(camera.board_window.ARM_JOINTS, joint_offsets_degrees.tolist()))}
                 if existing is not None:
                     confirmation_answer = QtWidgets.QMessageBox.question(
                         self, "Overwrite offsets?",
@@ -338,7 +338,7 @@ class BoardCalibrationWindow(board_window.BoardWindow):
                 else:  # This field has no saved offsets yet.
                     saved_offset_records.append(offset_record)
                 self.set_saved_offsets(saved_offset_records, persist=True)
-                self.statusBar().showMessage(f"Saved offsets for field {field_id} to {board_window.BOARD_YAML.name}.")
+                self.statusBar().showMessage(f"Saved offsets for field {field_id} to {camera.board_window.BOARD_YAML.name}.")
             except (OSError, ValueError, TypeError, KeyError) as error:
                 self.statusBar().showMessage(f"Could not save offsets: {error}")
         else:  # Wait for the requested robot position before saving.
@@ -346,7 +346,7 @@ class BoardCalibrationWindow(board_window.BoardWindow):
 
     def delete_marker(self, marker):
         try:
-            records = board_window.load_joint_offsets()
+            records = camera.board_window.load_joint_offsets()
             if marker.record not in records:
                 self.set_saved_offsets(records)
                 raise ValueError("This marker is no longer in the saved joint offsets.")
@@ -371,7 +371,7 @@ class BoardCalibrationWindow(board_window.BoardWindow):
             marker = self.image.marker_at(image_position)
             delete = menu.addAction("delete marker") if marker is not None else None
             if delete is not None:
-                marker_position_m = board_window.FIELD_POSITIONS[marker.record["field_id"]]
+                marker_position_m = camera.board_window.FIELD_POSITIONS[marker.record["field_id"]]
                 add_move_action("move to marker", lambda: self.move_robot_to(marker_position_m), True)
                 menu.addSeparator()
             projection = self.board_observation.projection
@@ -394,7 +394,7 @@ class BoardCalibrationWindow(board_window.BoardWindow):
             distance = self.sender.robot_distance(range_position)
             distance_text = "unavailable" if distance is None else f"{distance * 1000:.1f} mm"
             menu.addAction(f"Distance to robot: {distance_text}").setEnabled(False)
-            for label, height in zip(("board", "lifted"), board_window.TILT_TABLE_HEIGHTS):
+            for label, height in zip(("board", "lifted"), camera.board_window.TILT_TABLE_HEIGHTS):
                 tilt_range_text = self.sender.tilt_range_text(range_position, height)
                 menu.addAction(f"Tilt range ({label}, Z={height * 1000:g} mm): {tilt_range_text}").setEnabled(False)
             menu.addSeparator()
@@ -416,7 +416,7 @@ class BoardCalibrationWindow(board_window.BoardWindow):
         self.offset_controls.update_offsets()
 
     def draw_robot_overlay(self, preview, projection):
-        radius = self.sender.zero_tilt_radius_m_by_height.get(board_window.TILT_TABLE_HEIGHTS[0])
+        radius = self.sender.zero_tilt_radius_m_by_height.get(camera.board_window.TILT_TABLE_HEIGHTS[0])
         if radius is not None:
             draw_tilt_circle(preview, projection, self.sender.tilt_range_tables.shoulder, radius)
 
@@ -449,25 +449,25 @@ class BadCountScanThread(QtCore.QThread):
         frame = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
         if frame is None:
             raise ValueError(f"Cannot decode image: {image_path}")
-        marker_matches = board_window.detect_markers(frame, detectors)
+        marker_matches = camera.board_window.detect_markers(frame, detectors)
         board_mapping = mapper.map_to_frame(marker_matches)
         if board_mapping is None:
             raise ValueError("Board mapping unavailable: saved ArUco markers are needed.")
-        detection_region = camera_mapping.create_piece_detection_region(
+        detection_region = camera.camera_mapping.create_piece_detection_region(
             frame.shape, board_mapping[1], marker_matches)
-        _preview_frame, detected_pieces, _contour_count, _axis_count = setup.piece_detection.detection_preview(
+        _preview_frame, detected_pieces, _contour_count, _axis_count = camera.piece_detection.detection_preview(
             frame, self.color_settings, region=detection_region, field_centers_px=board_mapping[0],
-            display_elements={key: False for key, _label in setup.piece_detection.DISPLAY_ELEMENTS},
-            blend_percents={color: 0 for color in setup.piece_detection.COLORS})
+            display_elements={key: False for key, _label in camera.piece_detection.DISPLAY_ELEMENTS},
+            blend_percents={color: 0 for color in camera.piece_detection.COLORS})
         piece_counts_by_color = {
             color: sum(piece[0] == color for piece in detected_pieces)
-            for color in setup.piece_detection.COLORS}
+            for color in camera.piece_detection.COLORS}
         return piece_counts_by_color
 
     def run(self):
         try:
-            mapper = camera_mapping.BoardMapping(self.board_configuration_path)
-            detectors = board_window.load_detectors(self.board_configuration_path)
+            mapper = camera.camera_mapping.BoardMapping(self.board_configuration_path)
+            detectors = camera.board_window.load_detectors(self.board_configuration_path)
             while self.processed_image_counter < len(self.image_paths) and not self.isInterruptionRequested():
                 image_path = self.image_paths[self.processed_image_counter]
                 has_bad_piece_count = False
@@ -489,7 +489,7 @@ class BadCountScanThread(QtCore.QThread):
             self.scan_was_cancelled = self.isInterruptionRequested()
 
 
-class ImageBoardCalibrationWindow(calibration_images.ImageCalibrationControls, BoardCalibrationWindow):
+class ImageBoardCalibrationWindow(camera.calibration_images.ImageCalibrationControls, BoardCalibrationWindow):
     """Board calibration tools with the saved-image browser."""
 
     def __init__(self, *args, **kwargs):
@@ -519,7 +519,7 @@ class ImageBoardCalibrationWindow(calibration_images.ImageCalibrationControls, B
         if self.bad_count_scan_thread is None:
             if self.image_browser.image_paths:
                 try:
-                    color_settings = setup.piece_detection.validate_settings(self.piece_controls.settings())["colors"]
+                    color_settings = camera.piece_detection.validate_settings(self.piece_controls.settings())["colors"]
                 except (ValueError, TypeError, KeyError) as error:
                     self.bad_count_scan_status_label.setText(f"Cannot start scan: {error}")
                 else:  # Start from one validated calibration snapshot and replace existing keys.
@@ -528,7 +528,7 @@ class ImageBoardCalibrationWindow(calibration_images.ImageCalibrationControls, B
                     self.image_browser.key_image_paths.clear()
                     self.image_browser.update_key_markers()
                     self.bad_count_scan_thread = BadCountScanThread(
-                        self.image_browser.image_paths, color_settings, board_window.BOARD_YAML, parent=self)
+                        self.image_browser.image_paths, color_settings, camera.board_window.BOARD_YAML, parent=self)
                     self.bad_count_scan_thread.image_processed.connect(self.report_bad_count_scan_progress)
                     self.bad_count_scan_thread.finished.connect(self.finish_bad_count_scan)
                     self.bad_count_scan_button.setText("Cancel scan")
@@ -605,23 +605,23 @@ class ImageBoardCalibrationWindow(calibration_images.ImageCalibrationControls, B
 
 
 def main():
-    application = preview_dialog.create_application()
-    input_mode = calibration_images.choose_input_mode("Board")
+    application = camera.preview_dialog.create_application()
+    input_mode = camera.calibration_images.choose_input_mode("Board")
     exit_code = 0
     if input_mode is not None:
         with contextlib.ExitStack() as cleanup:
             if input_mode == "live":
-                source = cleanup.enter_context(preview_dialog.VideoSource(board_window.CAMERA_URL))
-                sender = ros_scene.PieceSender()
+                source = cleanup.enter_context(camera.preview_dialog.VideoSource(camera.board_window.CAMERA_URL))
+                sender = robot.ros_scene.PieceSender()
                 cleanup.callback(sender.close)
                 window = BoardCalibrationWindow(source, sender)
             else:  # Saved images use the actual calibration tools without camera or robot connections.
-                sender = ros_scene.PieceSender(connect_to_ros=False)
+                sender = robot.ros_scene.PieceSender(connect_to_ros=False)
                 cleanup.callback(sender.close)
                 window = ImageBoardCalibrationWindow(
-                    calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,
+                    camera.calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,
                     title="Board calibration — saved images",
-                    image_directory=recording_paths.CLEAR_BOARD_IMAGES_DIRECTORY,
+                    image_directory=monitoring.recording_paths.CLEAR_BOARD_IMAGES_DIRECTORY,
                     first_images_only=input_mode == "first")
             window.show()
             exit_code = application.exec_()

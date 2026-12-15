@@ -3,7 +3,7 @@
 import pathlib
 
 
-RECORDINGS_DIRECTORY = pathlib.Path(__file__).resolve().parent / "recordings"
+RECORDINGS_DIRECTORY = pathlib.Path(__file__).resolve().parents[1] / "recordings"
 CLEAR_BOARD_IMAGES_DIRECTORY = RECORDINGS_DIRECTORY / "clear_board_images"
 CLEAR_DICE_IMAGES_DIRECTORY = RECORDINGS_DIRECTORY / "clear_dice_images"
 DICE_CHECKS_DIRECTORY = RECORDINGS_DIRECTORY / "dice_checks"

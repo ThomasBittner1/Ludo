@@ -18,7 +18,7 @@ sys.path.insert(0, str(SETUP_DIR.parent))
 
 import helpers
 
-BOARD_YAML = SETUP_DIR / "board.yaml"
+BOARD_YAML = SETUP_DIR.parent / "config" / "board.yaml"
 BOARD_SIZE_MM = 280.0
 PAGE_SIZE_MM = 297.0
 PAGE_MARGIN_MM = (PAGE_SIZE_MM - BOARD_SIZE_MM) / 2

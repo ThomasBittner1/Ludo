@@ -11,7 +11,7 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-import recording_paths
+import monitoring.recording_paths
 
 
 VIDEO_FPS = 15.0
@@ -96,8 +96,8 @@ class FrameWorker(QtCore.QThread):
 class CameraRecorder(FrameWorker):
     def __init__(self, recording_path, recording_start_timestamp, camera_device, parent=None):
         super().__init__(parent)
-        self.video_path = recording_paths.resolve_camera_video_path(recording_path, "monitor")
-        self.frame_index_path = recording_paths.resolve_camera_frame_index_path(recording_path, "monitor")
+        self.video_path = monitoring.recording_paths.resolve_camera_video_path(recording_path, "monitor")
+        self.frame_index_path = monitoring.recording_paths.resolve_camera_frame_index_path(recording_path, "monitor")
         self.recording_start_timestamp = recording_start_timestamp
         self.camera_device = str(camera_device)
 
@@ -352,8 +352,8 @@ class VideoPanel(QtWidgets.QGroupBox):
     def load_video(self, recording_path):
         selected_camera_name = None
         for camera_name in ("monitor", "board", "dice"):
-            video_path = recording_paths.resolve_camera_video_path(recording_path, camera_name)
-            index_path = recording_paths.resolve_camera_frame_index_path(recording_path, camera_name)
+            video_path = monitoring.recording_paths.resolve_camera_video_path(recording_path, camera_name)
+            index_path = monitoring.recording_paths.resolve_camera_frame_index_path(recording_path, camera_name)
             if video_path.exists() and index_path.exists():
                 selected_camera_name = camera_name
                 break

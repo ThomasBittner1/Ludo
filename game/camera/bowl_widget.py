@@ -8,8 +8,8 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 
 import helpers
-import camera_mapping
-import preview_dialog
+import camera.camera_mapping
+import camera.preview_dialog
 
 
 CIRCLE_COLORS = {"bowl_tip": "yellow"}
@@ -41,7 +41,7 @@ def sample_bowl_outline(corners):
     return points
 
 
-class BowlImageWidget(preview_dialog.ImagePreview):
+class BowlImageWidget(camera.preview_dialog.ImagePreview):
     drawing_mode_changed = QtCore.pyqtSignal(bool)
     outline_changed = QtCore.pyqtSignal()
     context_menu = QtCore.pyqtSignal(object, object)
@@ -93,7 +93,7 @@ class BowlImageWidget(preview_dialog.ImagePreview):
     def project(self, points, name):
         if points:
             world_points_m = [[*point, self.heights[name]] for point in points]
-            projected_pixels = camera_mapping.project_points(world_points_m, self.pose, self.camera_matrix, self.distortion)
+            projected_pixels = camera.camera_mapping.project_points(world_points_m, self.pose, self.camera_matrix, self.distortion)
             return [] if projected_pixels is None else projected_pixels.tolist()
         else:  # There are no circle points to project.
             return []
@@ -116,7 +116,7 @@ class BowlImageWidget(preview_dialog.ImagePreview):
             source_position = self.source_position(position)
             pixel = [max(0.0, min(source_position.x(), self.reference_size[0] - 1.0)),
                      max(0.0, min(source_position.y(), self.reference_size[1] - 1.0))]
-            point = camera_mapping.position_on_plane(pixel, self.pose, self.camera_matrix,
+            point = camera.camera_mapping.position_on_plane(pixel, self.pose, self.camera_matrix,
                                                     self.distortion, self.heights[self.active_circle])
             return None if point is None else point[:2].tolist()
         else:  # There is no camera pose for editing world coordinates.

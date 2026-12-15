@@ -32,7 +32,7 @@ _EXACT_NEAREST = bool(cv2.warpAffine(
 )[0, 4] == 3)
 
 
-SETTINGS_FILE = pathlib.Path(__file__).resolve().with_name("pieces_colors.json")
+SETTINGS_FILE = pathlib.Path(__file__).resolve().parents[1] / "config" / "pieces_colors.json"
 DEFAULT_TRACKING_DISAPPEAR_TIME_MS = 250
 COLORS = ("yellow", "blue", "green", "red")
 COLOR_BGR = {"yellow": (0, 255, 255), "blue": (255, 0, 0),

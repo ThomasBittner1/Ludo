@@ -9,19 +9,19 @@ import cv2
 import numpy
 from PyQt5 import QtCore
 
-import board_window
-import camera_mapping
-import camera_calibration
-import bowl_widget
-import dice_detection
-import joint_offsets
-import preview_dialog
+import camera.board_window
+import camera.camera_mapping
+import camera.camera_calibration
+import camera.bowl_widget
+import camera.dice_detection
+import robot.joint_offsets
+import camera.preview_dialog
 import helpers
 
 
 CAMERA_URL = "http://192.168.178.106:8080/mjpeg"  # Dice iPhone's MJPEG address.
-DICE_CALIBRATION_JSON = pathlib.Path(__file__).resolve().parent / "dice_calibration.json"
-BOWL_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "bowl.yaml"
+DICE_CALIBRATION_JSON = pathlib.Path(__file__).resolve().parents[1] / "config" / "dice_calibration.json"
+BOWL_YAML = pathlib.Path(__file__).resolve().parents[1] / "config" / "bowl.yaml"
 DICE_GRASP_HEIGHT = 0.015  # Grasp-frame height above the marker plane, in metres.
 
 DISPLAY_DEFAULTS = {
@@ -98,10 +98,10 @@ def draw_dice_value(preview, dice_value, blob_contours):
     if label_y_px < label_height_px + 3:
         label_y_px = dice_bottom_px + label_height_px + 8
     label_position_px = (dice_left_px, label_y_px)
-    preview_dialog.draw_label(preview, dice_label, label_position_px, font_scale=0.9, thickness=1)
+    camera.preview_dialog.draw_label(preview, dice_label, label_position_px, font_scale=0.9, thickness=1)
 
 
-class DiceWindow(preview_dialog.PreviewWindow):
+class DiceWindow(camera.preview_dialog.PreviewWindow):
     def __init__(self, source, *, settings_path, title="Dice"):
         bowl_configuration = helpers.load_yaml(BOWL_YAML)
         bowl_image_widget = self.create_image(bowl_configuration)
@@ -110,7 +110,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.recognition_resume_cutoff_timestamp = 0.0
         self.recognition_sequence = -1
         self.recognition_received_timestamp = None
-        self.calibration = camera_calibration.CameraModel()
+        self.calibration = camera.camera_calibration.CameraModel()
         display_state = self.saved_settings.get("display_state", {})
         if not isinstance(display_state, dict):
             display_state = {}
@@ -142,7 +142,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.marker_height = float(numpy.concatenate(list(self.marker_positions.values()))[:, 2].mean())
         self.grasp_height = self.marker_height + DICE_GRASP_HEIGHT
         self.image.message.connect(self.show_robot_message)
-        self.base_corners = board_window.BASE_CORNERS.copy()
+        self.base_corners = camera.board_window.BASE_CORNERS.copy()
         marker_dictionary_names = {marker["dictionary"] for marker in bowl_configuration["aruco_markers"]}
         if len(marker_dictionary_names) != 1:
             raise ValueError("Bowl markers must use one ArUco dictionary.")
@@ -157,7 +157,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.preview_dirty = False
         self.camera_preview = None
         self.set_saved_offsets(bowl_configuration.get("joint_offsets", []))
-        preview_dialog._configure_preview_fonts()
+        camera.preview_dialog._configure_preview_fonts()
         self.dice_detector = self.create_dice_detector()
         self.create_controls()
         self.create_menus()
@@ -171,10 +171,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.timer.start()
 
     def create_image(self, bowl):
-        return bowl_widget.BowlImageWidget(BOWL_YAML, bowl, editable=False)
+        return camera.bowl_widget.BowlImageWidget(BOWL_YAML, bowl, editable=False)
 
     def create_dice_detector(self):
-        return dice_detection.DiceDetector()
+        return camera.dice_detection.DiceDetector()
 
     def create_controls(self):
         """Allow calibration windows to add editing controls before menus are created."""
@@ -246,7 +246,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def set_saved_offsets(self, records):
         if not isinstance(records, list):
             raise ValueError("Expected a list of position and joint_offsets_deg records.")
-        mapping = joint_offsets.OffsetMap(records)
+        mapping = robot.joint_offsets.OffsetMap(records)
         self.saved_offsets = records
         self.offset_mapping = mapping
         self.show_offset_preview()
@@ -254,7 +254,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def offset_pixel(self, position):
         if self.pose is not None:
             # Calibration anchors mark contact positions on the ArUco plane.
-            pixels = camera_mapping.project_points(
+            pixels = camera.camera_mapping.project_points(
                 [[position[0], position[1], self.marker_height]], self.pose, *self.camera_model)
             if pixels is not None:
                 pixel = pixels[0]
@@ -271,7 +271,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             preview = self.camera_preview.copy()
             self.dice_detector.draw_yellow_mask(preview, self.yellow_mask_blend_percent)
             if self.show_joint_offsets:
-                joint_offsets.draw(preview, self.offset_mapping, self.offset_pixel, self.grasp_height)
+                robot.joint_offsets.draw(preview, self.offset_mapping, self.offset_pixel, self.grasp_height)
                 for record in self.saved_offsets:
                     pixel = self.offset_pixel(record["position"])
                     if pixel is not None:
@@ -293,7 +293,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                     cv2.circle(preview, center, 5, (255, 0, 0), -1, cv2.LINE_AA)
                 pip_preview.draw_circles(preview)
             for index, label in enumerate(labels):
-                preview_dialog.draw_label(preview, label, (crop_left_px + 10, crop_top_px + 30 + index * 36))
+                camera.preview_dialog.draw_label(preview, label, (crop_left_px + 10, crop_top_px + 30 + index * 36))
             filtered_dice_value = pip_preview.filtered_dice_value
             if filtered_dice_value and pip_preview.blob_contours:
                 draw_dice_value(preview, filtered_dice_value, pip_preview.blob_contours)
@@ -301,7 +301,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         elif self.frame is not None:
             preview = self.frame.copy()
             if self.show_fps:
-                preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
+                camera.preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
                                           (crop_left_px + 10, crop_top_px + 30))
             self.show_frame(preview)
 
@@ -313,7 +313,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             if pixel.shape == (2,) and numpy.isfinite(pixel).all():
                 height, width = self.frame.shape[:2]
                 if 0 <= pixel[0] < width and 0 <= pixel[1] < height:
-                    point = camera_mapping.position_on_plane(pixel, self.pose, *self.camera_model, self.marker_height)
+                    point = camera.camera_mapping.position_on_plane(pixel, self.pose, *self.camera_model, self.marker_height)
                     if point is not None:
                         point[2] = self.grasp_height
                     return point
@@ -411,7 +411,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
                                                 f"{self.pose[2]:.1f} px error | "
                                                 f"{self.calibration.description}")
                         if self.show_robot_base:
-                            camera_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)
+                            camera.camera_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)
                         if self.robot_message.startswith("Dice position unavailable:"):
                             self.robot_message = ""
                     self.camera_preview = preview

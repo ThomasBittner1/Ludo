@@ -10,18 +10,18 @@ import numpy
 import scipy.optimize
 from PyQt5 import QtCore
 
-import camera_calibration
-import camera_mapping
+import camera.camera_calibration
+import camera.camera_mapping
 import helpers
-import joint_offsets
-import motion_safety_controls
-import preview_dialog
-import setup.piece_detection
+import robot.joint_offsets
+import robot.motion_safety_controls
+import camera.preview_dialog
+import camera.piece_detection
 
 
-BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
+BOARD_YAML = pathlib.Path(__file__).resolve().parents[1] / "config" / "board.yaml"
 BOARD_DATA = helpers.load_yaml(BOARD_YAML)
-ARM_JOINTS = joint_offsets.ARM_JOINTS
+ARM_JOINTS = robot.joint_offsets.ARM_JOINTS
 OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 BOARD_Y_OFFSET = -0.012  # Board is 12 mm farther away in -Y after the 180-degree base turn.
 FIELD_COLOR = (0, 255, 0)  # BGR
@@ -86,7 +86,7 @@ def estimate_pose(matches, camera_matrix, distortion):
 
 def position_on_board(center, pose, camera_matrix, distortion):
     """Intersect an original-frame pixel ray with the marker plane, in ROS world metres."""
-    return camera_mapping.position_on_plane(center, pose, camera_matrix, distortion, BOARD_HEIGHT)
+    return camera.camera_mapping.position_on_plane(center, pose, camera_matrix, distortion, BOARD_HEIGHT)
 
 
 def load_detectors(path=BOARD_YAML):
@@ -205,7 +205,7 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose,
     contour_count = axis_count = 0
     if piece_detection_enabled:
         if piece_settings is None:
-            piece_settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
+            piece_settings = camera.piece_detection.load_settings(camera.piece_detection.SETTINGS_FILE)
         # Crop before color conversion and mask cleanup, then restore source-image coordinates.
         if mapping is not None:
             detection_frame = frame
@@ -215,9 +215,9 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose,
                 detection_origin_px = numpy.asarray(frame_crop.origin_px, dtype=numpy.int32)
             detection_matches = [(dictionary_name, marker_id, corners - detection_origin_px)
                                  for dictionary_name, marker_id, corners in matches]
-            region = camera_mapping.create_piece_detection_region(
+            region = camera.camera_mapping.create_piece_detection_region(
                 detection_frame.shape, numpy.asarray(mapping[1]) - detection_origin_px, detection_matches)
-            detection, pieces, contour_count, axis_count = setup.piece_detection.detection_preview(
+            detection, pieces, contour_count, axis_count = camera.piece_detection.detection_preview(
                 detection_frame, piece_settings["colors"], region=region,
                 field_centers_px=numpy.asarray(mapping[0]) - detection_origin_px,
                 display_elements=piece_settings.get("display_elements"),
@@ -266,7 +266,7 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
     contour_count, axis_count = observation.contour_count, observation.axis_count
     piece_detection_enabled = observation.detection_enabled
     if pose is not None:
-        camera_mapping.draw_pose_overlay(annotated_frame, BASE_CORNERS, pose, camera_matrix, distortion)
+        camera.camera_mapping.draw_pose_overlay(annotated_frame, BASE_CORNERS, pose, camera_matrix, distortion)
     # Keep the camera orientation for both recognition and display.
     preview = annotated_frame
     if show_arucos:
@@ -280,8 +280,8 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
                 cv2.circle(preview, position, 3, (255, 255, 0), -1, cv2.LINE_AA)
                 x = position[0] + 9 if point[0] >= center[0] else position[0] - 21
                 y = position[1] + 23 if point[1] >= center[1] else position[1] - 9
-                preview_dialog.draw_label(preview, str(corner_id), (x, y))
-            preview_dialog.draw_label(preview, f"ID {marker_id}", center)
+                camera.preview_dialog.draw_label(preview, str(corner_id), (x, y))
+            camera.preview_dialog.draw_label(preview, f"ID {marker_id}", center)
     rectangle = None
     if mapping is not None:
         field_centers_px, rectangle = mapping
@@ -303,12 +303,12 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
     mapping_status = "Board mapped" if mapping is not None else "Board mapping unavailable"
     title = f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
     if mask_enabled:
-        preview = camera_mapping.mask_rectangle(preview, rectangle)
+        preview = camera.camera_mapping.mask_rectangle(preview, rectangle)
     offset_marker_views = []
     if show_joint_offsets:
         if offset_mapping is None:
-            offset_mapping = joint_offsets.OffsetMap(saved_offsets, FIELD_POSITIONS)
-        joint_offsets.draw(preview, offset_mapping, projection.preview_at, BOARD_HEIGHT)
+            offset_mapping = robot.joint_offsets.OffsetMap(saved_offsets, FIELD_POSITIONS)
+        robot.joint_offsets.draw(preview, offset_mapping, projection.preview_at, BOARD_HEIGHT)
         for record in saved_offsets:
             point = projection.preview_at(FIELD_POSITIONS[record["field_id"]])
             if point is not None and (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
@@ -317,7 +317,7 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
                 cv2.rectangle(preview, (x - size, y - size), (x + size, y + size), (0, 0, 0), cv2.FILLED)
                 joint_offsets_text = "(" + ",".join(
                     f"{record['joint_offsets_deg'][joint_name]:.2f}" for joint_name in ARM_JOINTS) + ")"
-                preview_dialog.draw_label(preview, joint_offsets_text, (x + size + 5, y - size - 5))
+                camera.preview_dialog.draw_label(preview, joint_offsets_text, (x + size + 5, y - size - 5))
                 offset_marker_views.append(OffsetMarker(record, numpy.array([x, y])))
     return preview, title, offset_marker_views
 
@@ -380,7 +380,7 @@ class PieceTracker:
         return [track.piece for track in self.piece_tracks]
 
 
-class BoardImageWidget(preview_dialog.ImagePreview):
+class BoardImageWidget(camera.preview_dialog.ImagePreview):
     context_menu = QtCore.pyqtSignal(object, object, object)
 
     def __init__(self):
@@ -431,7 +431,7 @@ class BoardImageWidget(preview_dialog.ImagePreview):
         event.accept()
 
 
-class BoardWindow(preview_dialog.PreviewWindow):
+class BoardWindow(camera.preview_dialog.PreviewWindow):
     def __init__(self, source, sender, *, settings_path, title="Board"):
         super().__init__(title, settings_path, image=BoardImageWidget(), source=source)
         self.board_observation = BoardObservation()
@@ -442,11 +442,11 @@ class BoardWindow(preview_dialog.PreviewWindow):
         self.piece_tracker = PieceTracker()
         self.piece_detection_settings_at_tracking = None
         self.window_title = title
-        self.calibration = camera_calibration.CameraModel()
+        self.calibration = camera.camera_calibration.CameraModel()
         self.sender = sender
         tilt_error = self.sender.request_tilt_ranges(TILT_TABLE_HEIGHTS)
         self.detectors = load_detectors()
-        self.mapper = camera_mapping.BoardMapping(BOARD_YAML)
+        self.mapper = camera.camera_mapping.BoardMapping(BOARD_YAML)
         self.set_saved_offsets(load_joint_offsets())
         self.camera_model = None
         self.camera_size = None
@@ -465,18 +465,18 @@ class BoardWindow(preview_dialog.PreviewWindow):
         self.preview_dirty = False
         self.last_frame_timestamp = time.perf_counter()
         self.fps = 0.0
-        piece_settings = setup.piece_detection.default_settings()
+        piece_settings = camera.piece_detection.default_settings()
         piece_message = "Using default piece settings."
-        if setup.piece_detection.SETTINGS_FILE.exists():
+        if camera.piece_detection.SETTINGS_FILE.exists():
             try:
-                piece_settings = setup.piece_detection.load_settings(setup.piece_detection.SETTINGS_FILE)
+                piece_settings = camera.piece_detection.load_settings(camera.piece_detection.SETTINGS_FILE)
                 piece_message = "Loaded saved piece settings."
             except (OSError, ValueError) as error:
                 piece_message = f"Could not load piece settings; using defaults: {error}"
         self._piece_settings = {**piece_settings,
-                                **setup.piece_detection.normalize_display_settings(display_state)}
+                                **camera.piece_detection.normalize_display_settings(display_state)}
         ready_message = self.create_controls(piece_settings, piece_message, display_state)
-        self.motion_safety_controls = motion_safety_controls.MotionSafetyControls(self.sender, self)
+        self.motion_safety_controls = robot.motion_safety_controls.MotionSafetyControls(self.sender, self)
         self.motion_safety_controls.message.connect(self.statusBar().showMessage)
         self.controls_layout.addWidget(self.motion_safety_controls)
         self.create_menus()
@@ -538,7 +538,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
                 return tuple(float(value) for value in piece.center)
 
         identifiers = {}
-        for color in setup.piece_detection.COLORS:
+        for color in camera.piece_detection.COLORS:
             pieces = sorted((piece for piece in self.board_observation.tracked_pieces if piece.color == color), key=field_order)
             identifiers.update({id(piece): index + 1 for index, piece in enumerate(pieces)})
         return identifiers
@@ -554,7 +554,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
             for piece in self.board_observation.tracked_pieces:
                 identifier = identifiers.get(id(piece))
                 if identifier is not None:
-                    preview_dialog.draw_label(preview, f"{piece.color[0].lower()}{identifier}", piece.center + [12, -12])
+                    camera.preview_dialog.draw_label(preview, f"{piece.color[0].lower()}{identifier}", piece.center + [12, -12])
             return preview
         else:  # Piece labels are disabled or there are no observed pieces.
             return frame
@@ -578,7 +578,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
                 else:  # Surrounding pieces use their own table tilt.
                     piece_tilt_degrees = self.sender.choose_tilt_degrees([
                         (pickup_position_m, TILT_TABLE_HEIGHTS[0])])
-                joint_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
+                joint_offsets_degrees = numpy.round(robot.joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
                 snapshot.append((piece, joint_offsets_degrees, piece_tilt_degrees))
         if not snapshot or snapshot[0][0] is not selected:
             raise ValueError("The selected piece needs a valid world position.")
@@ -606,7 +606,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
         self.update_menu_state()
 
     def set_saved_offsets(self, records):
-        self.offset_mapping = joint_offsets.OffsetMap(records, FIELD_POSITIONS)
+        self.offset_mapping = robot.joint_offsets.OffsetMap(records, FIELD_POSITIONS)
         self.saved_offsets = records
         self.preview_dirty = True
 
@@ -625,7 +625,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
             self.piece_tracker.reset()
             enabled_colors = (isolated_group_selection["color"],)
         disappear_time_seconds = (
-            piece_settings["colors"][setup.piece_detection.COLORS[0]]["tracking_disappear_time_ms"] / 1000.0)
+            piece_settings["colors"][camera.piece_detection.COLORS[0]]["tracking_disappear_time_ms"] / 1000.0)
         tracked_piece_views = self.piece_tracker.update(
             detected_piece_views, observation_sequence=self.sequence,
             observation_timestamp=self.frame_received_timestamp,
@@ -657,9 +657,9 @@ class BoardWindow(preview_dialog.PreviewWindow):
             lifted_destination_tilt_degrees = self.sender.choose_tilt_degrees(
                 [(lifted_destination_position_m, TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
-            destination_offsets_degrees = numpy.round(joint_offsets.interpolate(destination_position_m, self.offset_mapping), 3)
+            destination_offsets_degrees = numpy.round(robot.joint_offsets.interpolate(destination_position_m, self.offset_mapping), 3)
             snapshot = self.piece_snapshot(piece, shared_grasp_tilt_degrees, pieces=pieces)
-            pickup_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
+            pickup_offsets_degrees = numpy.round(robot.joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
         except ValueError as error:
             raise ValueError(f"Cannot move piece: {error}.") from error
         return {
@@ -785,11 +785,11 @@ class BoardWindow(preview_dialog.PreviewWindow):
                     for piece in tracked_piece_views:
                         center_px = tuple(int(round(coordinate)) for coordinate in piece.center)
                         cv2.circle(preview, center_px, 9, (0, 0, 0), 4, cv2.LINE_AA)
-                        cv2.circle(preview, center_px, 9, setup.piece_detection.COLOR_BGR[piece.color], 2, cv2.LINE_AA)
+                        cv2.circle(preview, center_px, 9, camera.piece_detection.COLOR_BGR[piece.color], 2, cv2.LINE_AA)
                 self.draw_robot_overlay(preview, projection)
                 if self.show_fps:
                     crop_left_px, crop_top_px = self.frame_crop.origin_px
-                    preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
+                    camera.preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
                                               (crop_left_px + 10, crop_top_px + 30))
                 self.image.set_targets(tracked_piece_views, projection, markers, observation.field_centers_px)
                 self.show_frame(preview)
@@ -800,7 +800,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
                 preview = self.frame.copy()
                 if self.show_fps:
                     crop_left_px, crop_top_px = self.frame_crop.origin_px
-                    preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
+                    camera.preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
                                               (crop_left_px + 10, crop_top_px + 30))
                 self.show_frame(preview)
                 recognition_status = "Detection paused" if not self.recognition_enabled else "Waiting for a fresh frame"

@@ -6,8 +6,8 @@ import cv2
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-import image_sequence_browser
-import frame_crop
+import camera.image_sequence_browser
+import camera.frame_crop
 
 
 def choose_input_mode(camera_label):
@@ -55,7 +55,7 @@ class ImageCalibrationControls:
         offset_display_action = self.display_actions.get("show_joint_offsets")
         if offset_display_action is not None:
             offset_display_action.setShortcut(QtGui.QKeySequence())
-        self.image_browser = image_sequence_browser.ImageSequenceBrowser(
+        self.image_browser = camera.image_sequence_browser.ImageSequenceBrowser(
             image_directory, first_images_only=first_images_only,
             saved_state=self.saved_settings.get("image_browser", {}), parent=self)
         self.image_browser.selection_changed.connect(self.select_saved_image)
@@ -82,7 +82,7 @@ class ImageCalibrationControls:
         self.reset_image_detection()
         if image_path is not None:
             try:
-                selected_frame, saved_crop_geometry = frame_crop.load_image(image_path)
+                selected_frame, saved_crop_geometry = camera.frame_crop.load_image(image_path)
                 if saved_crop_geometry is not None:
                     self.frame_crop.restore(saved_crop_geometry)
                 self.frame = selected_frame

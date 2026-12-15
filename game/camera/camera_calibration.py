@@ -7,10 +7,10 @@ import tempfile
 
 import numpy
 
-import preview_dialog
+import camera.preview_dialog
 
 
-CALIBRATION_FILE = pathlib.Path(__file__).resolve().parent / "setup" / "camera_calibration.json"
+CALIBRATION_FILE = pathlib.Path(__file__).resolve().parents[1] / "config" / "camera_calibration.json"
 
 
 def save(data, path=None):
@@ -61,5 +61,5 @@ class CameraModel:
             scaled_camera_matrix[1, 2] = (self.matrix[1, 2] + 0.5) * image_scale_xy[1] - 0.5
             camera_model = scaled_camera_matrix, self.distortion.copy()
         else:  # No saved calibration is available; estimate pinhole intrinsics.
-            camera_model = preview_dialog.approximate_camera_model(image_size)
+            camera_model = camera.preview_dialog.approximate_camera_model(image_size)
         return camera_model

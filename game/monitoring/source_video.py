@@ -8,11 +8,11 @@ import time
 
 import cv2
 
-import monitor_video
-import recording_paths
+import monitoring.monitor_video
+import monitoring.recording_paths
 
 
-class DiceCheckImageWriter(monitor_video.FrameWorker):
+class DiceCheckImageWriter(monitoring.monitor_video.FrameWorker):
     """Save a raw die-only image in its accepted dice-value folder."""
 
     def __init__(self, recording_directory, snapshot_frame, dice_value, parent=None):
@@ -46,7 +46,7 @@ class DiceCheckImageWriter(monitor_video.FrameWorker):
             self.failed.emit(f"Dice check image: {error}")
 
 
-class TrainingImageRecorder(monitor_video.FrameWorker):
+class TrainingImageRecorder(monitoring.monitor_video.FrameWorker):
     """Save cropped camera frames for one game phase in a timestamped directory."""
 
     def __init__(self, recording_directory, recording_start_timestamp, camera_source, parent=None,
@@ -125,19 +125,19 @@ class TrainingImageRecorder(monitor_video.FrameWorker):
                     if (capture_timestamp + 1e-9 >= next_frame_timestamp
                             and (self.recording_end_timestamp is None or capture_timestamp < self.recording_end_timestamp)):
                         if self.save_training_frame(camera_frame.image):
-                            next_frame_timestamp = capture_timestamp + 1 / monitor_video.VIDEO_FPS
+                            next_frame_timestamp = capture_timestamp + 1 / monitoring.monitor_video.VIDEO_FPS
                 self.msleep(5)
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.failed.emit(f"{self.camera_name.capitalize()} training images during {self.activity_description}: {error}")
 
 
-class SourceVideoRecorder(monitor_video.FrameWorker):
+class SourceVideoRecorder(monitoring.monitor_video.FrameWorker):
     def __init__(self, recording_path, recording_start_timestamp, camera_source, camera_name, parent=None):
         super().__init__(parent)
         if camera_name not in ("board", "dice"):
             raise ValueError("Source recordings must identify the board or dice camera.")
-        self.video_path = recording_paths.resolve_camera_video_path(recording_path, camera_name)
-        self.frame_index_path = recording_paths.resolve_camera_frame_index_path(recording_path, camera_name)
+        self.video_path = monitoring.recording_paths.resolve_camera_video_path(recording_path, camera_name)
+        self.frame_index_path = monitoring.recording_paths.resolve_camera_frame_index_path(recording_path, camera_name)
         self.recording_start_timestamp = recording_start_timestamp
         self.camera_source = camera_source
         self.camera_name = camera_name
@@ -157,7 +157,7 @@ class SourceVideoRecorder(monitor_video.FrameWorker):
                 part_number = 1
                 part_frame_counter = 0
                 part_start_timestamp = None
-                maximum_part_frames = max(1, int(monitor_video.VIDEO_PART_DURATION_SECONDS * monitor_video.VIDEO_FPS))
+                maximum_part_frames = max(1, int(monitoring.monitor_video.VIDEO_PART_DURATION_SECONDS * monitoring.monitor_video.VIDEO_FPS))
                 recording_size_px = None
                 next_frame_timestamp = self.recording_start_timestamp
                 last_recorded_frame_timestamp = None
@@ -181,18 +181,18 @@ class SourceVideoRecorder(monitor_video.FrameWorker):
                                 raise OSError(f"The {self.camera_name} camera resolution changed during recording.")
                             if (video_writer is not None
                                     and (part_frame_counter >= maximum_part_frames
-                                         or capture_timestamp - part_start_timestamp >= monitor_video.VIDEO_PART_DURATION_SECONDS)):
+                                         or capture_timestamp - part_start_timestamp >= monitoring.monitor_video.VIDEO_PART_DURATION_SECONDS)):
                                 video_writer.release()
                                 video_writer = None
                                 part_number += 1
                                 part_frame_counter = 0
                                 index_file.flush()
                             if video_writer is None:
-                                part_path = monitor_video.video_part_path(self.video_path, part_number)
+                                part_path = monitoring.monitor_video.video_part_path(self.video_path, part_number)
                                 if part_path.exists():
                                     raise FileExistsError(f"Camera recording already exists: {part_path.name}")
                                 video_writer = cv2.VideoWriter(
-                                    str(part_path), cv2.VideoWriter_fourcc(*"mp4v"), monitor_video.VIDEO_FPS,
+                                    str(part_path), cv2.VideoWriter_fourcc(*"mp4v"), monitoring.monitor_video.VIDEO_FPS,
                                     frame_size_px)
                                 if not video_writer.isOpened():
                                     raise OSError(f"Cannot create the {self.camera_name} camera video recording.")
@@ -206,7 +206,7 @@ class SourceVideoRecorder(monitor_video.FrameWorker):
                             frame_index += 1
                             part_frame_counter += 1
                             last_recorded_frame_timestamp = capture_timestamp
-                            next_frame_timestamp = capture_timestamp + 1 / monitor_video.VIDEO_FPS
+                            next_frame_timestamp = capture_timestamp + 1 / monitoring.monitor_video.VIDEO_FPS
                     if time.monotonic() - last_flush_timestamp >= 1.0:
                         index_file.flush()
                         last_flush_timestamp = time.monotonic()

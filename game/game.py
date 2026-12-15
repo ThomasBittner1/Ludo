@@ -18,26 +18,26 @@ import scipy.optimize
 from PyQt5 import QtCore
 from PyQt5 import QtWidgets
 
-import board_window
-import dice_window
+import camera.board_window
+import camera.dice_window
 import helpers
 from helpers import has_no_value
 from helpers import has_value
-import joint_offsets
+import robot.joint_offsets
 import monitor
-import preview_dialog
-import recording_paths
-import ros_scene
-import setup.piece_detection
-import source_video
+import camera.preview_dialog
+import monitoring.recording_paths
+import robot.ros_scene
+import camera.piece_detection
+import monitoring.source_video
 
 # Share the standalone LCD transport and background worker with the game.
 sys.path.append(str(pathlib.Path(__file__).resolve().parents[1] / "arduino_lcd"))
 import lcd_worker
 
 
-BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_board_game_preview.json"
-DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_game_preview.json"
+BOARD_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_board_game_preview.json"
+DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_dice_game_preview.json"
 PIECES_PER_COLOR = 4
 MOVE_PIECE_OUT_OF_HOME_WHEN_NO_PIECES_OUT = True
 FIX_PIECE_THRESHOLD_MM = 8.0
@@ -95,7 +95,7 @@ class PieceMovePreparationError(ValueError):
         self.failed_move_index = failed_move_index
 
 
-class GameWindow(board_window.BoardWindow):
+class GameWindow(camera.board_window.BoardWindow):
     def __init__(self, *args, dice_window, **kwargs):
         self.piece_fields_by_color = {
             "yellow": [-1, -1, -1, -1],
@@ -167,10 +167,10 @@ class GameWindow(board_window.BoardWindow):
         self.dice_roll_image_recorder = None
         self.piece_move_image_recorder = None
         self.source_recorders = [
-            source_video.SourceVideoRecorder(
+            monitoring.source_video.SourceVideoRecorder(
                 session_log_path, self.session_log_recorder.recording_start_timestamp,
                 self.source.capture, "board", self),
-            source_video.SourceVideoRecorder(
+            monitoring.source_video.SourceVideoRecorder(
                 session_log_path, self.session_log_recorder.recording_start_timestamp,
                 self.dice_window.source.capture, "dice", self),
         ]
@@ -346,8 +346,8 @@ class GameWindow(board_window.BoardWindow):
             self.lcd_display.submit("reveal_text", (("", "resetting game.."), 1, None))
 
     def start_dice_roll_image_recording(self):
-        recorder = source_video.TrainingImageRecorder(
-            recording_paths.CLEAR_BOARD_IMAGES_DIRECTORY, time.monotonic(), self.source.capture, self,
+        recorder = monitoring.source_video.TrainingImageRecorder(
+            monitoring.recording_paths.CLEAR_BOARD_IMAGES_DIRECTORY, time.monotonic(), self.source.capture, self,
             camera_name="board", activity_description="dice rolling", crop_snapshot_provider=self.frame_crop.snapshot)
         self.dice_roll_image_recorder = recorder
         self.source_recorders.append(recorder)
@@ -370,8 +370,8 @@ class GameWindow(board_window.BoardWindow):
         recorder.deleteLater()
 
     def start_piece_move_image_recording(self):
-        recorder = source_video.TrainingImageRecorder(
-            recording_paths.CLEAR_DICE_IMAGES_DIRECTORY, time.monotonic(), self.dice_window.source.capture, self,
+        recorder = monitoring.source_video.TrainingImageRecorder(
+            monitoring.recording_paths.CLEAR_DICE_IMAGES_DIRECTORY, time.monotonic(), self.dice_window.source.capture, self,
             camera_name="dice", activity_description="piece movement",
             crop_snapshot_provider=self.dice_window.frame_crop.snapshot, maximum_duration_seconds=3.0)
         self.piece_move_image_recorder = recorder
@@ -398,8 +398,8 @@ class GameWindow(board_window.BoardWindow):
         try:
             snapshot_frame = self.dice_window.dice_detector.crop_dice_image()
             if has_value(snapshot_frame):
-                image_writer = source_video.DiceCheckImageWriter(
-                    recording_paths.DICE_CHECKS_DIRECTORY, snapshot_frame, dice_value, self)
+                image_writer = monitoring.source_video.DiceCheckImageWriter(
+                    monitoring.recording_paths.DICE_CHECKS_DIRECTORY, snapshot_frame, dice_value, self)
                 self.source_recorders.append(image_writer)
                 image_writer.message.connect(self.append_service_message)
                 image_writer.failed.connect(self.append_service_message)
@@ -486,7 +486,7 @@ class GameWindow(board_window.BoardWindow):
         observed_fields_by_color = None
         if (self.piece_detection_enabled and self.recognition_enabled and has_value(self.frame)
                 and helpers.is_timestamp_recent(
-                    self.board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)):
+                    self.board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)):
             pieces = [piece for piece in self.board_observation.tracked_pieces if piece.color in self.piece_fields_by_color]
             if all(sum(piece.color == color for piece in pieces) <= PIECES_PER_COLOR
                    for color in self.piece_fields_by_color):
@@ -495,7 +495,7 @@ class GameWindow(board_window.BoardWindow):
                     if pieces:
                         observed_piece_positions_xy = numpy.asarray([piece.board_position[:2] for piece in pieces])
                         field_distances_m = numpy.linalg.norm(
-                            observed_piece_positions_xy[:, None, :] - board_window.FIELD_POSITIONS[None, :, :2], axis=2)
+                            observed_piece_positions_xy[:, None, :] - camera.board_window.FIELD_POSITIONS[None, :, :2], axis=2)
                         piece_indices, assigned_field_indices = scipy.optimize.linear_sum_assignment(field_distances_m)
                         for piece_index, field_index in zip(piece_indices, assigned_field_indices):
                             observed_fields_by_color[pieces[piece_index].color].append(int(field_index))
@@ -593,7 +593,7 @@ class GameWindow(board_window.BoardWindow):
                 if piece_indices:
                     observed_positions_xy = numpy.asarray(
                         [observed_pieces[color, index].board_position[:2] for index in piece_indices])
-                    target_positions_xy = board_window.FIELD_POSITIONS[free_home_fields, :2]
+                    target_positions_xy = camera.board_window.FIELD_POSITIONS[free_home_fields, :2]
                     distances_m = numpy.linalg.norm(
                         observed_positions_xy[:, None, :] - target_positions_xy[None, :, :], axis=2)
                     assigned_piece_indices, assigned_target_indices = scipy.optimize.linear_sum_assignment(distances_m)
@@ -727,7 +727,7 @@ class GameWindow(board_window.BoardWindow):
                 if self.state is State.not_initialized:
                     if (has_value(self.sender.tilt_range_tables)
                             and helpers.is_timestamp_recent(
-                                self.board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)):
+                                self.board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)):
                         self.initialize()
                 elif self.state in (State.fixing_pieces, State.resetting_game) and self.piece_correction_active:
                     self.handle_queued_piece_moves()
@@ -755,7 +755,7 @@ class GameWindow(board_window.BoardWindow):
                 and dice_window.recognition_enabled and dice_window.recognition_sequence == dice_window.sequence
                 and has_value(dice_window.frame) and dice_window.dice_detector.frame is dice_window.frame
                 and helpers.is_timestamp_recent(
-                    dice_window.recognition_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS))
+                    dice_window.recognition_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS))
 
     def discard_piece_plans(self):
         try:
@@ -811,7 +811,7 @@ class GameWindow(board_window.BoardWindow):
                     dice_position_m = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
                     if has_value(dice_position_m):
                         joint_offsets_degrees = numpy.round(
-                            joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
+                            robot.joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
                         self.request_dice_plan(dice_position_m, joint_offsets_degrees, planned_in_advance=True, player=player)
                         dice_plan_requested = True
             except Exception as error:
@@ -907,7 +907,7 @@ class GameWindow(board_window.BoardWindow):
                     dice_position_m = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
                     if has_value(dice_position_m):
                         joint_offsets_degrees = numpy.round(
-                            joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
+                            robot.joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
                         plan_response = self.get_dice_roll_plan(dice_position_m, joint_offsets_degrees)
                         if has_value(plan_response):
                             operation_result_counter = self.sender.operation_result_counter
@@ -1133,7 +1133,7 @@ class GameWindow(board_window.BoardWindow):
             move_descriptions.append(description)
             # The next move observes the predicted placement, without changing camera data.
             predicted_pieces[color, index] = dataclasses.replace(
-                piece, board_position=board_window.FIELD_POSITIONS[destination].copy())
+                piece, board_position=camera.board_window.FIELD_POSITIONS[destination].copy())
         # Board tuples update the model; message objects go unchanged to the service.
         return {"game_moves": game_moves, "move_messages": move_messages,
                 "description": "; then ".join(move_descriptions) or "No legal move"}
@@ -1199,7 +1199,7 @@ class GameWindow(board_window.BoardWindow):
         observed_pieces = None
         observed_fields_by_color = None
         if (self.piece_detection_enabled
-                and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)):
+                and helpers.is_timestamp_recent(board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)):
             observed_fields_by_color = self.assign_observed_pieces_to_fields()
         if (has_value(observed_fields_by_color) and all(
                 set(observed_fields_by_color[color]) == set(field_indices)
@@ -1240,7 +1240,7 @@ class GameWindow(board_window.BoardWindow):
         for color, field_indices in self.piece_fields_by_color.items():
             pieces = [piece for piece in self.board_observation.tracked_pieces if piece.color == color]
             known_piece_indices = [index for index, field in enumerate(field_indices)
-                                   if 0 <= field < len(board_window.FIELD_POSITIONS)]
+                                   if 0 <= field < len(camera.board_window.FIELD_POSITIONS)]
             pieces_with_valid_positions = [
                 (piece, numpy.asarray(piece.board_position, dtype=float)) for piece in pieces
                 if has_value(piece.board_position)
@@ -1251,7 +1251,7 @@ class GameWindow(board_window.BoardWindow):
             ]
             if known_piece_indices and pieces_with_valid_positions:
                 observed_piece_positions = numpy.asarray([position[:2] for _piece, position in pieces_with_valid_positions])
-                target_field_positions_xy = board_window.FIELD_POSITIONS[
+                target_field_positions_xy = camera.board_window.FIELD_POSITIONS[
                     [field_indices[index] for index in known_piece_indices], :2]
                 distances = numpy.linalg.norm(
                     observed_piece_positions[:, None, :] - target_field_positions_xy[None, :, :], axis=2)
@@ -1277,7 +1277,7 @@ class GameWindow(board_window.BoardWindow):
         if len(pieces) == len(known_piece_indices) and not any(has_no_value(piece.board_position) for piece in pieces):
             observed_piece_positions = numpy.asarray([piece.board_position for piece in pieces], dtype=float)
             if observed_piece_positions.shape == (len(pieces), 3) and numpy.isfinite(observed_piece_positions).all():
-                target_field_positions_xy = board_window.FIELD_POSITIONS[
+                target_field_positions_xy = camera.board_window.FIELD_POSITIONS[
                     [self.piece_fields_by_color[color][piece_index] for piece_index in known_piece_indices], :2]
                 distances = numpy.linalg.norm(
                     observed_piece_positions[:, None, :2] - target_field_positions_xy[None, :, :], axis=2)
@@ -1321,7 +1321,7 @@ class GameWindow(board_window.BoardWindow):
                 board_observation_received_timestamp = self.board_observation_received_timestamp
                 if (has_value(board_observation_received_timestamp)
                         and board_observation_received_timestamp > self.board_observation_cutoff_timestamp
-                        and helpers.is_timestamp_recent(board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)
+                        and helpers.is_timestamp_recent(board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)
                         and self.observation_sequence > self.last_checked_observation_sequence
                         and has_no_value(self.sender.pending_operation_future)):
                     self.last_checked_observation_sequence = self.observation_sequence
@@ -1346,7 +1346,7 @@ class GameWindow(board_window.BoardWindow):
         fields_verified = False
         if (not self.paused and self.piece_detection_enabled
                 and helpers.is_timestamp_recent(
-                    self.board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)
+                    self.board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)
                 and has_no_value(self.sender.pending_operation_future)):
             observed_fields_by_color = self.assign_observed_pieces_to_fields()
             if has_value(observed_fields_by_color):
@@ -1455,7 +1455,7 @@ class GameWindow(board_window.BoardWindow):
         observed_pieces = None
         if (not self.paused and self.piece_detection_enabled
                 and helpers.is_timestamp_recent(
-                    self.board_observation_received_timestamp, preview_dialog.MAX_FRAME_AGE_SECONDS)
+                    self.board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)
                 and self.board_observation_received_timestamp > self.board_observation_cutoff_timestamp
                 and self.observation_sequence > self.last_checked_observation_sequence
                 and has_no_value(self.sender.pending_operation_future)):
@@ -1657,7 +1657,7 @@ class GameWindow(board_window.BoardWindow):
                         observed_piece_positions = numpy.asarray([piece.board_position for piece in pieces], dtype=float)
                         if (observed_piece_positions.shape == (len(pieces), 3)
                                 and numpy.isfinite(observed_piece_positions).all()):
-                            target_field_positions_xy = board_window.FIELD_POSITIONS[known_field_indices, :2]
+                            target_field_positions_xy = camera.board_window.FIELD_POSITIONS[known_field_indices, :2]
                             distances = numpy.linalg.norm(
                                 observed_piece_positions[:, None, :2] - target_field_positions_xy[None, :, :], axis=2)
                             piece_indices, target_indices = scipy.optimize.linear_sum_assignment(distances)
@@ -1686,7 +1686,7 @@ class GameWindow(board_window.BoardWindow):
         for (color, index), piece in observed_pieces.items():
             field_index = self.piece_fields_by_color[color][index]
             distance_mm = float(numpy.linalg.norm(
-                piece.board_position[:2] - board_window.FIELD_POSITIONS[field_index, :2])) * 1000
+                piece.board_position[:2] - camera.board_window.FIELD_POSITIONS[field_index, :2])) * 1000
             if distance_mm > FIX_PIECE_THRESHOLD_MM:
                 distances_mm_by_target[color, index, field_index] = distance_mm
         correction_targets = [target for target in pending_targets or () if target in distances_mm_by_target]
@@ -1752,7 +1752,7 @@ class GameWindow(board_window.BoardWindow):
                         # Fixed-point drawing preserves the half-pixel radius.
                         point = tuple(numpy.rint(fields[field_index] * 2).astype(int))
                         cv2.circle(result, point, round(MODEL_CIRCLE_RADIUS_PX * 2),
-                                   setup.piece_detection.COLOR_BGR[color], 2, cv2.LINE_AA, shift=1)
+                                   camera.piece_detection.COLOR_BGR[color], 2, cv2.LINE_AA, shift=1)
         return result
 
     def stop_source_recording(self):
@@ -1796,13 +1796,13 @@ class GameWindow(board_window.BoardWindow):
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    app = preview_dialog.create_application()
+    app = camera.preview_dialog.create_application()
     with contextlib.ExitStack() as cleanup:
-        board_source = cleanup.enter_context(preview_dialog.VideoSource(board_window.CAMERA_URL))
-        dice_source = cleanup.enter_context(preview_dialog.VideoSource(dice_window.CAMERA_URL))
-        sender = ros_scene.PieceSender()
+        board_source = cleanup.enter_context(camera.preview_dialog.VideoSource(camera.board_window.CAMERA_URL))
+        dice_source = cleanup.enter_context(camera.preview_dialog.VideoSource(camera.dice_window.CAMERA_URL))
+        sender = robot.ros_scene.PieceSender()
         cleanup.callback(sender.close)
-        dice_camera_window = dice_window.DiceWindow(
+        dice_camera_window = camera.dice_window.DiceWindow(
             dice_source, settings_path=DICE_PREVIEW_JSON, title="Dice")
         cleanup.callback(dice_camera_window.close)
         dice_camera_window.closed.connect(dice_source.close)

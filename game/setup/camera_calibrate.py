@@ -16,13 +16,13 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-import camera_calibration
-import dice_window
-import preview_dialog
+import camera.camera_calibration
+import camera.dice_window
+import camera.preview_dialog
 
 
 MIN_VIEWS = 10
-PREVIEW_JSON = pathlib.Path(__file__).with_name("_camera_calibration_preview.json")
+PREVIEW_JSON = pathlib.Path(__file__).resolve().parents[1] / "config" / "_camera_calibration_preview.json"
 
 
 def find_corners(frame, pattern_size):
@@ -59,7 +59,7 @@ def calibrate_views(views, image_size, pattern_size, square_mm):
             "pattern_size": list(pattern_size), "square_size_mm": square_mm, "view_count": len(views)}
 
 
-class CalibrationWindow(preview_dialog.PreviewWindow):
+class CalibrationWindow(camera.preview_dialog.PreviewWindow):
     def __init__(self, source):
         super().__init__("Camera calibration", PREVIEW_JSON)
         self.source = source
@@ -129,7 +129,7 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
     def capture(self):
         if self.calibration_future is None:
             if (self.corners is not None and
-                    time.monotonic() - self.last_frame_received_timestamp <= preview_dialog.MAX_FRAME_AGE_SECONDS):
+                    time.monotonic() - self.last_frame_received_timestamp <= camera.preview_dialog.MAX_FRAME_AGE_SECONDS):
                 is_distinct_view = not any(
                     min(float(numpy.sqrt(numpy.mean(numpy.sum((self.corners - view[::step]) ** 2, axis=2))))
                         for step in (1, -1)) < 10 * min(self.image_size) / 1080
@@ -175,15 +175,15 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
                     self.show_frame(preview)
                     self.setWindowTitle("Camera calibration | " + ("Board detected" if self.corners is not None else "Searching for board"))
                 else:  # There is no new camera frame; discard stale detections.
-                    if time.monotonic() - self.last_frame_received_timestamp > preview_dialog.MAX_FRAME_AGE_SECONDS:
+                    if time.monotonic() - self.last_frame_received_timestamp > camera.preview_dialog.MAX_FRAME_AGE_SECONDS:
                         self.corners = None
             else:  # A calibration is running; handle its result when ready.
                 if self.calibration_future.done():
                     completed_calibration_future, self.calibration_future = self.calibration_future, None
                     calibration_result = completed_calibration_future.result()
-                    camera_calibration.save(calibration_result)
+                    camera.camera_calibration.save(calibration_result)
                     self.calibration_status_label.setText(
-                        f"Saved {camera_calibration.CALIBRATION_FILE.name} | {len(self.captured_views)} views | "
+                        f"Saved {camera.camera_calibration.CALIBRATION_FILE.name} | {len(self.captured_views)} views | "
                         f"RMS: {calibration_result['rms_reprojection_error']:.3f} px | "
                         f"Worst view: {max(calibration_result['per_view_errors']):.3f} px. Restart Dice/Game to load it.")
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
@@ -198,8 +198,8 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    application = preview_dialog.create_application()
-    with preview_dialog.VideoSource(dice_window.CAMERA_URL) as source:
+    application = camera.preview_dialog.create_application()
+    with camera.preview_dialog.VideoSource(camera.dice_window.CAMERA_URL) as source:
         window = CalibrationWindow(source)
         window.show()
         return application.exec_()

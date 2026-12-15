@@ -55,7 +55,7 @@ add_executable(ludo_player_node src/ludo_player_node.cpp src/scene.cpp src/bowl_
   src/transfer_floor.cpp src/robot_motion.cpp src/motion_safety.cpp src/arm_kinematics.cpp src/robot_services.cpp)
 target_include_directories(ludo_player_node PRIVATE include)
 target_compile_definitions(ludo_player_node PRIVATE
-  LUDO_BOWL_YAML="${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/bowl.yaml")
+  LUDO_BOWL_YAML="${CMAKE_CURRENT_SOURCE_DIR}/../../game/config/bowl.yaml")
 target_compile_features(ludo_player_node PUBLIC cxx_std_17)
 target_compile_options(ludo_player_node PRIVATE -Wall -Wextra -Wpedantic)
 ament_target_dependencies(ludo_player_node moveit_ros_planning_interface moveit_core moveit_task_constructor_core
@@ -65,7 +65,7 @@ install(TARGETS ludo_player_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/runtime_dependency_prefixes.yaml"
   DESTINATION share/${PROJECT_NAME}/config)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../game/setup/bowl.yaml"
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../game/config/bowl.yaml"
   DESTINATION share/${PROJECT_NAME}/config)
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()

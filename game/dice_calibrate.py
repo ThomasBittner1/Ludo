@@ -16,21 +16,21 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-import bowl_widget
-import calibration_images
-import dice_window
-import dice_detection
-import joint_offsets
-import motion_safety_controls
-import preview_dialog
-import recording_paths
-import ros_scene
+import camera.bowl_widget
+import camera.calibration_images
+import camera.dice_window
+import camera.dice_detection
+import robot.joint_offsets
+import robot.motion_safety_controls
+import camera.preview_dialog
+import monitoring.recording_paths
+import robot.ros_scene
 import helpers
 
 
-DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_preview.json"
+DICE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_dice_preview.json"
 OFFSET_MATCH_DISTANCE = 0.010  # Replace a saved calibration within 1 cm.
-IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_images_preview.json"
+IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "config" / "_dice_images_preview.json"
 
 
 class _DetectionImageWidget(QtWidgets.QLabel):
@@ -178,16 +178,16 @@ class DiceDetectionControls(QtCore.QObject):
         self.windows[self.GRAY_WINDOW].show_image(grayscale_image)
 
 
-class DiceCalibrationWindow(dice_window.DiceWindow):
+class DiceCalibrationWindow(camera.dice_window.DiceWindow):
     def __init__(self, source, sender=None, *, settings_path=DICE_PREVIEW_JSON, title="Dice"):
-        self.sender = sender if sender is not None else ros_scene.PieceSender()
+        self.sender = sender if sender is not None else robot.ros_scene.PieceSender()
         super().__init__(source, settings_path=settings_path, title=title)
 
     def create_image(self, bowl):
-        return bowl_widget.BowlImageWidget(dice_window.BOWL_YAML, bowl, editable=True)
+        return camera.bowl_widget.BowlImageWidget(camera.dice_window.BOWL_YAML, bowl, editable=True)
 
     def create_controls(self):
-        self.motion_safety_controls = motion_safety_controls.MotionSafetyControls(self.sender, self)
+        self.motion_safety_controls = robot.motion_safety_controls.MotionSafetyControls(self.sender, self)
         self.motion_safety_controls.message.connect(self.show_robot_message)
         self.controls_layout.addWidget(self.motion_safety_controls)
         self.preview_only = len(self.image.circles["bowl_tip"]) != 4
@@ -222,7 +222,7 @@ class DiceCalibrationWindow(dice_window.DiceWindow):
         self.offset_window = QtWidgets.QDialog(self)
         self.offset_window.setWindowTitle("Joint offsets")
         self.offset_window.resize(460, 250)
-        self.offset_controls = joint_offsets.JointOffsetControls(
+        self.offset_controls = robot.joint_offsets.JointOffsetControls(
             self.sender, tilt_degrees_for_position=lambda _position: 0.0,
             is_menu_open=lambda: self.menu_open, parent=self.offset_window)
         self.offset_controls.message.connect(self.show_robot_message)
@@ -261,13 +261,13 @@ class DiceCalibrationWindow(dice_window.DiceWindow):
     def save_calibration(self):
         try:
             settings = {"hough": dict(self.dice_detector.settings)}
-            temporary_path = dice_window.DICE_CALIBRATION_JSON.with_suffix(".json.tmp")
+            temporary_path = camera.dice_window.DICE_CALIBRATION_JSON.with_suffix(".json.tmp")
             temporary_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-            temporary_path.replace(dice_window.DICE_CALIBRATION_JSON)
+            temporary_path.replace(camera.dice_window.DICE_CALIBRATION_JSON)
         except (OSError, ValueError) as error:
             self.show_robot_message(f"Cannot save dice calibration: {error}")
         else:  # The calibration sliders were saved successfully.
-            self.show_robot_message(f"Saved sliders to {dice_window.DICE_CALIBRATION_JSON.name}.")
+            self.show_robot_message(f"Saved sliders to {camera.dice_window.DICE_CALIBRATION_JSON.name}.")
 
     def create_menus(self):
         self.create_file_menu()
@@ -298,7 +298,7 @@ class DiceCalibrationWindow(dice_window.DiceWindow):
         self.home_action = actions_menu.addAction("Home")
         self.home_action.setEnabled(not self.preview_only)
         self.home_action.triggered.connect(self.go_home)
-        for pose_name in ros_scene.GRIPPER_POSE_NAMES:
+        for pose_name in robot.ros_scene.GRIPPER_POSE_NAMES:
             action = actions_menu.addAction(f"gripper_{pose_name}")
             action.setEnabled(not self.preview_only)
             action.triggered.connect(lambda _checked=False, pose_name=pose_name:
@@ -362,10 +362,10 @@ class DiceCalibrationWindow(dice_window.DiceWindow):
         if persist:
             if not isinstance(records, list):
                 raise ValueError("Expected a list of position and joint_offsets_deg records.")
-            joint_offsets.OffsetMap(records)
-            bowl_configuration = helpers.load_yaml(dice_window.BOWL_YAML)
+            robot.joint_offsets.OffsetMap(records)
+            bowl_configuration = helpers.load_yaml(camera.dice_window.BOWL_YAML)
             bowl_configuration["joint_offsets"] = records
-            helpers.save_yaml(dice_window.BOWL_YAML, bowl_configuration)
+            helpers.save_yaml(camera.dice_window.BOWL_YAML, bowl_configuration)
         super().set_saved_offsets(records)
 
     def offset_marker_at(self, image_position):
@@ -384,8 +384,8 @@ class DiceCalibrationWindow(dice_window.DiceWindow):
         if self.offset_controls.save_button.isEnabled():
             calibration_position_m = self.offset_controls.last_calibration_target_m
             try:
-                records = helpers.load_yaml(dice_window.BOWL_YAML).get("joint_offsets", [])
-                joint_offsets.OffsetMap(records)
+                records = helpers.load_yaml(camera.dice_window.BOWL_YAML).get("joint_offsets", [])
+                robot.joint_offsets.OffsetMap(records)
                 existing = None
                 if records:
                     distances = numpy.linalg.norm(
@@ -394,7 +394,7 @@ class DiceCalibrationWindow(dice_window.DiceWindow):
                     if distances[nearest_marker_index] <= OFFSET_MATCH_DISTANCE:
                         existing = nearest_marker_index
                 record = {"position": numpy.round(calibration_position_m, 5).tolist(),
-                          "joint_offsets_deg": dict(zip(joint_offsets.ARM_JOINTS, self.sender.confirmed_joint_offsets_degrees.tolist()))}
+                          "joint_offsets_deg": dict(zip(robot.joint_offsets.ARM_JOINTS, self.sender.confirmed_joint_offsets_degrees.tolist()))}
                 if existing is not None:
                     confirmation_answer = QtWidgets.QMessageBox.question(
                         self, "Overwrite offsets?", "Overwrite the saved offsets within 1 cm of this position?",
@@ -406,7 +406,7 @@ class DiceCalibrationWindow(dice_window.DiceWindow):
                 else:  # No saved marker is close enough; append a new record.
                     records.append(record)
                 self.set_saved_offsets(records, persist=True)
-                self.show_robot_message(f"Saved offsets to {dice_window.BOWL_YAML.name}.")
+                self.show_robot_message(f"Saved offsets to {camera.dice_window.BOWL_YAML.name}.")
             except (OSError, ValueError, TypeError, KeyError) as error:
                 self.show_robot_message(f"Could not save offsets: {error}")
         else:  # Wait for the requested robot position before saving.
@@ -414,7 +414,7 @@ class DiceCalibrationWindow(dice_window.DiceWindow):
 
     def delete_marker(self, record):
         try:
-            records = helpers.load_yaml(dice_window.BOWL_YAML).get("joint_offsets", [])
+            records = helpers.load_yaml(camera.dice_window.BOWL_YAML).get("joint_offsets", [])
             records.remove(record)
             self.set_saved_offsets(records, persist=True)
             self.show_robot_message("Deleted marker and its saved joint offsets.")
@@ -479,7 +479,7 @@ class DiceCalibrationWindow(dice_window.DiceWindow):
             if pickup_position_m is None:
                 self.robot_message = "Dice position unavailable: " + self.position_status
             else:  # The dice position is valid; request the roll.
-                joint_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
+                joint_offsets_degrees = numpy.round(robot.joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
                 self.robot_message = self.sender.roll_dice(pickup_position_m, joint_offsets_degrees=joint_offsets_degrees, move_to_pickup_only=move_to_pickup_only)
                 self.dice_detector.reset_tracking()
                 self.offset_controls.update_offsets()
@@ -533,7 +533,7 @@ class DiceCalibrationWindow(dice_window.DiceWindow):
         super().closeEvent(event)
 
 
-class StillImageDiceDetector(dice_detection.DiceDetector):
+class StillImageDiceDetector(camera.dice_detection.DiceDetector):
     """A still image has no motion history to wait for before displaying pips."""
 
     def update_blob_stability(self, blob_mask, observation_timestamp):
@@ -545,7 +545,7 @@ class StillImageDiceDetector(dice_detection.DiceDetector):
         self.center = observed_dice_center_px if 1 <= detected_dot_count <= 6 else None
 
 
-class ImageDiceCalibrationWindow(calibration_images.ImageCalibrationControls, DiceCalibrationWindow):
+class ImageDiceCalibrationWindow(camera.calibration_images.ImageCalibrationControls, DiceCalibrationWindow):
     """Dice calibration tools driven by independent saved stills."""
 
     def __init__(self, *args, **kwargs):
@@ -707,23 +707,23 @@ class ImageDiceCalibrationWindow(calibration_images.ImageCalibrationControls, Di
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    application = preview_dialog.create_application()
-    input_mode = calibration_images.choose_input_mode("Dice")
+    application = camera.preview_dialog.create_application()
+    input_mode = camera.calibration_images.choose_input_mode("Dice")
     exit_code = 0
     if input_mode is not None:
         with contextlib.ExitStack() as cleanup:
             if input_mode == "live":
-                source = cleanup.enter_context(preview_dialog.VideoSource(dice_window.CAMERA_URL))
-                sender = ros_scene.PieceSender()
+                source = cleanup.enter_context(camera.preview_dialog.VideoSource(camera.dice_window.CAMERA_URL))
+                sender = robot.ros_scene.PieceSender()
                 cleanup.callback(sender.close)
                 window = DiceCalibrationWindow(source, sender)
             else:  # Saved dice images share the browser and keep all detector controls available.
-                sender = ros_scene.PieceSender(connect_to_ros=False)
+                sender = robot.ros_scene.PieceSender(connect_to_ros=False)
                 cleanup.callback(sender.close)
                 window = ImageDiceCalibrationWindow(
-                    calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,
+                    camera.calibration_images.SavedImageSource(), sender, settings_path=IMAGE_PREVIEW_JSON,
                     title="Dice calibration — saved images",
-                    image_directory=recording_paths.CLEAR_DICE_IMAGES_DIRECTORY,
+                    image_directory=monitoring.recording_paths.CLEAR_DICE_IMAGES_DIRECTORY,
                     first_images_only=input_mode == "first")
             window.show()
             exit_code = application.exec_()

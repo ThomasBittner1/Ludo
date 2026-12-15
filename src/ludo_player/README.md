@@ -7,8 +7,8 @@ whose turn it is, reads the dice, chooses a piece move, requests robot plans,
 and waits for the robot to finish. Most of this happens inside `GameWindow`.
 
 `GameWindow` inherits camera and board-preview functionality from
-`board_window.BoardWindow`. It uses `dice_window` for dice observations and
-`sender`, a `ros_scene.PieceSender`, to communicate with the robot services.
+`camera.board_window.BoardWindow`. It uses `dice_window` for dice observations and
+`sender`, a `robot.ros_scene.PieceSender`, to communicate with the robot services.
 `main()` creates these objects and starts the Qt application event loop.
 
 Piece detection produces raw **Detected base centers**. The shared board
@@ -262,7 +262,7 @@ cancellations; background planning and tilt-table responses are handled
 separately. The counter check prevents an older result from being mistaken
 for the new operation's result.
 
-In `ros_scene.py`, `process_ros_events()` separates idle, completed, and
+In `game/robot/ros_scene.py`, `process_ros_events()` separates idle, completed, and
 timed-out operations. `process_completed_operation()` collects the service
 response and either starts execution after successful planning or publishes
 the operation's terminal result.
@@ -465,7 +465,7 @@ still queued in ROS; they expire after 30 minutes.
 `game/game.py` owns turn scheduling: initial homing, overlapping outcome
 planning with dice execution, selecting a candidate, cancelling unused work,
 preparing the next dice roll during piece execution, and waiting for successful
-completion before executing it. `game/ros_scene.py` transports those requests;
+completion before executing it. `game/robot/ros_scene.py` transports those requests;
 its manual controls retain single-motion plan-and-execute convenience.
 
 There is no exported snapshot, snapshot registry, or predecessor-plan lookup.

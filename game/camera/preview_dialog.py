@@ -21,7 +21,7 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-import frame_crop
+import camera.frame_crop
 
 LOG = logging.getLogger(__name__)
 CAMERA_USERNAME = "tbittner"
@@ -153,9 +153,9 @@ class IPhoneCamera:
     def __init__(self, url=None):
         if url is None:
             # Resolve the shared default lazily because dice_window imports this module.
-            import dice_window
+            import camera.dice_window
 
-            url = dice_window.CAMERA_URL
+            url = camera.dice_window.CAMERA_URL
         address = urllib.parse.urlsplit(url)
         if address.scheme not in ("http", "https") or not address.hostname or address.username is not None:
             raise ValueError("Use an HTTP(S) URL without credentials")
@@ -419,7 +419,7 @@ class PreviewWindow(QtWidgets.QMainWindow):
         super().__init__()
         self.setStatusBar(SelectableStatusBar(self))
         self.source = source
-        self.frame_crop = frame_crop.FixedFrameCrop()
+        self.frame_crop = camera.frame_crop.FixedFrameCrop()
         self.sequence = 0
         self.frame = None
         self.frame_received_timestamp = None
