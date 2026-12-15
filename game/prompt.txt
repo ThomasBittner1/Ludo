@@ -1,8 +1,2 @@
 
 
-
-in robot_services.cpp - CollisionReportingSceneStage is only for some messages, right? Might be too much
-complexity just for a message thing. Can you remove it and then clean up the functions accordingly?
-
-
-

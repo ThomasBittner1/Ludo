@@ -373,10 +373,6 @@ void Scene::update_bowl()
                                                              {tall_extension_color}))
             throw std::runtime_error("MoveIt rejected the bowl walls.");
         cached_bowl_geometry_yaml_ = bowl_geometry_yaml;
-        bowl_rim_outline_m_ = sample_bowl_circle(rim_corner_positions_m);
-        for (auto& point : bowl_rim_outline_m_)
-            point.z += BOWL_WALL_HEIGHT_OFFSET_M;
-        bowl_rim_outline_m_.push_back(bowl_rim_outline_m_.front());
         publish_environment_markers();
         RCLCPP_INFO(node_->get_logger(),
                     "Loaded vertical bowl walls from bowl_tip in %s: %.1f mm outward, %.1f mm inward.",
@@ -656,30 +652,20 @@ void Scene::clear_piece_transfer_workspace()
 void Scene::publish_environment_markers(const moveit_msgs::msg::Constraints* transfer_constraints)
 {
     visualization_msgs::msg::MarkerArray environment_markers;
-    // Outline the top of the taller bowl walls.
-    visualization_msgs::msg::Marker rim_marker;
-    rim_marker.header.frame_id = "world";
-    rim_marker.header.stamp = node_->now();
-    rim_marker.ns = "bowl_tip";
-    rim_marker.id = 0;
-    rim_marker.type = rim_marker.LINE_STRIP;
-    rim_marker.action = bowl_rim_outline_m_.empty() ? rim_marker.DELETE : rim_marker.ADD;
-    rim_marker.pose.orientation.w = 1.0;
-    rim_marker.scale.x = 0.002;
-    rim_marker.color.r = rim_marker.color.g = rim_marker.color.a = 1.0;
-    rim_marker.points = bowl_rim_outline_m_;
-    environment_markers.markers.push_back(rim_marker);
-    // Clear the old overlay from RViz instances that were already displaying it.
-    visualization_msgs::msg::Marker obsolete_bowl_overlay_marker;
-    obsolete_bowl_overlay_marker.header = rim_marker.header;
-    obsolete_bowl_overlay_marker.ns = "bowl_extension";
-    obsolete_bowl_overlay_marker.id = 0;
-    obsolete_bowl_overlay_marker.action = obsolete_bowl_overlay_marker.DELETE;
-    environment_markers.markers.push_back(obsolete_bowl_overlay_marker);
-    // Show the same finite ceiling used by collision checking.
     visualization_msgs::msg::Marker ceiling_marker;
     ceiling_marker.header.frame_id = "world";
     ceiling_marker.header.stamp = node_->now();
+    // Clear the old bowl guides from RViz instances that were already displaying them.
+    for (const char* obsolete_bowl_namespace : {"bowl_tip", "bowl_extension"})
+    {
+        visualization_msgs::msg::Marker obsolete_bowl_overlay_marker;
+        obsolete_bowl_overlay_marker.header = ceiling_marker.header;
+        obsolete_bowl_overlay_marker.ns = obsolete_bowl_namespace;
+        obsolete_bowl_overlay_marker.id = 0;
+        obsolete_bowl_overlay_marker.action = obsolete_bowl_overlay_marker.DELETE;
+        environment_markers.markers.push_back(obsolete_bowl_overlay_marker);
+    }
+    // Show the same finite ceiling used by collision checking.
     ceiling_marker.ns = "ceiling";
     ceiling_marker.id = 0;
     ceiling_marker.type = ceiling_marker.CUBE;
