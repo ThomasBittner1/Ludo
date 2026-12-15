@@ -20,11 +20,11 @@ zero removes missing pieces immediately. Both overlays can be toggled
 independently without changing game input. Tracking uses the latest detected
 position without smoothing, prediction or a matching-distance cutoff.
 
-Each color's calibration tab has its own **Contour filters**.
-Changing or saving blue's contour filters leaves the other colors' filters unchanged.
-**Mask cleanup** is shared under **All piece colors**, together with mirror axis,
-base center, and tracking controls. Opening radius, closing radius, and median blur
-apply to all colors. Older calibrations initially use Yellow's saved cleanup values.
+**Contour filters** and **Mask cleanup** are shared under **All piece colors**,
+together with mirror axis, base center, and tracking controls. Minimum area,
+maximum area, and minimum circularity apply to every color's combined mask.
+Opening radius, closing radius, and median blur also apply to all colors.
+Older calibrations initially use Yellow's saved cleanup values.
 The **Display** tab independently switches contours, mirror axes, bounding boxes,
 base edges, height midpoints, dimensions, and detected/tracked centers. Piece lines
 use thin one-pixel strokes; hiding overlays leaves detection and tracking active.

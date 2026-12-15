@@ -1,6 +1,9 @@
 {
-  "version": 5,
+  "version": 6,
   "shared": {
+    "min_area": 219,
+    "max_area": 1208,
+    "min_circularity": 0.0,
     "opening_radius": 2,
     "closing_radius": 3,
     "blur_kernel": 13,
@@ -145,10 +148,7 @@
           "b_min": 0,
           "b_max": 255
         }
-      ],
-      "min_area": 1022,
-      "max_area": 3000,
-      "min_circularity": 0.0
+      ]
     },
     "blue": {
       "group_count": 1,
@@ -284,10 +284,7 @@
           "b_min": 15,
           "b_max": 122
         }
-      ],
-      "min_area": 1022,
-      "max_area": 3000,
-      "min_circularity": 0.0
+      ]
     },
     "green": {
       "group_count": 1,
@@ -423,10 +420,7 @@
           "b_min": 106,
           "b_max": 168
         }
-      ],
-      "min_area": 1022,
-      "max_area": 3000,
-      "min_circularity": 0.0
+      ]
     },
     "red": {
       "group_count": 1,
@@ -562,10 +556,7 @@
           "b_min": 0,
           "b_max": 255
         }
-      ],
-      "min_area": 1022,
-      "max_area": 3000,
-      "min_circularity": 0.0
+      ]
     }
   }
 }

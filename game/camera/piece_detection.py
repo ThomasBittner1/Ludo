@@ -80,7 +80,7 @@ COLOR_RANGE_GROUPS = {
     )),
 }
 LAB_DEFAULTS = {"l_min": 0, "l_max": 255, "a_min": 0, "a_max": 255, "b_min": 0, "b_max": 255}
-COLOR_SLIDER_GROUPS = (
+SHARED_SLIDER_GROUPS = (
     ("Contour filters", (
         SliderSpec("min_area", "Minimum area (px squared)", 0, 20000, tooltip=(
             "Smallest accepted contour area, measured in full-resolution square pixels.\n"
@@ -97,8 +97,6 @@ COLOR_SLIDER_GROUPS = (
             "Set to 0 to disable this filter."
         )),
     )),
-)
-SHARED_SLIDER_GROUPS = (
     ("Mask cleanup (radius 0 disables opening/closing)", (
         SliderSpec("opening_radius", "Opening radius (px)", 0, 10),
         SliderSpec("closing_radius", "Closing radius (px)", 0, 10),
@@ -138,14 +136,15 @@ SHARED_SLIDER_GROUPS = (
 DEFAULT_GROUP_COUNT = 1
 MAX_GROUP_COUNT = 4
 GROUP_SPECS = {spec.key: spec for _, group in COLOR_RANGE_GROUPS.values() for spec in group}
-COLOR_SPECS = {spec.key: spec for _, group in COLOR_SLIDER_GROUPS for spec in group}
+CONTOUR_SPECS = {spec.key: spec for spec in SHARED_SLIDER_GROUPS[0][1]}
 SHARED_SPECS = {spec.key: spec for _, group in SHARED_SLIDER_GROUPS for spec in group}
 
 
 def default_settings():
     settings = {
-        "version": 5,
+        "version": 6,
         "shared": {
+            "min_area": 75, "max_area": 3000, "min_circularity": 0,
             "opening_radius": 1, "closing_radius": 1, "blur_kernel": 5,
             "axis_angle_step": 5, "axis_offset_percent": 8, "axis_profile_weight": 0.25,
             "base_offset_percent": 50,
@@ -171,7 +170,6 @@ def default_settings():
             groups=[dict(group_values) for _group_index in range(MAX_GROUP_COUNT)],
             cancel_group_count=0,
             cancel_groups=[dict(group_values) for _group_index in range(MAX_GROUP_COUNT)],
-            min_area=75, max_area=3000, min_circularity=0,
         )
     return settings
 
@@ -246,17 +244,19 @@ def validate_group_settings(group_values, settings_location):
 
 def validate_settings(settings):
     """Migrate old calibrations and reject invalid files before changing controls."""
-    if not isinstance(settings, dict) or settings.get("version") not in (1, 2, 3, 4, 5):
-        raise ValueError("Expected a settings object with version 1, 2, 3, 4 or 5.")
+    if not isinstance(settings, dict) or settings.get("version") not in (1, 2, 3, 4, 5, 6):
+        raise ValueError("Expected a settings object with version 1, 2, 3, 4, 5 or 6.")
     color_settings = settings.get("colors")
     if not isinstance(color_settings, dict):
         raise ValueError("Missing color settings.")
+    legacy_shared_specs = {key: spec for key, spec in SHARED_SPECS.items() if key not in CONTOUR_SPECS}
     shared_values = None
-    if settings["version"] == 5:
+    if settings["version"] >= 5:
         saved_shared_values = settings.get("shared")
         if not isinstance(saved_shared_values, dict):
             raise ValueError("Missing shared settings.")
-        shared_values = validate_slider_values(saved_shared_values, SHARED_SPECS, "shared")
+        shared_specs = SHARED_SPECS if settings["version"] == 6 else legacy_shared_specs
+        shared_values = validate_slider_values(saved_shared_values, shared_specs, "shared")
     colors = {}
     for color in COLORS:
         values = color_settings.get(color)
@@ -280,13 +280,12 @@ def validate_settings(settings):
                 raise ValueError(f"{color}.groups must contain {MAX_GROUP_COUNT} groups.")
             groups = [validate_group_settings(group_values, f"{color}.groups[{group_index}]")
                       for group_index, group_values in enumerate(saved_groups)]
-            if settings["version"] >= 3:
-                contour_values = values
-            else:  # Promote Group 1's contour filters from the previous per-group format.
-                contour_values = saved_groups[0]
-        contour_values = validate_slider_values(contour_values, COLOR_SPECS, color)
-        if contour_values["min_area"] > contour_values["max_area"]:
-            raise ValueError(f"{color}.min_area must not exceed max_area.")
+            if settings["version"] < 6:
+                contour_values = values if settings["version"] >= 3 else saved_groups[0]
+        if settings["version"] < 6:
+            contour_values = validate_slider_values(contour_values, CONTOUR_SPECS, color)
+            if contour_values["min_area"] > contour_values["max_area"]:
+                raise ValueError(f"{color}.min_area must not exceed max_area.")
         if settings["version"] >= 4:
             cancel_group_count = values.get("cancel_group_count")
             if type(cancel_group_count) is not int or not 0 <= cancel_group_count <= MAX_GROUP_COUNT:
@@ -302,15 +301,19 @@ def validate_settings(settings):
         colors[color] = {
             "group_count": group_count, "groups": groups,
             "cancel_group_count": cancel_group_count, "cancel_groups": cancel_groups,
-            **contour_values,
         }
         if settings["version"] < 5:
-            legacy_shared_values = validate_slider_values(values, SHARED_SPECS, color)
+            legacy_shared_values = validate_slider_values(values, legacy_shared_specs, color)
             if color == COLORS[0]:
                 # Legacy files used yellow's cleanup, geometry and tracking values for all colors.
                 shared_values = legacy_shared_values
+        if settings["version"] < 6 and color == COLORS[0]:
+            # Shared contour filters adopt yellow's legacy calibration.
+            shared_values.update(contour_values)
+    if shared_values["min_area"] > shared_values["max_area"]:
+        raise ValueError("shared.min_area must not exceed max_area.")
     # Older files also stored display preferences; only calibration belongs here.
-    return {"version": 5, "shared": shared_values, "colors": colors}
+    return {"version": 6, "shared": shared_values, "colors": colors}
 
 
 def load_settings(path):
@@ -842,7 +845,6 @@ class ControlsDialog(QtWidgets.QWidget):
                                       "cancel": self.cancel_group_controls_by_color}
         self.group_count_inputs_by_kind = {"mask": self.group_count_inputs_by_color,
                                           "cancel": self.cancel_group_count_inputs_by_color}
-        self.contour_rows_by_color = {}
         self.isolated_group_selection = None
         layout = QtWidgets.QVBoxLayout(self)
         instructions = QtWidgets.QLabel(
@@ -856,8 +858,8 @@ class ControlsDialog(QtWidgets.QWidget):
             "Cancel Groups subtract their matching pixels before contour detection.\n"
             "Pick samples one pixel from the image for the selected group.\n"
             "Isolate previews only that group; isolated Cancel Groups act as positive masks.\n"
-            "Color ranges are independent; contour filters apply to each color's combined mask.\n"
-            "Mask cleanup, mirror axis, base center and tracking settings apply to all four colors."
+            "Color ranges are independent; enabled groups form each color's combined mask.\n"
+            "Contour filters, mask cleanup, mirror axis, base center and tracking apply to all four colors."
         )
         instructions.setWordWrap(True)
         layout.addWidget(instructions)
@@ -929,9 +931,6 @@ class ControlsDialog(QtWidgets.QWidget):
                         self.populate_group_copy_menu(selected_color, selected_group_kind, selected_group_index))
                     group_controls_by_color[color].append(group_controls)
                     tab_layout.addWidget(group_controls)
-            self.contour_rows_by_color[color] = {}
-            for title, specs in COLOR_SLIDER_GROUPS:
-                tab_layout.addWidget(self.create_color_slider_group(color, title, specs))
             group_count_input.valueChanged.connect(lambda _count, c=color: self._group_count_changed(c))
             cancel_group_count_input.valueChanged.connect(lambda _count, c=color: self._group_count_changed(c))
             tab_layout.addStretch()
@@ -1019,34 +1018,22 @@ class ControlsDialog(QtWidgets.QWidget):
             f"{destination_color.title()} {destination_group.title()}. Use Save to keep these settings.")
         self.settings_changed.emit()
 
-    def create_color_slider_group(self, color, title, specs):
-        parameter_group = QtWidgets.QGroupBox(title)
-        group_layout = QtWidgets.QVBoxLayout(parameter_group)
-        for spec in specs:
-            slider_row = SliderRow(spec)
-            slider_row.changed.connect(
-                lambda selected_color=color, parameter_key=spec.key:
-                self.contour_parameter_changed(selected_color, parameter_key))
-            self.contour_rows_by_color[color][spec.key] = slider_row
-            group_layout.addWidget(slider_row)
-        return parameter_group
-
-    def contour_parameter_changed(self, color, parameter_key):
-        contour_rows = self.contour_rows_by_color[color]
-        if parameter_key in ("min_area", "max_area") and contour_rows["min_area"].value() > contour_rows["max_area"].value():
-            other_parameter_key = "max_area" if parameter_key == "min_area" else "min_area"
-            contour_rows[other_parameter_key].set_value(contour_rows[parameter_key].value())
-        self.settings_changed.emit()
-
     def create_shared_slider_group(self, title, specs):
         box = QtWidgets.QGroupBox(title)
         group_layout = QtWidgets.QVBoxLayout(box)
         for spec in specs:
             slider_row = SliderRow(spec)
-            slider_row.changed.connect(self.settings_changed.emit)
+            slider_row.changed.connect(lambda parameter_key=spec.key: self.shared_parameter_changed(parameter_key))
             self.shared_rows[spec.key] = slider_row
             group_layout.addWidget(slider_row)
         return box
+
+    def shared_parameter_changed(self, parameter_key):
+        if (parameter_key in ("min_area", "max_area")
+                and self.shared_rows["min_area"].value() > self.shared_rows["max_area"].value()):
+            other_parameter_key = "max_area" if parameter_key == "min_area" else "min_area"
+            self.shared_rows[other_parameter_key].set_value(self.shared_rows[parameter_key].value())
+        self.settings_changed.emit()
 
     def _group_count_changed(self, color):
         for group_kind, group_controls_by_color in self.group_controls_by_kind.items():
@@ -1066,14 +1053,13 @@ class ControlsDialog(QtWidgets.QWidget):
 
     def settings(self):
         return {
-            "version": 5,
+            "version": 6,
             "shared": {key: row.value() for key, row in self.shared_rows.items()},
             "colors": {
                 color: {"group_count": self.group_count_inputs_by_color[color].value(),
                         "groups": [group.settings() for group in self.mask_group_controls_by_color[color]],
                         "cancel_group_count": self.cancel_group_count_inputs_by_color[color].value(),
-                        "cancel_groups": [group.settings() for group in self.cancel_group_controls_by_color[color]],
-                        **{key: row.value() for key, row in self.contour_rows_by_color[color].items()}}
+                        "cancel_groups": [group.settings() for group in self.cancel_group_controls_by_color[color]]}
                 for color in COLORS
             },
         }
@@ -1123,10 +1109,6 @@ class ControlsDialog(QtWidgets.QWidget):
                 for group_controls, group_settings in zip(self.group_controls_by_kind[group_kind][color],
                                                           color_settings[groups_key]):
                     group_controls.apply_settings(group_settings)
-            for key, row in self.contour_rows_by_color[color].items():
-                row.blockSignals(True)
-                row.set_value(color_settings[key])
-                row.blockSignals(False)
             self._group_count_changed(color)
         for key, row in self.shared_rows.items():
             row.blockSignals(True)

@@ -324,7 +324,7 @@ class GameWindow(camera.board_window.BoardWindow):
         self.service_log_window.raise_()
         self.service_log_window.activateWindow()
 
-    def set_state(self, state):
+    def set_state(self, state, *, rolling_dice_again=False):
         state_changed = self.state is not state
         if state_changed:
             self.stop_dice_roll_image_recording()
@@ -336,8 +336,12 @@ class GameWindow(camera.board_window.BoardWindow):
         if state is State.rolling_dice:
             if state_changed:
                 self.start_dice_roll_image_recording()
+            if rolling_dice_again:
+                dice_roll_text = "rolling dice again"
+            else:  # Show the normal-roll message.
+                dice_roll_text = "rolling dice.."
             self.lcd_display.submit("border", "lines")
-            self.lcd_display.submit("reveal_text", ((player_text, "rolling dice.."), 1, 0))
+            self.lcd_display.submit("reveal_text", ((player_text, dice_roll_text), 1, 0))
         elif state is State.moving_piece:
             if state_changed:
                 self.start_piece_move_image_recording()
@@ -1043,7 +1047,8 @@ class GameWindow(camera.board_window.BoardWindow):
         return player
 
     def finish_turn(self):
-        if self.dice_value == 6 and self.current_player not in self.finished_player_colors:
+        roll_again_after_six = self.dice_value == 6 and self.current_player not in self.finished_player_colors
+        if roll_again_after_six:
             message = f"{self.current_player.capitalize()} rolled a six and rolls again."
         else:  # Advance past every player who has already finished.
             self.set_current_player(self.next_player())
@@ -1054,7 +1059,7 @@ class GameWindow(camera.board_window.BoardWindow):
         self.discard_piece_plans()
         if has_value(self.dice_roll_plan):
             self.dice_roll_plan["player"] = self.current_player
-        self.set_state(State.rolling_dice)
+        self.set_state(State.rolling_dice, rolling_dice_again=roll_again_after_six)
         self.show_status_message(message)
 
     def choose_turn_moves(self, dice_value):

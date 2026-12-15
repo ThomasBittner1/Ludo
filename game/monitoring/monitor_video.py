@@ -15,9 +15,9 @@ import monitoring.recording_paths
 
 
 VIDEO_FPS = 15.0
-VIDEO_WIDTH_PX = 1280
-VIDEO_HEIGHT_PX = 720
-VIDEO_PART_DURATION_SECONDS = 11 * 60 * 60 + 59 * 60
+VIDEO_WIDTH_PX = 1920
+VIDEO_HEIGHT_PX = 1080
+VIDEO_PART_DURATION_SECONDS = 30 * 60
 
 
 def format_session_time(elapsed_seconds):
