@@ -42,16 +42,18 @@ class LcdWorker(QtCore.QThread):
         content_rows = lcd_device.format_display_rows(
             text_rows, columns=lcd_device.LCD_COLUMNS - 2, row_count=lcd_device.LCD_ROWS - 2)
         content_rows = tuple(row.strip().center(lcd_device.LCD_COLUMNS - 2) for row in content_rows)
-        horizontal_border = "─" * (lcd_device.LCD_COLUMNS - 2)
         if self.border_style == "lines":
-            top_corners = ("┌", "┐")
-            bottom_corners = ("└", "┘")
-        else:  # The selected digit replaces only the four corners.
-            top_corners = (self.border_style, self.border_style)
-            bottom_corners = top_corners
-        display_rows = (top_corners[0] + horizontal_border + top_corners[1],
-                        *("│" + row + "│" for row in content_rows),
-                        bottom_corners[0] + horizontal_border + bottom_corners[1])
+            horizontal_border = "─" * (lcd_device.LCD_COLUMNS - 2)
+            top_border = "┌" + horizontal_border + "┐"
+            bottom_border = "└" + horizontal_border + "┘"
+            vertical_border = "│"
+        else:  # The selected digit fills the entire border.
+            top_border = self.border_style * lcd_device.LCD_COLUMNS
+            bottom_border = top_border
+            vertical_border = self.border_style
+        display_rows = (top_border,
+                        *(vertical_border + row + vertical_border for row in content_rows),
+                        bottom_border)
         return display_rows
 
     def blink_display(self, lcd_connection, display_rows, *, blink_border=False, selected_row_indices=()):
@@ -59,9 +61,9 @@ class LcdWorker(QtCore.QThread):
         visible_duration_ms = 300 if blink_border else 200
         hidden_duration_ms = 150 if blink_border else 100
         if blink_border:
-            hidden_rows = (" " + display_rows[0][1:-1] + " ",
-                           *display_rows[1:-1],
-                           " " + display_rows[-1][1:-1] + " ")
+            hidden_rows = (" " * lcd_device.LCD_COLUMNS,
+                           *(" " + row[1:-1] + " " for row in display_rows[1:-1]),
+                           " " * lcd_device.LCD_COLUMNS)
         else:  # Only the selected text rows blink; other rows and the border stay visible.
             hidden_rows = list(display_rows)
             blank_rows = self.format_text_rows(())

@@ -35,8 +35,9 @@ one letter at a time, about 60 ms apart, at its final centered position. During
 `rolling dice..`, the player name on row 1 blinks three times (0.2 seconds visible,
 0.1 seconds hidden). During `moving piece..`, the player name stays visible without
 blinking. The rolling message stays visible while the dice is being read.
-Each new roll restores line corners. A confirmed dice value replaces the four corners:
-1–5 blink the corners, while 6 blinks the backlight. A six keeps the same player.
+Each new roll restores the normal line border. A confirmed dice value fills the
+entire border with that digit: 1–5 blink the border twice (0.3 seconds visible,
+0.15 seconds hidden), while 6 blinks the backlight. A six keeps the same player.
 When a player finishes, both rows immediately show `NEW WINNER` / the uppercase color,
 followed by the backlight blink.
 
@@ -45,7 +46,7 @@ animation timeline; subsequent actions wait for that animation and verification
 to finish. Game processing remains responsive while the LCD
 worker handles these updates. Before selecting a player, row 2 says `Waiting to start`.
 The game continues if the Arduino is unplugged; the worker reconnects and restores
-the latest requested text and corner style when it returns, without replaying old animations.
+the latest requested text and border style when it returns, without replaying old animations.
 
 The game's virtual environment already has pyserial installed. For a fresh game
 environment, install `game/requirements.txt` as usual. Start the game using its
@@ -87,14 +88,22 @@ form the corners and straight lines around the outside of the 20×4 display:
 ```
 
 The seven **Border** buttons select **lines** (the custom frame above) or **1**–**6**.
-A digit replaces only the four corners; the horizontal and vertical border lines
-remain in place. Selecting **1**–**5** blinks only the four corners twice, with
-0.3 seconds visible and 0.15 seconds hidden per blink. The lines and centered text
-stay visible throughout.
-Selecting **lines** restores the custom corner characters immediately without blinking.
+A digit fills all 20 characters of the top and bottom rows and both ends of each
+inner row. The two centered text lines keep their 18-character space:
+
+```text
+55555555555555555555
+5 Hello, Arduino!  5
+5    LCD ready     5
+55555555555555555555
+```
+
+Selecting **1**–**5** blinks the entire border twice, with 0.3 seconds visible and
+0.15 seconds hidden per blink. The centered text stays visible throughout.
+Selecting **lines** restores the complete custom frame immediately without blinking.
 Selecting **6** blinks the backlight ten times instead, with 0.1 seconds in its normal
 state and 0.05 seconds inverted per blink, restoring
-the checkbox's backlight setting after each blink. The text and corner digits stay drawn.
+the checkbox's backlight setting after each blink. The text and digit border stay drawn.
 The selected border is also restored after reconnection.
 
 **Clear display** empties the two inner lines while preserving the border.
@@ -113,7 +122,7 @@ the UNO using the steps below so its firmware matches the Python application.
 The connection status shows the port and LCD address. Port discovery runs in a
 background thread, so the GUI remains responsive during connection failures.
 The worker checks the connection every two seconds, reconnects automatically, and
-restores the last sent text and backlight setting. Opening the UNO serial port
+restores the last sent text, border style, and backlight setting. Opening the UNO serial port
 resets it, so reconnection takes a few seconds. Text being edited is sent only when
 you choose a row action or press Enter.
 

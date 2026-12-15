@@ -64,7 +64,6 @@ private:
                       const planning_scene::PlanningSceneConstPtr& planning_scene_before_move,
                       const geometry_msgs::msg::Point& release_position_m, const std::string& plan_id);
     void execute_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& motion);
-    static constexpr double TRANSFER_LIFT_FRACTION = 0.30;
     struct ArmGeometry
     {
         Eigen::Vector3d shoulder_position_m;

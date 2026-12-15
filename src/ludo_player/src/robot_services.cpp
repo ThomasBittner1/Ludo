@@ -41,6 +41,7 @@ constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_POSE_GAPS_MM{{
 }};
 
 constexpr double DICE_RELEASE_HEIGHT_OFFSET_M = 0.15;
+constexpr double TRANSFER_LIFT_FRACTION = 0.45;
 
 std::string describe_piece_pose(const std::string& stage_description, const geometry_msgs::msg::Point& position_m,
                                 double gripper_tilt_radians)
@@ -610,7 +611,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         auto attach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Attach piece");
         attach_propagator->attachObject("ludo_piece_0", "piece_grasp_frame");
         motion->task.add(std::move(attach_propagator));
-        motion->add_arm_propagator(task_container, "Lift 30%", transfer_lift_joint_radians, 0.025, 0.025);
+        motion->add_arm_propagator(task_container, "Lift slightly", transfer_lift_joint_radians, 0.025, 0.025);
     }
     motion->add_piece_radius_propagator("Restore full piece radii", PIECE_COLLISION_RADIUS_M);
     if (!request.move_to_pickup_only)
