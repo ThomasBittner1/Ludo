@@ -565,8 +565,9 @@ class ImageDiceCalibrationWindow(camera.calibration_images.ImageCalibrationContr
             self.sequence_search_button = QtWidgets.QPushButton("Find next unstable sequence")
             self.sequence_search_button.setMinimumWidth(self.sequence_search_button.sizeHint().width())
             self.sequence_search_button.setToolTip(
-                "Search forward from this sequence. A valid dice value must occupy more than 95% of its frames. "
-                "Frames without a valid reading count toward the total.")
+                "Search forward from this sequence. Skip images without a valid pose from all four bowl markers. "
+                "A valid dice value must occupy more than 95% of the remaining frames. "
+                "Frames without a valid dice reading still count toward that total.")
             self.sequence_search_button.clicked.connect(self.handle_sequence_search_button)
             search_layout.addWidget(self.sequence_search_button)
             self.sequence_search_status_label = QtWidgets.QLabel()
@@ -653,16 +654,19 @@ class ImageDiceCalibrationWindow(camera.calibration_images.ImageCalibrationContr
                 self.select_sequence_search_cursor(max(self.image_browser.image_slider.value(), image_indices[0]))
             image_index = image_indices[self.sequence_search_frame_index]
             self.select_saved_image(self.image_browser.image_paths[image_index], False)
-            dice_value = self.dice_detector.filtered_dice_value if self.frame is not None else None
-            classification = dice_value if dice_value in (1, 2, 3, 4, 5, 6) else None
-            self.sequence_search_counts[classification] += 1
+            if self.frame is not None and self.pose is not None:
+                dice_value = self.dice_detector.filtered_dice_value
+                classification = dice_value if dice_value in (1, 2, 3, 4, 5, 6) else None
+                self.sequence_search_counts[classification] += 1
             self.sequence_search_frame_index += 1
             self.sequence_search_status_label.setText(
                 f"Searching {sequence_directory.name}: {self.sequence_search_frame_index}/{len(image_indices)} images "
                 f"(sequence {self.sequence_search_group_index + 1}/{len(self.sequence_search_groups)})")
             if self.sequence_search_frame_index == len(image_indices):
+                evaluated_frame_count = sum(self.sequence_search_counts.values())
+                skipped_frame_count = len(image_indices) - evaluated_frame_count
                 largest_valid_count = max(self.sequence_search_counts[dice_value] for dice_value in range(1, 7))
-                if largest_valid_count * 100 <= len(image_indices) * 95:
+                if evaluated_frame_count > 0 and largest_valid_count * 100 <= evaluated_frame_count * 95:
                     self.last_unstable_sequence_directory = sequence_directory
                     classification_counts = [
                         f"{dice_value}: {self.sequence_search_counts[dice_value]}"
@@ -671,12 +675,13 @@ class ImageDiceCalibrationWindow(camera.calibration_images.ImageCalibrationContr
                         classification_counts.append(f"No valid reading: {self.sequence_search_counts[None]}")
                     result_message = (
                         f"Unstable sequence: {sequence_directory.name}\n"
-                        f"Largest dice-value share: {largest_valid_count}/{len(image_indices)} "
-                        f"({100 * largest_valid_count / len(image_indices):.1f}%; must exceed 95%).\n"
+                        f"Largest dice-value share: {largest_valid_count}/{evaluated_frame_count} "
+                        f"({100 * largest_valid_count / evaluated_frame_count:.1f}%; must exceed 95%).\n"
+                        f"Skipped invalid images: {skipped_frame_count}.\n"
                         + "; ".join(classification_counts))
                     self.finish_sequence_search(result_message)
                     QtWidgets.QMessageBox.information(self, "Unstable dice sequence found", result_message)
-                else:  # This sequence is stable; inspect only the next one.
+                else:  # This sequence is stable or has no valid images; inspect the next one.
                     self.sequence_search_group_index += 1
                     if self.sequence_search_group_index < len(self.sequence_search_groups):
                         self.sequence_search_frame_index = 0

@@ -8,6 +8,7 @@ import time
 
 import cv2
 
+import camera.board_window
 import monitoring.monitor_video
 import monitoring.recording_paths
 
@@ -47,7 +48,7 @@ class DiceCheckImageWriter(monitoring.monitor_video.FrameWorker):
 
 
 class TrainingImageRecorder(monitoring.monitor_video.FrameWorker):
-    """Save cropped camera frames for one game phase in a timestamped directory."""
+    """Save cropped frames with four visible markers during one game phase."""
 
     def __init__(self, recording_directory, recording_start_timestamp, camera_source, parent=None,
                  *, camera_name, activity_description, crop_snapshot_provider, maximum_duration_seconds=None):
@@ -70,6 +71,15 @@ class TrainingImageRecorder(monitoring.monitor_video.FrameWorker):
         self.crop_geometry = None
         self.waiting_for_crop = False
         self.saved_frame_counter = 0
+        marker_configuration_path = (pathlib.Path(__file__).resolve().parents[1] / "config"
+                                     / ("board.yaml" if camera_name == "board" else "bowl.yaml"))
+        self.marker_detectors = camera.board_window.load_detectors(marker_configuration_path)
+        if camera_name == "dice":
+            for _dictionary_name, detector, _marker_ids in self.marker_detectors:
+                detector_parameters = detector.getDetectorParameters()
+                detector_parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+                detector_parameters.cornerRefinementWinSize = 3
+                detector.setDetectorParameters(detector_parameters)
 
     def create_image_directory(self):
         self.recording_directory.mkdir(parents=True, exist_ok=True)
@@ -89,16 +99,20 @@ class TrainingImageRecorder(monitoring.monitor_video.FrameWorker):
         image_saved = False
         if crop_geometry is not None and frame.shape[1::-1] == crop_geometry.source_size_px:
             self.waiting_for_crop = False
-            if self.crop_geometry is None:
-                crop_geometry.save_metadata(self.image_directory / "crop.json")
-                self.crop_geometry = crop_geometry
-            if crop_geometry == self.crop_geometry:
+            if self.crop_geometry is None or crop_geometry == self.crop_geometry:
                 cropped_frame = crop_geometry.extract(frame)
-                image_path = self.image_directory / f"{self.image_directory.name}_{self.saved_frame_counter}.png"
-                if not cv2.imwrite(str(image_path), cropped_frame, [cv2.IMWRITE_PNG_COMPRESSION, 1]):
-                    raise OSError(f"Cannot save {self.camera_name} training image: {image_path}")
-                self.saved_frame_counter += 1
-                image_saved = True
+                marker_matches = camera.board_window.detect_markers(cropped_frame, self.marker_detectors)
+                visible_markers = {(dictionary_name, marker_id)
+                                   for dictionary_name, marker_id, _corners in marker_matches}
+                if len(visible_markers) >= 4:
+                    if self.crop_geometry is None:
+                        crop_geometry.save_metadata(self.image_directory / "crop.json")
+                        self.crop_geometry = crop_geometry
+                    image_path = self.image_directory / f"{self.image_directory.name}_{self.saved_frame_counter}.png"
+                    if not cv2.imwrite(str(image_path), cropped_frame, [cv2.IMWRITE_PNG_COMPRESSION, 1]):
+                        raise OSError(f"Cannot save {self.camera_name} training image: {image_path}")
+                    self.saved_frame_counter += 1
+                    image_saved = True
             else:  # A sequence must keep the same crop and metadata for every image.
                 raise ValueError("Camera crop changed during training image recording.")
         else:  # Wait for the preview to publish a crop for this camera resolution.

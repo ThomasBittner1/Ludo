@@ -1,10 +1,10 @@
 {
   "hough": {
-    "distance": 3,
+    "distance": 5,
     "edge": 210,
     "votes": 7,
     "min_radius": 4,
-    "max_radius": 6,
+    "max_radius": 7,
     "dice_count_lookback_ms": 100,
     "min_h": 0,
     "max_h": 179,
