@@ -4,10 +4,10 @@
 
 `game.py` coordinates a game played with cameras and a robot. It remembers
 whose turn it is, reads the dice, chooses a piece move, requests robot plans,
-and waits for the robot to finish. Most of this happens inside `BoardWindow`.
+and waits for the robot to finish. Most of this happens inside `GameWindow`.
 
-`BoardWindow` inherits camera and board-preview functionality from
-`board_preview.BoardWindow`. It uses `dice_window` for dice observations and
+`GameWindow` inherits camera and board-preview functionality from
+`board_window.BoardWindow`. It uses `dice_window` for dice observations and
 `sender`, a `ros_scene.PieceSender`, to communicate with the robot services.
 `main()` creates these objects and starts the Qt application event loop.
 

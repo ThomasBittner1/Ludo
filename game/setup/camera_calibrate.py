@@ -17,7 +17,7 @@ from PyQt5 import QtWidgets
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import camera_calibration
-import dice_preview
+import dice_window
 import preview_dialog
 
 
@@ -199,7 +199,7 @@ class CalibrationWindow(preview_dialog.PreviewWindow):
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     application = preview_dialog.create_application()
-    with preview_dialog.VideoSource(dice_preview.CAMERA_URL) as source:
+    with preview_dialog.VideoSource(dice_window.CAMERA_URL) as source:
         window = CalibrationWindow(source)
         window.show()
         return application.exec_()

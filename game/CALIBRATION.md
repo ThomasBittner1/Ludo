@@ -19,6 +19,16 @@ the slider shows raw images; calibration runs when you release it. Calibration
 sliders continue to update the selected still. **Ctrl++/Ctrl+-** control zoom.
 Window size, zoom, pan, selected image, and keys are restored on the next launch.
 
+`board_window.py` contains the board geometry, frame detection, and board preview;
+`board_calibrate.py` adds the calibration controls. `dice_window.py` displays dice
+observations from the Qt-independent `DiceDetector` in `dice_detection.py`, while
+`dice_calibrate.py` owns its sliders and diagnostic views. `bowl_widget.py` holds
+the editable bowl-image widget. Live frames, saved images, and Monitor playback
+use the same `process_frame(frame, sequence, observation_timestamp)` entry point.
+The game reads tracked piece positions from the window's `board_observation`
+record. Its piece positions and projected geometry also supply the board image
+widget's drawing and selection targets.
+
 Board and dice previews automatically crop to the board or bowl and all four
 ArUco markers, with a 5% margin on each side. The crop is acquired when all four
 markers and valid geometry are available, then stays fixed for that input. Until

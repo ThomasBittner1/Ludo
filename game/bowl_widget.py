@@ -41,8 +41,9 @@ def sample_bowl_outline(corners):
     return points
 
 
-class BowlPreview(preview_dialog.ImagePreview):
+class BowlImageWidget(preview_dialog.ImagePreview):
     drawing_mode_changed = QtCore.pyqtSignal(bool)
+    outline_changed = QtCore.pyqtSignal()
     context_menu = QtCore.pyqtSignal(object, object)
     message = QtCore.pyqtSignal(str)
 
@@ -161,6 +162,7 @@ class BowlPreview(preview_dialog.ImagePreview):
                            "corners": numpy.round(points, 5).tolist() if len(points) == 4 else []}
                     for name, points in self.circles.items()}
                 helpers.save_yaml(self.path, bowl_configuration)
+                self.outline_changed.emit()
             except (OSError, ValueError) as error:
                 logging.error("Cannot save circle to %s: %s", self.path, error)
                 self.message.emit(f"Cannot save circle: {error}")

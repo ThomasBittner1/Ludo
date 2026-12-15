@@ -1,81 +1,14 @@
-"""Find a stable yellow die, then detect black pips inside its filled outline."""
+"""Detect a stable yellow die and black pips without owning user-interface controls."""
 
 import collections
 import time
 
 import cv2
 import numpy
-from PyQt5 import QtCore
-from PyQt5 import QtGui
-from PyQt5 import QtWidgets
 
 
 # A camera stall must not count toward continuous visibility.
 MAX_FRAME_GAP_SECONDS = 0.5
-
-
-class _PreviewImage(QtWidgets.QLabel):
-    def __init__(self):
-        super().__init__()
-        self.source = QtGui.QPixmap()
-        self.setAlignment(QtCore.Qt.AlignCenter)
-        self.setMinimumSize(1, 1)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
-        self.setStyleSheet("background: black;")
-
-    def show_image(self, image):
-        height, width = image.shape[:2]
-        image_format = QtGui.QImage.Format_Grayscale8 if image.ndim == 2 else QtGui.QImage.Format_BGR888
-        qimage = QtGui.QImage(image.data, width, height, image.strides[0], image_format)
-        self.source = QtGui.QPixmap.fromImage(qimage.copy())
-        self.update_pixmap()
-
-    def update_pixmap(self):
-        if not self.source.isNull():
-            self.setPixmap(self.source.scaled(self.size(), QtCore.Qt.KeepAspectRatio,
-                                             QtCore.Qt.SmoothTransformation))
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.update_pixmap()
-
-
-class _PreviewWindow(QtWidgets.QWidget):
-    def __init__(self, title, parent=None, *, show_preview=True, create_image=True):
-        super().__init__(parent, QtCore.Qt.Window)
-        self.setAttribute(QtCore.Qt.WA_QuitOnClose, False)
-        self.setWindowTitle(title)
-        self.resize(600, 500)
-        layout = QtWidgets.QVBoxLayout(self)
-        self.controls = QtWidgets.QFormLayout()
-        layout.addLayout(self.controls)
-        self.image = None
-        if create_image:
-            self.image = _PreviewImage()
-            layout.addWidget(self.image, 1)
-        else:  # Tabs containing only controls keep those controls at the top.
-            layout.addStretch()
-        if show_preview:
-            self.show()
-
-    def add_slider(self, label, value, maximum, callback):
-        row = QtWidgets.QHBoxLayout()
-        slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-        slider.setRange(0, maximum)
-        slider.setValue(value)
-        number = QtWidgets.QSpinBox()
-        number.setRange(0, maximum)
-        number.setValue(value)
-        slider.valueChanged.connect(number.setValue)
-        number.valueChanged.connect(slider.setValue)
-        slider.valueChanged.connect(callback)
-        row.addWidget(slider, 1)
-        row.addWidget(number)
-        self.controls.addRow(label, row)
-        return slider
-
-    def show_image(self, image):
-        self.image.show_image(image)
 
 
 def crop_rectangle(frame, points, reference_size, mask_points=None, *, output_size=None):
@@ -198,35 +131,32 @@ def filter_circles_hsv(crop, circles, min_h, max_h, min_s, max_s, min_v, max_v,
     return filtered_circles
 
 
-class HoughPreview:
-    YELLOW_WINDOW = "Dice - Yellow blob"
-    GRAY_WINDOW = "Dice - Hough grayscale"
-    CIRCLE_WINDOW = "Dice - Hough circles"
-    SLIDER_CONTROLS = (
-        (YELLOW_WINDOW, "Yellow min H (0-179)", "yellow_min_h", 179),
-        (YELLOW_WINDOW, "Yellow max H (0-179)", "yellow_max_h", 179),
-        (YELLOW_WINDOW, "Yellow min S (0-255)", "yellow_min_s", 255),
-        (YELLOW_WINDOW, "Yellow max S (0-255)", "yellow_max_s", 255),
-        (YELLOW_WINDOW, "Yellow min V (0-255)", "yellow_min_v", 255),
-        (YELLOW_WINDOW, "Yellow max V (0-255)", "yellow_max_v", 255),
-        (YELLOW_WINDOW, "Minimum yellow area (px squared)", "yellow_min_area_px2", 20000),
-        (YELLOW_WINDOW, "Blob unchanged time (ms)", "blob_stable_time_ms", 5000),
-        (YELLOW_WINDOW, "Allowed blob change (%)", "blob_max_change_percent", 100),
-        (CIRCLE_WINDOW, "Count lookback (ms)", "dice_count_lookback_ms", 1000),
-        (CIRCLE_WINDOW, "Min center distance (px)", "distance", 100),
-        (CIRCLE_WINDOW, "Canny high threshold", "edge", 500),
-        (CIRCLE_WINDOW, "Circle votes (lower=more)", "votes", 100),
-        (CIRCLE_WINDOW, "Min radius (px)", "min_radius", 100),
-        (CIRCLE_WINDOW, "Max radius (px)", "max_radius", 100),
-        (CIRCLE_WINDOW, "Min H (0-179)", "min_h", 179),
-        (CIRCLE_WINDOW, "Max H (0-179)", "max_h", 179),
-        (CIRCLE_WINDOW, "Min S (0-255)", "min_s", 255),
-        (CIRCLE_WINDOW, "Max S (0-255)", "max_s", 255),
-        (CIRCLE_WINDOW, "Min V (0-255)", "min_v", 255),
-        (CIRCLE_WINDOW, "Max V (0-255)", "max_v", 255),
-    )
+class DiceDetector:
+    SETTING_LIMITS = {
+        'yellow_min_h': 179,
+        'yellow_max_h': 179,
+        'yellow_min_s': 255,
+        'yellow_max_s': 255,
+        'yellow_min_v': 255,
+        'yellow_max_v': 255,
+        'yellow_min_area_px2': 20000,
+        'blob_stable_time_ms': 5000,
+        'blob_max_change_percent': 100,
+        'dice_count_lookback_ms': 1000,
+        'distance': 100,
+        'edge': 500,
+        'votes': 100,
+        'min_radius': 100,
+        'max_radius': 100,
+        'min_h': 179,
+        'max_h': 179,
+        'min_s': 255,
+        'max_s': 255,
+        'min_v': 255,
+        'max_v': 255,
+    }
 
-    def __init__(self, parent=None, *, show_preview=True, create_controls=True):
+    def __init__(self):
         self.settings = {"distance": 8, "edge": 100, "votes": 8,
                          "min_radius": 2, "max_radius": 15, "dice_count_lookback_ms": 100,
                          "min_h": 0, "max_h": 179, "min_s": 0, "max_s": 255,
@@ -236,10 +166,6 @@ class HoughPreview:
                          "yellow_min_v": 70, "yellow_max_v": 255,
                          "yellow_min_area_px2": 100, "blob_stable_time_ms": 10,
                          "blob_max_change_percent": 5}
-        self.sliders = {}
-        self.checkboxes = {}
-        self.windows = {}
-        self.show_preview = show_preview and create_controls
         self.dirty = True
         self.frame = None
         self.region = None
@@ -259,35 +185,12 @@ class HoughPreview:
         self.dice_observations = collections.deque()
         self.dice_count_window_start_timestamp = None
         self.filtered_dice_value = None
-        if create_controls:
-            self.windows = {name: _PreviewWindow(name, parent, show_preview=show_preview,
-                                               create_image=name == self.GRAY_WINDOW)
-                            for name in (self.YELLOW_WINDOW, self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
-            for window, label, key, maximum in self.SLIDER_CONTROLS:
-                self.sliders[key] = self.windows[window].add_slider(
-                    label, self.settings[key], maximum,
-                    lambda value, key=key: self.set_setting(key, value))
-            circle_window = self.windows[self.CIRCLE_WINDOW]
-            checkbox = QtWidgets.QCheckBox("Circle average (unchecked: center pixel)")
-            checkbox.setChecked(self.settings["circle_average"])
-            checkbox.toggled.connect(lambda checked: self.set_setting("circle_average", checked))
-            circle_window.controls.addRow("HSV sampling", checkbox)
-            self.checkboxes = {"circle_average": checkbox}
-            self.sliders["blob_stable_time_ms"].setToolTip(
-                "Wait for the filled yellow outline to remain unchanged across new camera frames "
-                "before detecting black pips.")
-            self.sliders["blob_max_change_percent"].setToolTip(
-                "Maximum changed area relative to the union of the current blob and its fixed reference. "
-                "Zero requires identical outlines; a small allowance tolerates camera noise.")
-            self.sliders["dice_count_lookback_ms"].setToolTip(
-                "Use the most frequent pip count in this window of new camera frames. "
-                "100 ms = 0.1 seconds. The first result waits for one window; zero uses the current frame.")
-            circle_window.resize(600, 850)
+        self.grayscale_image = None
 
     def apply_settings(self, saved):
-        """Validate saved detector settings before applying them with or without controls."""
+        """Validate and apply saved detector settings."""
         values = {}
-        for _window, _label, key, maximum in self.SLIDER_CONTROLS:
+        for key, maximum in self.SETTING_LIMITS.items():
             value = saved.get(key, self.settings[key])
             if type(value) is not int or not 0 <= value <= maximum:
                 raise ValueError(f"Invalid hough.{key} slider value: {value!r}")
@@ -297,10 +200,6 @@ class HoughPreview:
             raise ValueError(f"Invalid hough.circle_average checkbox value: {value!r}")
         values["circle_average"] = value
         self.settings.update(values)
-        for key, slider in self.sliders.items():
-            slider.setValue(values[key])
-        for key, checkbox in self.checkboxes.items():
-            checkbox.setChecked(values[key])
         self.reset_tracking()
 
     def set_setting(self, key, value):
@@ -309,6 +208,7 @@ class HoughPreview:
 
     def reset_tracking(self):
         self.last_frame_timestamp = None
+        self.grayscale_image = None
         self.circles = numpy.empty((0, 3), dtype=float)
         self.circle_contours = []
         self.blob_contours = []
@@ -446,17 +346,10 @@ class HoughPreview:
                         (unit_circle * radius + [x, y]).reshape(-1, 1, 2), self.inverse_transform)
                     if numpy.isfinite(contour).all() and numpy.abs(contour).max() < 1e8:
                         self.circle_contours.append(contour)
-                if self.show_preview:
-                    self.windows[self.GRAY_WINDOW].show_image(grayscale_crop)
+                self.grayscale_image = grayscale_crop
             else:  # The camera frame or bowl region is unavailable.
                 self.reset_tracking()
                 self.dirty = False
-                if self.show_preview:
-                    grayscale_crop = numpy.zeros((200, 500), dtype=numpy.uint8)
-                    message = "Waiting for camera frame" if frame is None else "Draw circle > bowl_tip"
-                    cv2.putText(grayscale_crop, message, (15, 100),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
-                    self.windows[self.GRAY_WINDOW].show_image(grayscale_crop)
             return True
 
     def crop_dice_image(self, padding_px=3):
@@ -494,7 +387,3 @@ class HoughPreview:
         for contour in self.blob_contours:
             cv2.polylines(image, [contour.round().astype(numpy.int32)], True,
                           (255, 255, 0), 1, cv2.LINE_AA)
-
-    def close(self):
-        for window in self.windows.values():
-            window.close()

@@ -1,8 +1,9 @@
 clear_board_images, clear_dice_images and dice_checks should be in an extra folder called
 recordings
 
+also, there's a lot of files at the root of game. Give suggestions how we can split things into folders
 
 
 
-
-can we put the stuff from piece_tracking.py to where it's actually used, and then remove that file?
+in robot_services.cpp - CollisionReportingSceneStage is only for some messages, right? Might be too much
+complexity just for a message thing. Can you remove it and then clean up the functions accordingly?

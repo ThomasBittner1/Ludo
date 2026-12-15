@@ -9,7 +9,7 @@ from PyQt5 import QtWidgets
 
 import board_calibrate
 import dice_calibrate
-import hough_preview
+import dice_detection
 import monitor_video
 import recording_paths
 import ros_scene
@@ -60,16 +60,7 @@ class RecordedCalibrationControls:
         self.update_menu_state()
 
     def show_recorded_frame(self, frame, observation_sequence, observation_timestamp, *, reset_detection):
-        self.sequence = observation_sequence
-        self.frame = frame
-        self.frame_received_timestamp = observation_timestamp
-        if reset_detection:
-            if isinstance(self, dice_calibrate.DiceCalibrationWindow):
-                self.marker_image_corners.clear()
-            self.on_frame_stepped()
-        else:  # Consecutive playback frames retain detection and tracking history.
-            self.preview_dirty = True
-            self.tick()
+        self.process_frame(frame, observation_sequence, observation_timestamp, reset_detection=reset_detection)
 
     def closeEvent(self, event):
         if self.source.stop():
@@ -87,13 +78,13 @@ class RecordedBoardCalibrationWindow(RecordedCalibrationControls, board_calibrat
 class RecordedDiceCalibrationWindow(RecordedCalibrationControls, dice_calibrate.DiceCalibrationWindow):
     """The dice calibration UI driven by saved camera frames."""
 
-    def update_hough_preview(self):
+    def update_dice_detection(self):
         if (self.frame is not None and self.source.detection_settings_at_request is not None
-                and self.hough_preview.settings != self.source.detection_settings_at_request):
+                and self.dice_detector.settings != self.source.detection_settings_at_request):
             self.source.replay_detection_history()
             detection_updated = False
         else:  # Ordinary playback and redraws use the same detector as live calibration.
-            detection_updated = super().update_hough_preview()
+            detection_updated = super().update_dice_detection()
         return detection_updated
 
 
@@ -151,7 +142,7 @@ class RecordedCameraSource(QtCore.QObject):
                 if (frame_index != self.last_requested_frame_index + 1
                         or (self.last_requested_frame_index >= 0
                             and self.frame_times_seconds[frame_index]
-                            - self.frame_times_seconds[self.last_requested_frame_index] > hough_preview.MAX_FRAME_GAP_SECONDS)):
+                            - self.frame_times_seconds[self.last_requested_frame_index] > dice_detection.MAX_FRAME_GAP_SECONDS)):
                     self.reset_detection_before_frame = True
                 self.last_requested_frame_index = frame_index
                 self.request_selected_frame()
@@ -160,11 +151,11 @@ class RecordedCameraSource(QtCore.QObject):
     def request_selected_frame(self):
         first_frame_index = self.last_requested_frame_index
         if self.camera_name == "dice":
-            settings = self.window.hough_preview.settings
+            settings = self.window.dice_detector.settings
             self.detection_settings_at_request = dict(settings)
             if self.reset_detection_before_frame:
                 history_duration_seconds = ((settings["blob_stable_time_ms"] + settings["dice_count_lookback_ms"]) / 1000
-                                            + hough_preview.MAX_FRAME_GAP_SECONDS)
+                                            + dice_detection.MAX_FRAME_GAP_SECONDS)
                 history_cutoff_timestamp = self.frame_times_seconds[self.last_requested_frame_index] - history_duration_seconds
                 first_frame_index = max(0, int(numpy.searchsorted(
                     self.frame_times_seconds, history_cutoff_timestamp, side="right")) - 1)

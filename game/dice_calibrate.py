@@ -16,10 +16,10 @@ from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
-import bowl_preview
+import bowl_widget
 import calibration_images
-import dice_preview
-import hough_preview
+import dice_window
+import dice_detection
 import joint_offsets
 import motion_safety_controls
 import preview_dialog
@@ -33,16 +33,158 @@ IMAGE_PREVIEW_JSON = pathlib.Path(__file__).resolve().parent / "_dice_images_pre
 CLEAR_DICE_IMAGES = pathlib.Path(__file__).resolve().parent / "clear_dice_images"
 
 
-class DiceCalibrationWindow(dice_preview.DiceWindow):
+class _DetectionImageWidget(QtWidgets.QLabel):
+    def __init__(self):
+        super().__init__()
+        self.source = QtGui.QPixmap()
+        self.setAlignment(QtCore.Qt.AlignCenter)
+        self.setMinimumSize(1, 1)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored)
+        self.setStyleSheet("background: black;")
+
+    def show_image(self, image):
+        height, width = image.shape[:2]
+        image_format = QtGui.QImage.Format_Grayscale8 if image.ndim == 2 else QtGui.QImage.Format_BGR888
+        qimage = QtGui.QImage(image.data, width, height, image.strides[0], image_format)
+        self.source = QtGui.QPixmap.fromImage(qimage.copy())
+        self.update_pixmap()
+
+    def update_pixmap(self):
+        if not self.source.isNull():
+            self.setPixmap(self.source.scaled(self.size(), QtCore.Qt.KeepAspectRatio,
+                                             QtCore.Qt.SmoothTransformation))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_pixmap()
+
+
+class _DetectionControlTab(QtWidgets.QWidget):
+    def __init__(self, title, parent=None, *, create_image=True):
+        super().__init__(parent, QtCore.Qt.Window)
+        self.setAttribute(QtCore.Qt.WA_QuitOnClose, False)
+        self.setWindowTitle(title)
+        self.resize(600, 500)
+        layout = QtWidgets.QVBoxLayout(self)
+        self.controls = QtWidgets.QFormLayout()
+        layout.addLayout(self.controls)
+        self.image = None
+        if create_image:
+            self.image = _DetectionImageWidget()
+            layout.addWidget(self.image, 1)
+        else:  # Tabs containing only controls keep those controls at the top.
+            layout.addStretch()
+
+    def add_slider(self, label, value, maximum, callback):
+        row = QtWidgets.QHBoxLayout()
+        slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        slider.setRange(0, maximum)
+        slider.setValue(value)
+        number = QtWidgets.QSpinBox()
+        number.setRange(0, maximum)
+        number.setValue(value)
+        slider.valueChanged.connect(number.setValue)
+        number.valueChanged.connect(slider.setValue)
+        slider.valueChanged.connect(callback)
+        row.addWidget(slider, 1)
+        row.addWidget(number)
+        self.controls.addRow(label, row)
+        return slider
+
+    def show_image(self, image):
+        self.image.show_image(image)
+
+
+class DiceDetectionControls(QtCore.QObject):
+    settings_changed = QtCore.pyqtSignal()
+
+    YELLOW_WINDOW = "Dice - Yellow blob"
+    GRAY_WINDOW = "Dice - Hough grayscale"
+    CIRCLE_WINDOW = "Dice - Hough circles"
+    SLIDER_CONTROLS = (
+        (YELLOW_WINDOW, "Yellow min H (0-179)", "yellow_min_h", 179),
+        (YELLOW_WINDOW, "Yellow max H (0-179)", "yellow_max_h", 179),
+        (YELLOW_WINDOW, "Yellow min S (0-255)", "yellow_min_s", 255),
+        (YELLOW_WINDOW, "Yellow max S (0-255)", "yellow_max_s", 255),
+        (YELLOW_WINDOW, "Yellow min V (0-255)", "yellow_min_v", 255),
+        (YELLOW_WINDOW, "Yellow max V (0-255)", "yellow_max_v", 255),
+        (YELLOW_WINDOW, "Minimum yellow area (px squared)", "yellow_min_area_px2", 20000),
+        (YELLOW_WINDOW, "Blob unchanged time (ms)", "blob_stable_time_ms", 5000),
+        (YELLOW_WINDOW, "Allowed blob change (%)", "blob_max_change_percent", 100),
+        (CIRCLE_WINDOW, "Count lookback (ms)", "dice_count_lookback_ms", 1000),
+        (CIRCLE_WINDOW, "Min center distance (px)", "distance", 100),
+        (CIRCLE_WINDOW, "Canny high threshold", "edge", 500),
+        (CIRCLE_WINDOW, "Circle votes (lower=more)", "votes", 100),
+        (CIRCLE_WINDOW, "Min radius (px)", "min_radius", 100),
+        (CIRCLE_WINDOW, "Max radius (px)", "max_radius", 100),
+        (CIRCLE_WINDOW, "Min H (0-179)", "min_h", 179),
+        (CIRCLE_WINDOW, "Max H (0-179)", "max_h", 179),
+        (CIRCLE_WINDOW, "Min S (0-255)", "min_s", 255),
+        (CIRCLE_WINDOW, "Max S (0-255)", "max_s", 255),
+        (CIRCLE_WINDOW, "Min V (0-255)", "min_v", 255),
+        (CIRCLE_WINDOW, "Max V (0-255)", "max_v", 255),
+    )
+
+    def __init__(self, dice_detector, parent=None):
+        super().__init__(parent)
+        self.dice_detector = dice_detector
+        self.sliders = {}
+        self.checkboxes = {}
+        self.windows = {name: _DetectionControlTab(name, parent,
+                                               create_image=name == self.GRAY_WINDOW)
+                        for name in (self.YELLOW_WINDOW, self.GRAY_WINDOW, self.CIRCLE_WINDOW)}
+        for window, label, key, maximum in self.SLIDER_CONTROLS:
+            self.sliders[key] = self.windows[window].add_slider(
+                label, self.dice_detector.settings[key], maximum,
+                lambda value, key=key: self.set_setting(key, value))
+        circle_window = self.windows[self.CIRCLE_WINDOW]
+        checkbox = QtWidgets.QCheckBox("Circle average (unchecked: center pixel)")
+        checkbox.setChecked(self.dice_detector.settings["circle_average"])
+        checkbox.toggled.connect(lambda checked: self.set_setting("circle_average", checked))
+        circle_window.controls.addRow("HSV sampling", checkbox)
+        self.checkboxes = {"circle_average": checkbox}
+        self.sliders["blob_stable_time_ms"].setToolTip(
+            "Wait for the filled yellow outline to remain unchanged across new camera frames "
+            "before detecting black pips.")
+        self.sliders["blob_max_change_percent"].setToolTip(
+            "Maximum changed area relative to the union of the current blob and its fixed reference. "
+            "Zero requires identical outlines; a small allowance tolerates camera noise.")
+        self.sliders["dice_count_lookback_ms"].setToolTip(
+            "Use the most frequent pip count in this window of new camera frames. "
+            "100 ms = 0.1 seconds. The first result waits for one window; zero uses the current frame.")
+        circle_window.resize(600, 850)
+
+    def set_setting(self, key, value):
+        self.dice_detector.set_setting(key, value)
+        self.settings_changed.emit()
+
+    def synchronize_settings(self):
+        for key, slider in self.sliders.items():
+            signals_were_blocked = slider.blockSignals(True)
+            slider.setValue(self.dice_detector.settings[key])
+            slider.blockSignals(signals_were_blocked)
+        for key, checkbox in self.checkboxes.items():
+            signals_were_blocked = checkbox.blockSignals(True)
+            checkbox.setChecked(self.dice_detector.settings[key])
+            checkbox.blockSignals(signals_were_blocked)
+
+    def show_detection(self):
+        grayscale_image = self.dice_detector.grayscale_image
+        if grayscale_image is None:
+            grayscale_image = numpy.zeros((200, 500), dtype=numpy.uint8)
+            message = "Waiting for camera frame" if self.dice_detector.frame is None else "Draw circle > bowl_tip"
+            cv2.putText(grayscale_image, message, (15, 100),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
+        self.windows[self.GRAY_WINDOW].show_image(grayscale_image)
+
+
+class DiceCalibrationWindow(dice_window.DiceWindow):
     def __init__(self, source, sender=None, *, settings_path=DICE_PREVIEW_JSON, title="Dice"):
         self.sender = sender if sender is not None else ros_scene.PieceSender()
         super().__init__(source, settings_path=settings_path, title=title)
 
     def create_image(self, bowl):
-        return bowl_preview.BowlPreview(dice_preview.BOWL_YAML, bowl, editable=True)
-
-    def create_hough_preview(self):
-        return hough_preview.HoughPreview(self, show_preview=False, create_controls=True)
+        return bowl_widget.BowlImageWidget(dice_window.BOWL_YAML, bowl, editable=True)
 
     def create_controls(self):
         self.motion_safety_controls = motion_safety_controls.MotionSafetyControls(self.sender, self)
@@ -60,11 +202,12 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         calibration_layout = QtWidgets.QVBoxLayout(self.calibration_window)
         self.calibration_tabs = QtWidgets.QTabWidget()
         calibration_layout.addWidget(self.calibration_tabs)
-        for name, window in self.hough_preview.windows.items():
+        self.dice_detection_controls = DiceDetectionControls(self.dice_detector, self)
+        self.dice_detection_controls.settings_changed.connect(self.on_detection_settings_changed)
+        for name, window in self.dice_detection_controls.windows.items():
             window.setParent(self.calibration_tabs)
             self.calibration_tabs.addTab(window, name.removeprefix("Dice - "))
-        self.hough_preview.show_preview = True
-        yellow_window = self.hough_preview.windows[self.hough_preview.YELLOW_WINDOW]
+        yellow_window = self.dice_detection_controls.windows[self.dice_detection_controls.YELLOW_WINDOW]
         self.yellow_mask_blend_slider = yellow_window.add_slider(
             "Mask visibility (%)", self.yellow_mask_blend_percent, 100, self.set_yellow_mask_blend_percent)
         self.yellow_mask_blend_slider.setToolTip(
@@ -87,6 +230,14 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
         offset_layout.addWidget(self.offset_controls)
         self.image.drawing_mode_changed.connect(self.on_drawing_mode_changed)
+        self.image.outline_changed.connect(self.on_detection_settings_changed)
+
+    def on_detection_settings_changed(self):
+        self.preview_dirty = True
+
+    def update_detection_controls(self):
+        self.dice_detection_controls.synchronize_settings()
+        self.dice_detection_controls.show_detection()
 
     def set_yellow_mask_blend_percent(self, blend_percent):
         self.yellow_mask_blend_percent = blend_percent
@@ -109,14 +260,14 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
 
     def save_calibration(self):
         try:
-            settings = {"hough": dict(self.hough_preview.settings)}
-            temporary_path = dice_preview.DICE_CALIBRATION_JSON.with_suffix(".json.tmp")
+            settings = {"hough": dict(self.dice_detector.settings)}
+            temporary_path = dice_window.DICE_CALIBRATION_JSON.with_suffix(".json.tmp")
             temporary_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-            temporary_path.replace(dice_preview.DICE_CALIBRATION_JSON)
+            temporary_path.replace(dice_window.DICE_CALIBRATION_JSON)
         except (OSError, ValueError) as error:
             self.show_robot_message(f"Cannot save dice calibration: {error}")
         else:  # The calibration sliders were saved successfully.
-            self.show_robot_message(f"Saved sliders to {dice_preview.DICE_CALIBRATION_JSON.name}.")
+            self.show_robot_message(f"Saved sliders to {dice_window.DICE_CALIBRATION_JSON.name}.")
 
     def create_menus(self):
         self.create_file_menu()
@@ -193,13 +344,14 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         self.pause_action.setChecked(self.paused)
         self.finish_drawing_action.setEnabled(self.image.drawing_mode)
         self.undo_action.setEnabled(self.image.drawing_mode)
-        center = self.hough_preview.center
+        center = self.dice_detector.center
         self.roll_action.setEnabled(
             not self.preview_only and self.startup_state == "ready" and self.sender.pending_operation_future is None
             and not self.image.drawing_mode and center is not None and self.dice_position(center) is not None)
 
     def on_drawing_mode_changed(self, enabled):
-        self.hough_preview.reset_tracking()
+        self.dice_detector.reset_tracking()
+        self.preview_dirty = True
         for name, action in self.drawing_actions.items():
             action.setChecked(enabled and name == self.image.active_circle)
         self.update_menu_state()
@@ -211,9 +363,9 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
             if not isinstance(records, list):
                 raise ValueError("Expected a list of position and joint_offsets_deg records.")
             joint_offsets.OffsetMap(records)
-            bowl_configuration = helpers.load_yaml(dice_preview.BOWL_YAML)
+            bowl_configuration = helpers.load_yaml(dice_window.BOWL_YAML)
             bowl_configuration["joint_offsets"] = records
-            helpers.save_yaml(dice_preview.BOWL_YAML, bowl_configuration)
+            helpers.save_yaml(dice_window.BOWL_YAML, bowl_configuration)
         super().set_saved_offsets(records)
 
     def offset_marker_at(self, image_position):
@@ -232,7 +384,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         if self.offset_controls.save_button.isEnabled():
             calibration_position_m = self.offset_controls.last_calibration_target_m
             try:
-                records = helpers.load_yaml(dice_preview.BOWL_YAML).get("joint_offsets", [])
+                records = helpers.load_yaml(dice_window.BOWL_YAML).get("joint_offsets", [])
                 joint_offsets.OffsetMap(records)
                 existing = None
                 if records:
@@ -254,7 +406,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
                 else:  # No saved marker is close enough; append a new record.
                     records.append(record)
                 self.set_saved_offsets(records, persist=True)
-                self.show_robot_message(f"Saved offsets to {dice_preview.BOWL_YAML.name}.")
+                self.show_robot_message(f"Saved offsets to {dice_window.BOWL_YAML.name}.")
             except (OSError, ValueError, TypeError, KeyError) as error:
                 self.show_robot_message(f"Could not save offsets: {error}")
         else:  # Wait for the requested robot position before saving.
@@ -262,7 +414,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
 
     def delete_marker(self, record):
         try:
-            records = helpers.load_yaml(dice_preview.BOWL_YAML).get("joint_offsets", [])
+            records = helpers.load_yaml(dice_window.BOWL_YAML).get("joint_offsets", [])
             records.remove(record)
             self.set_saved_offsets(records, persist=True)
             self.show_robot_message("Deleted marker and its saved joint offsets.")
@@ -314,7 +466,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
             self.statusBar().showMessage(self.robot_message)
 
     def roll_detected_dice(self):
-        center = self.hough_preview.center
+        center = self.dice_detector.center
         if center is not None:
             self.roll_dice(center)
         else:  # No confirmed dice pip center is available.
@@ -329,7 +481,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
             else:  # The dice position is valid; request the roll.
                 joint_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
                 self.robot_message = self.sender.roll_dice(pickup_position_m, joint_offsets_degrees=joint_offsets_degrees, move_to_pickup_only=move_to_pickup_only)
-                self.hough_preview.reset_tracking()
+                self.dice_detector.reset_tracking()
                 self.offset_controls.update_offsets()
             self.statusBar().showMessage(self.robot_message)
         else:  # Wait for initial homing or display the current robot error.
@@ -381,7 +533,7 @@ class DiceCalibrationWindow(dice_preview.DiceWindow):
         super().closeEvent(event)
 
 
-class StillImageHoughPreview(hough_preview.HoughPreview):
+class StillImageDiceDetector(dice_detection.DiceDetector):
     """A still image has no motion history to wait for before displaying pips."""
 
     def update_blob_stability(self, blob_mask, observation_timestamp):
@@ -419,17 +571,17 @@ class ImageDiceCalibrationWindow(calibration_images.ImageCalibrationControls, Di
             search_layout.addWidget(self.sequence_search_status_label, 1)
             self.controls_layout.insertLayout(1, search_layout)
 
-    def create_hough_preview(self):
-        return StillImageHoughPreview(self, show_preview=False, create_controls=True)
+    def create_dice_detector(self):
+        return StillImageDiceDetector()
 
-    def update_hough_preview(self):
+    def update_dice_detection(self):
         region_key = (tuple(tuple(point) for point in self.image.circles["bowl_tip"]),
                       self.image.heights["bowl_tip"])
         region_signature = (region_key, tuple(self.image.reference_size))
-        if self.hough_preview.dirty or self.hough_preview.region != region_signature:
+        if self.dice_detector.dirty or self.dice_detector.region != region_signature:
             # Re-evaluate the selected still after controls or bowl geometry change.
-            self.hough_preview.frame = None
-        return super().update_hough_preview()
+            self.dice_detector.frame = None
+        return super().update_dice_detection()
 
     def handle_sequence_search_button(self):
         if self.sequence_search_active:
@@ -442,7 +594,7 @@ class ImageDiceCalibrationWindow(calibration_images.ImageCalibrationControls, Di
     def start_sequence_search(self):
         browser = self.image_browser
         current_image_path = browser.current_image_path()
-        search_settings = (dict(self.hough_preview.settings),
+        search_settings = (dict(self.dice_detector.settings),
                            tuple(tuple(point) for point in self.image.circles["bowl_tip"]),
                            self.image.heights["bowl_tip"])
         image_indices_by_sequence = {}
@@ -497,7 +649,7 @@ class ImageDiceCalibrationWindow(calibration_images.ImageCalibrationControls, Di
                 self.select_sequence_search_cursor(max(self.image_browser.image_slider.value(), image_indices[0]))
             image_index = image_indices[self.sequence_search_frame_index]
             self.select_saved_image(self.image_browser.image_paths[image_index], False)
-            dice_value = self.hough_preview.filtered_dice_value if self.frame is not None else None
+            dice_value = self.dice_detector.filtered_dice_value if self.frame is not None else None
             classification = dice_value if dice_value in (1, 2, 3, 4, 5, 6) else None
             self.sequence_search_counts[classification] += 1
             self.sequence_search_frame_index += 1
@@ -561,7 +713,7 @@ def main():
     if input_mode is not None:
         with contextlib.ExitStack() as cleanup:
             if input_mode == "live":
-                source = cleanup.enter_context(preview_dialog.VideoSource(dice_preview.CAMERA_URL))
+                source = cleanup.enter_context(preview_dialog.VideoSource(dice_window.CAMERA_URL))
                 sender = ros_scene.PieceSender()
                 cleanup.callback(sender.close)
                 window = DiceCalibrationWindow(source, sender)

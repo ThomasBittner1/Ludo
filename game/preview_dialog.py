@@ -152,10 +152,10 @@ class IPhoneCamera:
 
     def __init__(self, url=None):
         if url is None:
-            # Resolve the shared default lazily because dice_preview imports this module.
-            import dice_preview
+            # Resolve the shared default lazily because dice_window imports this module.
+            import dice_window
 
-            url = dice_preview.CAMERA_URL
+            url = dice_window.CAMERA_URL
         address = urllib.parse.urlsplit(url)
         if address.scheme not in ("http", "https") or not address.hostname or address.username is not None:
             raise ValueError("Use an HTTP(S) URL without credentials")

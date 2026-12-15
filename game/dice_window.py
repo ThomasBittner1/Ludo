@@ -9,11 +9,11 @@ import cv2
 import numpy
 from PyQt5 import QtCore
 
-import board_helpers
+import board_window
 import camera_mapping
 import camera_calibration
-import bowl_preview
-import hough_preview
+import bowl_widget
+import dice_detection
 import joint_offsets
 import preview_dialog
 import helpers
@@ -104,8 +104,8 @@ def draw_dice_value(preview, dice_value, blob_contours):
 class DiceWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, *, settings_path, title="Dice"):
         bowl_configuration = helpers.load_yaml(BOWL_YAML)
-        bowl_preview_widget = self.create_image(bowl_configuration)
-        super().__init__(title, settings_path, image=bowl_preview_widget, source=source)
+        bowl_image_widget = self.create_image(bowl_configuration)
+        super().__init__(title, settings_path, image=bowl_image_widget, source=source)
         self.recognition_enabled = True
         self.recognition_resume_cutoff_timestamp = 0.0
         self.recognition_sequence = -1
@@ -142,7 +142,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.marker_height = float(numpy.concatenate(list(self.marker_positions.values()))[:, 2].mean())
         self.grasp_height = self.marker_height + DICE_GRASP_HEIGHT
         self.image.message.connect(self.show_robot_message)
-        self.base_corners = board_helpers.BASE_CORNERS.copy()
+        self.base_corners = board_window.BASE_CORNERS.copy()
         marker_dictionary_names = {marker["dictionary"] for marker in bowl_configuration["aruco_markers"]}
         if len(marker_dictionary_names) != 1:
             raise ValueError("Bowl markers must use one ArUco dictionary.")
@@ -158,7 +158,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.camera_preview = None
         self.set_saved_offsets(bowl_configuration.get("joint_offsets", []))
         preview_dialog._configure_preview_fonts()
-        self.hough_preview = self.create_hough_preview()
+        self.dice_detector = self.create_dice_detector()
         self.create_controls()
         self.create_menus()
         self.pause_changed.connect(self.on_pause_changed)
@@ -171,10 +171,10 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.timer.start()
 
     def create_image(self, bowl):
-        return bowl_preview.BowlPreview(BOWL_YAML, bowl, editable=False)
+        return bowl_widget.BowlImageWidget(BOWL_YAML, bowl, editable=False)
 
-    def create_hough_preview(self):
-        return hough_preview.HoughPreview(self, show_preview=False, create_controls=False)
+    def create_dice_detector(self):
+        return dice_detection.DiceDetector()
 
     def create_controls(self):
         """Allow calibration windows to add editing controls before menus are created."""
@@ -187,7 +187,9 @@ class DiceWindow(preview_dialog.PreviewWindow):
             saved_hough_settings = settings.get("hough", {})
             if not isinstance(saved_hough_settings, dict):
                 raise ValueError("Invalid Hough calibration settings.")
-            self.hough_preview.apply_settings(saved_hough_settings)
+            self.dice_detector.apply_settings(saved_hough_settings)
+            self.preview_dirty = True
+            self.update_detection_controls()
         except (OSError, ValueError) as error:
             self.show_robot_message(f"Cannot restore dice calibration: {error}")
         else:  # The saved dice calibration was loaded successfully.
@@ -219,7 +221,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.preview_dirty = True
 
     def on_pause_changed(self, _paused):
-        self.hough_preview.reset_tracking()
+        self.dice_detector.reset_tracking()
         self.last_frame_timestamp = time.perf_counter()
         self.preview_dirty = True
         self.update_menu_state()
@@ -228,16 +230,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         if enabled != self.recognition_enabled:
             self.recognition_enabled = enabled
             self.recognition_resume_cutoff_timestamp = time.monotonic()
-            self.recognition_sequence = -1
-            self.recognition_received_timestamp = None
-            self.hough_preview.reset_tracking()
-            self.hough_preview.frame = None
-            self.hough_preview.region = None
-            self.hough_preview.inverse_transform = None
-            self.pose = None
-            self.marker_image_corners.clear()
-            if self.frame is not None:
-                self.image.set_pose(None, None, None, self.frame.shape[1::-1])
+            self.reset_frame_processing()
             self.position_status = "Waiting for a fresh detection frame" if enabled else "Detection paused"
             self.preview_dirty = True
 
@@ -276,7 +269,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
         crop_left_px, crop_top_px = self.frame_crop.origin_px
         if self.camera_preview is not None and self.recognition_frame_is_ready():
             preview = self.camera_preview.copy()
-            self.hough_preview.draw_yellow_mask(preview, self.yellow_mask_blend_percent)
+            self.dice_detector.draw_yellow_mask(preview, self.yellow_mask_blend_percent)
             if self.show_joint_offsets:
                 joint_offsets.draw(preview, self.offset_mapping, self.offset_pixel, self.grasp_height)
                 for record in self.saved_offsets:
@@ -287,7 +280,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             labels = []
             if self.show_fps:
                 labels.append(f"FPS: {0.0 if self.paused else self.fps:.1f}")
-            pip_preview = self.hough_preview
+            pip_preview = self.dice_detector
             if self.show_dice_blob:
                 pip_preview.draw_blob(preview)
                 blob_state = "ready" if pip_preview.blob_is_stable else "waiting"
@@ -334,13 +327,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def can_step_frame(self):
         return super().can_step_frame() and self.image.dragged_index is None
 
-    def on_frame_stepped(self):
-        self.hough_preview.reset_tracking()
-        self.preview_dirty = True
-        self.tick()
-        self.update_menu_state()
-
-    def update_hough_preview(self):
+    def update_dice_detection(self):
         detection_updated = False
         if self.recognition_frame_is_ready():
             points = self.image.image_points("bowl_tip")
@@ -348,7 +335,7 @@ class DiceWindow(preview_dialog.PreviewWindow):
             # World-space edits reset detection; tiny per-frame pose-estimation changes do not.
             region_key = (tuple(tuple(point) for point in self.image.circles["bowl_tip"]),
                           self.image.heights["bowl_tip"])
-            detection_updated = self.hough_preview.update(self.frame, points, self.image.reference_size,
+            detection_updated = self.dice_detector.update(self.frame, points, self.image.reference_size,
                                                          mask_points=circle, region_key=region_key,
                                                          observation_timestamp=self.frame_received_timestamp)
         return detection_updated
@@ -356,13 +343,113 @@ class DiceWindow(preview_dialog.PreviewWindow):
     def update_robot_controls(self):
         """Allow calibration windows to process manual robot actions."""
 
+    def reset_frame_processing(self):
+        """Discard detector and pose history while keeping the fixed camera crop."""
+        self.dice_detector.reset_tracking()
+        self.dice_detector.frame = None
+        self.dice_detector.region = None
+        self.dice_detector.inverse_transform = None
+        self.pose = None
+        self.camera_model = None
+        self.camera_preview = None
+        self.marker_image_corners.clear()
+        self.marker_image_size = None
+        self.recognition_sequence = -1
+        self.recognition_received_timestamp = None
+        image_size = self.frame.shape[1::-1] if self.frame is not None else self.image.reference_size
+        self.image.set_pose(None, None, None, image_size)
+        self.preview_dirty = True
+
+    def update_detection_controls(self):
+        """Allow calibration windows to display detector images and settings."""
+
+    def process_frame(self, frame, sequence, observation_timestamp, *, reset_detection=False):
+        """Process a live, saved, or recorded frame and return the detector state."""
+        try:
+            if reset_detection:
+                self.reset_frame_processing()
+            self.frame = frame
+            self.sequence = sequence
+            self.frame_received_timestamp = observation_timestamp
+            if self.frame is not None:
+                marker_detection_frame = self.frame_crop.extract(self.frame)
+                if self.recognition_frame_is_ready():
+                    grayscale_frame = cv2.cvtColor(marker_detection_frame, cv2.COLOR_BGR2GRAY)
+                    corners, detected_marker_ids, _ = self.detector.detectMarkers(grayscale_frame)
+                    corners = [self.frame_crop.to_source_points(points) for points in corners]
+                    preview = self.frame.copy()
+                    if detected_marker_ids is not None and self.show_arucos:
+                        draw_markers(preview, corners, detected_marker_ids)
+                    image_size = self.frame.shape[1::-1]
+                    if image_size != self.marker_image_size:
+                        self.marker_image_corners.clear()
+                        self.marker_image_size = image_size
+                    visible_ids = set()
+                    if detected_marker_ids is not None:
+                        for marker_id, points in zip(detected_marker_ids.flatten(), corners):
+                            marker_id = int(marker_id)
+                            if marker_id in self.marker_positions:
+                                self.marker_image_corners[marker_id] = points.copy()
+                                visible_ids.add(marker_id)
+                    matches = [(world, self.marker_image_corners[marker_id])
+                               for marker_id, world in self.marker_positions.items()
+                               if marker_id in self.marker_image_corners]
+                    self.camera_model = self.calibration.for_size(image_size)
+                    self.pose = estimate_pose(matches, *self.camera_model)
+                    self.image.set_pose(self.pose, *self.camera_model, image_size)
+                    if len(matches) != 4:
+                        self.position_status = f"Pose unavailable: {len(matches)}/4 bowl markers seen (need all 4)"
+                    elif self.pose is None:
+                        self.position_status = "Pose unavailable: invalid camera geometry"
+                    else:  # All four bowl markers define a valid camera pose.
+                        if self.frame_crop.bounds_px is None and len(visible_ids) == len(self.marker_positions):
+                            bowl_points_px = self.image.image_points("bowl_tip")
+                            if len(bowl_points_px) == 4:
+                                self.frame_crop.establish(
+                                    self.frame, bowl_points_px, list(self.marker_image_corners.values()))
+                        self.position_status = (f"Pose: 4/4 markers ({len(visible_ids)} visible, {4 - len(visible_ids)} cached), "
+                                                f"{self.pose[2]:.1f} px error | "
+                                                f"{self.calibration.description}")
+                        if self.show_robot_base:
+                            camera_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)
+                        if self.robot_message.startswith("Dice position unavailable:"):
+                            self.robot_message = ""
+                    self.camera_preview = preview
+                    self.update_dice_detection()
+                    self.recognition_sequence = self.sequence
+                    self.recognition_received_timestamp = self.frame_received_timestamp
+                else:  # Keep the camera live while waiting for recognition to resume on a new frame.
+                    self.camera_preview = self.frame
+                self.show_offset_preview()
+                status = f"{'PAUSED' if self.paused else 'Live'} | {self.position_status}"
+                if self.robot_message:
+                    status += " | " + self.robot_message
+                self.statusBar().showMessage(status)
+                self.preview_dirty = False
+                self.update_detection_controls()
+        except (OSError, ValueError, RuntimeError, cv2.error) as error:
+            self.report_frame_processing_error(error)
+        finally:
+            self.update_menu_state()
+        return self.dice_detector
+
+    def report_frame_processing_error(self, error):
+        self.pose = None
+        if self.frame is not None:
+            self.image.set_pose(None, None, None, self.frame.shape[1::-1])
+        self.position_status = str(error)
+        logging.error("%s", error)
+        self.timer.stop()
+        self.statusBar().showMessage(str(error))
+
     def tick(self):
         try:
             self.update_robot_controls()
             if self.robot_message:
                 self.statusBar().showMessage(self.robot_message)
-            if self.recognition_frame_is_ready() and not self.preview_dirty and self.update_hough_preview():
+            if self.recognition_frame_is_ready() and not self.preview_dirty and self.update_dice_detection():
                 self.show_offset_preview()
+                self.update_detection_controls()
             if not self.menu_open and self.image.dragged_index is None:
                 if not self.paused:
                     camera_frame = self.source.latest(after_sequence=self.sequence)
@@ -375,68 +462,9 @@ class DiceWindow(preview_dialog.PreviewWindow):
                         self.last_frame_timestamp = current_timestamp
                         self.preview_dirty = True
                 if self.frame is not None and self.preview_dirty:
-                    marker_detection_frame = self.frame_crop.extract(self.frame)
-                    if self.recognition_frame_is_ready():
-                        grayscale_frame = cv2.cvtColor(marker_detection_frame, cv2.COLOR_BGR2GRAY)
-                        corners, detected_marker_ids, _ = self.detector.detectMarkers(grayscale_frame)
-                        corners = [self.frame_crop.to_source_points(points) for points in corners]
-                        preview = self.frame.copy()
-                        if detected_marker_ids is not None and self.show_arucos:
-                            draw_markers(preview, corners, detected_marker_ids)
-                        image_size = self.frame.shape[1::-1]
-                        if image_size != self.marker_image_size:
-                            self.marker_image_corners.clear()
-                            self.marker_image_size = image_size
-                        visible_ids = set()
-                        if detected_marker_ids is not None:
-                            for marker_id, points in zip(detected_marker_ids.flatten(), corners):
-                                marker_id = int(marker_id)
-                                if marker_id in self.marker_positions:
-                                    self.marker_image_corners[marker_id] = points.copy()
-                                    visible_ids.add(marker_id)
-                        matches = [(world, self.marker_image_corners[marker_id])
-                                   for marker_id, world in self.marker_positions.items()
-                                   if marker_id in self.marker_image_corners]
-                        self.camera_model = self.calibration.for_size(image_size)
-                        self.pose = estimate_pose(matches, *self.camera_model)
-                        self.image.set_pose(self.pose, *self.camera_model, image_size)
-                        if len(matches) != 4:
-                            self.position_status = f"Pose unavailable: {len(matches)}/4 bowl markers seen (need all 4)"
-                        elif self.pose is None:
-                            self.position_status = "Pose unavailable: invalid camera geometry"
-                        else:  # All four bowl markers define a valid camera pose.
-                            if self.frame_crop.bounds_px is None and len(visible_ids) == len(self.marker_positions):
-                                bowl_points_px = self.image.image_points("bowl_tip")
-                                if len(bowl_points_px) == 4:
-                                    self.frame_crop.establish(
-                                        self.frame, bowl_points_px, list(self.marker_image_corners.values()))
-                            self.position_status = (f"Pose: 4/4 markers ({len(visible_ids)} visible, {4 - len(visible_ids)} cached), "
-                                                    f"{self.pose[2]:.1f} px error | "
-                                                    f"{self.calibration.description}")
-                            if self.show_robot_base:
-                                camera_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)
-                            if self.robot_message.startswith("Dice position unavailable:"):
-                                self.robot_message = ""
-                        self.camera_preview = preview
-                        self.update_hough_preview()
-                        self.recognition_sequence = self.sequence
-                        self.recognition_received_timestamp = self.frame_received_timestamp
-                    else:  # Keep the camera live while waiting for recognition to resume on a new frame.
-                        self.camera_preview = self.frame
-                    self.show_offset_preview()
-                    status = f"{'PAUSED' if self.paused else 'Live'} | {self.position_status}"
-                    if self.robot_message:
-                        status += " | " + self.robot_message
-                    self.statusBar().showMessage(status)
-                    self.preview_dirty = False
+                    self.process_frame(self.frame, self.sequence, self.frame_received_timestamp)
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
-            self.pose = None
-            if self.frame is not None:
-                self.image.set_pose(None, None, None, self.frame.shape[1::-1])
-            self.position_status = str(error)
-            logging.error("%s", error)
-            self.timer.stop()
-            self.statusBar().showMessage(str(error))
+            self.report_frame_processing_error(error)
         finally:
             self.update_menu_state()
 
@@ -445,5 +473,4 @@ class DiceWindow(preview_dialog.PreviewWindow):
         self.image.finish_drag()
         self.saved_settings["display_state"] = {name: getattr(self, name) for name in DISPLAY_DEFAULTS}
         self.saved_settings["yellow_mask_blend_percent"] = self.yellow_mask_blend_percent
-        self.hough_preview.close()
         super().closeEvent(event)

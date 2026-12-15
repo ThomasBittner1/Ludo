@@ -1,6 +1,7 @@
-"""Shared board camera preview and piece-movement support."""
+"""Board geometry, observations, tracking, and the board camera window."""
 
 import dataclasses
+import pathlib
 import sys
 import time
 
@@ -9,14 +10,159 @@ import numpy
 import scipy.optimize
 from PyQt5 import QtCore
 
-import board_helpers
-import camera_mapping
 import camera_calibration
+import camera_mapping
 import helpers
 import joint_offsets
 import motion_safety_controls
 import preview_dialog
 import setup.piece_detection
+
+
+BOARD_YAML = pathlib.Path(__file__).resolve().parent / "setup" / "board.yaml"
+BOARD_DATA = helpers.load_yaml(BOARD_YAML)
+ARM_JOINTS = joint_offsets.ARM_JOINTS
+OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
+BOARD_Y_OFFSET = -0.012  # Board is 12 mm farther away in -Y after the 180-degree base turn.
+FIELD_COLOR = (0, 255, 0)  # BGR
+BASE_CORNERS = numpy.asarray(BOARD_DATA["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
+BOARD_HEIGHT = BOARD_DATA["robot_coordinates"]["board_height_mm"] / 1000
+FIELD_POSITIONS = numpy.asarray(BOARD_DATA["robot_coordinates"]["field_positions"], dtype=float).copy()
+FIELD_POSITIONS[:, 1] += BOARD_Y_OFFSET
+PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
+LIFT_HEIGHT = 0.025  # Vertical lift in metres.
+TILT_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
+                     BOARD_HEIGHT + PICKUP_HEIGHT + LIFT_HEIGHT)
+
+# ROS world coordinates in metres: X forward, Y left, Z up.
+ARUCOS = {marker["id"]: marker["corners"]
+          for marker in BOARD_DATA["robot_coordinates"]["aruco_markers"]}
+
+
+def load_joint_offsets():
+    records = helpers.load_yaml(BOARD_YAML).get("joint_offsets", [])
+    if not isinstance(records, list):
+        raise ValueError("Expected a list of field_id and joint_offsets_deg records.")
+    for record in records:
+        if (not isinstance(record, dict) or type(record.get("field_id")) is not int
+                or not 0 <= record["field_id"] < len(FIELD_POSITIONS)
+                or not isinstance(record.get("joint_offsets_deg"), dict)
+                or any(joint not in record["joint_offsets_deg"] for joint in ARM_JOINTS)):
+            raise ValueError("Expected a valid field_id and joint_offsets_deg for joint1 through joint4.")
+        joint_offsets_degrees = numpy.asarray([record["joint_offsets_deg"][joint] for joint in ARM_JOINTS], dtype=float)
+        if joint_offsets_degrees.shape != (4,) or not numpy.isfinite(joint_offsets_degrees).all():
+            raise ValueError("Each record needs four finite joint offsets in degrees.")
+    return records
+
+
+def estimate_pose(matches, camera_matrix, distortion):
+    # Each ARUCOS entry follows the detector's corner order (0, 1, 2, 3).
+    matched_marker_pairs = [(ARUCOS[marker_id], corners) for _name, marker_id, corners in matches
+             if marker_id in ARUCOS]
+    if matched_marker_pairs:
+        marker_world_points_m = numpy.concatenate([numpy.asarray(points, dtype=numpy.float64) for points, _ in matched_marker_pairs])
+        # Express marker coordinates in robot space before solving the pose.
+        marker_world_points_m[:, 1] += BOARD_Y_OFFSET
+        marker_image_points_px = numpy.concatenate([corners.reshape(4, 2) for _, corners in matched_marker_pairs]).astype(numpy.float64)
+        try:
+            success, rotation_vector, translation_vector_m = cv2.solvePnP(
+                marker_world_points_m, marker_image_points_px, camera_matrix, distortion, flags=cv2.SOLVEPNP_ITERATIVE)
+        except cv2.error:
+            return None
+        else:  # Pose solving completed without an OpenCV exception.
+            if success and numpy.isfinite(rotation_vector).all() and numpy.isfinite(translation_vector_m).all():
+                rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
+                if (not numpy.any((marker_world_points_m @ rotation_matrix.T + translation_vector_m.reshape(1, 3))[:, 2] <= 0)):
+                    projected_marker_points_px, _ = cv2.projectPoints(marker_world_points_m, rotation_vector, translation_vector_m, camera_matrix, distortion)
+                    reprojection_error_px = numpy.sqrt(numpy.mean(numpy.sum((projected_marker_points_px.reshape(-1, 2) - marker_image_points_px) ** 2, axis=1)))
+                    return rotation_vector, translation_vector_m, float(reprojection_error_px)
+                else:  # At least one marker lies behind the camera.
+                    return None
+            else:  # Pose solving failed or produced nonfinite coordinates.
+                return None
+    else:  # No detected markers have known world coordinates.
+        return None
+
+
+def position_on_board(center, pose, camera_matrix, distortion):
+    """Intersect an original-frame pixel ray with the marker plane, in ROS world metres."""
+    return camera_mapping.position_on_plane(center, pose, camera_matrix, distortion, BOARD_HEIGHT)
+
+
+def load_detectors(path=BOARD_YAML):
+    board_configuration = helpers.load_yaml(path)
+    markers = board_configuration.get("robot_coordinates", board_configuration).get("aruco_markers")
+    if not isinstance(markers, list) or not markers:
+        raise ValueError(f"No saved ArUco markers in {path}. Save the board annotations first.")
+    marker_ids_by_dictionary = {}
+    for marker in markers:
+        if not isinstance(marker, dict):
+            raise ValueError("Each saved marker needs a dictionary and an integer ID.")
+        dictionary_name, marker_id = marker.get("dictionary"), marker.get("id")
+        if not isinstance(dictionary_name, str) or not dictionary_name.startswith("DICT_") or not hasattr(cv2.aruco, dictionary_name):
+            raise ValueError(f"Unknown ArUco dictionary: {dictionary_name!r}")
+        dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, dictionary_name))
+        if type(marker_id) is not int or not 0 <= marker_id < len(dictionary.bytesList):
+            raise ValueError(f"Invalid marker ID {marker_id!r} for {dictionary_name}.")
+        marker_ids_by_dictionary.setdefault(dictionary_name, set()).add(marker_id)
+    return [
+        (dictionary_name, cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, dictionary_name))), marker_ids)
+        for dictionary_name, marker_ids in marker_ids_by_dictionary.items()
+    ]
+
+
+def detect_markers(frame, detectors):
+    grayscale_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    matches = []
+    for dictionary_name, detector, saved_ids in detectors:
+        corners, detected_marker_ids, _ = detector.detectMarkers(grayscale_frame)
+        if detected_marker_ids is not None:
+            for points, marker_id in zip(corners, detected_marker_ids.flatten()):
+                if int(marker_id) in saved_ids:
+                    matches.append((dictionary_name, int(marker_id), points))
+    return matches
+
+
+@dataclasses.dataclass(frozen=True)
+class PieceView:
+    color: str
+    contour: numpy.ndarray
+    center: numpy.ndarray
+    board_position: numpy.ndarray | None  # Base contact point in ROS world metres.
+
+
+@dataclasses.dataclass(frozen=True)
+class OffsetMarker:
+    record: dict
+    center: numpy.ndarray
+
+
+@dataclasses.dataclass(frozen=True)
+class BoardProjection:
+    pose: tuple | None
+    camera_matrix: numpy.ndarray
+    distortion: numpy.ndarray
+
+    def position_at(self, point):
+        """Intersect an original-frame pixel with the board plane."""
+        return position_on_board(point, self.pose, self.camera_matrix, self.distortion)
+
+    def preview_at(self, position):
+        """Project a world position onto the displayed camera frame."""
+        if self.pose is not None:
+            rotation_vector, translation_vector_m, _error = self.pose
+            position = numpy.asarray(position, dtype=float).reshape(3)
+            rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
+            camera_position_m = rotation_matrix @ position + numpy.asarray(translation_vector_m).reshape(3)
+            if numpy.isfinite(camera_position_m).all() and (camera_position_m[2] > 0):
+                projected_pixel, _ = cv2.projectPoints(position.reshape(1, 3), rotation_vector, translation_vector_m,
+                                             self.camera_matrix, self.distortion)
+                image_point_px = projected_pixel.reshape(2)
+                return image_point_px if numpy.isfinite(image_point_px).all() else None
+            else:  # The world position is nonfinite or behind the camera.
+                return None
+        else:  # There is no camera pose for this projection.
+            return None
 
 
 CAMERA_URL = "http://192.168.178.104:8080/mjpeg"  # Board iPhone's MJPEG address.
@@ -32,11 +178,28 @@ DISPLAY_DEFAULTS = {
 }
 
 
-def make_preview(frame, matches, camera_matrix, distortion,
-                 *, pose, mapping, mask_enabled=False, show_fields=True, show_arucos=True,
-                 piece_detection_enabled=True, detected_piece_views=None, saved_offsets=(), offset_markers=None, offset_mapping=None,
-                 field_points=None, camera_label="Approximate camera", piece_settings=None,
-                 show_joint_offsets=True, frame_crop=None):
+@dataclasses.dataclass
+class BoardObservation:
+    """One processed board frame, independent of the window's image widget."""
+
+    sequence: int = -1
+    observation_timestamp: float | None = None
+    detected_pieces: list[PieceView] = dataclasses.field(default_factory=list)
+    tracked_pieces: list[PieceView] = dataclasses.field(default_factory=list)
+    projection: BoardProjection | None = None
+    marker_matches: list = dataclasses.field(default_factory=list)
+    field_centers_px: list[numpy.ndarray] = dataclasses.field(default_factory=list)
+    board_rectangle_px: numpy.ndarray | None = None
+    detection_image: numpy.ndarray | None = None
+    contour_count: int = 0
+    axis_count: int = 0
+    detection_enabled: bool = True
+
+
+def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose, mapping,
+                             piece_settings=None, piece_detection_enabled=True, frame_crop=None,
+                             sequence=-1, observation_timestamp=None):
+    """Measure pieces and geometry, retaining the detector's diagnostic image."""
     annotated_frame = frame.copy()
     pieces = []
     contour_count = axis_count = 0
@@ -69,8 +232,41 @@ def make_preview(frame, matches, camera_matrix, distortion,
             annotated_region[region != 0] = detection[region != 0]
             pieces = [(color, contour + detection_origin_px, center + detection_origin_px)
                       for color, contour, center in pieces]
+    observed_pieces = []
+    for color, contour, center in pieces:
+        observed_position_m = position_on_board(center, pose, camera_matrix, distortion)
+        observed_pieces.append(PieceView(
+            color, numpy.asarray(contour, dtype=numpy.float32).reshape(-1, 2).copy(),
+            numpy.asarray(center, dtype=numpy.float32).reshape(2).copy(), observed_position_m))
+    field_centers_px = []
+    board_rectangle_px = None
+    if mapping is not None:
+        field_centers_px = list(numpy.asarray(mapping[0], dtype=numpy.float32).reshape(-1, 2).copy())
+        board_rectangle_px = numpy.asarray(mapping[1], dtype=numpy.float32).reshape(-1, 2).copy()
+    return BoardObservation(
+        sequence=sequence, observation_timestamp=observation_timestamp,
+        detected_pieces=observed_pieces, projection=BoardProjection(pose, camera_matrix, distortion),
+        marker_matches=list(matches), field_centers_px=field_centers_px, board_rectangle_px=board_rectangle_px,
+        detection_image=annotated_frame, contour_count=contour_count, axis_count=axis_count,
+        detection_enabled=piece_detection_enabled)
+
+
+def draw_board_observation(frame, observation, *, mask_enabled=False, show_fields=True, show_arucos=True,
+                           saved_offsets=(), offset_mapping=None, camera_label="Approximate camera",
+                           show_joint_offsets=True):
+    """Draw one measured observation without detecting or changing its piece data."""
+    projection = observation.projection
+    pose = projection.pose
+    camera_matrix, distortion = projection.camera_matrix, projection.distortion
+    matches = observation.marker_matches
+    mapping = ((observation.field_centers_px, observation.board_rectangle_px)
+               if observation.board_rectangle_px is not None else None)
+    annotated_frame = observation.detection_image.copy()
+    pieces = observation.detected_pieces
+    contour_count, axis_count = observation.contour_count, observation.axis_count
+    piece_detection_enabled = observation.detection_enabled
     if pose is not None:
-        camera_mapping.draw_pose_overlay(annotated_frame, board_helpers.BASE_CORNERS, pose, camera_matrix, distortion)
+        camera_mapping.draw_pose_overlay(annotated_frame, BASE_CORNERS, pose, camera_matrix, distortion)
     # Keep the camera orientation for both recognition and display.
     preview = annotated_frame
     if show_arucos:
@@ -87,25 +283,17 @@ def make_preview(frame, matches, camera_matrix, distortion,
                 preview_dialog.draw_label(preview, str(corner_id), (x, y))
             preview_dialog.draw_label(preview, f"ID {marker_id}", center)
     rectangle = None
-    if field_points is not None:
-        field_points.clear()
     if mapping is not None:
         field_centers_px, rectangle = mapping
         rectangle = numpy.asarray(rectangle, dtype=numpy.float32).reshape(-1, 2).copy()
         points = numpy.asarray(field_centers_px, dtype=numpy.float32).reshape(-1, 2).copy()
-        if field_points is not None:
-            field_points.extend(points)
         if show_fields:
             for index, point in enumerate(points):
                 position = tuple(point.round().astype(int))
-                color = board_helpers.FIELD_COLOR
+                color = FIELD_COLOR
                 cv2.circle(preview, position, 4, color, 1, cv2.LINE_AA)
                 cv2.putText(preview, str(index), (position[0] + 6, position[1] - 5),
                             cv2.FONT_HERSHEY_SIMPLEX, 1.05, color, 3, cv2.LINE_AA)
-    observed_positions_m = []
-    for _color, _contour, center in pieces:
-        observed_position_m = board_helpers.position_on_board(center, pose, camera_matrix, distortion)
-        observed_positions_m.append(observed_position_m)
     status = (f" | {contour_count} contours | {axis_count} axes | {len(pieces)} pieces"
               if piece_detection_enabled else "")
     if show_arucos:
@@ -116,37 +304,27 @@ def make_preview(frame, matches, camera_matrix, distortion,
     title = f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
     if mask_enabled:
         preview = camera_mapping.mask_rectangle(preview, rectangle)
-    if detected_piece_views is not None:
-        detected_piece_views[:] = [
-            board_helpers.PieceView(
-                color, numpy.asarray(contour, dtype=numpy.float32).reshape(-1, 2).copy(),
-                numpy.asarray(center, dtype=numpy.float32).reshape(2).copy(), position)
-            for (color, contour, center), position in zip(pieces, observed_positions_m)
-        ]
-    projection = board_helpers.BoardProjection(pose, camera_matrix, distortion)
     offset_marker_views = []
     if show_joint_offsets:
         if offset_mapping is None:
-            offset_mapping = joint_offsets.OffsetMap(saved_offsets, board_helpers.FIELD_POSITIONS)
-        joint_offsets.draw(preview, offset_mapping, projection.preview_at, board_helpers.BOARD_HEIGHT)
+            offset_mapping = joint_offsets.OffsetMap(saved_offsets, FIELD_POSITIONS)
+        joint_offsets.draw(preview, offset_mapping, projection.preview_at, BOARD_HEIGHT)
         for record in saved_offsets:
-            point = projection.preview_at(board_helpers.FIELD_POSITIONS[record["field_id"]])
+            point = projection.preview_at(FIELD_POSITIONS[record["field_id"]])
             if point is not None and (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
                 x, y = point.round().astype(int)
-                size = board_helpers.OFFSET_MARKER_HALF_SIZE
+                size = OFFSET_MARKER_HALF_SIZE
                 cv2.rectangle(preview, (x - size, y - size), (x + size, y + size), (0, 0, 0), cv2.FILLED)
                 joint_offsets_text = "(" + ",".join(
-                    f"{record['joint_offsets_deg'][joint_name]:.2f}" for joint_name in board_helpers.ARM_JOINTS) + ")"
+                    f"{record['joint_offsets_deg'][joint_name]:.2f}" for joint_name in ARM_JOINTS) + ")"
                 preview_dialog.draw_label(preview, joint_offsets_text, (x + size + 5, y - size - 5))
-                offset_marker_views.append(board_helpers.OffsetMarker(record, numpy.array([x, y])))
-    if offset_markers is not None:
-        offset_markers[:] = offset_marker_views
-    return preview, title, projection
+                offset_marker_views.append(OffsetMarker(record, numpy.array([x, y])))
+    return preview, title, offset_marker_views
 
 
 @dataclasses.dataclass
 class _PieceTrack:
-    piece: board_helpers.PieceView
+    piece: PieceView
     last_seen_timestamp: float
     visible: bool = True
 
@@ -202,7 +380,7 @@ class PieceTracker:
         return [track.piece for track in self.piece_tracks]
 
 
-class BoardImagePreview(preview_dialog.ImagePreview):
+class BoardImageWidget(preview_dialog.ImagePreview):
     context_menu = QtCore.pyqtSignal(object, object, object)
 
     def __init__(self):
@@ -241,7 +419,7 @@ class BoardImagePreview(preview_dialog.ImagePreview):
         selected_marker = None
         point = numpy.array([position.x(), position.y()], dtype=float)
         for marker in reversed(self.offset_markers):
-            if numpy.max(numpy.abs(marker.center - point)) <= board_helpers.OFFSET_MARKER_HALF_SIZE + 2:
+            if numpy.max(numpy.abs(marker.center - point)) <= OFFSET_MARKER_HALF_SIZE + 2:
                 selected_marker = marker
                 break
         return selected_marker
@@ -255,7 +433,8 @@ class BoardImagePreview(preview_dialog.ImagePreview):
 
 class BoardWindow(preview_dialog.PreviewWindow):
     def __init__(self, source, sender, *, settings_path, title="Board"):
-        super().__init__(title, settings_path, image=BoardImagePreview(), source=source)
+        super().__init__(title, settings_path, image=BoardImageWidget(), source=source)
+        self.board_observation = BoardObservation()
         self.observation_sequence = 0
         self.board_observation_received_timestamp = None
         self.recognition_enabled = True
@@ -265,10 +444,10 @@ class BoardWindow(preview_dialog.PreviewWindow):
         self.window_title = title
         self.calibration = camera_calibration.CameraModel()
         self.sender = sender
-        tilt_error = self.sender.request_tilt_ranges(board_helpers.TILT_TABLE_HEIGHTS)
-        self.detectors = board_helpers.load_detectors()
-        self.mapper = camera_mapping.BoardMapping(board_helpers.BOARD_YAML)
-        self.set_saved_offsets(board_helpers.load_joint_offsets())
+        tilt_error = self.sender.request_tilt_ranges(TILT_TABLE_HEIGHTS)
+        self.detectors = load_detectors()
+        self.mapper = camera_mapping.BoardMapping(BOARD_YAML)
+        self.set_saved_offsets(load_joint_offsets())
         self.camera_model = None
         self.camera_size = None
         self.last_four_marker_pose = None
@@ -337,6 +516,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
             self.piece_tracker.reset()
             self.last_four_marker_pose = None
             self.last_four_marker_mapping = None
+            self.board_observation = BoardObservation()
             self.image.set_targets([], None)
             self.preview_dirty = True
 
@@ -349,7 +529,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
 
     def piece_ids(self):
         """Number each color by its nearest field until the game assigns model slots."""
-        fields = numpy.asarray(self.image.field_points, dtype=float).reshape(-1, 2)
+        fields = numpy.asarray(self.board_observation.field_centers_px, dtype=float).reshape(-1, 2)
 
         def field_order(piece):
             if len(fields):
@@ -359,7 +539,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
 
         identifiers = {}
         for color in setup.piece_detection.COLORS:
-            pieces = sorted((piece for piece in self.image.pieces if piece.color == color), key=field_order)
+            pieces = sorted((piece for piece in self.board_observation.tracked_pieces if piece.color == color), key=field_order)
             identifiers.update({id(piece): index + 1 for index, piece in enumerate(pieces)})
         return identifiers
 
@@ -368,10 +548,10 @@ class BoardWindow(preview_dialog.PreviewWindow):
         return f"{piece.color.capitalize()} #{identifier}" if identifier is not None else f"{piece.color.capitalize()} piece"
 
     def draw_model(self, frame):
-        if self.piece_detection_enabled and self.show_piece_labels and self.image.pieces:
+        if self.piece_detection_enabled and self.show_piece_labels and self.board_observation.tracked_pieces:
             preview = frame.copy()
             identifiers = self.piece_ids()
-            for piece in self.image.pieces:
+            for piece in self.board_observation.tracked_pieces:
                 identifier = identifiers.get(id(piece))
                 if identifier is not None:
                     preview_dialog.draw_label(preview, f"{piece.color[0].lower()}{identifier}", piece.center + [12, -12])
@@ -381,7 +561,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
 
     def piece_snapshot(self, selected, pickup_tilt_degrees, *, pieces=None):
         """Use the supplied or displayed detections, with the selected object first."""
-        pieces = self.image.pieces if pieces is None else pieces
+        pieces = self.board_observation.tracked_pieces if pieces is None else pieces
         if not any(piece is selected for piece in pieces):
             raise ValueError("The selected piece is no longer in the displayed frame.")
         ordered = [selected] + [piece for piece in pieces if piece is not selected]
@@ -392,12 +572,12 @@ class BoardWindow(preview_dialog.PreviewWindow):
                 if piece_position_m.shape != (3,) or not numpy.isfinite(piece_position_m).all():
                     raise ValueError("Detected pieces need finite world positions.")
                 pickup_position_m = piece_position_m.copy()
-                pickup_position_m[2] += board_helpers.PICKUP_HEIGHT
+                pickup_position_m[2] += PICKUP_HEIGHT
                 if piece is selected:
                     piece_tilt_degrees = pickup_tilt_degrees
                 else:  # Surrounding pieces use their own table tilt.
                     piece_tilt_degrees = self.sender.choose_tilt_degrees([
-                        (pickup_position_m, board_helpers.TILT_TABLE_HEIGHTS[0])])
+                        (pickup_position_m, TILT_TABLE_HEIGHTS[0])])
                 joint_offsets_degrees = numpy.round(joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
                 snapshot.append((piece, joint_offsets_degrees, piece_tilt_degrees))
         if not snapshot or snapshot[0][0] is not selected:
@@ -410,13 +590,15 @@ class BoardWindow(preview_dialog.PreviewWindow):
     def update_menu_state(self):
         """Allow calibration windows to refresh their action states."""
 
-    def on_frame_stepped(self):
-        # Recalculate camera geometry for the selected frame after seeking.
+    def reset_frame_processing(self):
+        """Discard frame-dependent detection state while preserving the fixed crop."""
         self.last_four_marker_pose = None
         self.last_four_marker_mapping = None
         self.piece_tracker.reset()
+        self.board_observation = BoardObservation()
+        self.board_observation_received_timestamp = None
+        self.image.set_targets([], None)
         self.preview_dirty = True
-        self.tick()
 
     def on_pause_changed(self, _paused):
         self.last_frame_timestamp = time.perf_counter()
@@ -424,7 +606,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
         self.update_menu_state()
 
     def set_saved_offsets(self, records):
-        self.offset_mapping = joint_offsets.OffsetMap(records, board_helpers.FIELD_POSITIONS)
+        self.offset_mapping = joint_offsets.OffsetMap(records, FIELD_POSITIONS)
         self.saved_offsets = records
         self.preview_dirty = True
 
@@ -457,23 +639,23 @@ class BoardWindow(preview_dialog.PreviewWindow):
         pickup_position_m = numpy.asarray(piece.board_position, dtype=float).copy()
         if pickup_position_m.shape != (3,) or not numpy.isfinite(pickup_position_m).all():
             raise ValueError("Cannot move piece: expected three finite world coordinates.")
-        pickup_position_m[2] += board_helpers.PICKUP_HEIGHT
+        pickup_position_m[2] += PICKUP_HEIGHT
         lifted_position_m = pickup_position_m.copy()
-        lifted_position_m[2] += board_helpers.LIFT_HEIGHT
+        lifted_position_m[2] += LIFT_HEIGHT
         try:
-            destination_position_m = board_helpers.FIELD_POSITIONS[field_id].copy()
-            destination_position_m[2] += board_helpers.PICKUP_HEIGHT
+            destination_position_m = FIELD_POSITIONS[field_id].copy()
+            destination_position_m[2] += PICKUP_HEIGHT
             lifted_destination_position_m = destination_position_m.copy()
-            lifted_destination_position_m[2] += board_helpers.LIFT_HEIGHT
+            lifted_destination_position_m[2] += LIFT_HEIGHT
             shared_grasp_tilt_degrees = self.sender.choose_tilt_degrees([
-                (pickup_position_m, board_helpers.TILT_TABLE_HEIGHTS[0]),
-                (destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[0]),
+                (pickup_position_m, TILT_TABLE_HEIGHTS[0]),
+                (destination_position_m, TILT_TABLE_HEIGHTS[0]),
             ])
             lifted_tilt_degrees = self.sender.choose_tilt_degrees(
-                [(lifted_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])],
+                [(lifted_position_m, TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
             lifted_destination_tilt_degrees = self.sender.choose_tilt_degrees(
-                [(lifted_destination_position_m, board_helpers.TILT_TABLE_HEIGHTS[1])],
+                [(lifted_destination_position_m, TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
             destination_offsets_degrees = numpy.round(joint_offsets.interpolate(destination_position_m, self.offset_mapping), 3)
             snapshot = self.piece_snapshot(piece, shared_grasp_tilt_degrees, pieces=pieces)
@@ -487,7 +669,7 @@ class BoardWindow(preview_dialog.PreviewWindow):
             "lifted_tilt_degrees": lifted_tilt_degrees,
             "joint_offsets_degrees": pickup_offsets_degrees,
             "pieces": snapshot,
-            "grasp_height": board_helpers.PICKUP_HEIGHT,
+            "grasp_height": PICKUP_HEIGHT,
             "destination_position_m": destination_position_m,
             "lifted_destination_position_m": lifted_destination_position_m,
             "destination_tilt_degrees": shared_grasp_tilt_degrees,
@@ -533,88 +715,103 @@ class BoardWindow(preview_dialog.PreviewWindow):
                         self.last_frame_timestamp = current_timestamp
                         self.preview_dirty = True
                 if self.frame is not None and self.preview_dirty:
-                    frame_size = (self.frame.shape[1], self.frame.shape[0])
-                    if self.camera_size != frame_size:
-                        self.last_four_marker_pose = None
-                        self.last_four_marker_mapping = None
-                        self.piece_tracker.reset()
-                        self.camera_model = self.calibration.for_size(frame_size)
-                        self.camera_size = frame_size
-                        print(f"{self.calibration.description} for {frame_size[0]}x{frame_size[1]} frames.")
-                    if (self.recognition_enabled and self.frame_received_timestamp is not None
-                            and self.frame_received_timestamp > self.recognition_resume_cutoff_timestamp):
-                        detected_piece_views = []
-                        markers = []
-                        field_centers_px = []
-                        marker_frame = self.frame_crop.extract(self.frame)
-                        crop_matches = board_helpers.detect_markers(marker_frame, self.detectors)
-                        matches = [(dictionary_name, marker_id, self.frame_crop.to_source_points(corners))
-                                   for dictionary_name, marker_id, corners in crop_matches]
-                        marker_count = len({marker_id for _name, marker_id, _corners in matches if marker_id in board_helpers.ARUCOS})
-                        has_four_markers = marker_count >= 4
-                        if not has_four_markers and self.last_four_marker_pose is not None:
-                            pose = self.last_four_marker_pose
-                            pose_source = "stored"
-                        else:  # Recalculate the pose from the currently available markers.
-                            pose = board_helpers.estimate_pose(matches, *self.camera_model)
-                            pose_source = "recalculated" if pose is not None else "recalculated (unavailable)"
-                            if has_four_markers and pose is not None:
-                                self.last_four_marker_pose = pose
-                        if not has_four_markers and self.last_four_marker_mapping is not None:
-                            mapping = self.last_four_marker_mapping
-                            mapping_source = "stored"
-                        else:  # Recalculate the board mapping from the available markers.
-                            mapping = self.mapper.map_to_frame(matches)
-                            mapping_source = "recalculated" if mapping is not None else "recalculated (unavailable)"
-                            if has_four_markers and mapping is not None:
-                                self.last_four_marker_mapping = mapping
-                        if (self.frame_crop.bounds_px is None and has_four_markers
-                                and pose is not None and mapping is not None):
-                            marker_corners_px = [corners for _dictionary_name, marker_id, corners in matches
-                                                 if marker_id in board_helpers.ARUCOS]
-                            self.frame_crop.establish(self.frame, mapping[1], marker_corners_px)
-                        self.tracking_status = (f"Pose: {pose_source} | Board: {mapping_source} | "
-                                                f"Markers: {marker_count}/4")
-                        piece_settings = self.piece_settings()
-                        preview, title, projection = make_preview(
-                            self.frame, matches, *self.camera_model, pose=pose, mapping=mapping,
-                            mask_enabled=self.mask_enabled, show_fields=self.show_fields,
-                            show_arucos=self.show_arucos, piece_detection_enabled=self.piece_detection_enabled,
-                            detected_piece_views=detected_piece_views, saved_offsets=self.saved_offsets, offset_markers=markers,
-                            offset_mapping=self.offset_mapping, field_points=field_centers_px, camera_label=self.calibration.description,
-                            piece_settings=piece_settings, show_joint_offsets=self.show_joint_offsets,
-                            frame_crop=self.frame_crop)
-                        tracked_piece_views = self.track_piece_observations(detected_piece_views, piece_settings)
-                        if piece_settings["display_elements"]["tracked_base_centers"]:
-                            for piece in tracked_piece_views:
-                                center_px = tuple(int(round(coordinate)) for coordinate in piece.center)
-                                cv2.circle(preview, center_px, 9, (0, 0, 0), 4, cv2.LINE_AA)
-                                cv2.circle(preview, center_px, 9, setup.piece_detection.COLOR_BGR[piece.color], 2, cv2.LINE_AA)
-                        self.draw_robot_overlay(preview, projection)
-                        if self.show_fps:
-                            crop_left_px, crop_top_px = self.frame_crop.origin_px
-                            preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
-                                                      (crop_left_px + 10, crop_top_px + 30))
-                        self.image.set_targets(tracked_piece_views, projection, markers, field_centers_px)
-                        self.show_frame(preview)
-                        self.observation_sequence = self.sequence
-                        self.board_observation_received_timestamp = self.frame_received_timestamp
-                        self.setWindowTitle(f"{self.window_title}{title.removeprefix('Game')} | {self.tracking_status}")
-                    else:  # Keep showing current frames without turning them into board observations.
-                        preview = self.frame.copy()
-                        if self.show_fps:
-                            crop_left_px, crop_top_px = self.frame_crop.origin_px
-                            preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
-                                                      (crop_left_px + 10, crop_top_px + 30))
-                        self.show_frame(preview)
-                        recognition_status = "Detection paused" if not self.recognition_enabled else "Waiting for a fresh frame"
-                        self.setWindowTitle(f"{self.window_title} | {recognition_status}")
-                    self.preview_dirty = False
-                    self.update_menu_state()
+                    self.process_frame(self.frame, self.sequence, self.frame_received_timestamp)
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             print(error, file=sys.stderr)
             self.timer.stop()
             self.statusBar().showMessage(str(error))
+
+    def process_frame(self, frame, sequence, observation_timestamp, *, reset_detection=False):
+        """Process a live, saved, or recorded frame through the same board pipeline."""
+        if reset_detection:
+            self.reset_frame_processing()
+        self.frame, self.sequence = frame, sequence
+        self.frame_received_timestamp = observation_timestamp
+        try:
+            frame_size = (self.frame.shape[1], self.frame.shape[0])
+            if self.camera_size != frame_size:
+                self.last_four_marker_pose = None
+                self.last_four_marker_mapping = None
+                self.piece_tracker.reset()
+                self.camera_model = self.calibration.for_size(frame_size)
+                self.camera_size = frame_size
+                print(f"{self.calibration.description} for {frame_size[0]}x{frame_size[1]} frames.")
+            if (self.recognition_enabled and self.frame_received_timestamp is not None
+                    and self.frame_received_timestamp > self.recognition_resume_cutoff_timestamp):
+                marker_frame = self.frame_crop.extract(self.frame)
+                crop_matches = detect_markers(marker_frame, self.detectors)
+                matches = [(dictionary_name, marker_id, self.frame_crop.to_source_points(corners))
+                           for dictionary_name, marker_id, corners in crop_matches]
+                marker_count = len({marker_id for _name, marker_id, _corners in matches if marker_id in ARUCOS})
+                has_four_markers = marker_count >= 4
+                if not has_four_markers and self.last_four_marker_pose is not None:
+                    pose = self.last_four_marker_pose
+                    pose_source = "stored"
+                else:  # Recalculate the pose from the currently available markers.
+                    pose = estimate_pose(matches, *self.camera_model)
+                    pose_source = "recalculated" if pose is not None else "recalculated (unavailable)"
+                    if has_four_markers and pose is not None:
+                        self.last_four_marker_pose = pose
+                if not has_four_markers and self.last_four_marker_mapping is not None:
+                    mapping = self.last_four_marker_mapping
+                    mapping_source = "stored"
+                else:  # Recalculate the board mapping from the available markers.
+                    mapping = self.mapper.map_to_frame(matches)
+                    mapping_source = "recalculated" if mapping is not None else "recalculated (unavailable)"
+                    if has_four_markers and mapping is not None:
+                        self.last_four_marker_mapping = mapping
+                if (self.frame_crop.bounds_px is None and has_four_markers
+                        and pose is not None and mapping is not None):
+                    marker_corners_px = [corners for _dictionary_name, marker_id, corners in matches
+                                         if marker_id in ARUCOS]
+                    self.frame_crop.establish(self.frame, mapping[1], marker_corners_px)
+                self.tracking_status = (f"Pose: {pose_source} | Board: {mapping_source} | "
+                                        f"Markers: {marker_count}/4")
+                piece_settings = self.piece_settings()
+                observation = detect_board_observation(
+                    self.frame, matches, *self.camera_model, pose=pose, mapping=mapping,
+                    piece_settings=piece_settings, piece_detection_enabled=self.piece_detection_enabled,
+                    frame_crop=self.frame_crop, sequence=self.sequence,
+                    observation_timestamp=self.frame_received_timestamp)
+                observation.tracked_pieces = self.track_piece_observations(observation.detected_pieces, piece_settings)
+                self.board_observation = observation
+                preview, title, markers = draw_board_observation(
+                    self.frame, observation, mask_enabled=self.mask_enabled, show_fields=self.show_fields,
+                    show_arucos=self.show_arucos, saved_offsets=self.saved_offsets, offset_mapping=self.offset_mapping,
+                    camera_label=self.calibration.description, show_joint_offsets=self.show_joint_offsets)
+                projection = observation.projection
+                tracked_piece_views = observation.tracked_pieces
+                if piece_settings["display_elements"]["tracked_base_centers"]:
+                    for piece in tracked_piece_views:
+                        center_px = tuple(int(round(coordinate)) for coordinate in piece.center)
+                        cv2.circle(preview, center_px, 9, (0, 0, 0), 4, cv2.LINE_AA)
+                        cv2.circle(preview, center_px, 9, setup.piece_detection.COLOR_BGR[piece.color], 2, cv2.LINE_AA)
+                self.draw_robot_overlay(preview, projection)
+                if self.show_fps:
+                    crop_left_px, crop_top_px = self.frame_crop.origin_px
+                    preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
+                                              (crop_left_px + 10, crop_top_px + 30))
+                self.image.set_targets(tracked_piece_views, projection, markers, observation.field_centers_px)
+                self.show_frame(preview)
+                self.observation_sequence = self.sequence
+                self.board_observation_received_timestamp = self.frame_received_timestamp
+                self.setWindowTitle(f"{self.window_title}{title.removeprefix('Game')} | {self.tracking_status}")
+            else:  # Keep showing current frames without turning them into board observations.
+                preview = self.frame.copy()
+                if self.show_fps:
+                    crop_left_px, crop_top_px = self.frame_crop.origin_px
+                    preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
+                                              (crop_left_px + 10, crop_top_px + 30))
+                self.show_frame(preview)
+                recognition_status = "Detection paused" if not self.recognition_enabled else "Waiting for a fresh frame"
+                self.setWindowTitle(f"{self.window_title} | {recognition_status}")
+            self.preview_dirty = False
+            self.update_menu_state()
+        except (OSError, ValueError, RuntimeError, cv2.error) as error:
+            print(error, file=sys.stderr)
+            self.timer.stop()
+            self.statusBar().showMessage(str(error))
+        return self.board_observation
 
     def closeEvent(self, event):
         self.timer.stop()

@@ -69,14 +69,9 @@ class ImageCalibrationControls:
 
     def tick(self):
         if (self.image_sequence_prepared and not self.browsing_images
-                and self.frame is not None
-                and (self.preview_dirty or hasattr(self, "hough_preview"))):
+                and self.frame is not None and self.preview_dirty):
             # A selected still is current input, even after a long pause between edits.
-            if self.preview_dirty:
-                self.frame_received_timestamp = time.monotonic()
-                if hasattr(self, "piece_tracker"):
-                    self.piece_tracker.reset()
-            super().tick()
+            self.process_frame(self.frame, self.sequence, time.monotonic())
             if hasattr(self, "tracking_status") and not self.preview_dirty:
                 self.statusBar().showMessage(f"Saved image | {self.tracking_status}")
 
@@ -98,7 +93,7 @@ class ImageCalibrationControls:
                     self.show_frame(self.frame)
                     self.statusBar().showMessage("Browsing images — release the slider to calibrate.")
                 else:  # Analyze the final selected image once after a drag or navigation step.
-                    self.on_frame_stepped()
+                    self.process_frame(self.frame, self.sequence, self.frame_received_timestamp, reset_detection=True)
             except (OSError, ValueError, RuntimeError, cv2.error) as error:
                 self.frame = None
                 self.image.clear()
@@ -111,19 +106,7 @@ class ImageCalibrationControls:
 
     def reset_image_detection(self):
         self.frame_crop.reset()
-        if hasattr(self, "piece_tracker"):
-            self.piece_tracker.reset()
-            self.last_four_marker_pose = None
-            self.last_four_marker_mapping = None
-            self.image.set_targets([], None)
-            self.board_observation_received_timestamp = None
-        if hasattr(self, "hough_preview"):
-            self.hough_preview.reset_tracking()
-            self.hough_preview.frame = None
-            self.marker_image_corners.clear()
-            self.pose = None
-            self.camera_preview = None
-            self.image.set_pose(None, None, None, self.image.reference_size)
+        self.reset_frame_processing()
 
     def show_frame(self, frame):
         if self.saved_scroll_position is None:
