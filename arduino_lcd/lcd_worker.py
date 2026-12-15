@@ -15,14 +15,12 @@ ROW_ACTIONS = {"blink": "Show + blink row", "swap": "Swap row"}
 class LcdWorker(QtCore.QThread):
     connection_changed = QtCore.pyqtSignal(bool, str)
     message = QtCore.pyqtSignal(str)
-    state_received = QtCore.pyqtSignal(dict)
 
-    def __init__(self, parent=None, *, rows=("Hello, Arduino!", "LCD ready"), use_border=False):
+    def __init__(self, parent=None, *, rows=("Hello, Arduino!", "LCD ready")):
         super().__init__(parent)
         self.command_queue = queue.Queue()
         self.desired_rows = rows
         self.desired_backlight_enabled = True
-        self.use_border = use_border
         self.border_style = "lines"
 
     def submit(self, command, value=None):
@@ -33,7 +31,7 @@ class LcdWorker(QtCore.QThread):
         self.command_queue.put((command, value))
 
     def update_desired_row(self, row_index, text):
-        row_count = lcd_device.LCD_ROWS - 2 if self.use_border else lcd_device.LCD_ROWS
+        row_count = lcd_device.LCD_ROWS - 2
         if not 0 <= row_index < row_count:
             raise ValueError("Invalid text row index: " + str(row_index))
         desired_rows = list(self.desired_rows) + [""] * (row_count - len(self.desired_rows))
@@ -41,22 +39,19 @@ class LcdWorker(QtCore.QThread):
         self.desired_rows = tuple(desired_rows)
 
     def format_text_rows(self, text_rows):
-        if self.use_border:
-            content_rows = lcd_device.format_display_rows(
-                text_rows, columns=lcd_device.LCD_COLUMNS - 2, row_count=lcd_device.LCD_ROWS - 2)
-            content_rows = tuple(row.strip().center(lcd_device.LCD_COLUMNS - 2) for row in content_rows)
-            horizontal_border = "─" * (lcd_device.LCD_COLUMNS - 2)
-            if self.border_style == "lines":
-                top_corners = ("┌", "┐")
-                bottom_corners = ("└", "┘")
-            else:  # The selected digit replaces only the four corners.
-                top_corners = (self.border_style, self.border_style)
-                bottom_corners = top_corners
-            display_rows = (top_corners[0] + horizontal_border + top_corners[1],
-                            *("│" + row + "│" for row in content_rows),
-                            bottom_corners[0] + horizontal_border + bottom_corners[1])
-        else:  # The caller uses the full LCD without a border.
-            display_rows = lcd_device.format_display_rows(text_rows)
+        content_rows = lcd_device.format_display_rows(
+            text_rows, columns=lcd_device.LCD_COLUMNS - 2, row_count=lcd_device.LCD_ROWS - 2)
+        content_rows = tuple(row.strip().center(lcd_device.LCD_COLUMNS - 2) for row in content_rows)
+        horizontal_border = "─" * (lcd_device.LCD_COLUMNS - 2)
+        if self.border_style == "lines":
+            top_corners = ("┌", "┐")
+            bottom_corners = ("└", "┘")
+        else:  # The selected digit replaces only the four corners.
+            top_corners = (self.border_style, self.border_style)
+            bottom_corners = top_corners
+        display_rows = (top_corners[0] + horizontal_border + top_corners[1],
+                        *("│" + row + "│" for row in content_rows),
+                        bottom_corners[0] + horizontal_border + bottom_corners[1])
         return display_rows
 
     def blink_display(self, lcd_connection, display_rows, *, blink_border=False, selected_row_indices=()):
@@ -70,10 +65,10 @@ class LcdWorker(QtCore.QThread):
         else:  # Only the selected text rows blink; other rows and the border stay visible.
             hidden_rows = list(display_rows)
             blank_rows = self.format_text_rows(())
-            row_offset = 1 if self.use_border else 0
-            row_count = lcd_device.LCD_ROWS - 2 if self.use_border else lcd_device.LCD_ROWS
+            row_count = lcd_device.LCD_ROWS - 2
             for row_index in selected_row_indices or range(row_count):
-                hidden_rows[row_index + row_offset] = blank_rows[row_index + row_offset]
+                display_row_index = row_index + 1
+                hidden_rows[display_row_index] = blank_rows[display_row_index]
         for _blink in range(blink_count):
             self.msleep(visible_duration_ms)
             if not self.isInterruptionRequested():
@@ -97,7 +92,7 @@ class LcdWorker(QtCore.QThread):
 
     def reveal_text(self, lcd_connection, *, revealed_row_index, blinking_row_index=None):
         """Clear and reveal one row, optionally blinking another on the same timeline."""
-        row_count = lcd_device.LCD_ROWS - 2 if self.use_border else lcd_device.LCD_ROWS
+        row_count = lcd_device.LCD_ROWS - 2
         if not 0 <= revealed_row_index < row_count:
             raise ValueError("The revealed row must be a valid text row.")
         if blinking_row_index is not None and (
@@ -105,11 +100,10 @@ class LcdWorker(QtCore.QThread):
             raise ValueError("The revealed and blinking rows must be distinct valid text rows.")
         display_rows = self.format_text_rows(self.desired_rows)
         blank_rows = self.format_text_rows(())
-        row_offset = 1 if self.use_border else 0
-        revealed_display_row_index = revealed_row_index + row_offset
+        revealed_display_row_index = revealed_row_index + 1
         final_revealed_row = display_rows[revealed_display_row_index]
-        revealed_text = (final_revealed_row[1:-1] if self.use_border else final_revealed_row).strip()
-        text_start_column = final_revealed_row.find(revealed_text, row_offset)
+        revealed_text = final_revealed_row[1:-1].strip()
+        text_start_column = final_revealed_row.find(revealed_text, 1)
         animation_events = [(0.0, revealed_display_row_index, blank_rows[revealed_display_row_index])]
         for letter_count in range(1, len(revealed_text) + 1):
             partial_row = (final_revealed_row[:text_start_column] + revealed_text[:letter_count]
@@ -117,7 +111,7 @@ class LcdWorker(QtCore.QThread):
                            + final_revealed_row[text_start_column + len(revealed_text):])
             animation_events.append((letter_count * 0.06, revealed_display_row_index, partial_row))
         if blinking_row_index is not None:
-            blinking_display_row_index = blinking_row_index + row_offset
+            blinking_display_row_index = blinking_row_index + 1
             for blink_index in range(3):
                 animation_events.append((blink_index * 0.3 + 0.2, blinking_display_row_index,
                                          blank_rows[blinking_display_row_index]))
@@ -151,7 +145,7 @@ class LcdWorker(QtCore.QThread):
                 elif command == "reveal_text":
                     self.desired_rows = value[0]
                 elif command == "row_text":
-                    row_index, text, row_action = value
+                    row_index, text = value[:2]
                     self.update_desired_row(row_index, text)
                 elif command == "clear":
                     self.desired_rows = ()
@@ -162,7 +156,6 @@ class LcdWorker(QtCore.QThread):
 
     def run(self):
         lcd_connection = None
-        last_ping_timestamp = 0.0
         try:
             while not self.isInterruptionRequested():
                 if lcd_connection is not None:
@@ -222,9 +215,8 @@ class LcdWorker(QtCore.QThread):
                                     self.blink_display(lcd_connection, display_rows, blink_border=True)
                                 lcd_connection.verify()
                                 self.message.emit(f"Border {value} selected; LCD readback verified.")
-                            elif command != "status":
+                            else:  # The queued command is unsupported.
                                 raise ValueError("Unknown GUI command: " + command)
-                            self.state_received.emit(lcd_connection.status())
                             last_ping_timestamp = time.monotonic()
                     except (OSError, ValueError) as error:
                         lcd_connection.close()
@@ -246,7 +238,6 @@ class LcdWorker(QtCore.QThread):
                             candidate_connection.backlight(self.desired_backlight_enabled)
                             candidate_connection.write_rows(*self.format_text_rows(self.desired_rows))
                             candidate_connection.verify()
-                            initial_display_state = candidate_connection.status()
                         except (OSError, ValueError) as error:
                             candidate_connection.close()
                             self.connection_changed.emit(False, "Waiting to reconnect — " + str(error))
@@ -257,7 +248,6 @@ class LcdWorker(QtCore.QThread):
                             self.connection_changed.emit(True, "Connected · " + port.device +
                                                          " · LCD 20×4 · I²C " + lcd_connection.address)
                             self.message.emit("Display connected; text readback verified.")
-                            self.state_received.emit(initial_display_state)
                             break
                     if lcd_connection is None:
                         for _retry_step in range(20):

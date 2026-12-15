@@ -19,8 +19,7 @@ class LcdWindow(QtWidgets.QWidget):
         self.setMinimumWidth(530)
         self.quit_shortcut = QtWidgets.QShortcut(QtGui.QKeySequence("Ctrl+Q"), self)
         self.quit_shortcut.activated.connect(self.close)
-        self.worker = lcd_worker.LcdWorker(self, use_border=True)
-        self.connected = False
+        self.worker = lcd_worker.LcdWorker(self)
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(16)

@@ -1,3 +1,0 @@
-in the scene, those left/right/front walls don't do anything anymore, right? shall we just remove them?
-And the box for the constraint is too transparent. make it a bit more visible
-

@@ -26,7 +26,6 @@ def cli(*arguments):
     with (ROOT / "logs" / "program.log").open("a") as program_log_file:
         program_log_file.write("\n" + " ".join(command) + "\n" + command_result.stdout)
     command_result.check_returncode()
-    return command_result.stdout
 
 
 def compile_and_upload(sketch, port):

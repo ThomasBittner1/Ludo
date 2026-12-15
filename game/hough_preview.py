@@ -119,15 +119,10 @@ def crop_rectangle(frame, points, reference_size, mask_points=None, *, output_si
     return result
 
 
-def detect_circles(crop, blur, distance, edge, votes, min_radius, max_radius, mask=None):
+def detect_circles(crop, distance, edge, votes, min_radius, max_radius, mask=None):
     if mask is not None:
         crop = cv2.bitwise_and(crop, crop, mask=mask)
     grayscale_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-    if blur:
-        kernel = 2 * blur + 1
-        grayscale_crop = cv2.GaussianBlur(grayscale_crop, (kernel, kernel), 0)
-    if mask is not None:
-        grayscale_crop = cv2.bitwise_and(grayscale_crop, grayscale_crop, mask=mask)
     minimum_radius_px, maximum_radius_px = sorted((max(1, min_radius), max(1, max_radius)))
     # Hough performs edge detection internally on the grayscale image.
     circles = cv2.HoughCircles(
@@ -217,7 +212,6 @@ class HoughPreview:
         (YELLOW_WINDOW, "Minimum yellow area (px squared)", "yellow_min_area_px2", 20000),
         (YELLOW_WINDOW, "Blob unchanged time (ms)", "blob_stable_time_ms", 5000),
         (YELLOW_WINDOW, "Allowed blob change (%)", "blob_max_change_percent", 100),
-        (GRAY_WINDOW, "Blur radius (0=off)", "blur", 10),
         (CIRCLE_WINDOW, "Count lookback (ms)", "dice_count_lookback_ms", 1000),
         (CIRCLE_WINDOW, "Min center distance (px)", "distance", 100),
         (CIRCLE_WINDOW, "Canny high threshold", "edge", 500),
@@ -233,7 +227,7 @@ class HoughPreview:
     )
 
     def __init__(self, parent=None, *, show_preview=True, create_controls=True):
-        self.settings = {"blur": 1, "distance": 8, "edge": 100, "votes": 8,
+        self.settings = {"distance": 8, "edge": 100, "votes": 8,
                          "min_radius": 2, "max_radius": 15, "dice_count_lookback_ms": 100,
                          "min_h": 0, "max_h": 179, "min_s": 0, "max_s": 255,
                          "min_v": 0, "max_v": 100, "circle_average": False,
@@ -424,7 +418,7 @@ class HoughPreview:
                 if self.blob_is_stable:
                     grayscale_crop, circles = detect_circles(
                         crop, mask=self.blob_mask, **{key: self.settings[key] for key in
-                                 ("blur", "distance", "edge", "votes", "min_radius", "max_radius")})
+                                 ("distance", "edge", "votes", "min_radius", "max_radius")})
                     self.raw_circle_count = len(circles)
                     circles = filter_circles_hsv(
                         crop, circles, **{key: self.settings[key] for key in

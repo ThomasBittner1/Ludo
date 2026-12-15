@@ -21,7 +21,7 @@ def ordered_corners(points):
     return sorted(rows[:2], key=lambda point: point[1]) + sorted(rows[2:], key=lambda point: -point[1])
 
 
-def inscribed_curve(corners):
+def sample_bowl_outline(corners):
     """Sample four cubic Bezier arcs tangent to the four-corner boundary's side midpoints."""
     corners = numpy.asarray(corners, dtype=float)
     midpoints = (corners + numpy.roll(corners, -1, axis=0)) / 2
@@ -88,7 +88,7 @@ class CirclePreview(preview_dialog.ImagePreview):
 
     def image_circle_points(self, name="bowl_tip"):
         circle = self.circles[name]
-        return self.project(inscribed_curve(circle), name) if len(circle) == 4 else []
+        return self.project(sample_bowl_outline(circle), name) if len(circle) == 4 else []
 
     def project(self, points, name):
         if points:
@@ -193,7 +193,7 @@ class CirclePreview(preview_dialog.ImagePreview):
                             if self.circle:
                                 painter.setPen(QtGui.QPen(color, 1, QtCore.Qt.DashLine))
                                 painter.drawPolygon(polygon)
-                                curve = self.view_points(inscribed_curve(circle), name)
+                                curve = self.view_points(sample_bowl_outline(circle), name)
                                 polygon = QtGui.QPolygonF(curve)
                             painter.setPen(QtGui.QPen(QtGui.QColor("black"), 4))
                             painter.drawPolygon(polygon)

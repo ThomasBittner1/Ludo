@@ -1,6 +1,5 @@
 {
   "hough": {
-    "blur": 0,
     "distance": 3,
     "edge": 210,
     "votes": 7,
