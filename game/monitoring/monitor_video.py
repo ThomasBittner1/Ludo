@@ -14,7 +14,8 @@ from PyQt5 import QtWidgets
 import monitoring.recording_paths
 
 
-VIDEO_FPS = 15.0
+MONITOR_VIDEO_FPS = 30.0
+SOURCE_VIDEO_FPS = 15.0
 VIDEO_WIDTH_PX = 1920
 VIDEO_HEIGHT_PX = 1080
 VIDEO_PART_DURATION_SECONDS = 30 * 60
@@ -114,7 +115,7 @@ class CameraRecorder(FrameWorker):
             capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, VIDEO_WIDTH_PX)
             capture.set(cv2.CAP_PROP_FRAME_HEIGHT, VIDEO_HEIGHT_PX)
-            capture.set(cv2.CAP_PROP_FPS, VIDEO_FPS)
+            capture.set(cv2.CAP_PROP_FPS, MONITOR_VIDEO_FPS)
             capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             with self.frame_index_path.open("x", newline="", encoding="utf-8") as index_file:
                 index_writer = csv.writer(index_file)
@@ -124,7 +125,7 @@ class CameraRecorder(FrameWorker):
                 part_number = 1
                 part_frame_counter = 0
                 part_start_timestamp = None
-                maximum_part_frames = max(1, int(VIDEO_PART_DURATION_SECONDS * VIDEO_FPS))
+                maximum_part_frames = max(1, int(VIDEO_PART_DURATION_SECONDS * MONITOR_VIDEO_FPS))
                 recording_size_px = None
                 failed_read_counter = 0
                 next_frame_timestamp = time.monotonic()
@@ -153,7 +154,7 @@ class CameraRecorder(FrameWorker):
                                 if part_path.exists():
                                     raise FileExistsError(f"Camera recording already exists: {part_path.name}")
                                 video_writer = cv2.VideoWriter(
-                                    str(part_path), cv2.VideoWriter_fourcc(*"mp4v"), VIDEO_FPS, frame_size_px)
+                                    str(part_path), cv2.VideoWriter_fourcc(*"mp4v"), MONITOR_VIDEO_FPS, frame_size_px)
                                 if not video_writer.isOpened():
                                     raise OSError("Cannot create the camera video recording.")
                                 part_start_timestamp = capture_timestamp
@@ -165,8 +166,8 @@ class CameraRecorder(FrameWorker):
                             self.publish_frame(frame_index, elapsed_seconds, frame)
                             frame_index += 1
                             part_frame_counter += 1
-                            next_frame_timestamp = max(next_frame_timestamp + 1 / VIDEO_FPS,
-                                                       capture_timestamp - 1 / VIDEO_FPS)
+                            next_frame_timestamp = max(next_frame_timestamp + 1 / MONITOR_VIDEO_FPS,
+                                                       capture_timestamp - 1 / MONITOR_VIDEO_FPS)
                             if capture_timestamp - last_flush_timestamp >= 1.0:
                                 index_file.flush()
                                 last_flush_timestamp = capture_timestamp

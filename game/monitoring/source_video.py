@@ -139,7 +139,7 @@ class TrainingImageRecorder(monitoring.monitor_video.FrameWorker):
                     if (capture_timestamp + 1e-9 >= next_frame_timestamp
                             and (self.recording_end_timestamp is None or capture_timestamp < self.recording_end_timestamp)):
                         if self.save_training_frame(camera_frame.image):
-                            next_frame_timestamp = capture_timestamp + 1 / monitoring.monitor_video.VIDEO_FPS
+                            next_frame_timestamp = capture_timestamp + 1 / monitoring.monitor_video.SOURCE_VIDEO_FPS
                 self.msleep(5)
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.failed.emit(f"{self.camera_name.capitalize()} training images during {self.activity_description}: {error}")
@@ -171,7 +171,7 @@ class SourceVideoRecorder(monitoring.monitor_video.FrameWorker):
                 part_number = 1
                 part_frame_counter = 0
                 part_start_timestamp = None
-                maximum_part_frames = max(1, int(monitoring.monitor_video.VIDEO_PART_DURATION_SECONDS * monitoring.monitor_video.VIDEO_FPS))
+                maximum_part_frames = max(1, int(monitoring.monitor_video.VIDEO_PART_DURATION_SECONDS * monitoring.monitor_video.SOURCE_VIDEO_FPS))
                 recording_size_px = None
                 next_frame_timestamp = self.recording_start_timestamp
                 last_recorded_frame_timestamp = None
@@ -206,7 +206,7 @@ class SourceVideoRecorder(monitoring.monitor_video.FrameWorker):
                                 if part_path.exists():
                                     raise FileExistsError(f"Camera recording already exists: {part_path.name}")
                                 video_writer = cv2.VideoWriter(
-                                    str(part_path), cv2.VideoWriter_fourcc(*"mp4v"), monitoring.monitor_video.VIDEO_FPS,
+                                    str(part_path), cv2.VideoWriter_fourcc(*"mp4v"), monitoring.monitor_video.SOURCE_VIDEO_FPS,
                                     frame_size_px)
                                 if not video_writer.isOpened():
                                     raise OSError(f"Cannot create the {self.camera_name} camera video recording.")
@@ -220,7 +220,7 @@ class SourceVideoRecorder(monitoring.monitor_video.FrameWorker):
                             frame_index += 1
                             part_frame_counter += 1
                             last_recorded_frame_timestamp = capture_timestamp
-                            next_frame_timestamp = capture_timestamp + 1 / monitoring.monitor_video.VIDEO_FPS
+                            next_frame_timestamp = capture_timestamp + 1 / monitoring.monitor_video.SOURCE_VIDEO_FPS
                     if time.monotonic() - last_flush_timestamp >= 1.0:
                         index_file.flush()
                         last_flush_timestamp = time.monotonic()
