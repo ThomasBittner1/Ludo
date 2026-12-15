@@ -515,8 +515,8 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                    ("Fields", "show_fields", "F"),
                    ("ArUco markers", "show_arucos", "A"),
                    ("Pieces", "piece_detection_enabled", "P"),
-                   ("Piece labels", "show_piece_labels", None),
-                   ("Joint offset markers", "show_joint_offsets", "B"),
+                   ("Piece labels", "show_piece_labels", "L"),
+                   ("Joint offset markers", "show_joint_offsets", "J"),
                    ("FPS", "show_fps", None))
         self.create_view_menu(tuple(option for option in options if option[1] in self.display_defaults()))
 

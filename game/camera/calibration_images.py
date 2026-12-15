@@ -3,7 +3,6 @@
 import time
 
 import cv2
-from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 import camera.image_sequence_browser
@@ -52,9 +51,6 @@ class ImageCalibrationControls:
             if menu_action.text() == "&Actions":
                 for action in menu_action.menu().actions():
                     action.setEnabled(False)
-        offset_display_action = self.display_actions.get("show_joint_offsets")
-        if offset_display_action is not None:
-            offset_display_action.setShortcut(QtGui.QKeySequence())
         self.image_browser = camera.image_sequence_browser.ImageSequenceBrowser(
             image_directory, first_images_only=first_images_only,
             saved_state=self.saved_settings.get("image_browser", {}), parent=self)

@@ -208,7 +208,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             ("ArUco markers", "show_arucos", "A"),
             ("Robot base and axes", "show_robot_base", None),
             ("Bowl outlines", "show_bowl_outlines", None),
-            ("Joint offset markers", "show_joint_offsets", "B"),
+            ("Joint offset markers", "show_joint_offsets", "J"),
             ("Yellow die outline", "show_dice_blob", None),
             ("Dice pips", "show_dice_pips", None),
             ("FPS", "show_fps", None),
