@@ -164,7 +164,7 @@ class DiceDetector:
                          "yellow_min_h": 20, "yellow_max_h": 40,
                          "yellow_min_s": 80, "yellow_max_s": 255,
                          "yellow_min_v": 70, "yellow_max_v": 255,
-                         "yellow_min_area_px2": 100, "blob_stable_time_ms": 10,
+                         "yellow_min_area_px2": 100, "blob_stable_time_ms": 150,
                          "blob_max_change_percent": 5}
         self.dirty = True
         self.frame = None

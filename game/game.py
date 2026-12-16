@@ -345,7 +345,11 @@ class GameWindow(camera.board_window.BoardWindow):
         elif state is State.moving_piece:
             if state_changed:
                 self.start_piece_move_image_recording()
-            self.lcd_display.submit("reveal_text", ((player_text, "moving piece.."), 1, None))
+            if len(self.selected_game_moves) > 1:
+                piece_move_text = "moving pieces.."
+            else:  # The selected sequence moves one piece.
+                piece_move_text = "moving piece.."
+            self.lcd_display.submit("reveal_text", ((player_text, piece_move_text), 1, None))
         elif state is State.resetting_game:
             self.lcd_display.submit("reveal_text", (("", "resetting game.."), 1, None))
 
@@ -403,7 +407,9 @@ class GameWindow(camera.board_window.BoardWindow):
             snapshot_frame = self.dice_window.dice_detector.crop_dice_image()
             if has_value(snapshot_frame):
                 image_writer = monitoring.source_video.DiceCheckImageWriter(
-                    monitoring.recording_paths.DICE_CHECKS_DIRECTORY, snapshot_frame, dice_value, self)
+                    monitoring.recording_paths.DICE_CHECKS_DIRECTORY, snapshot_frame, dice_value, self,
+                    checked_camera_frame=self.dice_window.dice_detector.frame,
+                    crop_geometry=self.dice_window.frame_crop.snapshot())
                 self.source_recorders.append(image_writer)
                 image_writer.message.connect(self.append_service_message)
                 image_writer.failed.connect(self.append_service_message)

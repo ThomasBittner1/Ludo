@@ -14,12 +14,15 @@ import monitoring.recording_paths
 
 
 class DiceCheckImageWriter(monitoring.monitor_video.FrameWorker):
-    """Save a raw die-only image in its accepted dice-value folder."""
+    """Save the accepted die crop and its exact camera frame for calibration."""
 
-    def __init__(self, recording_directory, snapshot_frame, dice_value, parent=None):
+    def __init__(self, recording_directory, snapshot_frame, dice_value, parent=None,
+                 *, checked_camera_frame, crop_geometry):
         super().__init__(parent)
         self.recording_directory = pathlib.Path(recording_directory) / str(dice_value)
         self.snapshot_frame = snapshot_frame
+        self.checked_camera_frame = checked_camera_frame.copy()
+        self.crop_geometry = crop_geometry
         self.dice_value = dice_value
         self.local_capture_timestamp = datetime.datetime.now()
 
@@ -43,8 +46,22 @@ class DiceCheckImageWriter(monitoring.monitor_video.FrameWorker):
                 else:  # This accepted reading now has its own uniquely named image.
                     image_saved = True
             self.message.emit(f"Saved dice check ({self.dice_value} pips): {image_path}")
+            self.save_checked_calibration_frame(image_path)
         except (OSError, ValueError, RuntimeError, cv2.error) as error:
             self.failed.emit(f"Dice check image: {error}")
+
+    def save_checked_calibration_frame(self, dice_check_image_path):
+        image_directory = monitoring.recording_paths.CLEAR_DICE_IMAGES_DIRECTORY / dice_check_image_path.stem
+        image_directory.mkdir(parents=True, exist_ok=False)
+        if self.crop_geometry is not None:
+            calibration_frame = self.crop_geometry.extract(self.checked_camera_frame)
+            self.crop_geometry.save_metadata(image_directory / "crop.json")
+        else:  # Keep the full checked frame when no fixed camera crop has been established.
+            calibration_frame = self.checked_camera_frame
+        image_path = image_directory / f"{image_directory.name}_0.png"
+        if not cv2.imwrite(str(image_path), calibration_frame, [cv2.IMWRITE_PNG_COMPRESSION, 1]):
+            raise OSError(f"Cannot save the checked dice frame for calibration: {image_path}")
+        self.message.emit(f"Saved checked dice frame for calibration: {image_path}")
 
 
 class TrainingImageRecorder(monitoring.monitor_video.FrameWorker):

@@ -1,3 +1,10 @@
+For planning, just do without the joint offsets, so the planning services wouldn't know about joint offsets.
+The scene in rziv is all without joint offsets.
+
+For executing, bring the barycentric setup into cpp, and let it handle that.
+The joint offsets from the barycentric setup always should be calculated in cpp/ros world
+
+In python we only manage the coordinates, but calculation (interpolation) should be handled
+in ros/cpp
 
 
-the lowered destination should be 2mm higher. Basically we'll release etc 2mm above
