@@ -933,7 +933,7 @@ class GameWindow(camera.board_window.BoardWindow):
                 self.show_status_message("Waiting for the current robot request.")
 
     def handle_checking_dice(self):
-        if has_no_value(self.dice_value):  # Use the shared lookback vote once the stable die has a full count window.
+        if has_no_value(self.dice_value):  # Accept the shared detector's count after its unchanged interval.
             dice_window = self.dice_window
             if (self.fresh_dice_frame()
                     and dice_window.recognition_received_timestamp > self.dice_observation_cutoff_timestamp):
@@ -944,8 +944,8 @@ class GameWindow(camera.board_window.BoardWindow):
                         self.dice_value = dice_value
                         self.save_dice_check_image(dice_value)
                         self.lcd_display.submit("border", str(dice_value))
-                    else:  # The lookback window is filling or its winning count is outside 1 to 6.
-                        self.show_status_message("Waiting for the dice count over the lookback window.")
+                    else:  # The pip count is invalid or has not stayed unchanged for the required interval.
+                        self.show_status_message("Waiting for a stable dice count.")
             else:  # Wait for a dice observation newer than the cutoff.
                 self.show_status_message("Waiting for a fresh dice observation.")
 

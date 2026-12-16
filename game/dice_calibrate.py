@@ -111,7 +111,7 @@ class DiceDetectionControls(QtCore.QObject):
         (YELLOW_WINDOW, "Minimum yellow area (px squared)", "yellow_min_area_px2", 20000),
         (YELLOW_WINDOW, "Blob unchanged time (ms)", "blob_stable_time_ms", 5000),
         (YELLOW_WINDOW, "Allowed blob change (%)", "blob_max_change_percent", 100),
-        (CIRCLE_WINDOW, "Count lookback (ms)", "dice_count_lookback_ms", 1000),
+        (CIRCLE_WINDOW, "Count unchanged time (ms)", "dice_count_stable_time_ms", 1000),
         (CIRCLE_WINDOW, "Min center distance (px)", "distance", 100),
         (CIRCLE_WINDOW, "Canny high threshold", "edge", 500),
         (CIRCLE_WINDOW, "Circle votes (lower=more)", "votes", 100),
@@ -149,9 +149,10 @@ class DiceDetectionControls(QtCore.QObject):
         self.sliders["blob_max_change_percent"].setToolTip(
             "Maximum changed area relative to the union of the current blob and its fixed reference. "
             "Zero requires identical outlines; a small allowance tolerates camera noise.")
-        self.sliders["dice_count_lookback_ms"].setToolTip(
-            "Use the most frequent pip count in this window of new camera frames. "
-            "100 ms = 0.1 seconds. The first result waits for one window; zero uses the current frame.")
+        self.sliders["dice_count_stable_time_ms"].setToolTip(
+            "Require the same valid pip count (1–6) in 100% of new camera frames for the whole interval. "
+            "A different or invalid count restarts the interval. "
+            "100 ms = 0.1 seconds; zero accepts the current valid frame.")
         circle_window.resize(600, 850)
 
     def set_setting(self, key, value):

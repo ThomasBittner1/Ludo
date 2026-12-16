@@ -1,6 +1,5 @@
 """Detect a stable yellow die and black pips without owning user-interface controls."""
 
-import collections
 import time
 
 import cv2
@@ -142,7 +141,7 @@ class DiceDetector:
         'yellow_min_area_px2': 20000,
         'blob_stable_time_ms': 5000,
         'blob_max_change_percent': 100,
-        'dice_count_lookback_ms': 1000,
+        'dice_count_stable_time_ms': 1000,
         'distance': 100,
         'edge': 500,
         'votes': 100,
@@ -158,7 +157,7 @@ class DiceDetector:
 
     def __init__(self):
         self.settings = {"distance": 8, "edge": 100, "votes": 8,
-                         "min_radius": 2, "max_radius": 15, "dice_count_lookback_ms": 100,
+                         "min_radius": 2, "max_radius": 15, "dice_count_stable_time_ms": 100,
                          "min_h": 0, "max_h": 179, "min_s": 0, "max_s": 255,
                          "min_v": 0, "max_v": 100, "circle_average": False,
                          "yellow_min_h": 20, "yellow_max_h": 40,
@@ -182,8 +181,8 @@ class DiceDetector:
         self.blob_unchanged_since_timestamp = None
         self.blob_unchanged_seconds = 0.0
         self.blob_is_stable = False
-        self.dice_observations = collections.deque()
-        self.dice_count_window_start_timestamp = None
+        self.candidate_dice_value = None
+        self.candidate_dice_value_first_seen_timestamp = None
         self.filtered_dice_value = None
         self.grayscale_image = None
 
@@ -219,40 +218,28 @@ class DiceDetector:
         self.blob_unchanged_since_timestamp = None
         self.blob_unchanged_seconds = 0.0
         self.blob_is_stable = False
-        self.reset_dice_observations()
+        self.reset_dice_count_stability()
         self.dirty = True
 
-    def reset_dice_observations(self):
-        self.dice_observations.clear()
-        self.dice_count_window_start_timestamp = None
+    def reset_dice_count_stability(self):
+        self.candidate_dice_value = None
+        self.candidate_dice_value_first_seen_timestamp = None
         self.filtered_dice_value = None
         self.center = None
 
     def update_dice_observation(self, detected_dot_count, observed_dice_center_px, observation_timestamp):
-        """Vote on counts and select the newest matching frame's median position."""
-        lookback_seconds = self.settings["dice_count_lookback_ms"] / 1000
-        observation_cutoff_timestamp = observation_timestamp - lookback_seconds
-        if self.dice_count_window_start_timestamp is None:
-            self.dice_count_window_start_timestamp = observation_timestamp
-        while (self.dice_observations
-               and self.dice_observations[0][0] < observation_cutoff_timestamp):
-            self.dice_observations.popleft()
-        self.dice_observations.append((observation_timestamp, detected_dot_count, observed_dice_center_px))
-        count_frequencies = collections.Counter(dot_count for _timestamp, dot_count, _center_px in self.dice_observations)
-        highest_frequency = max(count_frequencies.values())
-        if (self.filtered_dice_value is not None
-                and count_frequencies[self.filtered_dice_value] == highest_frequency):
-            candidate_dice_value = self.filtered_dice_value
-        else:  # Prefer the newest tied count when there is no previous winning count to keep.
-            candidate_dice_value = next(dot_count for _timestamp, dot_count, _center_px in reversed(self.dice_observations)
-                                        if count_frequencies[dot_count] == highest_frequency)
-        if observation_timestamp - self.dice_count_window_start_timestamp >= lookback_seconds:
-            self.filtered_dice_value = candidate_dice_value
-            if 1 <= self.filtered_dice_value <= 6:
-                self.center = next(center_px for _timestamp, dot_count, center_px in reversed(self.dice_observations)
-                                   if dot_count == self.filtered_dice_value)
-            else:  # An invalid winning count cannot provide a usable dice position.
-                self.center = None
+        """Require every fresh frame to agree for the entire configured interval."""
+        if 1 <= detected_dot_count <= 6:
+            if detected_dot_count != self.candidate_dice_value:
+                self.reset_dice_count_stability()
+                self.candidate_dice_value = detected_dot_count
+                self.candidate_dice_value_first_seen_timestamp = observation_timestamp
+            stable_time_seconds = self.settings["dice_count_stable_time_ms"] / 1000
+            if observation_timestamp >= self.candidate_dice_value_first_seen_timestamp + stable_time_seconds:
+                self.filtered_dice_value = self.candidate_dice_value
+                self.center = observed_dice_center_px
+        else:  # Missing or invalid pip counts restart the full agreement interval.
+            self.reset_dice_count_stability()
 
     def update_blob_stability(self, blob_mask, observation_timestamp):
         """Advance stability only when called for a new camera frame."""
@@ -320,7 +307,7 @@ class DiceDetector:
                                           ("min_h", "max_h", "min_s", "max_s", "min_v", "max_v", "circle_average")})
                     circles = filter_circles_inside_mask(circles, self.blob_mask)
                 else:  # Moving or missing yellow dice cannot produce pip readings.
-                    self.reset_dice_observations()
+                    self.reset_dice_count_stability()
                     grayscale_crop = cv2.bitwise_and(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), self.blob_mask)
                     circles = numpy.empty((0, 3), dtype=float)
                 self.inverse_transform = numpy.linalg.inv(image_to_crop_transform)
@@ -333,7 +320,7 @@ class DiceDetector:
                 if self.blob_is_stable and has_new_frame:
                     observed_dice_center_px = None
                     if len(circles):
-                        # Save this frame's transformed median so a missing dot cannot shift the selected position.
+                        # The accepted count and position must describe the same fresh frame.
                         projected_dice_center_px = cv2.perspectiveTransform(
                             numpy.median(circles[:, :2], axis=0).reshape(1, 1, 2), self.inverse_transform)[0, 0]
                         if numpy.isfinite(projected_dice_center_px).all():

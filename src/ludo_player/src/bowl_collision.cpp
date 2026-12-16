@@ -161,44 +161,48 @@ shape_msgs::msg::Mesh tall_edge_wall(const Ring& inner_outline_m, const Ring& ou
 }
 }  // namespace
 
-std::vector<geometry_msgs::msg::Point> sample_bowl_circle(const Corners& corner_positions_m)
+geometry_msgs::msg::Point bowl_circle_point(const Corners& corner_positions_m,
+                                            std::size_t arc_index, double arc_fraction)
 {
+    if (arc_index >= corner_positions_m.size() || !std::isfinite(arc_fraction) || arc_fraction < 0.0 || arc_fraction > 1.0)
+        throw std::invalid_argument("Bowl circle needs an arc index from 0 to 3 and a finite fraction from 0 to 1.");
     validate_corners(corner_positions_m, "Bowl circle corners");
     const double control_scale = 4 * (std::sqrt(2.0) - 1) / 3;
+    const auto& first_corner_m = corner_positions_m[arc_index];
+    const auto& control_corner_m = corner_positions_m[(arc_index + 1) % corner_positions_m.size()];
+    const auto& next_corner_m = corner_positions_m[(arc_index + 2) % corner_positions_m.size()];
+    const double arc_start_x_m = (first_corner_m.x + control_corner_m.x) / 2;
+    const double arc_start_y_m = (first_corner_m.y + control_corner_m.y) / 2;
+    const double arc_end_x_m = (control_corner_m.x + next_corner_m.x) / 2;
+    const double arc_end_y_m = (control_corner_m.y + next_corner_m.y) / 2;
+    const double first_control_x_m = arc_start_x_m + control_scale * (control_corner_m.x - arc_start_x_m);
+    const double first_control_y_m = arc_start_y_m + control_scale * (control_corner_m.y - arc_start_y_m);
+    const double second_control_x_m = arc_end_x_m + control_scale * (control_corner_m.x - arc_end_x_m);
+    const double second_control_y_m = arc_end_y_m + control_scale * (control_corner_m.y - arc_end_y_m);
+    const double remaining_arc_fraction = 1 - arc_fraction;
+    geometry_msgs::msg::Point outline_point_m;
+    outline_point_m.x =
+        remaining_arc_fraction * remaining_arc_fraction * remaining_arc_fraction * arc_start_x_m +
+        3 * remaining_arc_fraction * remaining_arc_fraction * arc_fraction * first_control_x_m +
+        3 * remaining_arc_fraction * arc_fraction * arc_fraction * second_control_x_m +
+        arc_fraction * arc_fraction * arc_fraction * arc_end_x_m;
+    outline_point_m.y =
+        remaining_arc_fraction * remaining_arc_fraction * remaining_arc_fraction * arc_start_y_m +
+        3 * remaining_arc_fraction * remaining_arc_fraction * arc_fraction * first_control_y_m +
+        3 * remaining_arc_fraction * arc_fraction * arc_fraction * second_control_y_m +
+        arc_fraction * arc_fraction * arc_fraction * arc_end_y_m;
+    outline_point_m.z = corner_positions_m.front().z;
+    return outline_point_m;
+}
+
+std::vector<geometry_msgs::msg::Point> sample_bowl_circle(const Corners& corner_positions_m)
+{
     Ring outline_points_m;
     outline_points_m.reserve(corner_positions_m.size() * SAMPLES_PER_ARC);
     for (std::size_t index = 0; index < corner_positions_m.size(); ++index)
-    {
-        const auto& first_corner_m = corner_positions_m[index];
-        const auto& control_corner_m = corner_positions_m[(index + 1) % corner_positions_m.size()];
-        const auto& next_corner_m = corner_positions_m[(index + 2) % corner_positions_m.size()];
-        const double arc_start_x_m = (first_corner_m.x + control_corner_m.x) / 2;
-        const double arc_start_y_m = (first_corner_m.y + control_corner_m.y) / 2;
-        const double arc_end_x_m = (control_corner_m.x + next_corner_m.x) / 2;
-        const double arc_end_y_m = (control_corner_m.y + next_corner_m.y) / 2;
-        const double first_control_x_m = arc_start_x_m + control_scale * (control_corner_m.x - arc_start_x_m);
-        const double first_control_y_m = arc_start_y_m + control_scale * (control_corner_m.y - arc_start_y_m);
-        const double second_control_x_m = arc_end_x_m + control_scale * (control_corner_m.x - arc_end_x_m);
-        const double second_control_y_m = arc_end_y_m + control_scale * (control_corner_m.y - arc_end_y_m);
         for (std::size_t sample = 0; sample < SAMPLES_PER_ARC; ++sample)
-        {
-            const double arc_fraction = static_cast<double>(sample) / SAMPLES_PER_ARC;
-            const double remaining_arc_fraction = 1 - arc_fraction;
-            geometry_msgs::msg::Point outline_point_m;
-            outline_point_m.x =
-                remaining_arc_fraction * remaining_arc_fraction * remaining_arc_fraction * arc_start_x_m +
-                3 * remaining_arc_fraction * remaining_arc_fraction * arc_fraction * first_control_x_m +
-                3 * remaining_arc_fraction * arc_fraction * arc_fraction * second_control_x_m +
-                arc_fraction * arc_fraction * arc_fraction * arc_end_x_m;
-            outline_point_m.y =
-                remaining_arc_fraction * remaining_arc_fraction * remaining_arc_fraction * arc_start_y_m +
-                3 * remaining_arc_fraction * remaining_arc_fraction * arc_fraction * first_control_y_m +
-                3 * remaining_arc_fraction * arc_fraction * arc_fraction * second_control_y_m +
-                arc_fraction * arc_fraction * arc_fraction * arc_end_y_m;
-            outline_point_m.z = corner_positions_m.front().z;
-            outline_points_m.push_back(outline_point_m);
-        }
-    }
+            outline_points_m.push_back(bowl_circle_point(corner_positions_m, index,
+                                                         static_cast<double>(sample) / SAMPLES_PER_ARC));
     if (!convex_clockwise(outline_points_m))
         throw std::invalid_argument("Bowl circle must be convex and clockwise.");
     return outline_points_m;

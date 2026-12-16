@@ -26,8 +26,12 @@ inline constexpr double PIECE_CENTER_HEIGHT_M = PIECE_HEIGHT_M / 2;
 inline constexpr std::array<std::size_t, 2> DICE_RELEASE_CORNERS = {1, 2};
 // Scale bowl_tip about its centre for the release curve: 1.0 is the rim, smaller is inward.
 inline constexpr double DICE_RELEASE_CURVE_SCALE = 0.9;
+// Random spread over the selected side's quarter-curve: 0 fixes its midpoint, 1 uses the whole section.
+inline constexpr double DICE_RELEASE_CURVE_SPREAD_FRACTION = 1.0;
 static_assert(DICE_RELEASE_CURVE_SCALE > 0.0 && DICE_RELEASE_CURVE_SCALE <= 1.0,
               "Dice release curve scale must be greater than zero and at most one.");
+static_assert(DICE_RELEASE_CURVE_SPREAD_FRACTION >= 0.0 && DICE_RELEASE_CURVE_SPREAD_FRACTION <= 1.0,
+              "Dice release curve spread must be between zero and one.");
 static_assert(DICE_RELEASE_CORNERS[0] < 4 && DICE_RELEASE_CORNERS[1] < 4 &&
               ((DICE_RELEASE_CORNERS[0] + 1) % 4 == DICE_RELEASE_CORNERS[1] ||
                (DICE_RELEASE_CORNERS[1] + 1) % 4 == DICE_RELEASE_CORNERS[0]),
@@ -52,7 +56,8 @@ public:
     // Private planning worlds never read another task's mutable execution scene.
     planning_scene::PlanningScenePtr environment_scene(const moveit::core::RobotModelConstPtr& robot_model) const;
     planning_scene::PlanningScenePtr dice_scene(const moveit::core::RobotModelConstPtr& robot_model,
-                                                geometry_msgs::msg::Point& release_position_m) const;
+                                                geometry_msgs::msg::Point& release_position_m,
+                                                double release_curve_fraction = 0.5) const;
     void require_dice_geometry(const planning_scene::PlanningScene& planned_scene) const;
     // Build detected-piece geometry with collisions allowed; piece tasks enable their checks.
     planning_scene::PlanningScenePtr

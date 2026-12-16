@@ -304,7 +304,7 @@ class RecordedCameraSource(QtCore.QObject):
             settings = self.window.dice_detector.settings
             self.detection_settings_at_request = dict(settings)
             if self.reset_detection_before_frame:
-                history_duration_seconds = ((settings["blob_stable_time_ms"] + settings["dice_count_lookback_ms"]) / 1000
+                history_duration_seconds = ((settings["blob_stable_time_ms"] + settings["dice_count_stable_time_ms"]) / 1000
                                             + camera.dice_detection.MAX_FRAME_GAP_SECONDS)
                 history_cutoff_timestamp = self.frame_times_seconds[self.last_requested_frame_index] - history_duration_seconds
                 first_frame_index = max(0, int(numpy.searchsorted(

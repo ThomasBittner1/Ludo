@@ -411,8 +411,11 @@ planning_scene::PlanningScenePtr Scene::environment_scene(const moveit::core::Ro
 }
 
 planning_scene::PlanningScenePtr Scene::dice_scene(const moveit::core::RobotModelConstPtr& robot_model,
-                                                   geometry_msgs::msg::Point& release_position_m) const
+                                                   geometry_msgs::msg::Point& release_position_m,
+                                                   double release_curve_fraction) const
 {
+    if (!std::isfinite(release_curve_fraction) || release_curve_fraction < 0.0 || release_curve_fraction > 1.0)
+        throw std::invalid_argument("Dice release curve fraction must be finite and between zero and one.");
     auto dice_planning_scene = environment_scene(robot_model);
     try
     {
@@ -428,16 +431,17 @@ planning_scene::PlanningScenePtr Scene::dice_scene(const moveit::core::RobotMode
             rim_center_m.x += point.x / rim_corner_positions_m.size();
             rim_center_m.y += point.y / rim_corner_positions_m.size();
         }
-        const auto& first_release_corner_m = rim_corner_positions_m[DICE_RELEASE_CORNERS[0]];
-        const auto& second_release_corner_m = rim_corner_positions_m[DICE_RELEASE_CORNERS[1]];
-        auto dice_release_position_m = first_release_corner_m;
-        // Every edge midpoint is on the inscribed curve; scale it toward the centre.
+        const auto release_edge_index = (DICE_RELEASE_CORNERS[0] + 1) % 4 == DICE_RELEASE_CORNERS[1]
+                                            ? DICE_RELEASE_CORNERS[0] : DICE_RELEASE_CORNERS[1];
+        const bool before_edge_midpoint = release_curve_fraction < 0.5;
+        const auto release_arc_index = (release_edge_index + (before_edge_midpoint ? 3 : 0)) % 4;
+        const double release_arc_fraction = before_edge_midpoint ? 0.5 + release_curve_fraction
+                                                                : release_curve_fraction - 0.5;
+        auto dice_release_position_m = bowl_circle_point(rim_corner_positions_m, release_arc_index, release_arc_fraction);
         dice_release_position_m.x =
-            rim_center_m.x +
-            DICE_RELEASE_CURVE_SCALE * ((first_release_corner_m.x + second_release_corner_m.x) / 2 - rim_center_m.x);
+            rim_center_m.x + DICE_RELEASE_CURVE_SCALE * (dice_release_position_m.x - rim_center_m.x);
         dice_release_position_m.y =
-            rim_center_m.y +
-            DICE_RELEASE_CURVE_SCALE * ((first_release_corner_m.y + second_release_corner_m.y) / 2 - rim_center_m.y);
+            rim_center_m.y + DICE_RELEASE_CURVE_SCALE * (dice_release_position_m.y - rim_center_m.y);
         release_position_m = dice_release_position_m;
     }
     catch (const YAML::Exception& error)

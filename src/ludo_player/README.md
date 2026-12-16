@@ -166,6 +166,15 @@ It obtains a robot plan for rolling the dice. It also calls
 `prepare_piece_moves()` to choose a candidate board move sequence for each
 possible result from 1 to 6, using the current board observation.
 
+C++ chooses a random release point once per dice plan along the calibrated curve
+on the `DICE_RELEASE_CORNERS` side. `DICE_RELEASE_CURVE_SPREAD_FRACTION` in
+`scene.hpp` defaults to `1.0`, covering that side's full quarter-curve;
+`0` restores the fixed midpoint and `0.5` uses the middle half. The point retains
+the `0.9` inward scale and releases 15 cm above the pickup height, at the existing
+−45° gripper tilt. The complete trajectory is checked before movement and keeps
+that release point for execution. Pickup-only calibration remains deterministic;
+execution's bowl-geometry check does not choose another random point.
+
 It starts executing the dice roll, then submits the candidate piece plans.
 This overlaps piece planning with the robot's dice movement. Preparing a
 piece plan does not move a piece.
@@ -177,12 +186,13 @@ success, it resets dice tracking and changes the state to `checking_dice`.
 
 The shared dice detector first thresholds the yellow body in HSV inside the bowl
 region and fills its largest outer contour, including the black pip holes. It waits
-for that filled blob to remain stable across new frames for 0.01 seconds before
+for that filled blob to remain stable across new frames for 150 ms by default before
 looking for black circles completely inside it. The **Yellow blob** calibration tab
 shows the HSV mask, filled silhouette, and unchanged duration, with separate yellow
 HSV limits, minimum area, stable-time, and outline-change controls. By default, up
 to 5% silhouette change relative to a fixed reference is allowed for camera noise;
-zero requires an identical outline. Movement, disappearance, camera gaps, and region
+zero requires an identical outline. The saved calibration currently allows 50%.
+Movement, disappearance, camera gaps, and region
 or detector-setting changes clear blob stability and detected pips.
 The main dice view shows the die outline in cyan and currently detected pips in red,
 with stable-time and detected-pip counts. Dots appear and disappear with each frame;
@@ -194,10 +204,14 @@ Per-frame ArUco pose jitter does not reset detection: the region identity uses t
 saved world-space bowl corners, and its rectified pixel size stays fixed until a
 region, settings, or image-resolution change.
 
-`handle_checking_dice()` waits for fresh camera observations. It counts the
-currently detected pips. The count must be between 1 and 6 and
-remain consistent for at least 0.2 seconds before becoming `dice_value`.
-Yellow settings save alongside the existing pip settings.
+After the outline is ready, the detector requires the same valid count (1–6) in
+100% of new camera frames for `dice_count_stable_time_ms`, currently 100 ms.
+A different or invalid count immediately clears the result and restarts the
+interval. Setting this duration to zero accepts the current valid frame once the
+outline is ready. `handle_checking_dice()` uses that stable count as `dice_value`.
+The current 150 ms outline interval plus 100 ms count interval total about 250 ms,
+plus frame timing; there is no additional 250 ms delay. Yellow and pip settings
+save together, and independent still-image calibration bypasses these timers.
 
 For our example, it accepts three and waits for the plan stored under
 `piece_plans_by_dice_value[3]`. Once that plan succeeds, it cancels unused
