@@ -166,14 +166,8 @@ It obtains a robot plan for rolling the dice. It also calls
 `prepare_piece_moves()` to choose a candidate board move sequence for each
 possible result from 1 to 6, using the current board observation.
 
-C++ chooses a random release point once per dice plan along the calibrated curve
-on the `DICE_RELEASE_CORNERS` side. `DICE_RELEASE_CURVE_SPREAD_FRACTION` in
-`scene.hpp` defaults to `1.0`, covering that side's full quarter-curve;
-`0` restores the fixed midpoint and `0.5` uses the middle half. The point retains
-the `0.9` inward scale and releases 15 cm above the pickup height, at the existing
-−45° gripper tilt. The complete trajectory is checked before movement and keeps
-that release point for execution. Pickup-only calibration remains deterministic;
-execution's bowl-geometry check does not choose another random point.
+C++ always releases at the midpoint of the `DICE_RELEASE_CORNERS` side,
+scaled inward by `0.9`, 15 cm above the pickup height, at a −45° gripper tilt.
 
 It starts executing the dice roll, then submits the candidate piece plans.
 This overlaps piece planning with the robot's dice movement. Preparing a
@@ -341,6 +335,21 @@ the start field is moved first when legal, freeing the start; if that move is bl
 another legal board move is chosen. When the start is free or occupied by an opponent,
 a piece leaves home if available, capturing the opponent when necessary. With no
 home piece available, another legal board move is chosen.
+
+# Session recordings
+
+The monitor records the DJI USB camera and its matching USB microphone into
+`monitor.mp4`, with later half-hour parts named `monitor.part002.mp4`, etc.
+FFmpeg captures video and audio together, rotates the image 180°, and writes
+H.264 video with AAC audio. Capture timestamps determine playback speed even
+when the camera delivers fewer frames than requested. The microphone is matched
+to the camera's USB device; another computer microphone is never substituted.
+
+Install the system `ffmpeg` package and the Python packages in
+`game/requirements.txt`, including PyAV. The preview and frame-index CSV use the
+same encoded frames as the MP4. Saved playback supports real capture timing and
+older constant-rate recordings, keeping video aligned with telemetry. The
+monitor's frame viewer displays video; open the MP4 in a media player for sound.
 
 # Joint calibration after planning
 

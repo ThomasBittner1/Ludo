@@ -1,4 +1,5 @@
 opencv-python
+av>=14,<17
 numpy
 PyQt5
 pyserial==3.5

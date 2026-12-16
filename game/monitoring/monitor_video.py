@@ -5,6 +5,7 @@ import pathlib
 import threading
 import time
 
+import av
 import cv2
 import numpy
 from PyQt5 import QtCore
@@ -12,6 +13,7 @@ from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
 import monitoring.recording_paths
+import monitoring.dji_recording
 
 
 MONITOR_VIDEO_FPS = 30.0
@@ -101,89 +103,79 @@ class CameraRecorder(FrameWorker):
         self.frame_index_path = monitoring.recording_paths.resolve_camera_frame_index_path(recording_path, "monitor")
         self.recording_start_timestamp = recording_start_timestamp
         self.camera_device = str(camera_device)
+        self.recording = None
+
+    def stop(self):
+        self.requestInterruption()
+        if self.recording is not None:
+            self.recording.request_stop()
+        return self.wait(2000)
 
     def run(self):
-        capture = None
-        video_writer = None
         try:
             self.video_path.parent.mkdir(parents=True, exist_ok=True)
-            if self.video_path.exists() or self.frame_index_path.exists():
+            if (self.video_path.exists() or self.frame_index_path.exists()
+                    or any(self.video_path.parent.glob(f"{self.video_path.stem}.part*{self.video_path.suffix}"))):
                 raise FileExistsError("A camera recording already exists for this session.")
-            capture = cv2.VideoCapture(self.camera_device, cv2.CAP_V4L2)
-            if not capture.isOpened():
-                raise OSError(f"Cannot open DJI camera: {self.camera_device}")
-            capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-            capture.set(cv2.CAP_PROP_FRAME_WIDTH, VIDEO_WIDTH_PX)
-            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, VIDEO_HEIGHT_PX)
-            capture.set(cv2.CAP_PROP_FPS, MONITOR_VIDEO_FPS)
-            capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            recording_start_wallclock_timestamp = (
+                time.time() - time.monotonic() + self.recording_start_timestamp)
+            segment_pattern = self.video_path.with_name(f"{self.video_path.stem}.part%03d{self.video_path.suffix}")
+            self.recording = monitoring.dji_recording.DjiRecording(
+                self.camera_device, segment_pattern, VIDEO_WIDTH_PX, VIDEO_HEIGHT_PX,
+                MONITOR_VIDEO_FPS, VIDEO_PART_DURATION_SECONDS)
+            if self.isInterruptionRequested():
+                self.recording.request_stop()
+            self.recording.open()
             with self.frame_index_path.open("x", newline="", encoding="utf-8") as index_file:
                 index_writer = csv.writer(index_file)
                 index_writer.writerow(("frame_index", "elapsed_seconds", "video_part"))
                 index_file.flush()
-                frame_index = 0
                 part_number = 1
-                part_frame_counter = 0
-                part_start_timestamp = None
-                maximum_part_frames = max(1, int(VIDEO_PART_DURATION_SECONDS * MONITOR_VIDEO_FPS))
-                recording_size_px = None
-                failed_read_counter = 0
-                next_frame_timestamp = time.monotonic()
-                last_flush_timestamp = next_frame_timestamp
-                while not self.isInterruptionRequested():
-                    success, frame = capture.read()
-                    capture_timestamp = time.monotonic()
-                    if success:
-                        failed_read_counter = 0
-                        if capture_timestamp >= next_frame_timestamp:
-                            frame_size_px = frame.shape[1::-1]
-                            if recording_size_px is None:
-                                recording_size_px = frame_size_px
-                            elif frame_size_px != recording_size_px:
-                                raise OSError("DJI camera resolution changed during recording.")
-                            if (video_writer is not None
-                                    and (part_frame_counter >= maximum_part_frames
-                                         or capture_timestamp - part_start_timestamp >= VIDEO_PART_DURATION_SECONDS)):
-                                video_writer.release()
-                                video_writer = None
-                                part_number += 1
-                                part_frame_counter = 0
-                                index_file.flush()
-                            if video_writer is None:
-                                part_path = video_part_path(self.video_path, part_number)
-                                if part_path.exists():
-                                    raise FileExistsError(f"Camera recording already exists: {part_path.name}")
-                                video_writer = cv2.VideoWriter(
-                                    str(part_path), cv2.VideoWriter_fourcc(*"mp4v"), MONITOR_VIDEO_FPS, frame_size_px)
-                                if not video_writer.isOpened():
-                                    raise OSError("Cannot create the camera video recording.")
-                                part_start_timestamp = capture_timestamp
-                                self.message.emit(
-                                    f"Recording DJI camera · {recording_size_px[0]}×{recording_size_px[1]} · part {part_number}")
-                            elapsed_seconds = max(0.0, capture_timestamp - self.recording_start_timestamp)
-                            frame = cv2.rotate(frame, cv2.ROTATE_180)
-                            video_writer.write(frame)
-                            index_writer.writerow((frame_index, elapsed_seconds, part_number))
-                            self.publish_frame(frame_index, elapsed_seconds, frame)
-                            frame_index += 1
-                            part_frame_counter += 1
-                            next_frame_timestamp = max(next_frame_timestamp + 1 / MONITOR_VIDEO_FPS,
-                                                       capture_timestamp - 1 / MONITOR_VIDEO_FPS)
-                            if capture_timestamp - last_flush_timestamp >= 1.0:
-                                index_file.flush()
-                                last_flush_timestamp = capture_timestamp
-                    else:  # Brief read failures may recover; a disconnected camera ends this video.
-                        failed_read_counter += 1
-                        if failed_read_counter >= 5:
-                            raise OSError("DJI camera stopped delivering frames; video recording stopped.")
-                        self.msleep(20)
-        except (OSError, ValueError, cv2.error) as error:
-            self.failed.emit(str(error))
+                first_frame_time_seconds = None
+                previous_elapsed_seconds = None
+                last_reported_part_number = 0
+                last_flush_timestamp = time.monotonic()
+                for frame_index, decoded_frame in enumerate(self.recording.container.decode(video=0)):
+                    if decoded_frame.pts is None:
+                        raise OSError("DJI video frame has no capture timestamp.")
+                    frame_time_seconds = decoded_frame.pts * decoded_frame.time_base
+                    if first_frame_time_seconds is None:
+                        first_frame_time_seconds = frame_time_seconds
+                        first_part_path = self.video_path.with_name(
+                            f"{self.video_path.stem}.part001{self.video_path.suffix}")
+                        first_part_path.rename(self.video_path)
+                    # Match FFmpeg's segment boundary: the first keyframe at or after each interval.
+                    if (decoded_frame.key_frame and frame_index > 0
+                            and frame_time_seconds >= first_frame_time_seconds + part_number * VIDEO_PART_DURATION_SECONDS):
+                        part_number += 1
+                        index_file.flush()
+                    elapsed_seconds = float(frame_time_seconds) - recording_start_wallclock_timestamp
+                    if (not numpy.isfinite(elapsed_seconds) or elapsed_seconds < 0
+                            or (previous_elapsed_seconds is not None and elapsed_seconds <= previous_elapsed_seconds)):
+                        raise OSError("DJI camera supplied invalid or non-increasing capture timestamps.")
+                    frame = decoded_frame.to_ndarray(format="bgr24")
+                    index_writer.writerow((frame_index, elapsed_seconds, part_number))
+                    self.publish_frame(frame_index, elapsed_seconds, frame)
+                    previous_elapsed_seconds = elapsed_seconds
+                    if part_number != last_reported_part_number:
+                        audio_status = "microphone on" if self.recording.audio_device is not None else "video only; DJI microphone unavailable"
+                        self.message.emit(
+                            f"Recording DJI · {frame.shape[1]}×{frame.shape[0]} · {audio_status} · part {part_number}")
+                        last_reported_part_number = part_number
+                    if time.monotonic() - last_flush_timestamp >= 1.0:
+                        index_file.flush()
+                        last_flush_timestamp = time.monotonic()
+                    if self.isInterruptionRequested():
+                        self.recording.request_stop()
+            if not self.isInterruptionRequested():
+                raise OSError("DJI camera stopped delivering audio/video; recording stopped.")
+        except (OSError, ValueError, av.FFmpegError) as error:
+            if not self.isInterruptionRequested():
+                recording_error = self.recording.error_message() if self.recording is not None else ""
+                self.failed.emit(str(error) + ("\n" + recording_error if recording_error else ""))
         finally:
-            if capture is not None:
-                capture.release()
-            if video_writer is not None:
-                video_writer.release()
+            if self.recording is not None:
+                self.recording.close()
 
 
 class VideoReader(FrameWorker):
@@ -239,20 +231,48 @@ class VideoReader(FrameWorker):
                         part_number = part_index + 1
                         if part_number != opened_part_number:
                             if capture is not None:
-                                capture.release()
+                                capture.close()
                             part_path = video_part_path(self.video_path, part_number)
-                            capture = cv2.VideoCapture(str(part_path))
-                            if not capture.isOpened():
+                            try:
+                                capture = av.open(str(part_path))
+                            except (OSError, av.FFmpegError) as error:
                                 raise OSError(
-                                    f"Cannot open saved video {part_path.name}. Finish recording before opening it separately.")
+                                    f"Cannot open saved video {part_path.name}. Finish recording before opening it separately.") from error
+                            if not capture.streams.video:
+                                raise OSError(f"Saved video {part_path.name} contains no video stream.")
+                            video_stream = capture.streams.video[0]
+                            video_stream.codec_context.thread_count = 2
+                            frame_iterator = capture.decode(video=0)
+                            timestamped_video = (
+                                capture.metadata.get("comment") == monitoring.dji_recording.CAPTURE_TIMESTAMP_COMMENT
+                                or (video_stream.codec_context.name == "h264"
+                                    and video_stream.time_base.numerator == 1
+                                    and video_stream.time_base.denominator == 1000000))
                             opened_part_number = part_number
                             last_decoded_frame_index = -1
                         part_frame_index = frame_index - int(self.part_first_frame_indices[part_index])
-                        if frame_index != last_decoded_frame_index + 1:
-                            capture.set(cv2.CAP_PROP_POS_FRAMES, part_frame_index)
-                        success, frame = capture.read()
-                        if not success:
-                            raise OSError(f"Cannot decode recorded video frame {frame_index}.")
+                        try:
+                            if frame_index != last_decoded_frame_index + 1:
+                                if timestamped_video:
+                                    # New MP4s retain real capture intervals, including frame-rate changes.
+                                    position_seconds = (self.frame_times_seconds[frame_index]
+                                                        - self.frame_times_seconds[self.part_first_frame_indices[part_index]])
+                                else:  # Older OpenCV files store constant-rate frames with separate session timestamps.
+                                    if not video_stream.average_rate:
+                                        raise OSError(f"Saved video {part_path.name} has no usable frame rate.")
+                                    position_seconds = part_frame_index / float(video_stream.average_rate)
+                                start_pts = video_stream.start_time or 0
+                                target_pts = start_pts + round(position_seconds / video_stream.time_base)
+                                capture.seek(target_pts, stream=video_stream, backward=True)
+                                frame_iterator = capture.decode(video=0)
+                                decoded_frame = next(frame_iterator)
+                                while decoded_frame.pts is not None and decoded_frame.pts < target_pts - 2:
+                                    decoded_frame = next(frame_iterator)
+                            else:  # Consecutive requests can use the existing decoder without seeking.
+                                decoded_frame = next(frame_iterator)
+                        except StopIteration as error:
+                            raise OSError(f"Cannot decode recorded video frame {frame_index}.") from error
+                        frame = decoded_frame.to_ndarray(format="bgr24")
                         last_decoded_frame_index = frame_index
                         decoded_frames.append((frame_index, self.frame_times_seconds[frame_index], frame))
                     with self.seek_condition:
@@ -261,11 +281,11 @@ class VideoReader(FrameWorker):
                             with self.frame_lock:
                                 self.latest_frame_data = decoded_frames[-1]
                                 self.latest_frame_batch_data = tuple(decoded_frames)
-        except (OSError, cv2.error) as error:
+        except (OSError, ValueError, av.FFmpegError) as error:
             self.failed.emit(str(error))
         finally:
             if capture is not None:
-                capture.release()
+                capture.close()
 
 
 class VideoImage(QtWidgets.QWidget):

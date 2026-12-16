@@ -1,6 +1,3 @@
-When we decide to read the dice, when does that happen? I know there's some safety time
-But is there something that checks if the dot count has been stable in the last frames?
-
 
 
 can the sound also be recorded with the dij camera in monitor.mp4?
@@ -9,8 +6,12 @@ Also, the last file I checked is playing too fast
 
 
 
-What are those for?
-msg/JointCalibrationFeedback.msg
-        msg/JointCalibrationSample.msg
-        msg/JointCalibrationState.msg
-        src
+I don't like that joint_calibration.yaml is not getting into git. What do you suggest?
+Moving it into game folder? or somehow still putting it into git?
+
+
+I think we should merge the dji files maybe into one file called something like dji_camera.py.
+So the files in setup should go away.
+Also, I don't need that standalone tool anymore, just what we do in monitor.py is enough with that dji thing.
+So please simplify as much as you can.
+

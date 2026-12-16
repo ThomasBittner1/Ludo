@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <future>
 #include <iomanip>
-#include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -1008,8 +1007,6 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
     {
         auto dice_release_position_m = release_position_m;
         dice_release_position_m.z = pickup_position_m.z + DICE_RELEASE_HEIGHT_OFFSET_M;
-        RCLCPP_INFO(node_->get_logger(), "Dice release target for plan %s: x=%.4f, y=%.4f, z=%.4f m.",
-                    plan_id.c_str(), dice_release_position_m.x, dice_release_position_m.y, dice_release_position_m.z);
         const auto release_joint_radians = dice_arm_target("release", dice_release_position_m, release_tilt_radians);
         if (std::abs(release_joint_radians.at("joint1") - pickup_joint_radians.at("joint1")) > std::acos(-1.0))
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
@@ -1043,17 +1040,8 @@ srv::RollDicePlan::Response RobotMotion::roll_dice_plan(const srv::RollDicePlan:
         std::lock_guard<std::mutex> lock(plan_state_mutex_);
         require_plan_active(plan_id);
     }
-    double release_curve_fraction = 0.5;
-    if (!request.move_to_pickup_only && DICE_RELEASE_CURVE_SPREAD_FRACTION > 0.0)
-    {
-        static thread_local std::mt19937 release_position_random_generator{std::random_device{}()};
-        release_curve_fraction = std::uniform_real_distribution<double>(
-            0.5 - DICE_RELEASE_CURVE_SPREAD_FRACTION / 2,
-            0.5 + DICE_RELEASE_CURVE_SPREAD_FRACTION / 2)(release_position_random_generator);
-    }
     geometry_msgs::msg::Point release_position_m;
-    auto initial_planning_scene = scene_.dice_scene(arm_interface_.getRobotModel(), release_position_m,
-                                                    release_curve_fraction);
+    auto initial_planning_scene = scene_.dice_scene(arm_interface_.getRobotModel(), release_position_m);
     set_planning_start(*initial_planning_scene, request.start_from_home, "release_piece");
     std::vector<std::shared_ptr<MotionTask>> motion_tasks;
     motion_tasks.push_back(prepare_dice_task(request, initial_planning_scene, release_position_m, plan_id));
