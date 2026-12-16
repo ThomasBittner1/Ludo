@@ -72,10 +72,6 @@ class FrameWorker(QtCore.QThread):
         self.frame_lock = threading.Lock()
         self.latest_frame_data = None
 
-    def publish_frame(self, frame_index, elapsed_seconds, frame):
-        with self.frame_lock:
-            self.latest_frame_data = (frame_index, elapsed_seconds, frame)
-
     def latest_frame(self):
         with self.frame_lock:
             frame_data = self.latest_frame_data

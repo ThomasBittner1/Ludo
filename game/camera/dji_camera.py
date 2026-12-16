@@ -155,25 +155,25 @@ class CameraRecorder(QtCore.QThread):
                 index_writer.writerow(("frame_index", "elapsed_seconds", "video_part"))
                 index_file.flush()
                 part_number = 1
-                first_frame_time_seconds = None
+                first_frame_wallclock_timestamp = None
                 previous_elapsed_seconds = None
                 last_reported_part_number = 0
                 last_flush_timestamp = time.monotonic()
                 for frame_index, decoded_frame in enumerate(self.container.decode(video=0)):
                     if decoded_frame.pts is None:
                         raise OSError("DJI video frame has no capture timestamp.")
-                    frame_time_seconds = decoded_frame.pts * decoded_frame.time_base
-                    if first_frame_time_seconds is None:
-                        first_frame_time_seconds = frame_time_seconds
+                    frame_wallclock_timestamp = decoded_frame.pts * decoded_frame.time_base
+                    if first_frame_wallclock_timestamp is None:
+                        first_frame_wallclock_timestamp = frame_wallclock_timestamp
                         first_part_path = self.video_path.with_name(
                             f"{self.video_path.stem}.part001{self.video_path.suffix}")
                         first_part_path.rename(self.video_path)
                     # Match FFmpeg's segment boundary: the first keyframe at or after each interval.
                     if (decoded_frame.key_frame and frame_index > 0
-                            and frame_time_seconds >= first_frame_time_seconds + part_number * self.part_duration_seconds):
+                            and frame_wallclock_timestamp >= first_frame_wallclock_timestamp + part_number * self.part_duration_seconds):
                         part_number += 1
                         index_file.flush()
-                    elapsed_seconds = float(frame_time_seconds) - recording_start_wallclock_timestamp
+                    elapsed_seconds = float(frame_wallclock_timestamp) - recording_start_wallclock_timestamp
                     if (not math.isfinite(elapsed_seconds) or elapsed_seconds < 0
                             or (previous_elapsed_seconds is not None and elapsed_seconds <= previous_elapsed_seconds)):
                         raise OSError("DJI camera supplied invalid or non-increasing capture timestamps.")
