@@ -1,4 +1,4 @@
-"""DJI camera recording and timestamp-based playback for Monitor."""
+"""Session video display and timestamp-based playback for Monitor."""
 
 import csv
 import pathlib
@@ -6,20 +6,16 @@ import threading
 import time
 
 import av
-import cv2
 import numpy
 from PyQt5 import QtCore
 from PyQt5 import QtGui
 from PyQt5 import QtWidgets
 
+import camera.dji_camera
 import monitoring.recording_paths
-import monitoring.dji_recording
 
 
-MONITOR_VIDEO_FPS = 30.0
 SOURCE_VIDEO_FPS = 15.0
-VIDEO_WIDTH_PX = 1920
-VIDEO_HEIGHT_PX = 1080
 VIDEO_PART_DURATION_SECONDS = 30 * 60
 
 
@@ -38,12 +34,6 @@ def video_part_path(video_path, part_number):
     else:  # Later parts keep the session filename and add their sequence number.
         part_path = video_path.with_name(f"{video_path.stem}.part{part_number:03d}{video_path.suffix}")
     return part_path
-
-
-def find_dji_camera():
-    camera_paths = sorted(pathlib.Path("/dev/v4l/by-id").glob("usb-*-video-index0"))
-    dji_camera_paths = [path for path in camera_paths if "dji" in path.name.casefold()]
-    return dji_camera_paths[0] if dji_camera_paths else None
 
 
 def load_frame_index(frame_index_path):
@@ -94,88 +84,6 @@ class FrameWorker(QtCore.QThread):
     def stop(self):
         self.requestInterruption()
         return self.wait(2000)
-
-
-class CameraRecorder(FrameWorker):
-    def __init__(self, recording_path, recording_start_timestamp, camera_device, parent=None):
-        super().__init__(parent)
-        self.video_path = monitoring.recording_paths.resolve_camera_video_path(recording_path, "monitor")
-        self.frame_index_path = monitoring.recording_paths.resolve_camera_frame_index_path(recording_path, "monitor")
-        self.recording_start_timestamp = recording_start_timestamp
-        self.camera_device = str(camera_device)
-        self.recording = None
-
-    def stop(self):
-        self.requestInterruption()
-        if self.recording is not None:
-            self.recording.request_stop()
-        return self.wait(2000)
-
-    def run(self):
-        try:
-            self.video_path.parent.mkdir(parents=True, exist_ok=True)
-            if (self.video_path.exists() or self.frame_index_path.exists()
-                    or any(self.video_path.parent.glob(f"{self.video_path.stem}.part*{self.video_path.suffix}"))):
-                raise FileExistsError("A camera recording already exists for this session.")
-            recording_start_wallclock_timestamp = (
-                time.time() - time.monotonic() + self.recording_start_timestamp)
-            segment_pattern = self.video_path.with_name(f"{self.video_path.stem}.part%03d{self.video_path.suffix}")
-            self.recording = monitoring.dji_recording.DjiRecording(
-                self.camera_device, segment_pattern, VIDEO_WIDTH_PX, VIDEO_HEIGHT_PX,
-                MONITOR_VIDEO_FPS, VIDEO_PART_DURATION_SECONDS)
-            if self.isInterruptionRequested():
-                self.recording.request_stop()
-            self.recording.open()
-            with self.frame_index_path.open("x", newline="", encoding="utf-8") as index_file:
-                index_writer = csv.writer(index_file)
-                index_writer.writerow(("frame_index", "elapsed_seconds", "video_part"))
-                index_file.flush()
-                part_number = 1
-                first_frame_time_seconds = None
-                previous_elapsed_seconds = None
-                last_reported_part_number = 0
-                last_flush_timestamp = time.monotonic()
-                for frame_index, decoded_frame in enumerate(self.recording.container.decode(video=0)):
-                    if decoded_frame.pts is None:
-                        raise OSError("DJI video frame has no capture timestamp.")
-                    frame_time_seconds = decoded_frame.pts * decoded_frame.time_base
-                    if first_frame_time_seconds is None:
-                        first_frame_time_seconds = frame_time_seconds
-                        first_part_path = self.video_path.with_name(
-                            f"{self.video_path.stem}.part001{self.video_path.suffix}")
-                        first_part_path.rename(self.video_path)
-                    # Match FFmpeg's segment boundary: the first keyframe at or after each interval.
-                    if (decoded_frame.key_frame and frame_index > 0
-                            and frame_time_seconds >= first_frame_time_seconds + part_number * VIDEO_PART_DURATION_SECONDS):
-                        part_number += 1
-                        index_file.flush()
-                    elapsed_seconds = float(frame_time_seconds) - recording_start_wallclock_timestamp
-                    if (not numpy.isfinite(elapsed_seconds) or elapsed_seconds < 0
-                            or (previous_elapsed_seconds is not None and elapsed_seconds <= previous_elapsed_seconds)):
-                        raise OSError("DJI camera supplied invalid or non-increasing capture timestamps.")
-                    frame = decoded_frame.to_ndarray(format="bgr24")
-                    index_writer.writerow((frame_index, elapsed_seconds, part_number))
-                    self.publish_frame(frame_index, elapsed_seconds, frame)
-                    previous_elapsed_seconds = elapsed_seconds
-                    if part_number != last_reported_part_number:
-                        audio_status = "microphone on" if self.recording.audio_device is not None else "video only; DJI microphone unavailable"
-                        self.message.emit(
-                            f"Recording DJI · {frame.shape[1]}×{frame.shape[0]} · {audio_status} · part {part_number}")
-                        last_reported_part_number = part_number
-                    if time.monotonic() - last_flush_timestamp >= 1.0:
-                        index_file.flush()
-                        last_flush_timestamp = time.monotonic()
-                    if self.isInterruptionRequested():
-                        self.recording.request_stop()
-            if not self.isInterruptionRequested():
-                raise OSError("DJI camera stopped delivering audio/video; recording stopped.")
-        except (OSError, ValueError, av.FFmpegError) as error:
-            if not self.isInterruptionRequested():
-                recording_error = self.recording.error_message() if self.recording is not None else ""
-                self.failed.emit(str(error) + ("\n" + recording_error if recording_error else ""))
-        finally:
-            if self.recording is not None:
-                self.recording.close()
 
 
 class VideoReader(FrameWorker):
@@ -244,7 +152,7 @@ class VideoReader(FrameWorker):
                             video_stream.codec_context.thread_count = 2
                             frame_iterator = capture.decode(video=0)
                             timestamped_video = (
-                                capture.metadata.get("comment") == monitoring.dji_recording.CAPTURE_TIMESTAMP_COMMENT
+                                capture.metadata.get("comment") == camera.dji_camera.CAPTURE_TIMESTAMP_COMMENT
                                 or (video_stream.codec_context.name == "h264"
                                     and video_stream.time_base.numerator == 1
                                     and video_stream.time_base.denominator == 1000000))
@@ -354,11 +262,13 @@ class VideoPanel(QtWidgets.QGroupBox):
         self.playback_timer.setInterval(33)
         self.playback_timer.timeout.connect(self.advance_playback)
         if live:
-            camera_device = find_dji_camera()
+            camera_device = camera.dji_camera.find_dji_camera()
             if camera_device is not None:
                 if recording_start_timestamp is None:
                     recording_start_timestamp = time.monotonic()
-                self.worker = CameraRecorder(recording_path, recording_start_timestamp, camera_device, self)
+                self.worker = camera.dji_camera.CameraRecorder(
+                    recording_path, recording_start_timestamp, camera_device, self,
+                    part_duration_seconds=VIDEO_PART_DURATION_SECONDS)
                 self.worker.message.connect(self.camera_status_label.setText)
             else:  # Only the DJI camera supplies the live monitor video.
                 self.camera_status_label.setText("No DJI camera found; select Webcam on its USB screen. Session log recording continues.")

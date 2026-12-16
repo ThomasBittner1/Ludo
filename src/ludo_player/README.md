@@ -338,6 +338,9 @@ home piece available, another legal board move is chosen.
 
 # Session recordings
 
+`game/camera/dji_camera.py` owns DJI discovery, microphone matching, preview and
+recording. The monitor uses it through the shared video panel.
+
 The monitor records the DJI USB camera and its matching USB microphone into
 `monitor.mp4`, with later half-hour parts named `monitor.part002.mp4`, etc.
 FFmpeg captures video and audio together, rotates the image 180°, and writes
