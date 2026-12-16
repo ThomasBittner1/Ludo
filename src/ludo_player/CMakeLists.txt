@@ -39,7 +39,6 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/TiltRange.msg"
   "msg/DetectedPiece.msg"
   "msg/PieceMove.msg"
-  "msg/JointCalibrationSample.msg"
   "msg/JointCalibrationState.msg"
   "msg/JointCalibrationFeedback.msg"
   "srv/MovePiecePlan.srv"

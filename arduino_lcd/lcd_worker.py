@@ -8,6 +8,7 @@ from PyQt5 import QtCore
 import lcd_device
 
 
+DICE_BORDER_CORNERS_ONLY = True  # False repeats the dice digit around the entire border.
 BORDER_STYLES = ("lines", "1", "2", "3", "4", "5", "6")
 ROW_ACTIONS = {"blink": "Show + blink row", "swap": "Swap row"}
 
@@ -47,7 +48,11 @@ class LcdWorker(QtCore.QThread):
             top_border = "┌" + horizontal_border + "┐"
             bottom_border = "└" + horizontal_border + "┘"
             vertical_border = "│"
-        else:  # The selected digit fills the entire border.
+        elif DICE_BORDER_CORNERS_ONLY:
+            top_border = self.border_style + "─" * (lcd_device.LCD_COLUMNS - 2) + self.border_style
+            bottom_border = top_border
+            vertical_border = "│"
+        else:  # The legacy mode repeats the selected digit around the entire border.
             top_border = self.border_style * lcd_device.LCD_COLUMNS
             bottom_border = top_border
             vertical_border = self.border_style

@@ -137,20 +137,9 @@ moveit_msgs::msg::CollisionObject piece_object(std::size_t piece_index, const ge
     return piece_collision_object;
 }
 
-Eigen::Isometry3d transform(const geometry_msgs::msg::Pose& pose)
-{
-    Eigen::Isometry3d pose_transform = Eigen::Isometry3d::Identity();
-    pose_transform.translation() = Eigen::Vector3d(pose.position.x, pose.position.y, pose.position.z);
-    pose_transform.linear() =
-        Eigen::Quaterniond(pose.orientation.w, pose.orientation.x, pose.orientation.y, pose.orientation.z)
-            .toRotationMatrix();
-    return pose_transform;
-}
-
 moveit_msgs::msg::PlanningScene
 detected_piece_update(const std::vector<msg::DetectedPiece>& piece_snapshots,
                       const std::vector<geometry_msgs::msg::Pose>& observed_piece_poses,
-                      const std::optional<Eigen::Isometry3d>& piece_transfer_transform,
                       const std::vector<std::string>& previous_collision_object_ids)
 {
     if (piece_snapshots.size() != observed_piece_poses.size())
@@ -182,18 +171,6 @@ detected_piece_update(const std::vector<msg::DetectedPiece>& piece_snapshots,
         collision_object_color.color = piece_color(detection.color);
         piece_scene_diff.object_colors.push_back(collision_object_color);
         piece_scene_diff.world.collision_objects.push_back(std::move(piece_collision_object));
-    }
-    if (piece_transfer_transform && !piece_snapshots.empty())
-    {
-        const auto pickup_piece_transform = transform(observed_piece_poses.front());
-        piece_scene_diff.world.collision_objects.push_back(
-            make_transfer_floor(pickup_piece_transform, *piece_transfer_transform * pickup_piece_transform));
-        moveit_msgs::msg::ObjectColor collision_object_color;
-        collision_object_color.id = TRANSFER_FLOOR_ID;
-        collision_object_color.color.g = 0.7;
-        collision_object_color.color.b = 1.0;
-        collision_object_color.color.a = 0.4;
-        piece_scene_diff.object_colors.push_back(collision_object_color);
     }
     return piece_scene_diff;
 }
@@ -485,7 +462,6 @@ planning_scene::PlanningScenePtr
 Scene::piece_scene(const moveit::core::RobotModelConstPtr& robot_model,
                    const std::vector<msg::DetectedPiece>& piece_snapshots,
                    const std::vector<geometry_msgs::msg::Pose>& observed_piece_poses,
-                   const std::optional<Eigen::Isometry3d>& piece_transfer_transform,
                    const planning_scene::PlanningSceneConstPtr& planning_scene_before_move) const
 {
     auto piece_planning_scene =
@@ -504,7 +480,7 @@ Scene::piece_scene(const moveit::core::RobotModelConstPtr& robot_model,
             throw std::runtime_error("Could not clear a previous piece attachment in the task scene.");
     }
     const auto detected_piece_scene_diff =
-        detected_piece_update(piece_snapshots, observed_piece_poses, piece_transfer_transform,
+        detected_piece_update(piece_snapshots, observed_piece_poses,
                               piece_planning_scene->getWorld()->getObjectIds());
     if (!piece_planning_scene->setPlanningSceneDiffMsg(detected_piece_scene_diff))
         throw std::runtime_error("Could not construct the detected-piece task scene.");
@@ -622,10 +598,15 @@ void Scene::restore_collisions()
         collision_restore_scene_diff.is_diff = true;
         collision_restore_scene_diff.robot_state.is_diff = true;
         collision_restore_scene_diff.allowed_collision_matrix = *collision_matrix_before_contact_;
-        // An interrupted pickup may leave world or attached pieces at reduced radius.
+        // Remove an interrupted transfer floor and restore any reduced piece radii.
         for (auto& [object_id, piece] : planning_scene_interface_.getObjects())
         {
-            if (set_piece_radius(piece, PIECE_COLLISION_RADIUS_M))
+            if (object_id == TRANSFER_FLOOR_ID)
+            {
+                piece.operation = piece.REMOVE;
+                collision_restore_scene_diff.world.collision_objects.push_back(std::move(piece));
+            }
+            else if (set_piece_radius(piece, PIECE_COLLISION_RADIUS_M))
                 collision_restore_scene_diff.world.collision_objects.push_back(std::move(piece));
         }
         for (auto& [object_id, attached_piece] : planning_scene_interface_.getAttachedObjects())

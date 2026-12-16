@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <future>
 #include <iomanip>
-#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -502,8 +501,8 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     auto motion = std::make_shared<MotionTask>(node_, "piece_move", motion_safety_.stop_generation());
     moveit_msgs::msg::Constraints piece_transfer_constraints;
     moveit_msgs::msg::Constraints direct_piece_transfer_constraints;
-    std::optional<Eigen::Isometry3d> lifted_destination_piece_transform;
-    std::optional<Eigen::Isometry3d> release_piece_transform;
+    Eigen::Isometry3d lifted_destination_piece_transform = Eigen::Isometry3d::Identity();
+    Eigen::Isometry3d release_piece_transform = Eigen::Isometry3d::Identity();
     const auto robot_model = arm_interface_.getRobotModel();
     motion->task.setRobotModel(robot_model);
     motion->move_to_pickup_only = request.move_to_pickup_only;
@@ -519,8 +518,8 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         std::vector<geometry_msgs::msg::Pose> observed_piece_poses;
         for (const auto& piece_snapshot : piece_snapshots)
             observed_piece_poses.push_back(observed_piece_pose(piece_snapshot));
-        std::optional<Eigen::Isometry3d> piece_transfer_transform;
-        std::optional<Eigen::Isometry3d> direct_piece_transfer_transform;
+        motion->initial_planning_scene = scene_.piece_scene(robot_model, piece_snapshots, observed_piece_poses,
+                                                            planning_scene_before_move);
         if (!request.move_to_pickup_only)
         {
             moveit::core::RobotState transfer_robot_state(robot_model);
@@ -533,31 +532,26 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
             transfer_robot_state.update();
             const Eigen::Isometry3d destination_grasp_transform =
                 transfer_robot_state.getGlobalLinkTransform("piece_grasp_frame");
-            piece_transfer_transform = destination_grasp_transform * pickup_grasp_transform.inverse();
+            const auto& pickup_piece_transform = motion->initial_planning_scene->getFrameTransform("ludo_piece_0");
+            const Eigen::Isometry3d grasp_to_piece_transform = pickup_grasp_transform.inverse() * pickup_piece_transform;
+            lifted_destination_piece_transform = destination_grasp_transform * grasp_to_piece_transform;
             piece_transfer_constraints = make_piece_transfer_constraints(
                 pickup_grasp_transform.translation(), destination_grasp_transform.translation());
             transfer_robot_state.setVariablePositions(release_joint_radians);
             transfer_robot_state.update();
             const Eigen::Isometry3d release_grasp_transform =
                 transfer_robot_state.getGlobalLinkTransform("piece_grasp_frame");
-            direct_piece_transfer_transform = release_grasp_transform * pickup_grasp_transform.inverse();
+            release_piece_transform = release_grasp_transform * grasp_to_piece_transform;
             direct_piece_transfer_constraints = make_piece_transfer_constraints(
                 pickup_grasp_transform.translation(), release_grasp_transform.translation());
-        }
-        motion->initial_planning_scene = scene_.piece_scene(robot_model, piece_snapshots, observed_piece_poses,
-                                                            piece_transfer_transform, planning_scene_before_move);
-        if (piece_transfer_transform)
-        {
-            const auto& pickup_piece_transform = motion->initial_planning_scene->getFrameTransform("ludo_piece_0");
-            lifted_destination_piece_transform =
-                *piece_transfer_transform * pickup_piece_transform;
-            release_piece_transform = *direct_piece_transfer_transform * pickup_piece_transform;
         }
     }
 
     const auto collision_matrix_before_motion = motion->initial_planning_scene->getAllowedCollisionMatrix();
     auto piece_move_collisions = collision_matrix_before_motion;
     auto collision_object_ids = motion->initial_planning_scene->getWorld()->getObjectIds();
+    // Reserve its collision rules now; the floor geometry is added only after lifting.
+    collision_object_ids.push_back(TRANSFER_FLOOR_ID);
     std::vector<const moveit::core::AttachedBody*> attached_bodies;
     motion->initial_planning_scene->getCurrentState().getAttachedBodies(attached_bodies);
     for (const auto* body : attached_bodies)
@@ -627,23 +621,28 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
                 use_lifted_destination ? "Via lifted destination" : "Direct destination fallback");
             const auto& destination_piece_transform =
                 use_lifted_destination ? lifted_destination_piece_transform : release_piece_transform;
-            auto raised_floor_propagator =
-                std::make_unique<mtc::stages::ModifyPlanningScene>("Raise transfer floor after lift");
-            raised_floor_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
-            raised_floor_propagator->setCallback([destination_piece_transform](const auto& scene, const auto&)
+            auto transfer_floor_propagator =
+                std::make_unique<mtc::stages::ModifyPlanningScene>("Add transfer floor after lift");
+            transfer_floor_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
+            transfer_floor_propagator->setCallback([destination_piece_transform](const auto& scene, const auto&)
             {
                 auto& lifted_robot_state = scene->getCurrentStateNonConst();
                 lifted_robot_state.update();
                 const auto* lifted_piece = lifted_robot_state.getAttachedBody("ludo_piece_0");
                 if (!lifted_piece)
-                    throw std::runtime_error("Cannot raise the transfer floor without the attached piece.");
+                    throw std::runtime_error("Cannot add the transfer floor without the attached piece.");
                 // Match the floor to this route's physical endpoint, including its actual tilt.
-                const auto raised_transfer_floor =
-                    make_transfer_floor(lifted_piece->getGlobalPose(), destination_piece_transform.value());
-                if (!scene->processCollisionObjectMsg(raised_transfer_floor))
-                    throw std::runtime_error("Could not raise the piece transfer floor after lifting.");
+                const auto transfer_floor =
+                    make_transfer_floor(lifted_piece->getGlobalPose(), destination_piece_transform);
+                if (!scene->processCollisionObjectMsg(transfer_floor))
+                    throw std::runtime_error("Could not add the piece transfer floor after lifting.");
+                std_msgs::msg::ColorRGBA floor_color;
+                floor_color.g = 0.7;
+                floor_color.b = 1.0;
+                floor_color.a = 0.4;
+                scene->setObjectColor(TRANSFER_FLOOR_ID, floor_color);
             });
-            transfer_route->add(std::move(raised_floor_propagator));
+            transfer_route->add(std::move(transfer_floor_propagator));
             auto* transfer_stage = motion->add_arm_propagator(
                 *transfer_route, use_lifted_destination ? "Move to lifted destination" : "Move to destination",
                 use_lifted_destination ? destination_transfer_lift_joint_radians : release_joint_radians,
@@ -1122,17 +1121,13 @@ void RobotMotion::publish_joint_calibration_state() const
     msg::JointCalibrationState state_message;
     state_message.configuration_path = joint_calibration_.configuration_path();
     state_message.revision = calibration_snapshot->revision;
+    state_message.positions_m.reserve(calibration_snapshot->samples.size());
     for (const auto& calibration_sample : calibration_snapshot->samples)
     {
-        msg::JointCalibrationSample sample_message;
-        sample_message.sample_id = calibration_sample.sample_id;
-        sample_message.calibration_group = calibration_sample.calibration_group;
-        sample_message.field_index = calibration_sample.field_index;
-        sample_message.position.x = calibration_sample.position_m[0];
-        sample_message.position.y = calibration_sample.position_m[1];
-        sample_message.position.z = calibration_sample.position_m[2];
-        sample_message.joint_offsets = calibration_sample.joint_offsets_radians;
-        state_message.samples.push_back(std::move(sample_message));
+        auto& position_m = state_message.positions_m.emplace_back();
+        position_m.x = calibration_sample.position_m[0];
+        position_m.y = calibration_sample.position_m[1];
+        position_m.z = calibration_sample.position_m[2];
     }
     for (const auto& edge : calibration_snapshot->edges)
     {

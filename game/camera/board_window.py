@@ -236,7 +236,7 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose,
 
 
 def draw_board_observation(frame, observation, *, mask_enabled=False, show_fields=True, show_arucos=True,
-                           saved_offsets=(), calibration_samples=(), calibration_edge_indices=(), camera_label="Approximate camera",
+                           saved_offsets=(), calibration_positions_m=(), calibration_edge_indices=(), camera_label="Approximate camera",
                            show_joint_offsets=True):
     """Draw one measured observation without detecting or changing its piece data."""
     projection = observation.projection
@@ -290,7 +290,7 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
         preview = camera.camera_mapping.mask_rectangle(preview, rectangle)
     offset_marker_views = []
     if show_joint_offsets:
-        robot.joint_offsets.draw(preview, calibration_samples, calibration_edge_indices, projection.preview_at, BOARD_HEIGHT)
+        robot.joint_offsets.draw(preview, calibration_positions_m, calibration_edge_indices, projection.preview_at, BOARD_HEIGHT)
         for record in saved_offsets:
             point = projection.preview_at([*record["position"][:2], BOARD_HEIGHT])
             if point is not None and (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
@@ -759,7 +759,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                 preview, title, markers = draw_board_observation(
                     self.frame, observation, mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                     show_arucos=self.show_arucos, saved_offsets=self.saved_offsets,
-                    calibration_samples=self.sender.calibration_samples,
+                    calibration_positions_m=self.sender.calibration_positions_m,
                     calibration_edge_indices=self.sender.calibration_edge_indices,
                     camera_label=self.calibration.description, show_joint_offsets=self.show_joint_offsets)
                 projection = observation.projection

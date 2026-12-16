@@ -157,7 +157,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         self.preview_dirty = False
         self.camera_preview = None
         self.saved_offsets = []
-        self.calibration_samples = []
+        self.calibration_positions_m = []
         self.calibration_edge_indices = []
         self.calibration_response_counter = -1
         camera.preview_dialog._configure_preview_fonts()
@@ -253,7 +253,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
     def synchronize_joint_calibration(self, sender):
         if self.calibration_response_counter != sender.calibration_response_counter:
             self.saved_offsets = sender.calibration_records("bowl")
-            self.calibration_samples = sender.calibration_samples
+            self.calibration_positions_m = sender.calibration_positions_m
             self.calibration_edge_indices = sender.calibration_edge_indices
             self.calibration_response_counter = sender.calibration_response_counter
             self.preview_dirty = True
@@ -279,7 +279,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             self.dice_detector.draw_yellow_mask(preview, self.yellow_mask_blend_percent)
             if self.show_joint_offsets:
                 robot.joint_offsets.draw(
-                    preview, self.calibration_samples, self.calibration_edge_indices, self.offset_pixel, self.grasp_height)
+                    preview, self.calibration_positions_m, self.calibration_edge_indices, self.offset_pixel, self.grasp_height)
                 for record in self.saved_offsets:
                     pixel = self.offset_pixel(record["position"])
                     if pixel is not None:

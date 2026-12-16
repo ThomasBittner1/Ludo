@@ -9,9 +9,9 @@ from PyQt5 import QtWidgets
 ARM_JOINTS = ("joint1", "joint2", "joint3", "joint4")
 
 
-def draw(image, samples, edge_indices, project, height_m):
+def draw(image, positions_m, edge_indices, project, height_m):
     """Project the calibration edges returned by C++ without rebuilding the mesh."""
-    projected_positions_px = [project([sample.position.x, sample.position.y, height_m]) for sample in samples]
+    projected_positions_px = [project([position_m.x, position_m.y, height_m]) for position_m in positions_m]
     image_height_px, image_width_px = image.shape[:2]
     for first_index, second_index in zip(edge_indices[::2], edge_indices[1::2]):
         start_position_px = projected_positions_px[first_index]

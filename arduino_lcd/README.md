@@ -35,9 +35,10 @@ one letter at a time, about 60 ms apart, at its final centered position. During
 `rolling dice..`, the player name on row 1 blinks three times (0.2 seconds visible,
 0.1 seconds hidden). During `moving piece..`, the player name stays visible without
 blinking. The rolling message stays visible while the dice is being read.
-Each new roll restores the normal line border. A confirmed dice value fills the
-entire border with that digit: 1–5 blink the border twice (0.3 seconds visible,
-0.15 seconds hidden), while 6 blinks the backlight. A six keeps the same player.
+Each new roll restores the normal line border. A confirmed dice value replaces
+the four corners with that digit, keeping lines elsewhere. Values 1–5 blink the
+border twice (0.3 seconds visible, 0.15 seconds hidden), while 6 blinks the
+backlight. A six keeps the same player.
 When a player finishes, both rows immediately show `NEW WINNER` / the uppercase color,
 followed by the backlight blink.
 
@@ -88,15 +89,19 @@ form the corners and straight lines around the outside of the 20×4 display:
 ```
 
 The seven **Border** buttons select **lines** (the custom frame above) or **1**–**6**.
-A digit fills all 20 characters of the top and bottom rows and both ends of each
-inner row. The two centered text lines keep their 18-character space:
+By default, a digit replaces only the four corners; the rest of the border uses
+horizontal and vertical lines. The two centered text lines keep their 18-character space:
 
 ```text
-55555555555555555555
-5 Hello, Arduino!  5
-5    LCD ready     5
-55555555555555555555
+5──────────────────5
+│ Hello, Arduino!  │
+│    LCD ready     │
+5──────────────────5
 ```
+
+Set `DICE_BORDER_CORNERS_ONLY = False` in `lcd_worker.py` to restore the previous
+behavior, with the digit repeated around the entire border. This constant controls
+both the game and the standalone app; restart the app after changing it.
 
 Selecting **1**–**5** blinks the entire border twice, with 0.3 seconds visible and
 0.15 seconds hidden per blink. The centered text stays visible throughout.

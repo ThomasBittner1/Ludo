@@ -49,7 +49,7 @@ class RobotClient:
         self.confirmed_joint_offsets_degrees = None
         self.reload_joint_calibration = False
         self.joint_calibration_settings = robot.joint_calibration.JointCalibrationSettings()
-        self.calibration_samples = []
+        self.calibration_positions_m = []
         self.calibration_edge_indices = []
         self.calibration_response_counter = 0
         self.joint_calibration_message = None
@@ -734,7 +734,7 @@ class RobotClient:
             if message.configuration_path:
                 self.joint_calibration_settings.set_configuration_path(message.configuration_path)
             self.joint_calibration_state_received = True
-            self.calibration_samples = list(message.samples)
+            self.calibration_positions_m = list(message.positions_m)
             self.calibration_edge_indices = list(message.edge_indices)
             self.calibration_response_counter += 1
         except (OSError, ValueError) as error:

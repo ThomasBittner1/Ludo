@@ -1,4 +1,4 @@
-"""USB camera recording and timestamp-based playback for Monitor."""
+"""DJI camera recording and timestamp-based playback for Monitor."""
 
 import csv
 import pathlib
@@ -38,10 +38,10 @@ def video_part_path(video_path, part_number):
     return part_path
 
 
-def find_usb_camera():
+def find_dji_camera():
     camera_paths = sorted(pathlib.Path("/dev/v4l/by-id").glob("usb-*-video-index0"))
-    external_camera_paths = [path for path in camera_paths if "integrated" not in path.name.lower()]
-    return external_camera_paths[0] if external_camera_paths else None
+    dji_camera_paths = [path for path in camera_paths if "dji" in path.name.casefold()]
+    return dji_camera_paths[0] if dji_camera_paths else None
 
 
 def load_frame_index(frame_index_path):
@@ -111,7 +111,7 @@ class CameraRecorder(FrameWorker):
                 raise FileExistsError("A camera recording already exists for this session.")
             capture = cv2.VideoCapture(self.camera_device, cv2.CAP_V4L2)
             if not capture.isOpened():
-                raise OSError(f"Cannot open USB camera: {self.camera_device}")
+                raise OSError(f"Cannot open DJI camera: {self.camera_device}")
             capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, VIDEO_WIDTH_PX)
             capture.set(cv2.CAP_PROP_FRAME_HEIGHT, VIDEO_HEIGHT_PX)
@@ -140,7 +140,7 @@ class CameraRecorder(FrameWorker):
                             if recording_size_px is None:
                                 recording_size_px = frame_size_px
                             elif frame_size_px != recording_size_px:
-                                raise OSError("USB camera resolution changed during recording.")
+                                raise OSError("DJI camera resolution changed during recording.")
                             if (video_writer is not None
                                     and (part_frame_counter >= maximum_part_frames
                                          or capture_timestamp - part_start_timestamp >= VIDEO_PART_DURATION_SECONDS)):
@@ -159,8 +159,9 @@ class CameraRecorder(FrameWorker):
                                     raise OSError("Cannot create the camera video recording.")
                                 part_start_timestamp = capture_timestamp
                                 self.message.emit(
-                                    f"Recording USB camera · {recording_size_px[0]}×{recording_size_px[1]} · part {part_number}")
+                                    f"Recording DJI camera · {recording_size_px[0]}×{recording_size_px[1]} · part {part_number}")
                             elapsed_seconds = max(0.0, capture_timestamp - self.recording_start_timestamp)
+                            frame = cv2.rotate(frame, cv2.ROTATE_180)
                             video_writer.write(frame)
                             index_writer.writerow((frame_index, elapsed_seconds, part_number))
                             self.publish_frame(frame_index, elapsed_seconds, frame)
@@ -174,7 +175,7 @@ class CameraRecorder(FrameWorker):
                     else:  # Brief read failures may recover; a disconnected camera ends this video.
                         failed_read_counter += 1
                         if failed_read_counter >= 5:
-                            raise OSError("USB camera stopped delivering frames; video recording stopped.")
+                            raise OSError("DJI camera stopped delivering frames; video recording stopped.")
                         self.msleep(20)
         except (OSError, ValueError, cv2.error) as error:
             self.failed.emit(str(error))
@@ -309,7 +310,7 @@ class VideoPanel(QtWidgets.QGroupBox):
         layout = QtWidgets.QVBoxLayout(self)
         self.image = VideoImage()
         layout.addWidget(self.image, 1)
-        self.camera_status_label = QtWidgets.QLabel("Opening USB camera…" if live else "No video recorded for this session.")
+        self.camera_status_label = QtWidgets.QLabel("Opening DJI camera…" if live else "No video recorded for this session.")
         self.camera_status_label.setWordWrap(True)
         layout.addWidget(self.camera_status_label)
         self.time_label = QtWidgets.QLabel("Session time: —")
@@ -333,14 +334,14 @@ class VideoPanel(QtWidgets.QGroupBox):
         self.playback_timer.setInterval(33)
         self.playback_timer.timeout.connect(self.advance_playback)
         if live:
-            camera_device = find_usb_camera()
+            camera_device = find_dji_camera()
             if camera_device is not None:
                 if recording_start_timestamp is None:
                     recording_start_timestamp = time.monotonic()
                 self.worker = CameraRecorder(recording_path, recording_start_timestamp, camera_device, self)
                 self.worker.message.connect(self.camera_status_label.setText)
-            else:  # Never substitute the integrated laptop camera for the requested USB camera.
-                self.camera_status_label.setText("No external USB camera found; session log recording continues.")
+            else:  # Only the DJI camera supplies the live monitor video.
+                self.camera_status_label.setText("No DJI camera found; select Webcam on its USB screen. Session log recording continues.")
         else:  # Playback uses recorded files only and never opens a USB device.
             self.load_video(recording_path)
         if self.worker is not None:

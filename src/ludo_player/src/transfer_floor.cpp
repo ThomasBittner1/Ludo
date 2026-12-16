@@ -8,7 +8,7 @@ namespace ludo_player
 {
 namespace
 {
-constexpr double FLOOR_CLEARANCE_M = 0.001;
+constexpr double FLOOR_CLEARANCE_M = 0.0001; // 0.1 mm numerical clearance.
 constexpr double FLOOR_DEPTH_M = 0.05;
 constexpr double FLOOR_SIDE_EXTENSION_M = 0.30; // Extra metres beyond each footprint edge.
 
@@ -39,13 +39,13 @@ moveit_msgs::msg::CollisionObject make_transfer_floor(const Eigen::Isometry3d& s
     const Eigen::Vector3d base_midpoint_m = (start_base_position_m + destination_base_position_m) / 2;
 
     double floor_side_length_m = 1.5 * (destination_base_position_m - start_base_position_m).norm();
-    double floor_top_projection_m = up_direction.dot(base_midpoint_m);
+    double floor_lowering_m = 0.0;
     for (const auto* endpoint_piece_transform : {&start_piece_transform, &destination_piece_transform})
     {
         // Keep the slab clear of both complete endpoint cylinders, including tilt.
-        floor_top_projection_m =
-            std::min(floor_top_projection_m, up_direction.dot(endpoint_piece_transform->translation()) -
-                                                 cylinder_extent(*endpoint_piece_transform, up_direction));
+        floor_lowering_m =
+            std::max(floor_lowering_m, up_direction.dot(base_midpoint_m - endpoint_piece_transform->translation()) +
+                                          cylinder_extent(*endpoint_piece_transform, up_direction));
         for (const auto& direction : {forward_direction, lateral_direction})
             floor_side_length_m =
                 std::max(floor_side_length_m,
@@ -59,8 +59,7 @@ moveit_msgs::msg::CollisionObject make_transfer_floor(const Eigen::Isometry3d& s
     floor_transform.linear().col(1) = lateral_direction;
     floor_transform.linear().col(2) = up_direction;
     floor_transform.translation() =
-        base_midpoint_m - up_direction * (up_direction.dot(base_midpoint_m) - floor_top_projection_m + FLOOR_CLEARANCE_M +
-                                         FLOOR_DEPTH_M / 2);
+        base_midpoint_m - up_direction * (floor_lowering_m + FLOOR_CLEARANCE_M + FLOOR_DEPTH_M / 2);
     const Eigen::Quaterniond floor_orientation(floor_transform.rotation());
 
     moveit_msgs::msg::CollisionObject floor_collision_object;

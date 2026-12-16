@@ -4,14 +4,9 @@ But is there something that checks if the dot count has been stable in the last 
 
 
 
-I've got a dji camera, connected through usb.
-Create a python app that finds it, and shows the feed. But it into setup folder for now. I want best resolution possible.
-Also, tell me if I can somehow adjust the position directly through the python program
 
 
-
-
-Can we get rid of those?
+What are those for?
 msg/JointCalibrationFeedback.msg
         msg/JointCalibrationSample.msg
         msg/JointCalibrationState.msg

@@ -365,8 +365,10 @@ remains immediate. Safety stop/reset keep their standard ROS interfaces.
 
 Changing or reloading calibration does not invalidate prepared plans. Normal
 start-state and motor-limit checks still apply. The read-only
-`/joint_calibration_state` topic publishes the canonical YAML path, active
-samples, and C++ mesh edges; `/joint_calibration_feedback` publishes the C++
+`/joint_calibration_state` topic publishes the canonical YAML path, revision,
+mesh positions in metres (`geometry_msgs/Point[] positions_m`), and C++ mesh edges.
+Each pair in `edge_indices` indexes those positions for the triangle-mesh overlay;
+saved sample details stay in YAML. `/joint_calibration_feedback` publishes the C++
 interpolated offsets at the current nominal grasp position. Python does not
 triangulate or interpolate.
 
@@ -496,13 +498,15 @@ Each planner builds a private scene directly from its own inputs:
 of the joint-angle difference from the release pose to the full lifted destination,
 matching the partial pickup lift. **Lower to destination** then reaches the final
 release pose at 0.025 velocity and acceleration scaling before opening the gripper.
-After the pickup lift, the transfer floor aligns between the physical piece poses
-at the partial pickup and destination lifts, including their nominal tilt.
+The approach, pickup, and pickup lift have no transfer floor. After lifting,
+the selected transfer route adds its floor, aligned between the physical piece poses
+at the partial pickup and destination lifts, including their nominal tilt. The
+floor clears both endpoint cylinders by at least 0.1 mm along its normal.
 If planning this route fails, **Move to destination** is tried as a fallback,
 going directly to the release pose without the lifted waypoint or separate
 lowering stage. Its transfer floor aligns to the final release pose instead.
 Both routes keep collision checks against real obstacles and require 1-degree
-completion. The floor is removed before lowering or release.
+completion. The floor is removed before lowering or release, and on interrupted-task cleanup.
 Both transfer stages constrain the `piece_grasp_frame` origin to a box fitted
 around the pickup and their destination XY coordinates, with 5 cm of padding on each
 horizontal side. The permitted height extends from Z = 0 to the ceiling. This
