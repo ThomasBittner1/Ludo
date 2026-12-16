@@ -90,6 +90,7 @@ struct RobotMotion::MotionTask
         container.insert(std::move(arm_move_propagator));
         if (approach_motion_scaling_by_stage.empty())
             approach_motion_scaling_by_stage[arm_move_stage] = {velocity_scaling, acceleration_scaling};
+        // Tighten controller completion tolerance; the trajectory start check is independent.
         if (require_precise_goal)
             precise_arm_stages.insert(arm_move_stage);
         return arm_move_stage;
@@ -475,12 +476,13 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         piece_arm_target("Piece pickup", pickup_position_m, request.joint_offsets, request.pickup_tilt_radians);
     const auto lifted_joint_radians = piece_arm_target("Piece above pickup", lifted_pickup_position_m,
                                                        request.joint_offsets, request.lifted_tilt_radians);
-    auto transfer_lift_joint_radians = pickup_joint_radians;
-    for (auto& [joint_name, joint_radians] : transfer_lift_joint_radians)
+    auto pickup_transfer_lift_joint_radians = pickup_joint_radians;
+    for (auto& [joint_name, joint_radians] : pickup_transfer_lift_joint_radians)
         joint_radians +=
             TRANSFER_LIFT_FRACTION * (lifted_joint_radians.at(joint_name) - joint_radians);
     std::map<std::string, double> release_joint_radians;
     std::map<std::string, double> destination_lift_joint_radians;
+    std::map<std::string, double> destination_transfer_lift_joint_radians;
     if (!request.move_to_pickup_only)
     {
         release_joint_radians = piece_arm_target("Piece placement", destination_position_m,
@@ -488,6 +490,10 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         destination_lift_joint_radians =
             piece_arm_target("Piece above placement", lifted_destination_position_m, request.destination_joint_offsets,
                              request.lifted_destination_tilt_radians);
+        destination_transfer_lift_joint_radians = release_joint_radians;
+        for (auto& [joint_name, joint_radians] : destination_transfer_lift_joint_radians)
+            joint_radians +=
+                TRANSFER_LIFT_FRACTION * (destination_lift_joint_radians.at(joint_name) - joint_radians);
     }
 
     auto motion = std::make_shared<MotionTask>(node_, "piece_move", motion_safety_.stop_generation());
@@ -611,7 +617,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         auto attach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Attach piece");
         attach_propagator->attachObject("ludo_piece_0", "piece_grasp_frame");
         motion->task.add(std::move(attach_propagator));
-        motion->add_arm_propagator(task_container, "Lift slightly", transfer_lift_joint_radians, 0.025, 0.025);
+        motion->add_arm_propagator(task_container, "Lift slightly", pickup_transfer_lift_joint_radians, 0.025, 0.025);
     }
     motion->add_piece_radius_propagator("Restore full piece radii", PIECE_COLLISION_RADIUS_M);
     if (!request.move_to_pickup_only)
@@ -634,8 +640,9 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         });
         motion->task.add(std::move(raised_floor_propagator));
         auto* transfer_stage = motion->add_arm_propagator(
-            task_container, "Move to destination", release_joint_radians, 0.1, 0.1, true);
+            task_container, "Move to lifted destination", destination_transfer_lift_joint_radians, 0.1, 0.1, true);
         transfer_stage->setPathConstraints(piece_transfer_constraints);
+        motion->add_arm_propagator(task_container, "Lower to destination", release_joint_radians, 0.025, 0.025, true);
         motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05, 0.05);
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
@@ -707,7 +714,7 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
         }
         else if (trajectory && !trajectory->empty())
         {
-            const bool is_piece_transfer = subtrajectory_solution->creator()->name() == "Move to destination";
+            const bool is_piece_transfer = subtrajectory_solution->creator()->name() == "Move to lifted destination";
             if (is_piece_transfer)
                 scene_.show_piece_transfer_workspace(subtrajectory_solution->creator()->properties()
                     .get<moveit_msgs::msg::Constraints>("path_constraints"));

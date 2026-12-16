@@ -438,8 +438,13 @@ Each planner builds a private scene directly from its own inputs:
 - Piece planning uses the ceiling, detected pieces, transfer floor, and grasp-point transfer constraints.
 - Dice planning uses the ceiling and the calibrated bowl and extensions.
 
-**Move to destination** constrains the `piece_grasp_frame` origin to a box fitted
-around the pickup and destination XY coordinates, with 5 cm of padding on each
+**Move to lifted destination** ends at `TRANSFER_LIFT_FRACTION` (currently 0.45)
+of the joint-angle difference from the release pose to the full lifted destination,
+matching the partial pickup lift. **Lower to destination** then reaches the final
+release pose at 0.025 velocity and acceleration scaling before opening the gripper.
+Both stages require 1-degree completion. Only **Move to lifted destination**
+constrains the `piece_grasp_frame` origin to a box fitted around the pickup and
+destination XY coordinates, with 5 cm of padding on each
 horizontal side. The permitted height extends from Z = 0 to the ceiling. This
 constraint checks the grasp point rather than containing the whole gripper.
 During execution, its exact region appears as a green box at 30% opacity in
