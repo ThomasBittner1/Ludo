@@ -39,22 +39,6 @@ ARUCOS = {marker["id"]: marker["corners"]
           for marker in BOARD_DATA["robot_coordinates"]["aruco_markers"]}
 
 
-def load_joint_offsets():
-    records = helpers.load_yaml(BOARD_YAML).get("joint_offsets", [])
-    if not isinstance(records, list):
-        raise ValueError("Expected a list of field_id and joint_offsets_deg records.")
-    for record in records:
-        if (not isinstance(record, dict) or type(record.get("field_id")) is not int
-                or not 0 <= record["field_id"] < len(FIELD_POSITIONS)
-                or not isinstance(record.get("joint_offsets_deg"), dict)
-                or any(joint not in record["joint_offsets_deg"] for joint in ARM_JOINTS)):
-            raise ValueError("Expected a valid field_id and joint_offsets_deg for joint1 through joint4.")
-        joint_offsets_degrees = numpy.asarray([record["joint_offsets_deg"][joint] for joint in ARM_JOINTS], dtype=float)
-        if joint_offsets_degrees.shape != (4,) or not numpy.isfinite(joint_offsets_degrees).all():
-            raise ValueError("Each record needs four finite joint offsets in degrees.")
-    return records
-
-
 def estimate_pose(matches, camera_matrix, distortion):
     # Each ARUCOS entry follows the detector's corner order (0, 1, 2, 3).
     matched_marker_pairs = [(ARUCOS[marker_id], corners) for _name, marker_id, corners in matches
@@ -252,7 +236,7 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose,
 
 
 def draw_board_observation(frame, observation, *, mask_enabled=False, show_fields=True, show_arucos=True,
-                           saved_offsets=(), offset_mapping=None, camera_label="Approximate camera",
+                           saved_offsets=(), calibration_samples=(), calibration_edge_indices=(), camera_label="Approximate camera",
                            show_joint_offsets=True):
     """Draw one measured observation without detecting or changing its piece data."""
     projection = observation.projection
@@ -306,11 +290,9 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
         preview = camera.camera_mapping.mask_rectangle(preview, rectangle)
     offset_marker_views = []
     if show_joint_offsets:
-        if offset_mapping is None:
-            offset_mapping = robot.joint_offsets.OffsetMap(saved_offsets, FIELD_POSITIONS)
-        robot.joint_offsets.draw(preview, offset_mapping, projection.preview_at, BOARD_HEIGHT)
+        robot.joint_offsets.draw(preview, calibration_samples, calibration_edge_indices, projection.preview_at, BOARD_HEIGHT)
         for record in saved_offsets:
-            point = projection.preview_at(FIELD_POSITIONS[record["field_id"]])
+            point = projection.preview_at([*record["position"][:2], BOARD_HEIGHT])
             if point is not None and (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
                 x, y = point.round().astype(int)
                 size = OFFSET_MARKER_HALF_SIZE
@@ -447,7 +429,8 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         tilt_error = self.sender.request_tilt_ranges(TILT_TABLE_HEIGHTS)
         self.detectors = load_detectors()
         self.mapper = camera.camera_mapping.BoardMapping(BOARD_YAML)
-        self.set_saved_offsets(load_joint_offsets())
+        self.saved_offsets = []
+        self.calibration_response_counter = -1
         self.camera_model = None
         self.camera_size = None
         self.last_four_marker_pose = None
@@ -573,29 +556,15 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         else:  # Piece labels are disabled or there are no observed pieces.
             return frame
 
-    def piece_snapshot(self, selected, pickup_tilt_degrees, *, pieces=None):
-        """Use the supplied or displayed detections, with the selected object first."""
+    def piece_snapshot(self, selected, *, pieces=None):
+        """Use measured piece bases, with the selected object first."""
         pieces = self.board_observation.tracked_pieces if pieces is None else pieces
         if not any(piece is selected for piece in pieces):
             raise ValueError("The selected piece is no longer in the displayed frame.")
-        ordered = [selected] + [piece for piece in pieces if piece is not selected]
-        snapshot = []
-        for piece in ordered:
-            if piece.board_position is not None:
-                piece_position_m = numpy.asarray(piece.board_position, dtype=float)
-                if piece_position_m.shape != (3,) or not numpy.isfinite(piece_position_m).all():
-                    raise ValueError("Detected pieces need finite world positions.")
-                pickup_position_m = piece_position_m.copy()
-                pickup_position_m[2] += PICKUP_HEIGHT
-                if piece is selected:
-                    piece_tilt_degrees = pickup_tilt_degrees
-                else:  # Surrounding pieces use their own table tilt.
-                    piece_tilt_degrees = self.sender.choose_tilt_degrees([
-                        (pickup_position_m, TILT_TABLE_HEIGHTS[0])])
-                joint_offsets_degrees = numpy.round(robot.joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
-                snapshot.append((piece, joint_offsets_degrees, piece_tilt_degrees))
-        if not snapshot or snapshot[0][0] is not selected:
-            raise ValueError("The selected piece needs a valid world position.")
+        snapshot = [selected] + [piece for piece in pieces if piece is not selected]
+        for piece in snapshot:
+            if not helpers.is_finite_vector(piece.board_position, 3):
+                raise ValueError("Detected pieces need finite world positions.")
         return snapshot
 
     def piece_settings(self):
@@ -619,10 +588,11 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         self.preview_dirty = True
         self.update_menu_state()
 
-    def set_saved_offsets(self, records):
-        self.offset_mapping = robot.joint_offsets.OffsetMap(records, FIELD_POSITIONS)
-        self.saved_offsets = records
-        self.preview_dirty = True
+    def synchronize_joint_calibration(self):
+        if self.calibration_response_counter != self.sender.calibration_response_counter:
+            self.saved_offsets = self.sender.calibration_records("board")
+            self.calibration_response_counter = self.sender.calibration_response_counter
+            self.preview_dirty = True
 
     def track_piece_observations(self, detected_piece_views, piece_settings):
         detection_settings = {
@@ -671,9 +641,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             lifted_destination_tilt_degrees = self.sender.choose_tilt_degrees(
                 [(lifted_destination_position_m, TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
-            destination_offsets_degrees = numpy.round(robot.joint_offsets.interpolate(destination_position_m, self.offset_mapping), 3)
-            snapshot = self.piece_snapshot(piece, shared_grasp_tilt_degrees, pieces=pieces)
-            pickup_offsets_degrees = numpy.round(robot.joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
+            snapshot = self.piece_snapshot(piece, pieces=pieces)
         except ValueError as error:
             raise ValueError(f"Cannot move piece: {error}.") from error
         return {
@@ -681,14 +649,11 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             "lifted_position_m": lifted_position_m,
             "pickup_tilt_degrees": shared_grasp_tilt_degrees,
             "lifted_tilt_degrees": lifted_tilt_degrees,
-            "joint_offsets_degrees": pickup_offsets_degrees,
             "pieces": snapshot,
-            "grasp_height": PICKUP_HEIGHT,
             "destination_position_m": destination_position_m,
             "lifted_destination_position_m": lifted_destination_position_m,
             "destination_tilt_degrees": shared_grasp_tilt_degrees,
             "lifted_destination_tilt_degrees": lifted_destination_tilt_degrees,
-            "destination_joint_offsets_degrees": destination_offsets_degrees,
         }
 
     def move_piece(self, piece, *, field_id):
@@ -712,6 +677,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         try:
             previous_tilt_range_tables = self.sender.tilt_range_tables
             message = self.sender.process_ros_events()
+            self.synchronize_joint_calibration()
             if self.sender.tilt_range_tables is not previous_tilt_range_tables:
                 self.preview_dirty = True
             if message:
@@ -789,9 +755,12 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                     observation_timestamp=self.frame_received_timestamp)
                 observation.tracked_pieces = self.track_piece_observations(observation.detected_pieces, piece_settings)
                 self.board_observation = observation
+                self.synchronize_joint_calibration()
                 preview, title, markers = draw_board_observation(
                     self.frame, observation, mask_enabled=self.mask_enabled, show_fields=self.show_fields,
-                    show_arucos=self.show_arucos, saved_offsets=self.saved_offsets, offset_mapping=self.offset_mapping,
+                    show_arucos=self.show_arucos, saved_offsets=self.saved_offsets,
+                    calibration_samples=self.sender.calibration_samples,
+                    calibration_edge_indices=self.sender.calibration_edge_indices,
                     camera_label=self.calibration.description, show_joint_offsets=self.show_joint_offsets)
                 projection = observation.projection
                 tracked_piece_views = observation.tracked_pieces

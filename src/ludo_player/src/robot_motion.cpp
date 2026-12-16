@@ -1,4 +1,5 @@
 #include <ludo_player/robot_motion.hpp>
+#include <ludo_player/calibrated_arm_execution.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -12,8 +13,9 @@
 
 namespace ludo_player
 {
-RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, MotionSafety& motion_safety)
-    : node_(node), scene_(scene), motion_safety_(motion_safety),
+RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, MotionSafety& motion_safety,
+                         JointCalibration& joint_calibration)
+    : node_(node), scene_(scene), motion_safety_(motion_safety), joint_calibration_(joint_calibration),
       arm_interface_(node, "arm"), gripper_interface_(node, "gripper")
 {
     if (node->has_parameter("default_joint_positions"))
@@ -24,8 +26,14 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
                          [](double joint_radians) { return std::isfinite(joint_radians); }))
             throw std::invalid_argument("The startup pose must contain four finite joint angles in radians.");
         for (std::size_t index = 0; index < home_joint_radians.size(); ++index)
-            home_joint_radians_["joint" + std::to_string(index + 1)] = home_joint_radians[index];
+            motor_home_joint_radians_["joint" + std::to_string(index + 1)] = home_joint_radians[index];
     }
+    calibrated_arm_execution_ = std::make_shared<CalibratedArmExecution>(
+        node_, arm_interface_.getRobotModel(), joint_calibration_,
+        node_->get_parameter_or<bool>("apply_joint_calibration", true));
+    joint_calibration_state_publisher_ = node_->create_publisher<msg::JointCalibrationState>(
+        "/joint_calibration_state", rclcpp::QoS(1).reliable().transient_local());
+    publish_joint_calibration_state();
     arm_controller_ = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
         node, "arm_controller/follow_joint_trajectory");
     gripper_controller_ = rclcpp_action::create_client<control_msgs::action::GripperCommand>(
@@ -44,6 +52,11 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
     gripper_interface_.setMaxAccelerationScalingFactor(0.3);
     initialize_arm_geometry();
     initialize_gripper_poses();
+}
+
+std::map<std::string, double> RobotMotion::nominal_home_joint_radians() const
+{
+    return calibrated_arm_execution_->nominal_home(motor_home_joint_radians_);
 }
 
 void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_radians,
@@ -71,16 +84,20 @@ void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_rad
         throw std::runtime_error(planning_error_message);
     }
     RCLCPP_INFO(node_->get_logger(), "Executing %s.", stage_name.c_str());
-    execute_arm_trajectory(arm_motion_plan.trajectory.joint_trajectory, stage_name, require_precise_goal);
+    execute_arm_trajectory(arm_motion_plan.trajectory.joint_trajectory, stage_name, require_precise_goal,
+                           velocity_scaling, acceleration_scaling);
 }
 
 void RobotMotion::execute_arm_trajectory(const trajectory_msgs::msg::JointTrajectory& arm_trajectory,
-                                         const std::string& stage_name, bool require_precise_goal)
+                                         const std::string& stage_name, bool require_precise_goal,
+                                         double velocity_scaling, double acceleration_scaling)
 {
     motion_safety_.require_motion_allowed();
     if (arm_trajectory.joint_names.empty() || arm_trajectory.points.empty() ||
         arm_trajectory.points.front().positions.size() != arm_trajectory.joint_names.size())
         throw std::invalid_argument(stage_name + ": arm trajectory has no valid start point.");
+    const auto motor_trajectory = calibrated_arm_execution_->convert_trajectory(
+        arm_trajectory, velocity_scaling, acceleration_scaling);
     const auto current_robot_state = arm_interface_.getCurrentState(2.0);
     if (!current_robot_state)
         throw std::runtime_error(stage_name + ": current robot state is unavailable.");
@@ -97,7 +114,7 @@ void RobotMotion::execute_arm_trajectory(const trajectory_msgs::msg::JointTrajec
             throw std::runtime_error(stage_name + ": " + joint_name + " is outside the trajectory start tolerance.");
     }
     control_msgs::action::FollowJointTrajectory::Goal arm_goal;
-    arm_goal.trajectory = arm_trajectory;
+    arm_goal.trajectory = motor_trajectory;
     if (require_precise_goal)
     {
         double arm_goal_tolerance_degrees = 1.0;
@@ -133,7 +150,7 @@ void RobotMotion::execute_arm_trajectory(const trajectory_msgs::msg::JointTrajec
         throw std::runtime_error(stage_name + ": arm trajectory was rejected.");
     auto arm_result_future = arm_controller_->async_get_result(arm_goal_handle);
     const auto execution_timeout = std::chrono::duration<double>(
-        rclcpp::Duration(arm_trajectory.points.back().time_from_start).seconds() +
+        rclcpp::Duration(motor_trajectory.points.back().time_from_start).seconds() +
         node_->get_parameter_or<double>("trajectory_execution.allowed_goal_duration_margin", 10.5));
     const auto execution_deadline_timestamp = std::chrono::steady_clock::now() + execution_timeout;
     while (arm_result_future.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready)
@@ -152,6 +169,35 @@ void RobotMotion::execute_arm_trajectory(const trajectory_msgs::msg::JointTrajec
     {
         throw std::runtime_error(stage_name + ": arm trajectory failed" +
                                  (arm_result.result ? ": " + arm_result.result->error_string : "."));
+    }
+    if (require_precise_goal)
+    {
+        const double nominal_goal_tolerance_radians =
+            angles::from_degrees(stage_name == "Lower to pickup" ? 0.5 : 1.0);
+        const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        bool nominal_goal_reached = false;
+        while (!nominal_goal_reached)
+        {
+            motion_safety_.require_motion_allowed();
+            const auto nominal_state = arm_interface_.getCurrentState(0.1);
+            nominal_goal_reached = static_cast<bool>(nominal_state);
+            if (nominal_state)
+                for (std::size_t joint_index = 0; joint_index < arm_trajectory.joint_names.size(); ++joint_index)
+                {
+                    const auto* joint = nominal_state->getRobotModel()->getJointOfVariable(
+                        arm_trajectory.joint_names[joint_index]);
+                    nominal_goal_reached = nominal_goal_reached && joint->distance(
+                        nominal_state->getJointPositions(joint),
+                        &arm_trajectory.points.back().positions[joint_index]) <= nominal_goal_tolerance_radians;
+                }
+            if (!nominal_goal_reached)
+            {
+                if (std::chrono::steady_clock::now() >= settling_deadline_timestamp)
+                    throw std::runtime_error(stage_name + ": nominal joint feedback did not reach the precise goal.");
+                if (!rclcpp::sleep_for(std::chrono::milliseconds(20)))
+                    throw std::runtime_error(stage_name + ": interrupted while checking the nominal goal.");
+            }
+        }
     }
 }
 

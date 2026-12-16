@@ -23,7 +23,6 @@ import camera.dice_window
 import helpers
 from helpers import has_no_value
 from helpers import has_value
-import robot.joint_offsets
 import monitor
 import camera.preview_dialog
 import monitoring.recording_paths
@@ -47,7 +46,6 @@ PREPLAN_TIMEOUT_SECONDS = 600.0
 PIECE_PLAN_MAX_RETRIES = 10
 PIECE_PLAN_RETRY_DELAY_SECONDS = 0.3
 DICE_PLAN_TIMEOUT_SECONDS = 120.0
-DICE_PLAN_OFFSET_TOLERANCE_DEGREES = 0.1
 
 MAIN_PATH_FIELDS = tuple(range(40))
 HOME_FIELDS = {
@@ -192,6 +190,7 @@ class GameWindow(camera.board_window.BoardWindow):
 
     def update_recognition_activity(self):
         """Keep recognition active only while a game phase needs new observations."""
+        self.dice_window.synchronize_joint_calibration(self.sender)
         board_recognition_needed = False
         dice_recognition_needed = False
         if not self.paused and not self.sender.motion_stop_reason:
@@ -332,6 +331,7 @@ class GameWindow(camera.board_window.BoardWindow):
         self.state = state
         self.set_game_state(state.value)
         self.dice_window.set_game_state(state.value)
+        self.dice_window.synchronize_joint_calibration(self.sender)
         player_text = self.current_player.upper() if has_value(self.current_player) else ""
         if state is State.rolling_dice:
             if state_changed:
@@ -799,14 +799,13 @@ class GameWindow(camera.board_window.BoardWindow):
                 self.append_service_message("Next dice roll: " + reason + "; planning again when rolling.",
                                             player=dice_plan.get("player"))
 
-    def request_dice_plan(self, dice_position_m, joint_offsets_degrees, *, planned_in_advance=False, player=None):
+    def request_dice_plan(self, dice_position_m, *, planned_in_advance=False, player=None):
         plan_future = self.sender.submit_dice_plan(
-            dice_position_m, joint_offsets_degrees=joint_offsets_degrees, start_from_home=planned_in_advance)
+            dice_position_m, start_from_home=planned_in_advance)
         self.dice_roll_plan = {
             "plan_future": plan_future,
             "planned_in_advance": planned_in_advance,
             "dice_position_m": numpy.asarray(dice_position_m, dtype=float).copy(),
-            "joint_offsets_degrees": joint_offsets_degrees.copy(),
             "planning_deadline_timestamp": time.monotonic() + DICE_PLAN_TIMEOUT_SECONDS,
             "planning_result_processed": False,
             "player": player,
@@ -824,9 +823,7 @@ class GameWindow(camera.board_window.BoardWindow):
                     dice_center_px = dice_window.dice_detector.center
                     dice_position_m = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
                     if has_value(dice_position_m):
-                        joint_offsets_degrees = numpy.round(
-                            robot.joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
-                        self.request_dice_plan(dice_position_m, joint_offsets_degrees, planned_in_advance=True, player=player)
+                        self.request_dice_plan(dice_position_m, planned_in_advance=True, player=player)
                         dice_plan_requested = True
             except Exception as error:
                 self.dice_roll_plan = {
@@ -866,16 +863,14 @@ class GameWindow(camera.board_window.BoardWindow):
                     self.append_service_message(
                         f"Planning dice roll: {dice_plan['plan_response'].message}", player=dice_plan.get("player"))
 
-    def get_dice_roll_plan(self, dice_position_m, joint_offsets_degrees):
+    def get_dice_roll_plan(self, dice_position_m):
         """Return a validated planning response, or None while planning."""
         self.update_dice_plan_status()
         dice_plan = self.dice_roll_plan
         if has_value(dice_plan) and "dice_position_m" in dice_plan and (
                 numpy.linalg.norm(numpy.asarray(dice_position_m) - dice_plan["dice_position_m"]) * 1000
-                > PREPLAN_POSITION_TOLERANCE_MM
-                or not numpy.allclose(joint_offsets_degrees, dice_plan["joint_offsets_degrees"], rtol=0.0,
-                                      atol=DICE_PLAN_OFFSET_TOLERANCE_DEGREES)):
-            self.discard_next_dice_plan("dice position or calibration changed after planning")
+                > PREPLAN_POSITION_TOLERANCE_MM):
+            self.discard_next_dice_plan("dice position changed after planning")
             dice_plan = None
         if has_value(dice_plan) and dice_plan["planning_result_processed"] and "plan_response" not in dice_plan:
             if not dice_plan["planned_in_advance"]:
@@ -889,7 +884,7 @@ class GameWindow(camera.board_window.BoardWindow):
                 self.show_status_message("Waiting for the prepared dice plan.")
                 plan_response = None
         else:  # No cached dice plan exists; request one.
-            self.request_dice_plan(dice_position_m, joint_offsets_degrees, player=self.current_player)
+            self.request_dice_plan(dice_position_m, player=self.current_player)
             plan_response = None
         return plan_response
 
@@ -920,9 +915,7 @@ class GameWindow(camera.board_window.BoardWindow):
                     dice_center_px = dice_window.dice_detector.center
                     dice_position_m = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
                     if has_value(dice_position_m):
-                        joint_offsets_degrees = numpy.round(
-                            robot.joint_offsets.interpolate(dice_position_m, dice_window.offset_mapping), 3)
-                        plan_response = self.get_dice_roll_plan(dice_position_m, joint_offsets_degrees)
+                        plan_response = self.get_dice_roll_plan(dice_position_m)
                         if has_value(plan_response):
                             operation_result_counter = self.sender.operation_result_counter
                             message = self.sender.execute_dice_plan(plan_response.plan_id)

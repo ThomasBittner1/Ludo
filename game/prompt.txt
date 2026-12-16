@@ -1,10 +1,18 @@
-For planning, just do without the joint offsets, so the planning services wouldn't know about joint offsets.
-The scene in rziv is all without joint offsets.
-
-For executing, bring the barycentric setup into cpp, and let it handle that.
-The joint offsets from the barycentric setup always should be calculated in cpp/ros world
-
-In python we only manage the coordinates, but calculation (interpolation) should be handled
-in ros/cpp
+When we decide to read the dice, when does that happen? I know there's some safety time
+But is there something that checks if the dot count has been stable in the last frames?
 
 
+
+
+I've got a dji camera, connected through usb.
+Create a python app that finds it, and shows the feed. But it into setup folder for now. I want best resolution possible.
+Also, tell me if I can somehow adjust the position directly through the python program
+
+
+
+
+Can we get rid of those?
+msg/JointCalibrationFeedback.msg
+        msg/JointCalibrationSample.msg
+        msg/JointCalibrationState.msg
+        src

@@ -156,7 +156,10 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, dictionary_name)), detector_parameters)
         self.preview_dirty = False
         self.camera_preview = None
-        self.set_saved_offsets(bowl_configuration.get("joint_offsets", []))
+        self.saved_offsets = []
+        self.calibration_samples = []
+        self.calibration_edge_indices = []
+        self.calibration_response_counter = -1
         camera.preview_dialog._configure_preview_fonts()
         self.dice_detector = self.create_dice_detector()
         self.create_controls()
@@ -247,13 +250,13 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         self.robot_message = message
         self.statusBar().showMessage(message)
 
-    def set_saved_offsets(self, records):
-        if not isinstance(records, list):
-            raise ValueError("Expected a list of position and joint_offsets_deg records.")
-        mapping = robot.joint_offsets.OffsetMap(records)
-        self.saved_offsets = records
-        self.offset_mapping = mapping
-        self.show_offset_preview()
+    def synchronize_joint_calibration(self, sender):
+        if self.calibration_response_counter != sender.calibration_response_counter:
+            self.saved_offsets = sender.calibration_records("bowl")
+            self.calibration_samples = sender.calibration_samples
+            self.calibration_edge_indices = sender.calibration_edge_indices
+            self.calibration_response_counter = sender.calibration_response_counter
+            self.preview_dirty = True
 
     def offset_pixel(self, position):
         if self.pose is not None:
@@ -275,7 +278,8 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             preview = self.camera_preview.copy()
             self.dice_detector.draw_yellow_mask(preview, self.yellow_mask_blend_percent)
             if self.show_joint_offsets:
-                robot.joint_offsets.draw(preview, self.offset_mapping, self.offset_pixel, self.grasp_height)
+                robot.joint_offsets.draw(
+                    preview, self.calibration_samples, self.calibration_edge_indices, self.offset_pixel, self.grasp_height)
                 for record in self.saved_offsets:
                     pixel = self.offset_pixel(record["position"])
                     if pixel is not None:

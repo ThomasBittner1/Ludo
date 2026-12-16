@@ -149,11 +149,11 @@ Eigen::Isometry3d transform(const geometry_msgs::msg::Pose& pose)
 
 moveit_msgs::msg::PlanningScene
 detected_piece_update(const std::vector<msg::DetectedPiece>& piece_snapshots,
-                      const std::vector<geometry_msgs::msg::Pose>& corrected_piece_poses,
+                      const std::vector<geometry_msgs::msg::Pose>& observed_piece_poses,
                       const std::optional<Eigen::Isometry3d>& piece_transfer_transform,
                       const std::vector<std::string>& previous_collision_object_ids)
 {
-    if (piece_snapshots.size() != corrected_piece_poses.size())
+    if (piece_snapshots.size() != observed_piece_poses.size())
         throw std::invalid_argument("Every detected piece needs a corrected scene pose.");
     moveit_msgs::msg::PlanningScene piece_scene_diff;
     piece_scene_diff.is_diff = true;
@@ -175,8 +175,8 @@ detected_piece_update(const std::vector<msg::DetectedPiece>& piece_snapshots,
         if (detection.base.header.frame_id != "world" || !std::isfinite(piece_base_position_m.x) ||
             !std::isfinite(piece_base_position_m.y) || !std::isfinite(piece_base_position_m.z))
             throw std::invalid_argument("Detected pieces need finite world base positions.");
-        validate_piece_pose(corrected_piece_poses[index]);
-        auto piece_collision_object = piece_object(index, corrected_piece_poses[index]);
+        validate_piece_pose(observed_piece_poses[index]);
+        auto piece_collision_object = piece_object(index, observed_piece_poses[index]);
         moveit_msgs::msg::ObjectColor collision_object_color;
         collision_object_color.id = piece_collision_object.id;
         collision_object_color.color = piece_color(detection.color);
@@ -185,7 +185,7 @@ detected_piece_update(const std::vector<msg::DetectedPiece>& piece_snapshots,
     }
     if (piece_transfer_transform && !piece_snapshots.empty())
     {
-        const auto pickup_piece_transform = transform(corrected_piece_poses.front());
+        const auto pickup_piece_transform = transform(observed_piece_poses.front());
         piece_scene_diff.world.collision_objects.push_back(
             make_transfer_floor(pickup_piece_transform, *piece_transfer_transform * pickup_piece_transform));
         moveit_msgs::msg::ObjectColor collision_object_color;
@@ -484,7 +484,7 @@ void Scene::require_dice_geometry(const planning_scene::PlanningScene& planned_s
 planning_scene::PlanningScenePtr
 Scene::piece_scene(const moveit::core::RobotModelConstPtr& robot_model,
                    const std::vector<msg::DetectedPiece>& piece_snapshots,
-                   const std::vector<geometry_msgs::msg::Pose>& corrected_piece_poses,
+                   const std::vector<geometry_msgs::msg::Pose>& observed_piece_poses,
                    const std::optional<Eigen::Isometry3d>& piece_transfer_transform,
                    const planning_scene::PlanningSceneConstPtr& planning_scene_before_move) const
 {
@@ -504,7 +504,7 @@ Scene::piece_scene(const moveit::core::RobotModelConstPtr& robot_model,
             throw std::runtime_error("Could not clear a previous piece attachment in the task scene.");
     }
     const auto detected_piece_scene_diff =
-        detected_piece_update(piece_snapshots, corrected_piece_poses, piece_transfer_transform,
+        detected_piece_update(piece_snapshots, observed_piece_poses, piece_transfer_transform,
                               piece_planning_scene->getWorld()->getObjectIds());
     if (!piece_planning_scene->setPlanningSceneDiffMsg(detected_piece_scene_diff))
         throw std::runtime_error("Could not construct the detected-piece task scene.");

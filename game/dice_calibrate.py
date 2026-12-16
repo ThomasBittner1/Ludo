@@ -181,6 +181,8 @@ class DiceDetectionControls(QtCore.QObject):
 class DiceCalibrationWindow(camera.dice_window.DiceWindow):
     def __init__(self, source, sender=None, *, settings_path=CALIBRATION_WINDOW_SETTINGS_JSON, title="Dice"):
         self.sender = sender if sender is not None else robot.robot_client.RobotClient()
+        self.sender.calibration_group = "bowl"
+        self.sender.reload_joint_calibration = True
         super().__init__(source, settings_path=settings_path, title=title)
 
     def display_defaults(self):
@@ -230,7 +232,7 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
             self.sender, tilt_degrees_for_position=lambda _position: 0.0,
             is_menu_open=lambda: self.menu_open, parent=self.offset_window)
         self.offset_controls.message.connect(self.show_robot_message)
-        self.offset_controls.save_button.clicked.connect(self.save_offsets)
+        self.offset_controls.restore_button.clicked.connect(self.restore_settings)
         offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
         offset_layout.addWidget(self.offset_controls)
         self.image.drawing_mode_changed.connect(self.on_drawing_mode_changed)
@@ -362,16 +364,6 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
         if enabled:
             self.statusBar().showMessage(f"Editing {self.image.active_circle}: select or drag corners.")
 
-    def set_saved_offsets(self, records, *, persist=False):
-        if persist:
-            if not isinstance(records, list):
-                raise ValueError("Expected a list of position and joint_offsets_deg records.")
-            robot.joint_offsets.OffsetMap(records)
-            bowl_configuration = helpers.load_yaml(camera.dice_window.BOWL_YAML)
-            bowl_configuration["joint_offsets"] = records
-            helpers.save_yaml(camera.dice_window.BOWL_YAML, bowl_configuration)
-        super().set_saved_offsets(records)
-
     def offset_marker_at(self, image_position):
         selected_offset_record = None
         if self.show_joint_offsets:
@@ -383,47 +375,14 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
                     break
         return selected_offset_record
 
-    def save_offsets(self):
+    def restore_settings(self):
+        self.offset_controls.offset_apply_timer.stop()
+        self.show_robot_message(self.sender.restore_joint_calibration_settings())
+        self.synchronize_joint_calibration(self.sender)
         self.offset_controls.update_offsets()
-        if self.offset_controls.save_button.isEnabled():
-            calibration_position_m = self.offset_controls.last_calibration_target_m
-            try:
-                records = helpers.load_yaml(camera.dice_window.BOWL_YAML).get("joint_offsets", [])
-                robot.joint_offsets.OffsetMap(records)
-                existing = None
-                if records:
-                    distances = numpy.linalg.norm(
-                        numpy.asarray([record["position"][:2] for record in records]) - calibration_position_m[:2], axis=1)
-                    nearest_marker_index = int(numpy.argmin(distances))
-                    if distances[nearest_marker_index] <= OFFSET_MATCH_DISTANCE:
-                        existing = nearest_marker_index
-                record = {"position": numpy.round(calibration_position_m, 5).tolist(),
-                          "joint_offsets_deg": dict(zip(robot.joint_offsets.ARM_JOINTS, self.sender.confirmed_joint_offsets_degrees.tolist()))}
-                if existing is not None:
-                    confirmation_answer = QtWidgets.QMessageBox.question(
-                        self, "Overwrite offsets?", "Overwrite the saved offsets within 1 cm of this position?",
-                        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
-                    if confirmation_answer == QtWidgets.QMessageBox.Yes:
-                        records[existing] = record
-                    else:  # The overwrite was declined; leave the saved offsets unchanged.
-                        return
-                else:  # No saved marker is close enough; append a new record.
-                    records.append(record)
-                self.set_saved_offsets(records, persist=True)
-                self.show_robot_message(f"Saved offsets to {camera.dice_window.BOWL_YAML.name}.")
-            except (OSError, ValueError, TypeError, KeyError) as error:
-                self.show_robot_message(f"Could not save offsets: {error}")
-        else:  # Wait for the requested robot position before saving.
-            self.show_robot_message("Wait for the requested offset position to be reached before saving.")
 
     def delete_marker(self, record):
-        try:
-            records = helpers.load_yaml(camera.dice_window.BOWL_YAML).get("joint_offsets", [])
-            records.remove(record)
-            self.set_saved_offsets(records, persist=True)
-            self.show_robot_message("Deleted marker and its saved joint offsets.")
-        except (OSError, ValueError, TypeError, KeyError) as error:
-            self.show_robot_message(f"Could not delete marker: {error}")
+        self.show_robot_message(self.sender.delete_joint_calibration(record["sample_id"]))
 
     def update_initial_pose(self):
         if self.sender.motion_stop_reason:
@@ -483,8 +442,16 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
             if pickup_position_m is None:
                 self.robot_message = "Dice position unavailable: " + self.position_status
             else:  # The dice position is valid; request the roll.
-                joint_offsets_degrees = numpy.round(robot.joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
-                self.robot_message = self.sender.roll_dice(pickup_position_m, joint_offsets_degrees=joint_offsets_degrees, move_to_pickup_only=move_to_pickup_only)
+                self.sender.calibration_group = "bowl"
+                self.sender.calibration_field_index = -1
+                nearby_samples = [record for record in self.saved_offsets
+                                  if numpy.linalg.norm(numpy.asarray(record["position"][:2]) - pickup_position_m[:2])
+                                  <= OFFSET_MATCH_DISTANCE]
+                self.sender.calibration_sample_id = min(
+                    nearby_samples,
+                    key=lambda record: numpy.linalg.norm(numpy.asarray(record["position"][:2]) - pickup_position_m[:2]))[
+                        "sample_id"] if nearby_samples else ""
+                self.robot_message = self.sender.roll_dice(pickup_position_m, move_to_pickup_only=move_to_pickup_only)
                 self.dice_detector.reset_tracking()
                 self.offset_controls.update_offsets()
             self.statusBar().showMessage(self.robot_message)
@@ -526,6 +493,7 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
         message = self.sender.process_ros_events()
         if message:
             self.show_robot_message(message)
+        self.synchronize_joint_calibration(self.sender)
         self.update_initial_pose()
         self.offset_controls.update_offsets()
 

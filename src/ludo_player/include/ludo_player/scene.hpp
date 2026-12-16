@@ -58,7 +58,7 @@ public:
     planning_scene::PlanningScenePtr
     piece_scene(const moveit::core::RobotModelConstPtr& robot_model,
                 const std::vector<msg::DetectedPiece>& piece_snapshots,
-                const std::vector<geometry_msgs::msg::Pose>& corrected_piece_poses,
+                const std::vector<geometry_msgs::msg::Pose>& observed_piece_poses,
                 const std::optional<Eigen::Isometry3d>& piece_transfer_transform,
                 const planning_scene::PlanningSceneConstPtr& planning_scene_before_move = nullptr) const;
     void apply_task_scene(const moveit_msgs::msg::PlanningScene& task_scene_message);

@@ -1,6 +1,7 @@
+# Reload joint_calibration.yaml before handling this request.
+bool reload_joint_calibration false
 geometry_msgs/Point target
 float64 gripper_tilt_radians
-float64[4] joint_offsets
 uint64 motion_safety_generation
 ---
 bool success

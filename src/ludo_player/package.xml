@@ -12,6 +12,7 @@
     <depend>ament_index_cpp</depend>
     <depend>angles</depend>
     <depend>yaml-cpp</depend>
+    <depend>libqhull</depend>
     <depend>std_msgs</depend>
     <depend>std_srvs</depend>
     <depend>shape_msgs</depend>

@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
@@ -13,6 +14,8 @@
 #include <trajectory_msgs/msg/joint_trajectory.hpp>
 
 #include <ludo_player/scene.hpp>
+#include <ludo_player/joint_calibration.hpp>
+#include <ludo_player/msg/joint_calibration_state.hpp>
 #include <ludo_player/motion_safety.hpp>
 #include <ludo_player/msg/detected_piece.hpp>
 #include <ludo_player/msg/piece_move.hpp>
@@ -34,10 +37,14 @@ class SolutionBase;
 
 namespace ludo_player
 {
+class CalibratedArmExecution;
+
 class RobotMotion
 {
 public:
-    RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, MotionSafety& motion_safety);
+    RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, MotionSafety& motion_safety,
+                JointCalibration& joint_calibration);
+    void reload_joint_calibration();
     srv::MovePiecePlan::Response move_piece_plan(const srv::MovePiecePlan::Request& request);
     srv::MovePieceExecute::Response move_piece_execute(const srv::MovePieceExecute::Request& request);
     srv::DiscardPlans::Response discard_plans(const srv::DiscardPlans::Request& request);
@@ -63,6 +70,7 @@ private:
     prepare_dice_task(const srv::RollDicePlan::Request& request,
                       const planning_scene::PlanningSceneConstPtr& planning_scene_before_move,
                       const geometry_msgs::msg::Point& release_position_m, const std::string& plan_id);
+    void preflight_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& motion) const;
     void execute_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& motion);
     struct ArmGeometry
     {
@@ -75,25 +83,26 @@ private:
     void initialize_arm_geometry();
     void initialize_gripper_poses();
     double gripper_joint_target(const std::string& pose_name) const;
-    geometry_msgs::msg::Pose corrected_piece_pose(const msg::DetectedPiece& piece) const;
+    geometry_msgs::msg::Pose observed_piece_pose(const msg::DetectedPiece& piece) const;
     std::map<std::string, double> nominal_arm_target(const geometry_msgs::msg::Point& target_position_m,
                                                      double gripper_tilt_radians,
                                                      moveit::core::RobotState& candidate_robot_state) const;
     msg::TiltRange get_tilt_intervals(const geometry_msgs::msg::Point& target_position_m, double min_tilt_radians,
-                                      double max_tilt_radians, moveit::core::RobotState& tilt_search_robot_state,
-                                      const std::array<double, 4>* joint_offsets_radians = nullptr) const;
+                                      double max_tilt_radians, moveit::core::RobotState& tilt_search_robot_state) const;
     // Tilt from vertically down, in radians; negative values tilt forward.
     std::map<std::string, double> get_arm_target_radians(const geometry_msgs::msg::Point& target_position_m,
-                                                         const std::array<double, 4>& joint_offsets_radians,
                                                          double gripper_tilt_radians) const;
     void move_arm(const std::map<std::string, double>& target_joint_radians, const std::string& stage_name,
                   double velocity_scaling, double acceleration_scaling, bool require_precise_goal = false);
     void move_gripper_to_joint_position(double gripper_joint_position_m, bool require_reached_goal = true);
     void execute_arm_trajectory(const trajectory_msgs::msg::JointTrajectory& arm_trajectory,
-                                const std::string& stage_name, bool require_precise_goal);
+                                const std::string& stage_name, bool require_precise_goal,
+                                double velocity_scaling = 1.0, double acceleration_scaling = 1.0);
     void move_gripper_gradually(double start_joint_position_m, double target_joint_position_m, double motion_scaling);
 
-    std::map<std::string, double> home_joint_radians_;
+    std::map<std::string, double> nominal_home_joint_radians() const;
+    void publish_joint_calibration_state() const;
+    std::map<std::string, double> motor_home_joint_radians_;
     std::map<std::string, double> gripper_joint_position_m_by_pose_name_;
     rclcpp::Node::SharedPtr node_;
     std::map<std::string, std::vector<std::shared_ptr<MotionTask>>> piece_motion_tasks_by_plan_id_;
@@ -105,6 +114,9 @@ private:
     std::mutex plan_state_mutex_;
     Scene& scene_;
     MotionSafety& motion_safety_;
+    JointCalibration& joint_calibration_;
+    std::shared_ptr<CalibratedArmExecution> calibrated_arm_execution_;
+    rclcpp::Publisher<msg::JointCalibrationState>::SharedPtr joint_calibration_state_publisher_;
     // MoveIt interfaces for planning and executing arm and gripper motions.
     moveit::planning_interface::MoveGroupInterface arm_interface_;
     moveit::planning_interface::MoveGroupInterface gripper_interface_;

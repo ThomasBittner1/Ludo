@@ -82,14 +82,17 @@ def real_hardware_actions(context, ludo_config_directory, bringup_config_directo
         parameters=[hardware_parameters, str(bringup_config_directory / "hardware_controller_manager.yaml")])
     hardware_state_publisher_node = launch_ros.actions.Node(
         package="robot_state_publisher", executable="robot_state_publisher", output="both",
-        parameters=[{**hardware_parameters, "use_sim_time": False}])
+        parameters=[{**hardware_parameters, "use_sim_time": False}],
+        remappings=[("joint_states", "/hardware/joint_states")])
     controller_spawner_node = launch_ros.actions.Node(
         package="controller_manager", executable="spawner", output="both",
-        arguments=["arm_controller", "gripper_controller", "joint_state_broadcaster"],
+        arguments=["arm_controller", "gripper_controller", "joint_state_broadcaster",
+                   "--controller-ros-args=--remap /joint_states:=/hardware/joint_states"],
         parameters=[hardware_parameters])
     initial_pose_node = launch_ros.actions.Node(
         package="open_manipulator_bringup", executable="joint_trajectory_executor", output="both",
-        parameters=[str(ludo_config_directory / "initial_positions.yaml")],
+        parameters=[str(ludo_config_directory / "initial_positions.yaml"),
+                    {"joint_states_topic": "/hardware/joint_states"}],
         condition=launch.conditions.IfCondition(launch.substitutions.LaunchConfiguration("init_position")))
 
     def controllers_ready(controller_exit_event, context):
@@ -148,12 +151,14 @@ def launch_robot(context):
         package="controller_manager", executable="spawner", output="screen",
         arguments=["joint_state_broadcaster", "arm_controller", "gripper_controller",
                    "--param-file", str(ludo_config_directory / "arm_controller.yaml"),
-                   "--controller-manager-timeout", "30"],
+                   "--controller-manager-timeout", "30",
+                   "--controller-ros-args=--remap /joint_states:=/hardware/joint_states"],
     )
     move_group_node = launch_ros.actions.Node(
         package="moveit_ros_move_group", executable="move_group", output="screen",
         parameters=[moveit_parameters, {
-            "allow_trajectory_execution": True,
+            # Game/calibration execution uses the calibrated C++ path.
+            "allow_trajectory_execution": False,
             "publish_robot_description": True,
             "publish_robot_description_semantic": True,
             "publish_planning_scene": True,
@@ -169,6 +174,9 @@ def launch_robot(context):
         additional_env=game_player_environment(context, ludo_config_directory),
         parameters=[str(ludo_config_directory / "motion_safety.yaml"),
                     moveit_parameters, {"default_joint_positions": home_joint_radians,
+                                    "apply_joint_calibration": mock_hardware_setting == "false",
+                                    "joint_calibration_yaml": launch_ros.parameter_descriptions.ParameterValue(
+                                        launch.substitutions.LaunchConfiguration("joint_calibration_yaml"), value_type=str),
                                     "bowl_yaml": launch_ros.parameter_descriptions.ParameterValue(
                                         launch.substitutions.LaunchConfiguration("bowl_yaml"), value_type=str)}],
     )
@@ -212,6 +220,8 @@ def generate_launch_description():
     return launch.LaunchDescription([
         launch.actions.DeclareLaunchArgument("bowl_yaml", default_value="",
                                             description="Bowl YAML path; empty uses the workspace setup file."),
+        launch.actions.DeclareLaunchArgument("joint_calibration_yaml", default_value="",
+                                            description="C++ joint calibration YAML; empty uses the workspace file."),
         launch.actions.DeclareLaunchArgument("rviz", default_value="true", choices=["true", "false"]),
         launch.actions.DeclareLaunchArgument("port_name", default_value="/dev/ttyUSB0",
                                             description="Serial port for the real robot."),

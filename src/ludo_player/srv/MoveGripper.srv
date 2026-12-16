@@ -1,3 +1,5 @@
+# Reload joint_calibration.yaml before handling this request.
+bool reload_joint_calibration false
 string pose
 uint64 motion_safety_generation
 ---

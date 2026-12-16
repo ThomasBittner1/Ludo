@@ -1,3 +1,5 @@
+# Reload joint_calibration.yaml before handling this request.
+bool reload_joint_calibration false
 # Lookahead starts at arm home with the 30 mm opening left by dice release.
 # Immediate game plans and manual calibration use the live arm and gripper state.
 bool start_from_home

@@ -328,10 +328,64 @@ another legal board move is chosen. When the start is free or occupied by an opp
 a piece leaves home if available, capturing the opponent when necessary. With no
 home piece available, another legal board move is chosen.
 
+# Joint calibration after planning
+
+Planning, collision geometry, tilt tables, and RViz use nominal joint angles and
+measured, upright piece positions. Normal motion requests contain coordinates
+and tilts, without joint corrections. Python edits calibration samples in YAML;
+C++ performs interpolation and all trajectory/feedback conversions.
+
+Python reads and atomically writes `config/joint_calibration.yaml`, migrated from the existing board and
+bowl anchors. Positions are explicit nominal world coordinates in metres (the
+board Y shift has already been applied), with human-readable joint corrections
+in degrees. Board and bowl anchors form one continuous XY Delaunay map. Inside
+triangles corrections use barycentric interpolation; outside the hull they use
+the closest boundary edge. One anchor gives a constant correction, and
+collinear anchors use linear interpolation. The `joint_calibration_yaml` launch
+argument overrides the writable workspace file.
+
+Before execution, the arm trajectory is sampled and converted using
+`motor_angles = nominal_angles + correction(FK(nominal_angles).xy)`. Conversion
+also checks motor limits and adjusts timing for velocity and acceleration
+limits. Every prepared arm stage in the complete task or piece batch is checked
+before the first movement; each submitted stage is converted again using the
+active calibration. Raw motor feedback on `/hardware/joint_states` is inverted through the
+same map and published as nominal `/joint_states` for MoveIt and RViz. Gripper
+positions pass through unchanged. Current telemetry, emergency cancellation,
+and motor hold commands remain in raw motor coordinates.
+
+C++ loads calibration once at startup. Each custom service request includes
+`reload_joint_calibration`, defaulting to `false`. Game requests keep the cached
+map. Calibration-tool requests set it to `true`: C++ validates and replaces the
+map before handling the request and waits for nominal feedback using that map.
+Reloads serialize with robot motion. Invalid YAML returns an error while keeping
+the previous active map. `/discard_plans` always discards/preempts first. Its
+optional reload requires idle motion; the client leaves its flag off so cancellation
+remains immediate. Safety stop/reset keep their standard ROS interfaces.
+
+Changing or reloading calibration does not invalidate prepared plans. Normal
+start-state and motor-limit checks still apply. The read-only
+`/joint_calibration_state` topic publishes the canonical YAML path, active
+samples, and C++ mesh edges; `/joint_calibration_feedback` publishes the C++
+interpolated offsets at the current nominal grasp position. Python does not
+triangulate or interpolate.
+
+Calibration edits are saved before the requested trial movement. **Restore
+settings** writes back the snapshot captured before editing; C++ reads it on
+the next calibration request with reloading enabled. There is no calibration
+management service and C++ never writes this YAML. Configured Home remains the
+same physical motor pose; its nominal planning target comes from the inverse map.
+
+Mock hardware bypasses joint compensation and republishes feedback unchanged.
+MoveGroup trajectory execution is disabled: game and calibration services use
+the C++ execution conversion. Direct commands to the raw arm controller and
+vendor startup homing remain raw motor commands. Rebuild/install and restart
+both ROS and Python after this interface change.
+
 # Independent motion planning
 
 Complete dice rolls and piece-move sequences return the arm to the configured
-`default_joint_positions`, leaving the gripper at its last release opening.
+motor-space `default_joint_positions`, leaving the gripper at its last release opening.
 The explicit Home command also moves only the arm. Pickup-only calibration moves
 stop at the requested pickup pose.
 
@@ -443,7 +497,7 @@ of the joint-angle difference from the release pose to the full lifted destinati
 matching the partial pickup lift. **Lower to destination** then reaches the final
 release pose at 0.025 velocity and acceleration scaling before opening the gripper.
 After the pickup lift, the transfer floor aligns between the physical piece poses
-at the partial pickup and destination lifts, including their calibrated tilt.
+at the partial pickup and destination lifts, including their nominal tilt.
 If planning this route fails, **Move to destination** is tried as a fallback,
 going directly to the release pose without the lifted waypoint or separate
 lowering stage. Its transfer floor aligns to the final release pose instead.

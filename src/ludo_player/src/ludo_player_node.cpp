@@ -4,6 +4,7 @@
 #include <memory>
 #include <mutex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 #include <rclcpp/rclcpp.hpp>
@@ -21,7 +22,8 @@ int main(int argc, char** argv)
         ludo_player::Scene planning_scene(node);
         planning_scene.initialize();
         ludo_player::MotionSafety motion_safety(node);
-        ludo_player::RobotMotion robot_motion(node, planning_scene, motion_safety);
+        ludo_player::JointCalibration joint_calibration(node);
+        ludo_player::RobotMotion robot_motion(node, planning_scene, motion_safety, joint_calibration);
         // Motion remains serialized. Planning from the home state can run
         // beside it; another executor thread serves MoveIt client responses.
         auto motion_callback_group = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
@@ -37,6 +39,8 @@ int main(int argc, char** argv)
                 std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
+                    if (request->reload_joint_calibration)
+                        robot_motion.reload_joint_calibration();
                     *response = robot_motion.move_gripper(*request);
                 }
                 catch (const std::exception& error)
@@ -52,13 +56,15 @@ int main(int argc, char** argv)
                 std::shared_ptr<ludo_player::srv::MovePiecePlan::Response> response)
             {
                 std::unique_lock<std::mutex> motion_lock(motion_mutex, std::defer_lock);
-                if (!request->start_from_home)
+                if (!request->start_from_home || request->reload_joint_calibration)
                     motion_lock.lock();
                 const auto planning_start_timestamp = std::chrono::steady_clock::now();
                 try
                 {
                     if (!request->start_from_home)
                         planning_scene.restore_collisions();
+                    if (request->reload_joint_calibration)
+                        robot_motion.reload_joint_calibration();
                     *response = robot_motion.move_piece_plan(*request);
                 }
                 catch (const std::exception& error)
@@ -82,6 +88,14 @@ int main(int argc, char** argv)
                 try
                 {
                     *response = robot_motion.discard_plans(*request);
+                    if (request->reload_joint_calibration)
+                    {
+                        // Apply cancellation first; an optional reload never delays preemption.
+                        std::unique_lock<std::mutex> motion_lock(motion_mutex, std::try_to_lock);
+                        if (!motion_lock.owns_lock())
+                            throw std::runtime_error("Plans discarded; joint calibration reload requires idle motion.");
+                        robot_motion.reload_joint_calibration();
+                    }
                 }
                 catch (const std::exception& error)
                 {
@@ -99,6 +113,8 @@ int main(int argc, char** argv)
                 try
                 {
                     planning_scene.restore_collisions();
+                    if (request->reload_joint_calibration)
+                        robot_motion.reload_joint_calibration();
                     *response = robot_motion.move_piece_execute(*request);
                 }
                 catch (const std::exception& error)
@@ -114,11 +130,13 @@ int main(int argc, char** argv)
                 std::shared_ptr<ludo_player::srv::RollDicePlan::Response> response)
             {
                 std::unique_lock<std::mutex> motion_lock(motion_mutex, std::defer_lock);
-                if (!request->start_from_home)
+                if (!request->start_from_home || request->reload_joint_calibration)
                     motion_lock.lock();
                 const auto planning_start_timestamp = std::chrono::steady_clock::now();
                 try
                 {
+                    if (request->reload_joint_calibration)
+                        robot_motion.reload_joint_calibration();
                     *response = robot_motion.roll_dice_plan(*request);
                 }
                 catch (const std::exception& error)
@@ -142,6 +160,8 @@ int main(int argc, char** argv)
                 std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
+                    if (request->reload_joint_calibration)
+                        robot_motion.reload_joint_calibration();
                     *response = robot_motion.roll_dice(*request);
                 }
                 catch (const std::exception& error)
@@ -159,6 +179,8 @@ int main(int argc, char** argv)
                 std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
+                    if (request->reload_joint_calibration)
+                        robot_motion.reload_joint_calibration();
                     *response = robot_motion.move_arm_simple(*request);
                 }
                 catch (const std::exception& error)
@@ -176,6 +198,8 @@ int main(int argc, char** argv)
                 std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
+                    if (request->reload_joint_calibration)
+                        robot_motion.reload_joint_calibration();
                     *response = robot_motion.move_arm_home(*request);
                     response->message = "Cleared all ROS pieces and the transfer floor. " + response->message;
                 }
@@ -195,6 +219,8 @@ int main(int argc, char** argv)
                 const auto calculation_start_timestamp = std::chrono::steady_clock::now();
                 try
                 {
+                    if (request->reload_joint_calibration)
+                        robot_motion.reload_joint_calibration();
                     *response = robot_motion.get_tilt_range_tables(*request);
                 }
                 catch (const std::exception& error)

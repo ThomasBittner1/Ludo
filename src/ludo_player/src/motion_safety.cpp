@@ -52,7 +52,7 @@ MotionSafety::MotionSafety(const rclcpp::Node::SharedPtr& node) : node_(node)
         "arm_controller/controller_state", rclcpp::SensorDataQoS().keep_last(1),
         [this](const control_msgs::msg::JointTrajectoryControllerState& message) { receive_arm_state(message); }, options);
     joint_state_subscription_ = node_->create_subscription<sensor_msgs::msg::JointState>(
-        "joint_states", rclcpp::SensorDataQoS().keep_last(1),
+        "/hardware/joint_states", rclcpp::SensorDataQoS().keep_last(1),
         [this](const sensor_msgs::msg::JointState& message) { receive_joint_state(message); }, options);
     motor_current_subscription_ = node_->create_subscription<control_msgs::msg::DynamicJointState>(
         "dynamic_joint_states", rclcpp::SensorDataQoS().keep_last(1),

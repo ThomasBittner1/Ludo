@@ -1,3 +1,5 @@
+# Reload joint_calibration.yaml before handling this request.
+bool reload_joint_calibration false
 # Execute a prepared dice motion once. No planning or fallback is performed.
 string plan_id
 ---

@@ -30,12 +30,6 @@ OFFSET_MATCH_DISTANCE = 0.01  # metres
 IMAGE_BROWSER_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config" / "ui" / "board_images.json"
 
 
-def write_joint_offsets(records):
-    board_configuration = helpers.load_yaml(camera.board_window.BOARD_YAML)
-    board_configuration["joint_offsets"] = records
-    helpers.save_yaml(camera.board_window.BOARD_YAML, board_configuration)
-
-
 def draw_tilt_circle(image, projection, shoulder, radius):
     angles = numpy.linspace(0, 2 * numpy.pi, 181)
     points = [projection.preview_at([shoulder.x + radius * numpy.cos(angle),
@@ -57,7 +51,9 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         self.pending_color_pick_group = None
         self.pending_color_pick_color = None
         self.color_pick_frame = None
+        sender.reload_joint_calibration = True
         super().__init__(source, sender, settings_path=settings_path, title=title)
+        self.sender.calibration_group = "board"
         self.image.installEventFilter(self)
         self.color_pick_cancel_shortcuts = []
         for parent in (self, self.piece_calibration_window):
@@ -94,7 +90,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             self.sender, tilt_degrees_for_position=self.tilt_degrees_for_position,
             is_menu_open=lambda: self.menu_open, parent=self.offset_window)
         self.offset_controls.message.connect(self.statusBar().showMessage)
-        self.offset_controls.save_button.clicked.connect(self.save_offsets)
+        self.offset_controls.restore_button.clicked.connect(self.restore_settings)
         offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
         offset_layout.addWidget(self.offset_controls)
         return "Ready."
@@ -275,12 +271,6 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return None
 
-    def set_saved_offsets(self, records, *, persist=False):
-        if persist:
-            robot.joint_offsets.OffsetMap(records, camera.board_window.FIELD_POSITIONS)
-            write_joint_offsets(records)
-        super().set_saved_offsets(records)
-
     def move_robot_to(self, position, *, piece=None):
         gripper_tilt_degrees = self.tilt_degrees_for_position(position)
         if gripper_tilt_degrees is not None:
@@ -290,25 +280,35 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             lifted_position_m[2] += camera.board_window.LIFT_HEIGHT
             try:
                 lifted_tilt_degrees = self.sender.choose_tilt_degrees(
-                    [(lifted_position_m, camera.board_window.TILT_TABLE_HEIGHTS[1])], preferred_tilt_degrees=gripper_tilt_degrees)
-                pieces = self.piece_snapshot(piece, gripper_tilt_degrees) if piece is not None else ()
+                    [(lifted_position_m, camera.board_window.TILT_TABLE_HEIGHTS[1])],
+                    preferred_tilt_degrees=gripper_tilt_degrees)
+                pieces = self.piece_snapshot(piece) if piece is not None else ()
             except ValueError as error:
                 self.statusBar().showMessage(f"Cannot move robot: {error}.")
-            else:  # The target and its tilt angles are ready for planning.
-                # Match the three decimals displayed by the degree controls.
-                joint_offsets_degrees = numpy.round(robot.joint_offsets.interpolate(pickup_position_m, self.offset_mapping), 3)
-                previous_operation_future = self.sender.pending_operation_future
-                message = self.sender.plan(pickup_position_m, lifted_position_m, pickup_tilt_degrees=gripper_tilt_degrees,
-                                           lifted_tilt_degrees=lifted_tilt_degrees, joint_offsets_degrees=joint_offsets_degrees,
-                                           move_to_pickup_only=True,
-                                           pieces=pieces, grasp_height=camera.board_window.PICKUP_HEIGHT)
+            else:  # Nominal coordinates are ready; C++ will apply execution calibration.
+                field_distances_m = numpy.linalg.norm(
+                    camera.board_window.FIELD_POSITIONS[:, :2] - pickup_position_m[:2], axis=1)
+                nearest_field_index = int(numpy.argmin(field_distances_m))
+                self.sender.calibration_group = "board"
+                self.sender.calibration_field_index = (
+                    nearest_field_index if field_distances_m[nearest_field_index] <= OFFSET_MATCH_DISTANCE else -1)
+                if self.sender.calibration_field_index >= 0:
+                    self.sender.calibration_sample_id = next(
+                        (record["sample_id"] for record in self.saved_offsets
+                         if record["field_index"] == self.sender.calibration_field_index), "")
+                else:  # Arbitrary coordinates only reuse an anchor within the matching distance.
+                    nearby_samples = [record for record in self.saved_offsets
+                                      if numpy.linalg.norm(numpy.asarray(record["position"][:2]) - pickup_position_m[:2])
+                                      <= OFFSET_MATCH_DISTANCE]
+                    self.sender.calibration_sample_id = min(
+                        nearby_samples, key=lambda record: numpy.linalg.norm(
+                            numpy.asarray(record["position"][:2]) - pickup_position_m[:2]))[
+                                "sample_id"] if nearby_samples else ""
+                message = self.sender.plan(
+                    pickup_position_m, lifted_position_m, pickup_tilt_degrees=gripper_tilt_degrees,
+                    lifted_tilt_degrees=lifted_tilt_degrees, move_to_pickup_only=True, pieces=pieces)
                 self.statusBar().showMessage(message)
-                if self.sender.pending_operation_future is not previous_operation_future:
-                    self.offset_controls.update_offsets()
-                    for edit, value in zip(self.offset_controls.offset_edits, joint_offsets_degrees):
-                        edit.blockSignals(True)
-                        edit.setText(f"{value:.3f}")
-                        edit.blockSignals(False)
+                self.offset_controls.update_offsets()
 
     def move_piece_to_field(self, piece):
         field_id, accepted = QtWidgets.QInputDialog.getInt(
@@ -316,49 +316,14 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         if accepted:
             self.move_piece(piece, field_id=field_id)
 
-    def save_offsets(self):
+    def restore_settings(self):
+        self.offset_controls.offset_apply_timer.stop()
+        self.statusBar().showMessage(self.sender.restore_joint_calibration_settings())
+        self.synchronize_joint_calibration()
         self.offset_controls.update_offsets()
-        if self.offset_controls.save_button.isEnabled():
-            measured_position_xy_m = self.offset_controls.last_calibration_target_m[:2].copy()
-            joint_offsets_degrees = self.sender.confirmed_joint_offsets_degrees.copy()
-            try:
-                distances = numpy.linalg.norm(camera.board_window.FIELD_POSITIONS[:, :2] - measured_position_xy_m, axis=1)
-                field_id = int(numpy.argmin(distances))
-                if distances[field_id] > OFFSET_MATCH_DISTANCE:
-                    raise ValueError("Move the robot to a field before saving offsets.")
-                saved_offset_records = camera.board_window.load_joint_offsets()
-                existing = next((index for index, offset_record in enumerate(saved_offset_records) if offset_record["field_id"] == field_id), None)
-                offset_record = {"field_id": field_id,
-                        "joint_offsets_deg": dict(zip(camera.board_window.ARM_JOINTS, joint_offsets_degrees.tolist()))}
-                if existing is not None:
-                    confirmation_answer = QtWidgets.QMessageBox.question(
-                        self, "Overwrite offsets?",
-                        f"Overwrite saved offsets for field {field_id}?",
-                        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
-                    if confirmation_answer == QtWidgets.QMessageBox.Yes:
-                        saved_offset_records[existing] = offset_record
-                    else:  # The overwrite was declined; leave the saved offsets unchanged.
-                        return
-                else:  # This field has no saved offsets yet.
-                    saved_offset_records.append(offset_record)
-                self.set_saved_offsets(saved_offset_records, persist=True)
-                self.statusBar().showMessage(f"Saved offsets for field {field_id} to {camera.board_window.BOARD_YAML.name}.")
-            except (OSError, ValueError, TypeError, KeyError) as error:
-                self.statusBar().showMessage(f"Could not save offsets: {error}")
-        else:  # Wait for the requested robot position before saving.
-            self.statusBar().showMessage("Wait for the requested offset position to be reached before saving.")
 
     def delete_marker(self, marker):
-        try:
-            records = camera.board_window.load_joint_offsets()
-            if marker.record not in records:
-                self.set_saved_offsets(records)
-                raise ValueError("This marker is no longer in the saved joint offsets.")
-            records.remove(marker.record)
-            self.set_saved_offsets(records, persist=True)
-            self.statusBar().showMessage("Deleted marker and its saved joint offsets.")
-        except (OSError, ValueError, TypeError, KeyError) as error:
-            self.statusBar().showMessage(f"Could not delete marker: {error}")
+        self.statusBar().showMessage(self.sender.delete_joint_calibration(marker.record["sample_id"]))
 
     def show_context_menu(self, piece, image_position, global_position):
         # Pin the displayed snapshot while the menu's nested event loop runs.
@@ -375,8 +340,9 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             marker = self.image.marker_at(image_position)
             delete = menu.addAction("delete marker") if marker is not None else None
             if delete is not None:
-                marker_position_m = camera.board_window.FIELD_POSITIONS[marker.record["field_id"]]
-                add_move_action("move to marker", lambda: self.move_robot_to(marker_position_m), True)
+                marker_contact_position_m = numpy.asarray(marker.record["position"], dtype=float).copy()
+                marker_contact_position_m[2] -= camera.board_window.PICKUP_HEIGHT
+                add_move_action("move to marker", lambda: self.move_robot_to(marker_contact_position_m), True)
                 menu.addSeparator()
             projection = self.board_observation.projection
             field = self.image.field_at(image_position)
@@ -417,6 +383,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             self.menu_open = False
 
     def update_robot_controls(self):
+        self.synchronize_joint_calibration()
         self.offset_controls.update_offsets()
 
     def draw_robot_overlay(self, preview, projection):

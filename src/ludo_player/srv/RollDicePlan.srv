@@ -1,5 +1,6 @@
+# Reload joint_calibration.yaml before handling this request.
+bool reload_joint_calibration false
 geometry_msgs/Point pickup_position
-float64[4] joint_offsets
 bool move_to_pickup_only
 # Lookahead starts at arm home with the 14 mm opening left by piece release.
 # Immediate game plans and manual calibration use the live arm and gripper state.
