@@ -498,7 +498,9 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
 
     auto motion = std::make_shared<MotionTask>(node_, "piece_move", motion_safety_.stop_generation());
     moveit_msgs::msg::Constraints piece_transfer_constraints;
+    moveit_msgs::msg::Constraints direct_piece_transfer_constraints;
     std::optional<Eigen::Isometry3d> lifted_destination_piece_transform;
+    std::optional<Eigen::Isometry3d> release_piece_transform;
     const auto robot_model = arm_interface_.getRobotModel();
     motion->task.setRobotModel(robot_model);
     motion->move_to_pickup_only = request.move_to_pickup_only;
@@ -534,6 +536,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
             }
         }
         std::optional<Eigen::Isometry3d> piece_transfer_transform;
+        std::optional<Eigen::Isometry3d> direct_piece_transfer_transform;
         if (!request.move_to_pickup_only)
         {
             moveit::core::RobotState transfer_robot_state(robot_model);
@@ -549,12 +552,23 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
             piece_transfer_transform = destination_grasp_transform * pickup_grasp_transform.inverse();
             piece_transfer_constraints = make_piece_transfer_constraints(
                 pickup_grasp_transform.translation(), destination_grasp_transform.translation());
+            transfer_robot_state.setVariablePositions(release_joint_radians);
+            transfer_robot_state.update();
+            const Eigen::Isometry3d release_grasp_transform =
+                transfer_robot_state.getGlobalLinkTransform("piece_grasp_frame");
+            direct_piece_transfer_transform = release_grasp_transform * pickup_grasp_transform.inverse();
+            direct_piece_transfer_constraints = make_piece_transfer_constraints(
+                pickup_grasp_transform.translation(), release_grasp_transform.translation());
         }
         motion->initial_planning_scene = scene_.piece_scene(robot_model, piece_snapshots, corrected_piece_poses,
                                                             piece_transfer_transform, planning_scene_before_move);
         if (piece_transfer_transform)
+        {
+            const auto& pickup_piece_transform = motion->initial_planning_scene->getFrameTransform("ludo_piece_0");
             lifted_destination_piece_transform =
-                *piece_transfer_transform * motion->initial_planning_scene->getFrameTransform("ludo_piece_0");
+                *piece_transfer_transform * pickup_piece_transform;
+            release_piece_transform = *direct_piece_transfer_transform * pickup_piece_transform;
+        }
     }
 
     const auto collision_matrix_before_motion = motion->initial_planning_scene->getAllowedCollisionMatrix();
@@ -622,32 +636,46 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     motion->add_piece_radius_propagator("Restore full piece radii", PIECE_COLLISION_RADIUS_M);
     if (!request.move_to_pickup_only)
     {
-        auto raised_floor_propagator =
-            std::make_unique<mtc::stages::ModifyPlanningScene>("Raise transfer floor after lift");
-        raised_floor_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
-        raised_floor_propagator->setCallback([lifted_destination_piece_transform](const auto& scene, const auto&)
+        auto transfer_fallbacks = std::make_unique<mtc::Fallbacks>("Transfer to destination");
+        for (const bool use_lifted_destination : {true, false})
         {
-            auto& lifted_robot_state = scene->getCurrentStateNonConst();
-            lifted_robot_state.update();
-            const auto* lifted_piece = lifted_robot_state.getAttachedBody("ludo_piece_0");
-            if (!lifted_piece)
-                throw std::runtime_error("Cannot raise the transfer floor without the attached piece.");
-            // Use the physical piece frames at both partial lifts, including their actual tilt.
-            const auto raised_transfer_floor =
-                make_transfer_floor(lifted_piece->getGlobalPose(), lifted_destination_piece_transform.value());
-            if (!scene->processCollisionObjectMsg(raised_transfer_floor))
-                throw std::runtime_error("Could not raise the piece transfer floor after lifting.");
-        });
-        motion->task.add(std::move(raised_floor_propagator));
-        auto* transfer_stage = motion->add_arm_propagator(
-            task_container, "Move to lifted destination", destination_transfer_lift_joint_radians, 0.1, 0.1, true);
-        transfer_stage->setPathConstraints(piece_transfer_constraints);
-        auto remove_floor_propagator =
-            std::make_unique<mtc::stages::ModifyPlanningScene>("Remove transfer floor before lowering");
-        remove_floor_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
-        remove_floor_propagator->removeObject(TRANSFER_FLOOR_ID);
-        motion->task.add(std::move(remove_floor_propagator));
-        motion->add_arm_propagator(task_container, "Lower to destination", release_joint_radians, 0.025, 0.025, true);
+            auto transfer_route = std::make_unique<mtc::SerialContainer>(
+                use_lifted_destination ? "Via lifted destination" : "Direct destination fallback");
+            const auto& destination_piece_transform =
+                use_lifted_destination ? lifted_destination_piece_transform : release_piece_transform;
+            auto raised_floor_propagator =
+                std::make_unique<mtc::stages::ModifyPlanningScene>("Raise transfer floor after lift");
+            raised_floor_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
+            raised_floor_propagator->setCallback([destination_piece_transform](const auto& scene, const auto&)
+            {
+                auto& lifted_robot_state = scene->getCurrentStateNonConst();
+                lifted_robot_state.update();
+                const auto* lifted_piece = lifted_robot_state.getAttachedBody("ludo_piece_0");
+                if (!lifted_piece)
+                    throw std::runtime_error("Cannot raise the transfer floor without the attached piece.");
+                // Match the floor to this route's physical endpoint, including its actual tilt.
+                const auto raised_transfer_floor =
+                    make_transfer_floor(lifted_piece->getGlobalPose(), destination_piece_transform.value());
+                if (!scene->processCollisionObjectMsg(raised_transfer_floor))
+                    throw std::runtime_error("Could not raise the piece transfer floor after lifting.");
+            });
+            transfer_route->add(std::move(raised_floor_propagator));
+            auto* transfer_stage = motion->add_arm_propagator(
+                *transfer_route, use_lifted_destination ? "Move to lifted destination" : "Move to destination",
+                use_lifted_destination ? destination_transfer_lift_joint_radians : release_joint_radians,
+                0.1, 0.1, true);
+            transfer_stage->setPathConstraints(
+                use_lifted_destination ? piece_transfer_constraints : direct_piece_transfer_constraints);
+            auto remove_floor_propagator =
+                std::make_unique<mtc::stages::ModifyPlanningScene>("Remove transfer floor before lowering or release");
+            remove_floor_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
+            remove_floor_propagator->removeObject(TRANSFER_FLOOR_ID);
+            transfer_route->add(std::move(remove_floor_propagator));
+            if (use_lifted_destination)
+                motion->add_arm_propagator(*transfer_route, "Lower to destination", release_joint_radians, 0.025, 0.025, true);
+            transfer_fallbacks->add(std::move(transfer_route));
+        }
+        motion->task.add(std::move(transfer_fallbacks));
         motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         motion->add_gripper_propagator("Release piece slowly", gripper_joint_target("release_piece"), 0.05, 0.05);
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
@@ -719,7 +747,9 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
         }
         else if (trajectory && !trajectory->empty())
         {
-            const bool is_piece_transfer = subtrajectory_solution->creator()->name() == "Move to lifted destination";
+            const bool is_piece_transfer =
+                subtrajectory_solution->creator()->name() == "Move to lifted destination" ||
+                subtrajectory_solution->creator()->name() == "Move to destination";
             if (is_piece_transfer)
                 scene_.show_piece_transfer_workspace(subtrajectory_solution->creator()->properties()
                     .get<moveit_msgs::msg::Constraints>("path_constraints"));
