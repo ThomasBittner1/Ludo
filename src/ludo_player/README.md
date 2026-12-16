@@ -442,6 +442,10 @@ Each planner builds a private scene directly from its own inputs:
 of the joint-angle difference from the release pose to the full lifted destination,
 matching the partial pickup lift. **Lower to destination** then reaches the final
 release pose at 0.025 velocity and acceleration scaling before opening the gripper.
+After the pickup lift, the transfer floor aligns between the physical piece poses
+at the partial pickup and destination lifts, including their calibrated tilt.
+The floor is removed before **Lower to destination** so placement can descend
+below it while retaining collision checks against real obstacles.
 Both stages require 1-degree completion. Only **Move to lifted destination**
 constrains the `piece_grasp_frame` origin to a box fitted around the pickup and
 destination XY coordinates, with 5 cm of padding on each
