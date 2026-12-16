@@ -1,5 +1,5 @@
-# World coordinates in metres; joint corrections in degrees. Python only manages samples through ROS.
-schema_version: 1
+# World coordinates in metres; joint corrections in degrees. Python persists samples and mesh; C++ interpolates.
+schema_version: 2
 samples:
 - sample_id: board-field-9
   calibration_group: board
@@ -97,3 +97,29 @@ samples:
   - -1.0
   - 0.0
   - -1.5
+triangles:
+- - 0
+  - 1
+  - 4
+- - 0
+  - 1
+  - 7
+- - 0
+  - 3
+  - 4
+- - 0
+  - 6
+  - 7
+- - 1
+  - 2
+  - 4
+- - 1
+  - 5
+  - 7
+- - 2
+  - 3
+  - 4
+- - 5
+  - 6
+  - 7
+segments: []

@@ -23,11 +23,14 @@ struct CalibrationSample
 
 struct CalibrationSnapshot
 {
-    explicit CalibrationSnapshot(std::uint64_t revision = 0, std::vector<CalibrationSample> samples = {});
+    explicit CalibrationSnapshot(std::uint64_t revision = 0, std::vector<CalibrationSample> samples = {},
+                                 std::vector<std::array<std::uint32_t, 3>> triangles = {},
+                                 std::vector<std::array<std::uint32_t, 2>> segments = {});
 
     std::uint64_t revision;
     std::vector<CalibrationSample> samples;
-    std::vector<std::array<std::uint32_t, 2>> edges;
+    std::vector<std::array<std::uint32_t, 3>> triangles;
+    std::vector<std::array<std::uint32_t, 2>> segments;
 
     std::array<double, 4> interpolate(const std::array<double, 2>& position_xy_m) const;
 
@@ -44,7 +47,6 @@ public:
 
     std::shared_ptr<const CalibrationSnapshot> snapshot() const;
     void reload();
-    std::string configuration_path() const;
 
 private:
     mutable std::mutex mutex_;

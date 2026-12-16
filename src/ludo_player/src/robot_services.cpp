@@ -71,6 +71,7 @@ struct RobotMotion::MotionTask
     std::set<const mtc::Stage*> precise_arm_stages;
     moveit_msgs::msg::AllowedCollisionMatrix collision_matrix_to_restore;
     bool move_to_pickup_only = false;
+    std::optional<geometry_msgs::msg::Point> calibration_target_position_m;
     std::string piece_move_description;
 
     mtc::stages::MoveTo* add_arm_propagator(mtc::ContainerBase& container, const std::string& stage_name,
@@ -506,6 +507,8 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     const auto robot_model = arm_interface_.getRobotModel();
     motion->task.setRobotModel(robot_model);
     motion->move_to_pickup_only = request.move_to_pickup_only;
+    if (request.move_to_pickup_only)
+        motion->calibration_target_position_m = pickup_position_m;
     if (request.pieces.empty())
         motion->initial_planning_scene = planning_scene_before_move->diff();
     else
@@ -886,6 +889,9 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
                 throw std::runtime_error("Executing " + motion->piece_move_description + " failed: " + error.what());
             }
         }
+        if (const auto& calibration_target_position_m = motion_tasks.front()->calibration_target_position_m)
+            response.joint_offsets_radians = joint_calibration_.snapshot()->interpolate(
+                {calibration_target_position_m->x, calibration_target_position_m->y});
         response.success = true;
         response.message = motion_tasks.front()->move_to_pickup_only ? "Robot moved to pickup position."
                                                                      : "Piece move sequence completed.";
@@ -974,6 +980,8 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
     const auto robot_model = arm_interface_.getRobotModel();
     motion.task.setRobotModel(robot_model);
     motion.move_to_pickup_only = request.move_to_pickup_only;
+    if (request.move_to_pickup_only)
+        motion.calibration_target_position_m = pickup_position_m;
     motion.initial_planning_scene = planning_scene_before_move->diff();
 
     const auto collision_matrix_before_motion = motion.initial_planning_scene->getAllowedCollisionMatrix();
@@ -1101,6 +1109,9 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
         throw;
     }
     srv::RollDice::Response response;
+    if (const auto& calibration_target_position_m = motion.calibration_target_position_m)
+        response.joint_offsets_radians = joint_calibration_.snapshot()->interpolate(
+            {calibration_target_position_m->x, calibration_target_position_m->y});
     response.success = true;
     response.message = motion.move_to_pickup_only ? "Robot moved to dice position." :
         "Dice roll completed; arm returned home.";
@@ -1110,31 +1121,8 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
 void RobotMotion::reload_joint_calibration()
 {
     joint_calibration_.reload();
-    publish_joint_calibration_state();
     // Planning must consume a current state expressed in the reloaded coordinates.
     calibrated_arm_execution_->wait_for_feedback_revision(joint_calibration_.snapshot()->revision);
-}
-
-void RobotMotion::publish_joint_calibration_state() const
-{
-    const auto calibration_snapshot = joint_calibration_.snapshot();
-    msg::JointCalibrationState state_message;
-    state_message.configuration_path = joint_calibration_.configuration_path();
-    state_message.revision = calibration_snapshot->revision;
-    state_message.positions_m.reserve(calibration_snapshot->samples.size());
-    for (const auto& calibration_sample : calibration_snapshot->samples)
-    {
-        auto& position_m = state_message.positions_m.emplace_back();
-        position_m.x = calibration_sample.position_m[0];
-        position_m.y = calibration_sample.position_m[1];
-        position_m.z = calibration_sample.position_m[2];
-    }
-    for (const auto& edge : calibration_snapshot->edges)
-    {
-        state_message.edge_indices.push_back(edge[0]);
-        state_message.edge_indices.push_back(edge[1]);
-    }
-    joint_calibration_state_publisher_->publish(state_message);
 }
 
 srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimple::Request& request)
@@ -1161,6 +1149,8 @@ srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimp
     }
     scene_.restore_collisions();
     srv::MoveArmSimple::Response response;
+    response.joint_offsets_radians = joint_calibration_.snapshot()->interpolate(
+        {target_position_m.x, target_position_m.y});
     response.success = true;
     response.message = "Grasp position adjusted.";
     return response;

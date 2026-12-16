@@ -6,3 +6,5 @@ uint64 motion_safety_generation
 ---
 bool success
 string message
+# Interpolated correction at the requested target XY after a successful move.
+float64[4] joint_offsets_radians

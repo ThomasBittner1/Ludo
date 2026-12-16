@@ -5,3 +5,5 @@ string plan_id
 bool success
 string message
 uint32 completed_moves
+# Interpolated correction at the requested pickup XY after a successful pickup-only calibration move.
+float64[4] joint_offsets_radians

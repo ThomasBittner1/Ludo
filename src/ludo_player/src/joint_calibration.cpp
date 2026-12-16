@@ -6,18 +6,12 @@
 #include <map>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
 #include <Eigen/Dense>
-#include <Eigen/SVD>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <angles/angles.h>
-#include <libqhullcpp/Qhull.h>
-#include <libqhullcpp/QhullError.h>
-#include <libqhullcpp/QhullFacetList.h>
-#include <libqhullcpp/QhullVertexSet.h>
 #include <yaml-cpp/yaml.h>
 
 namespace ludo_player
@@ -56,12 +50,11 @@ void validate_sample(const CalibrationSample& sample)
         throw std::invalid_argument("Calibration offsets must contain four finite angles within +/-5 degrees.");
 }
 
-std::vector<CalibrationSample> read_samples(const std::filesystem::path& configuration_path)
+std::vector<CalibrationSample> read_samples(const YAML::Node& configuration)
 {
-    const auto configuration = YAML::LoadFile(configuration_path.string());
     if (!configuration.IsMap() || !configuration["schema_version"] ||
-        configuration["schema_version"].as<int>() != 1 || !configuration["samples"].IsSequence())
-        throw std::invalid_argument("Joint calibration YAML needs schema_version: 1 and a samples list.");
+        configuration["schema_version"].as<int>() != 2 || !configuration["samples"].IsSequence())
+        throw std::invalid_argument("Joint calibration YAML needs schema_version: 2 and a samples list.");
     std::vector<CalibrationSample> samples;
     for (const auto& saved_sample : configuration["samples"])
     {
@@ -82,20 +75,33 @@ std::vector<CalibrationSample> read_samples(const std::filesystem::path& configu
     }
     return samples;
 }
+
+template<std::size_t VertexCount>
+std::vector<std::array<std::uint32_t, VertexCount>> read_topology(const YAML::Node& elements, const char* name)
+{
+    if (!elements.IsSequence())
+        throw std::invalid_argument(std::string("Joint calibration needs a ") + name + " list.");
+    std::vector<std::array<std::uint32_t, VertexCount>> topology;
+    for (const auto& saved_element : elements)
+        topology.push_back(saved_element.as<std::array<std::uint32_t, VertexCount>>());
+    return topology;
+}
 }  // namespace
 
 struct CalibrationSnapshot::Geometry
 {
-    std::vector<std::array<std::uint32_t, 3>> triangles;
     std::vector<Eigen::Matrix2d> inverse_triangles;
     std::vector<std::array<std::uint32_t, 2>> boundary_edges;
 };
 
-CalibrationSnapshot::CalibrationSnapshot(std::uint64_t revision, std::vector<CalibrationSample> samples)
-    : revision(revision), samples(std::move(samples))
+CalibrationSnapshot::CalibrationSnapshot(std::uint64_t revision, std::vector<CalibrationSample> samples,
+                                         std::vector<std::array<std::uint32_t, 3>> triangles,
+                                         std::vector<std::array<std::uint32_t, 2>> segments)
+    : revision(revision), samples(std::move(samples)), triangles(std::move(triangles)), segments(std::move(segments))
 {
     std::set<std::string> sample_ids;
-    for (std::size_t sample_index = 0; sample_index < this->samples.size(); ++sample_index)
+    const std::size_t sample_count = this->samples.size();
+    for (std::size_t sample_index = 0; sample_index < sample_count; ++sample_index)
     {
         const auto& sample = this->samples[sample_index];
         validate_sample(sample);
@@ -106,109 +112,56 @@ CalibrationSnapshot::CalibrationSnapshot(std::uint64_t revision, std::vector<Cal
                 DUPLICATE_POSITION_DISTANCE_M * DUPLICATE_POSITION_DISTANCE_M)
                 throw std::invalid_argument("Calibration samples cannot share the same world XY position; update the existing sample.");
     }
-    auto geometry = std::make_shared<Geometry>();
-    const std::size_t sample_count = this->samples.size();
-    if (sample_count >= 2)
+    const auto validate_elements = [sample_count](auto& elements)
     {
-        Eigen::Matrix<double, Eigen::Dynamic, 2> marker_positions_xy_m(sample_count, 2);
-        for (std::size_t sample_index = 0; sample_index < sample_count; ++sample_index)
-            marker_positions_xy_m.row(sample_index) << this->samples[sample_index].position_m[0],
-                this->samples[sample_index].position_m[1];
-        const Eigen::Matrix<double, Eigen::Dynamic, 2> centered_marker_positions_xy_m =
-            marker_positions_xy_m.rowwise() - marker_positions_xy_m.colwise().mean();
-        const Eigen::JacobiSVD<Eigen::Matrix<double, Eigen::Dynamic, 2>> decomposition(
-            centered_marker_positions_xy_m, Eigen::ComputeFullV);
-        const auto& singular_values = decomposition.singularValues();
-        if (sample_count > 2 && singular_values[1] > singular_values[0] * 1e-10)
+        for (auto& element : elements)
         {
-            if (sample_count == 3)
-                geometry->triangles.push_back({0, 1, 2});
-            else // Match SciPy's two-dimensional Delaunay options for larger maps.
-            {
-                if (sample_count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-                    throw std::invalid_argument("Too many calibration samples.");
-                std::vector<double> coordinates_xy_m;
-                coordinates_xy_m.reserve(2 * sample_count);
-                for (const auto& sample : this->samples)
-                {
-                    coordinates_xy_m.push_back(sample.position_m[0]);
-                    coordinates_xy_m.push_back(sample.position_m[1]);
-                }
-                try
-                {
-                    std::ostringstream triangulation_errors;
-                    orgQhull::Qhull triangulation;
-                    triangulation.setErrorStream(&triangulation_errors);
-                    triangulation.runQhull("joint calibration", 2, static_cast<int>(sample_count),
-                                            coordinates_xy_m.data(), "d Qbb Qc Qz Q12 Qt");
-                    for (const auto& facet : triangulation.facetList())
-                        if (!facet.isUpperDelaunay())
-                        {
-                            std::array<std::uint32_t, 3> triangle{};
-                            std::size_t vertex_count = 0;
-                            for (const auto& vertex : facet.vertices())
-                            {
-                                const int sample_index = vertex.point().id();
-                                if (sample_index < 0 || static_cast<std::size_t>(sample_index) >= sample_count ||
-                                    vertex_count == triangle.size())
-                                    throw std::invalid_argument("Calibration triangulation contains an invalid vertex.");
-                                triangle[vertex_count++] = static_cast<std::uint32_t>(sample_index);
-                            }
-                            if (vertex_count != triangle.size())
-                                throw std::invalid_argument("Calibration triangulation contains a non-triangle facet.");
-                            std::sort(triangle.begin(), triangle.end());
-                            geometry->triangles.push_back(triangle);
-                        }
-                }
-                catch (const orgQhull::QhullError& error)
-                {
-                    throw std::invalid_argument(std::string("Could not triangulate the calibration samples: ") + error.what());
-                }
-                std::sort(geometry->triangles.begin(), geometry->triangles.end());
-                if (geometry->triangles.empty())
-                    throw std::invalid_argument("Calibration triangulation produced no triangles.");
-            }
-            std::map<std::array<std::uint32_t, 2>, std::size_t> edge_counts;
-            for (const auto& triangle : geometry->triangles)
-            {
-                Eigen::Matrix2d triangle_axes_m;
-                for (std::size_t axis_index = 0; axis_index < 2; ++axis_index)
-                {
-                    triangle_axes_m(axis_index, 0) = this->samples[triangle[1]].position_m[axis_index] -
-                                                     this->samples[triangle[0]].position_m[axis_index];
-                    triangle_axes_m(axis_index, 1) = this->samples[triangle[2]].position_m[axis_index] -
-                                                     this->samples[triangle[0]].position_m[axis_index];
-                }
-                if (triangle_axes_m.determinant() == 0.0)
-                    throw std::invalid_argument("Calibration triangulation contains a degenerate triangle.");
-                geometry->inverse_triangles.push_back(triangle_axes_m.inverse());
-                for (std::size_t vertex_index = 0; vertex_index < triangle.size(); ++vertex_index)
-                {
-                    std::array<std::uint32_t, 2> edge{triangle[vertex_index], triangle[(vertex_index + 1) % 3]};
-                    std::sort(edge.begin(), edge.end());
-                    ++edge_counts[edge];
-                }
-            }
-            for (const auto& [edge, edge_count] : edge_counts)
-            {
-                edges.push_back(edge);
-                if (edge_count == 1)
-                    geometry->boundary_edges.push_back(edge);
-            }
+            if (std::any_of(element.begin(), element.end(), [sample_count](auto index) { return index >= sample_count; }))
+                throw std::invalid_argument("Calibration topology references an invalid sample index.");
+            std::sort(element.begin(), element.end());
+            if (std::adjacent_find(element.begin(), element.end()) != element.end())
+                throw std::invalid_argument("Calibration topology vertices must be distinct.");
         }
-        else // Two or collinear anchors interpolate along their ordered edge chain.
+        std::sort(elements.begin(), elements.end());
+        if (std::adjacent_find(elements.begin(), elements.end()) != elements.end())
+            throw std::invalid_argument("Calibration topology cannot contain duplicate elements.");
+    };
+    validate_elements(this->triangles);
+    validate_elements(this->segments);
+    if ((!this->triangles.empty() && !this->segments.empty()) ||
+        (sample_count < 2 && (!this->triangles.empty() || !this->segments.empty())) ||
+        (sample_count >= 2 && this->triangles.empty() && this->segments.empty()))
+        throw std::invalid_argument("Calibration topology must be empty for zero/one samples, otherwise triangles or segments.");
+    auto geometry = std::make_shared<Geometry>();
+    geometry->boundary_edges = this->segments;
+    std::map<std::array<std::uint32_t, 2>, std::size_t> edge_counts;
+    for (const auto& triangle : this->triangles)
+    {
+        Eigen::Matrix2d triangle_axes_m;
+        for (std::size_t axis_index = 0; axis_index < 2; ++axis_index)
         {
-            const Eigen::VectorXd marker_projections = centered_marker_positions_xy_m * decomposition.matrixV().col(0);
-            std::vector<std::uint32_t> sample_indices(sample_count);
-            for (std::size_t sample_index = 0; sample_index < sample_count; ++sample_index)
-                sample_indices[sample_index] = static_cast<std::uint32_t>(sample_index);
-            std::sort(sample_indices.begin(), sample_indices.end(), [&](std::uint32_t first_index, std::uint32_t second_index)
-                        { return marker_projections[first_index] < marker_projections[second_index]; });
-            for (std::size_t sample_index = 1; sample_index < sample_count; ++sample_index)
-                edges.push_back({sample_indices[sample_index - 1], sample_indices[sample_index]});
-            geometry->boundary_edges = edges;
+            triangle_axes_m(axis_index, 0) = this->samples[triangle[1]].position_m[axis_index] -
+                                             this->samples[triangle[0]].position_m[axis_index];
+            triangle_axes_m(axis_index, 1) = this->samples[triangle[2]].position_m[axis_index] -
+                                             this->samples[triangle[0]].position_m[axis_index];
+        }
+        const double determinant_m2 = triangle_axes_m.determinant();
+        if (!triangle_axes_m.allFinite() || !std::isfinite(determinant_m2) || determinant_m2 == 0.0)
+            throw std::invalid_argument("Calibration topology contains a degenerate triangle.");
+        const Eigen::Matrix2d inverse_triangle = triangle_axes_m.inverse();
+        if (!inverse_triangle.allFinite())
+            throw std::invalid_argument("Calibration triangle cannot be inverted.");
+        geometry->inverse_triangles.push_back(inverse_triangle);
+        for (std::size_t vertex_index = 0; vertex_index < triangle.size(); ++vertex_index)
+        {
+            std::array<std::uint32_t, 2> edge{triangle[vertex_index], triangle[(vertex_index + 1) % 3]};
+            std::sort(edge.begin(), edge.end());
+            ++edge_counts[edge];
         }
     }
+    for (const auto& [edge, count] : edge_counts)
+        if (count == 1)
+            geometry->boundary_edges.push_back(edge);
     geometry_ = std::move(geometry);
 }
 
@@ -234,9 +187,9 @@ std::array<double, 4> CalibrationSnapshot::interpolate(const std::array<double, 
         else // Use barycentric weights inside the mesh, or its nearest boundary outside it.
         {
             bool inside_triangle = false;
-            for (std::size_t triangle_index = 0; triangle_index < geometry_->triangles.size() && !inside_triangle; ++triangle_index)
+            for (std::size_t triangle_index = 0; triangle_index < triangles.size() && !inside_triangle; ++triangle_index)
             {
-                const auto& triangle = geometry_->triangles[triangle_index];
+                const auto& triangle = triangles[triangle_index];
                 const Eigen::Vector2d displacement_m(position_xy_m[0] - samples[triangle[0]].position_m[0],
                                                        position_xy_m[1] - samples[triangle[0]].position_m[1]);
                 const Eigen::Vector2d barycentric_tail = geometry_->inverse_triangles[triangle_index] * displacement_m;
@@ -297,6 +250,7 @@ JointCalibration::JointCalibration(const rclcpp::Node::SharedPtr& node)
         configuration_path_ = std::filesystem::path(ament_index_cpp::get_package_share_directory("ludo_player")) /
                               "config" / "joint_calibration.yaml";
     configuration_path_ = std::filesystem::canonical(configuration_path_);
+    node->set_parameter(rclcpp::Parameter("joint_calibration_yaml", configuration_path_.string()));
     reload();
 }
 
@@ -311,9 +265,14 @@ void JointCalibration::reload()
     std::lock_guard<std::mutex> lock(mutex_);
     try
     {
+        const auto configuration = YAML::LoadFile(configuration_path_.string());
         const auto candidate_snapshot = std::make_shared<CalibrationSnapshot>(
-            active_snapshot_ ? active_snapshot_->revision + 1 : 1, read_samples(configuration_path_));
-        const bool samples_unchanged = active_snapshot_ &&
+            active_snapshot_ ? active_snapshot_->revision + 1 : 1, read_samples(configuration),
+            read_topology<3>(configuration["triangles"], "triangles"),
+            read_topology<2>(configuration["segments"], "segments"));
+        const bool configuration_unchanged = active_snapshot_ &&
+            active_snapshot_->triangles == candidate_snapshot->triangles &&
+            active_snapshot_->segments == candidate_snapshot->segments &&
             active_snapshot_->samples.size() == candidate_snapshot->samples.size() &&
             std::equal(active_snapshot_->samples.begin(), active_snapshot_->samples.end(),
                        candidate_snapshot->samples.begin(), [](const CalibrationSample& first_sample,
@@ -325,7 +284,7 @@ void JointCalibration::reload()
                                   first_sample.position_m == second_sample.position_m &&
                                   first_sample.joint_offsets_radians == second_sample.joint_offsets_radians;
                        });
-        if (!samples_unchanged)
+        if (!configuration_unchanged)
             active_snapshot_ = candidate_snapshot;
     }
     catch (const std::exception& error)
@@ -334,8 +293,4 @@ void JointCalibration::reload()
     }
 }
 
-std::string JointCalibration::configuration_path() const
-{
-    return configuration_path_.string();
-}
 }  // namespace ludo_player

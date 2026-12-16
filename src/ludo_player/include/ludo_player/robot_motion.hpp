@@ -15,7 +15,6 @@
 
 #include <ludo_player/scene.hpp>
 #include <ludo_player/joint_calibration.hpp>
-#include <ludo_player/msg/joint_calibration_state.hpp>
 #include <ludo_player/motion_safety.hpp>
 #include <ludo_player/msg/detected_piece.hpp>
 #include <ludo_player/msg/piece_move.hpp>
@@ -101,7 +100,6 @@ private:
     void move_gripper_gradually(double start_joint_position_m, double target_joint_position_m, double motion_scaling);
 
     std::map<std::string, double> nominal_home_joint_radians() const;
-    void publish_joint_calibration_state() const;
     std::map<std::string, double> motor_home_joint_radians_;
     std::map<std::string, double> gripper_joint_position_m_by_pose_name_;
     rclcpp::Node::SharedPtr node_;
@@ -116,7 +114,6 @@ private:
     MotionSafety& motion_safety_;
     JointCalibration& joint_calibration_;
     std::shared_ptr<CalibratedArmExecution> calibrated_arm_execution_;
-    rclcpp::Publisher<msg::JointCalibrationState>::SharedPtr joint_calibration_state_publisher_;
     // MoveIt interfaces for planning and executing arm and gripper motions.
     moveit::planning_interface::MoveGroupInterface arm_interface_;
     moveit::planning_interface::MoveGroupInterface gripper_interface_;

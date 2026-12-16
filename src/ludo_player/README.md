@@ -359,7 +359,8 @@ monitor's frame viewer displays video; open the MP4 in a media player for sound.
 Planning, collision geometry, tilt tables, and RViz use nominal joint angles and
 measured, upright piece positions. Normal motion requests contain coordinates
 and tilts, without joint corrections. Python edits calibration samples in YAML;
-C++ performs interpolation and all trajectory/feedback conversions.
+Python also stores the triangle topology, while C++ performs interpolation and
+all trajectory/feedback conversions.
 
 Python reads and atomically writes `config/joint_calibration.yaml`, migrated from the existing board and
 bowl anchors. Positions are explicit nominal world coordinates in metres (the
@@ -367,8 +368,13 @@ board Y shift has already been applied), with human-readable joint corrections
 in degrees. Board and bowl anchors form one continuous XY Delaunay map. Inside
 triangles corrections use barycentric interpolation; outside the hull they use
 the closest boundary edge. One anchor gives a constant correction, and
-collinear anchors use linear interpolation. The `joint_calibration_yaml` launch
-argument overrides the writable workspace file.
+collinear anchors use linear interpolation. Schema version 2 stores `triangles`
+as triples of sample indices; `segments` contains index pairs only for two or
+collinear anchors. Python owns mesh construction; C++ checks saved indices and
+numerical validity before interpolating. The `joint_calibration_yaml` launch argument overrides
+the writable workspace file. Python reads the existing ROS parameter once to
+select that same canonical file before allowing edits; recorded-camera playback
+uses the workspace default.
 
 Before execution, the arm trajectory is sampled and converted using
 `motor_angles = nominal_angles + correction(FK(nominal_angles).xy)`. Conversion
@@ -390,13 +396,13 @@ optional reload requires idle motion; the client leaves its flag off so cancella
 remains immediate. Safety stop/reset keep their standard ROS interfaces.
 
 Changing or reloading calibration does not invalidate prepared plans. Normal
-start-state and motor-limit checks still apply. The read-only
-`/joint_calibration_state` topic publishes the canonical YAML path, revision,
-mesh positions in metres (`geometry_msgs/Point[] positions_m`), and C++ mesh edges.
-Each pair in `edge_indices` indexes those positions for the triangle-mesh overlay;
-saved sample details stay in YAML. `/joint_calibration_feedback` publishes the C++
-interpolated offsets at the current nominal grasp position. Python does not
-triangulate or interpolate.
+start-state and motor-limit checks still apply. Camera overlays read sample
+positions and triangle or segment edges directly from the local YAML and update
+when the file changes. Successful pickup-only `MovePieceExecute` and `RollDice`
+responses, and successful `MoveArmSimple` responses, return
+`joint_offsets_radians` interpolated by C++ at the requested nominal target.
+Calibration controls display these offsets as soon as the movement succeeds.
+Calibration has no custom state or feedback topics.
 
 Calibration edits are saved before the requested trial movement. **Restore
 settings** writes back the snapshot captured before editing; C++ reads it on

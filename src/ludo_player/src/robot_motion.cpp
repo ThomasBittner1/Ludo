@@ -31,9 +31,6 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
     calibrated_arm_execution_ = std::make_shared<CalibratedArmExecution>(
         node_, arm_interface_.getRobotModel(), joint_calibration_,
         node_->get_parameter_or<bool>("apply_joint_calibration", true));
-    joint_calibration_state_publisher_ = node_->create_publisher<msg::JointCalibrationState>(
-        "/joint_calibration_state", rclcpp::QoS(1).reliable().transient_local());
-    publish_joint_calibration_state();
     arm_controller_ = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
         node, "arm_controller/follow_joint_trajectory");
     gripper_controller_ = rclcpp_action::create_client<control_msgs::action::GripperCommand>(

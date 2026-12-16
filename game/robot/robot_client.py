@@ -49,17 +49,12 @@ class RobotClient:
         self.confirmed_joint_offsets_degrees = None
         self.reload_joint_calibration = False
         self.joint_calibration_settings = robot.joint_calibration.JointCalibrationSettings()
-        self.calibration_positions_m = []
-        self.calibration_edge_indices = []
-        self.calibration_response_counter = 0
-        self.joint_calibration_message = None
-        self.joint_calibration_state_received = False
+        self.joint_calibration_path_confirmed = not connect_to_ros
+        self.joint_calibration_path_future = None
+        self.joint_calibration_path_error = None
         self.calibration_group = ""
         self.calibration_field_index = -1
         self.calibration_sample_id = ""
-        self.calibration_feedback_position_m = None
-        self.calibration_feedback_offsets_degrees = None
-        self.awaiting_calibration_feedback = False
         self.tilt_range_tables = None
         self.zero_tilt_radius_m_by_height = {}
         self.tilt_range_tables_future = None
@@ -92,8 +87,8 @@ class RobotClient:
             import rclpy.executors
             import rclpy.node
             import rclpy.qos
+            import rcl_interfaces.srv
             import control_msgs.msg
-            import ludo_player.msg
             import ludo_player.srv
             import std_msgs.msg
             import std_srvs.srv
@@ -118,13 +113,8 @@ class RobotClient:
                                     durability=rclpy.qos.DurabilityPolicy.TRANSIENT_LOCAL))
             self.motion_stop_client = self.node.create_client(std_srvs.srv.Trigger, "/motion_safety/stop")
             self.motion_reset_client = self.node.create_client(std_srvs.srv.Trigger, "/motion_safety/reset")
-            self.joint_calibration_state_subscription = self.node.create_subscription(
-                ludo_player.msg.JointCalibrationState, "/joint_calibration_state", self.receive_joint_calibration_state,
-                rclpy.qos.QoSProfile(depth=1, reliability=rclpy.qos.ReliabilityPolicy.RELIABLE,
-                                    durability=rclpy.qos.DurabilityPolicy.TRANSIENT_LOCAL))
-            self.joint_calibration_feedback_subscription = self.node.create_subscription(
-                ludo_player.msg.JointCalibrationFeedback, "/joint_calibration_feedback", self.receive_joint_calibration_feedback,
-                rclpy.qos.QoSProfile(depth=10, reliability=rclpy.qos.ReliabilityPolicy.RELIABLE))
+            self.joint_calibration_path_client = self.node.create_client(
+                rcl_interfaces.srv.GetParameters, "/ludo_player/get_parameters")
             self.move_arm_simple_client = self.node.create_client(ludo_player.srv.MoveArmSimple, "/move_arm_simple")
             self.move_gripper_client = self.node.create_client(ludo_player.srv.MoveGripper, "/move_gripper")
             self.move_arm_home_client = self.node.create_client(ludo_player.srv.MoveArmHome, "/move_arm_home")
@@ -729,41 +719,56 @@ class RobotClient:
             message = self.ros_initialization_error
         return message
 
-    def receive_joint_calibration_state(self, message):
-        try:
-            if message.configuration_path:
-                self.joint_calibration_settings.set_configuration_path(message.configuration_path)
-            self.joint_calibration_state_received = True
-            self.calibration_positions_m = list(message.positions_m)
-            self.calibration_edge_indices = list(message.edge_indices)
-            self.calibration_response_counter += 1
-        except (OSError, ValueError) as error:
-            self.joint_calibration_message = f"Joint calibration settings: {error}"
+    def refresh_joint_calibration_path(self):
+        """Read the robot's existing path parameter once without blocking the GUI."""
+        message = None
+        if not self.joint_calibration_path_confirmed and has_no_value(self.joint_calibration_path_error):
+            if has_value(self.joint_calibration_path_future):
+                if self.joint_calibration_path_future.done():
+                    completed_path_future, self.joint_calibration_path_future = self.joint_calibration_path_future, None
+                    try:
+                        import rcl_interfaces.msg
 
-    def receive_joint_calibration_feedback(self, message):
-        position_m = numpy.array([message.position.x, message.position.y, message.position.z])
-        if (helpers.is_finite_vector(position_m, 3) and helpers.is_finite_vector(message.joint_offsets, 4)):
-            self.calibration_feedback_position_m = position_m
-            self.calibration_feedback_offsets_degrees = numpy.rad2deg(message.joint_offsets)
-            self.update_calibration_editor_from_feedback()
+                        response = completed_path_future.result()
+                        if (len(response.values) != 1
+                                or response.values[0].type != rcl_interfaces.msg.ParameterType.PARAMETER_STRING
+                                or not response.values[0].string_value):
+                            raise ValueError("The robot did not return its joint_calibration_yaml path.")
+                        self.joint_calibration_settings.set_configuration_path(response.values[0].string_value)
+                        self.joint_calibration_path_confirmed = True
+                    except Exception as error:
+                        self.joint_calibration_path_error = f"Could not read the robot's calibration settings path: {error}"
+                        message = self.joint_calibration_path_error
+                elif helpers.has_timed_out(self.joint_calibration_path_deadline_timestamp):
+                    self.joint_calibration_path_client.remove_pending_request(self.joint_calibration_path_future)
+                    self.joint_calibration_path_future.cancel()
+                    self.joint_calibration_path_future = None
+                    self.joint_calibration_path_error = "Reading the robot's calibration settings path timed out."
+                    message = self.joint_calibration_path_error
+            elif self.joint_calibration_path_client.service_is_ready():
+                import rcl_interfaces.srv
 
-    def update_calibration_editor_from_feedback(self):
-        if (self.awaiting_calibration_feedback and has_no_value(self.pending_operation_future)
-                and has_value(self.last_successful_calibration_target_m)
-                and has_value(self.calibration_feedback_position_m)
-                and numpy.linalg.norm(self.calibration_feedback_position_m - self.last_successful_calibration_target_m) <= 0.015):
-            self.confirmed_joint_offsets_degrees = self.calibration_feedback_offsets_degrees.copy()
-            self.awaiting_calibration_feedback = False
+                try:
+                    request = rcl_interfaces.srv.GetParameters.Request()
+                    request.names = ["joint_calibration_yaml"]
+                    self.joint_calibration_path_future = self.joint_calibration_path_client.call_async(request)
+                    self.joint_calibration_path_deadline_timestamp = time.monotonic() + 5.0
+                except Exception as error:
+                    self.joint_calibration_path_error = f"Could not request the robot's calibration settings path: {error}"
+                    message = self.joint_calibration_path_error
+        return message
 
-    def calibration_records(self, calibration_group):
-        return self.joint_calibration_settings.records(calibration_group)
+    def calibration_settings_error(self):
+        if self.joint_calibration_path_confirmed:
+            message = None
+        else:  # Editing must use the same file that C++ reloads for a calibration move.
+            message = self.joint_calibration_path_error or "Waiting for the robot's calibration settings path."
+        return message
 
     def apply_joint_calibration(self, target, *, gripper_tilt_degrees, joint_offsets_degrees):
         message = self.ros_initialization_error
         if has_value(self.node):
-            request_error_message = self.request_error(self.move_arm_simple_client)
-            if has_no_value(request_error_message) and not self.joint_calibration_state_received:
-                request_error_message = "Waiting for the robot's calibration settings path."
+            request_error_message = self.request_error(self.move_arm_simple_client) or self.calibration_settings_error()
             if not request_error_message:
                 try:
                     position_m = numpy.asarray(target, dtype=float)
@@ -774,7 +779,6 @@ class RobotClient:
                         sample_id=self.calibration_sample_id, calibration_group=self.calibration_group,
                         field_index=self.calibration_field_index, position_m=position_m,
                         joint_offsets_degrees=offsets_degrees)
-                    self.calibration_response_counter += 1
                     import ludo_player.srv
 
                     request = ludo_player.srv.MoveArmSimple.Request()
@@ -782,7 +786,6 @@ class RobotClient:
                     request.target.x, request.target.y, request.target.z = map(float, position_m)
                     request.gripper_tilt_radians = float(numpy.deg2rad(gripper_tilt_degrees))
                     self.pending_calibration_target_m = position_m.copy()
-                    self.pending_joint_offsets_degrees = offsets_degrees.copy()
                     self.confirmed_joint_offsets_degrees = None
                     request_error_message = self.submit_move(request, "Offset", service_client=self.move_arm_simple_client)
                     message = request_error_message or "Offsets saved; moving with the updated calibration…"
@@ -793,15 +796,14 @@ class RobotClient:
         return message
 
     def delete_joint_calibration(self, sample_id):
-        if has_value(self.node) and not self.joint_calibration_state_received:
-            message = "Waiting for the robot's calibration settings path."
+        settings_error_message = self.calibration_settings_error()
+        if settings_error_message:
+            message = settings_error_message
         elif has_no_value(self.pending_operation_future):
             try:
                 self.joint_calibration_settings.delete(sample_id)
-                self.calibration_response_counter += 1
                 if sample_id == self.calibration_sample_id:
                     self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
-                    self.awaiting_calibration_feedback = False
                     self.calibration_sample_id = ""
                 message = "Deleted calibration sample. The next calibration request reloads the settings."
             except (OSError, ValueError) as error:
@@ -811,14 +813,13 @@ class RobotClient:
         return message
 
     def restore_joint_calibration_settings(self):
-        if has_value(self.node) and not self.joint_calibration_state_received:
-            message = "Waiting for the robot's calibration settings path."
+        settings_error_message = self.calibration_settings_error()
+        if settings_error_message:
+            message = settings_error_message
         elif has_no_value(self.pending_operation_future):
             try:
                 self.joint_calibration_settings.restore()
-                self.calibration_response_counter += 1
                 self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
-                self.awaiting_calibration_feedback = False
                 message = "Restored original settings. The next calibration request reloads them."
             except OSError as error:
                 message = f"Could not restore calibration settings: {error}"
@@ -912,11 +913,11 @@ class RobotClient:
         if has_value(self.node):
             self.executor.spin_once(timeout_sec=0.0)
             safety_message = self.process_motion_safety_request()
+            calibration_path_message = self.refresh_joint_calibration_path()
             self.piece_plan_futures = [future for future in self.piece_plan_futures if not future.done()]
             self.dice_plan_futures = [future for future in self.dice_plan_futures if not future.done()]
             self.plan_discard_futures = [future for future in self.plan_discard_futures if not future.done()]
             tilt_message = self.refresh_tilt_ranges()
-            calibration_message, self.joint_calibration_message = self.joint_calibration_message, None
             if has_value(self.pending_operation_future):
                 if self.pending_operation_future.done():
                     message = self.process_completed_operation()
@@ -929,8 +930,8 @@ class RobotClient:
                         self.cancel_pending(message)
             else:  # No operation is pending; report background status.
                 message, self.plan_discard_error = self.plan_discard_error, None
-                message = message or calibration_message or tilt_message
-            message = safety_message or message or calibration_message
+                message = message or tilt_message
+            message = safety_message or message or calibration_path_message
         return message
 
     def process_completed_operation(self):
@@ -946,19 +947,13 @@ class RobotClient:
             if operation_response.success and self.pending_operation_client in (self.piece_plan_client, self.dice_plan_client):
                 message = self.plan_finished(operation_response)
             else:  # Execution finished, or planning failed; publish the terminal operation result.
-                if operation_response.success and self.pending_operation_type == "Move robot":
+                if operation_response.success and self.pending_operation_type in ("Move robot", "Offset"):
+                    if not helpers.is_finite_vector(operation_response.joint_offsets_radians, 4):
+                        raise ValueError("The robot returned invalid joint calibration offsets.")
                     self.last_successful_calibration_target_m = self.pending_calibration_target_m.copy()
-                    self.confirmed_joint_offsets_degrees = None
-                    self.calibration_feedback_position_m = None
-                    self.calibration_feedback_offsets_degrees = None
-                    self.awaiting_calibration_feedback = True
-                elif operation_response.success and self.pending_operation_type == "Offset":
-                    self.last_successful_calibration_target_m = self.pending_calibration_target_m.copy()
-                    self.confirmed_joint_offsets_degrees = self.pending_joint_offsets_degrees.copy()
-                    self.awaiting_calibration_feedback = False
+                    self.confirmed_joint_offsets_degrees = numpy.rad2deg(operation_response.joint_offsets_radians)
                 elif operation_response.success and self.pending_operation_type == "Home":
                     self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
-                    self.awaiting_calibration_feedback = False
                 message = (operation_response.message if operation_response.success else
                            self.pending_operation_type + " failed: " + operation_response.message)
                 self.finish_request(operation_response.success, message, getattr(operation_response, "completed_moves", 0))
@@ -996,6 +991,9 @@ class RobotClient:
             if has_value(self.tilt_range_tables_future):
                 self.tilt_range_tables_client.remove_pending_request(self.tilt_range_tables_future)
                 self.tilt_range_tables_future.cancel()
+            if has_value(self.joint_calibration_path_future):
+                self.joint_calibration_path_client.remove_pending_request(self.joint_calibration_path_future)
+                self.joint_calibration_path_future.cancel()
             self.executor.shutdown()
             self.node.destroy_node()
             self.context.try_shutdown()

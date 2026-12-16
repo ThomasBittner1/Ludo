@@ -1,4 +1,4 @@
-"""Display C++ calibration topology and edit persisted calibration settings."""
+"""Display saved calibration topology and edit persisted calibration settings."""
 
 import cv2
 import numpy
@@ -10,8 +10,8 @@ ARM_JOINTS = ("joint1", "joint2", "joint3", "joint4")
 
 
 def draw(image, positions_m, edge_indices, project, height_m):
-    """Project the calibration edges returned by C++ without rebuilding the mesh."""
-    projected_positions_px = [project([position_m.x, position_m.y, height_m]) for position_m in positions_m]
+    """Project the saved calibration edges without rebuilding the mesh."""
+    projected_positions_px = [project([position_m[0], position_m[1], height_m]) for position_m in positions_m]
     image_height_px, image_width_px = image.shape[:2]
     for first_index, second_index in zip(edge_indices[::2], edge_indices[1::2]):
         start_position_px = projected_positions_px[first_index]

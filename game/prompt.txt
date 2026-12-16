@@ -12,7 +12,8 @@ So please simplify as much as you can.
 1) I have an idea: how about the python calibration tools already create the delauny triangles and put
 them into joint_calibration.yaml. This could make the lines be drawn already in the calibration tools without much
 back and forward communicating.
-Also the cpp code could be simplified since it doesn't need to calculate the delauny triangles anymore.
+Also the cpp code could be simplified since it doesn't need to calculate the delauny triangles anymore. And we could get
+rid of the remaining Calibration messages?
 2) I don't like that joint_calibration.yaml is not getting into git. What do you suggest? Moving it into game folder? or somehow still putting it into git?
 
 Please just tell suggestions on both points.

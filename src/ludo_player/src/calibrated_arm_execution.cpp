@@ -179,8 +179,6 @@ CalibratedArmExecution::CalibratedArmExecution(const rclcpp::Node::SharedPtr& no
             throw std::invalid_argument("Arm calibration requires joints 1 through 4.");
     }
     nominal_joint_state_publisher_ = node_->create_publisher<sensor_msgs::msg::JointState>("/joint_states", rclcpp::QoS(10));
-    calibration_feedback_publisher_ = node_->create_publisher<msg::JointCalibrationFeedback>(
-        "/joint_calibration_feedback", rclcpp::QoS(10));
     feedback_callback_group_ = node_->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
     rclcpp::SubscriptionOptions options;
     options.callback_group = feedback_callback_group_;
@@ -359,17 +357,9 @@ void CalibratedArmExecution::receive_feedback(const sensor_msgs::msg::JointState
             for (std::size_t index = 0; index < 4; ++index)
                 nominal_joint_state.velocity[arm_indices[index]] = nominal_velocity[index];
         }
-        const auto nominal_position_m = nominal_grasp_position(nominal_joints);
-        msg::JointCalibrationFeedback calibration_feedback;
-        calibration_feedback.revision = calibration->revision;
-        calibration_feedback.position.x = nominal_position_m[0];
-        calibration_feedback.position.y = nominal_position_m[1];
-        calibration_feedback.position.z = nominal_position_m[2];
-        calibration_feedback.joint_offsets = calibration->interpolate({nominal_position_m[0], nominal_position_m[1]});
         if (snapshot()->revision == calibration->revision)
         {
             nominal_joint_state_publisher_->publish(nominal_joint_state);
-            calibration_feedback_publisher_->publish(calibration_feedback);
             previous_nominal_joint_radians_ = nominal_joints;
             {
                 std::lock_guard<std::mutex> lock(feedback_mutex_);

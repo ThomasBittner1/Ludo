@@ -430,7 +430,9 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         self.detectors = load_detectors()
         self.mapper = camera.camera_mapping.BoardMapping(BOARD_YAML)
         self.saved_offsets = []
-        self.calibration_response_counter = -1
+        self.calibration_positions_m = []
+        self.calibration_edge_indices = []
+        self.calibration_file_signature = None
         self.camera_model = None
         self.camera_size = None
         self.last_four_marker_pose = None
@@ -589,10 +591,18 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         self.update_menu_state()
 
     def synchronize_joint_calibration(self):
-        if self.calibration_response_counter != self.sender.calibration_response_counter:
-            self.saved_offsets = self.sender.calibration_records("board")
-            self.calibration_response_counter = self.sender.calibration_response_counter
-            self.preview_dirty = True
+        try:
+            settings = self.sender.joint_calibration_settings
+            file_status = settings.configuration_path.stat()
+            calibration_file_signature = (settings.configuration_path, file_status.st_mtime_ns, file_status.st_size)
+            if self.calibration_file_signature != calibration_file_signature:
+                configuration = settings.read()
+                self.saved_offsets = settings.records("board", configuration)
+                self.calibration_positions_m, self.calibration_edge_indices = settings.get_mesh(configuration)
+                self.calibration_file_signature = calibration_file_signature
+                self.preview_dirty = True
+        except (OSError, ValueError) as error:
+            self.statusBar().showMessage(f"Cannot read joint calibration: {error}")
 
     def track_piece_observations(self, detected_piece_views, piece_settings):
         detection_settings = {
@@ -759,8 +769,8 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                 preview, title, markers = draw_board_observation(
                     self.frame, observation, mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                     show_arucos=self.show_arucos, saved_offsets=self.saved_offsets,
-                    calibration_positions_m=self.sender.calibration_positions_m,
-                    calibration_edge_indices=self.sender.calibration_edge_indices,
+                    calibration_positions_m=self.calibration_positions_m,
+                    calibration_edge_indices=self.calibration_edge_indices,
                     camera_label=self.calibration.description, show_joint_offsets=self.show_joint_offsets)
                 projection = observation.projection
                 tracked_piece_views = observation.tracked_pieces

@@ -16,7 +16,6 @@
 #include <trajectory_msgs/msg/joint_trajectory.hpp>
 
 #include <ludo_player/joint_calibration.hpp>
-#include <ludo_player/msg/joint_calibration_feedback.hpp>
 
 namespace ludo_player
 {
@@ -52,7 +51,6 @@ private:
     bool enabled_;
     rclcpp::CallbackGroup::SharedPtr feedback_callback_group_;
     rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr nominal_joint_state_publisher_;
-    rclcpp::Publisher<msg::JointCalibrationFeedback>::SharedPtr calibration_feedback_publisher_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr motor_joint_state_subscription_;
     std::optional<std::array<double, 4>> previous_nominal_joint_radians_;
     std::optional<std::uint64_t> previous_feedback_revision_;

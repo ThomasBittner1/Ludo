@@ -159,7 +159,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         self.saved_offsets = []
         self.calibration_positions_m = []
         self.calibration_edge_indices = []
-        self.calibration_response_counter = -1
+        self.calibration_file_signature = None
         camera.preview_dialog._configure_preview_fonts()
         self.dice_detector = self.create_dice_detector()
         self.create_controls()
@@ -251,12 +251,18 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         self.statusBar().showMessage(message)
 
     def synchronize_joint_calibration(self, sender):
-        if self.calibration_response_counter != sender.calibration_response_counter:
-            self.saved_offsets = sender.calibration_records("bowl")
-            self.calibration_positions_m = sender.calibration_positions_m
-            self.calibration_edge_indices = sender.calibration_edge_indices
-            self.calibration_response_counter = sender.calibration_response_counter
-            self.preview_dirty = True
+        try:
+            settings = sender.joint_calibration_settings
+            file_status = settings.configuration_path.stat()
+            calibration_file_signature = (settings.configuration_path, file_status.st_mtime_ns, file_status.st_size)
+            if self.calibration_file_signature != calibration_file_signature:
+                configuration = settings.read()
+                self.saved_offsets = settings.records("bowl", configuration)
+                self.calibration_positions_m, self.calibration_edge_indices = settings.get_mesh(configuration)
+                self.calibration_file_signature = calibration_file_signature
+                self.preview_dirty = True
+        except (OSError, ValueError) as error:
+            self.show_robot_message(f"Cannot read joint calibration: {error}")
 
     def offset_pixel(self, position):
         if self.pose is not None:
