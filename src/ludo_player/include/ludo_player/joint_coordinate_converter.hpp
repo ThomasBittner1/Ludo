@@ -15,17 +15,17 @@
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <trajectory_msgs/msg/joint_trajectory.hpp>
 
-#include <ludo_player/joint_calibration.hpp>
+#include <ludo_player/joint_calibration_map.hpp>
 
 namespace ludo_player
 {
 // Calibration is an actuator-coordinate transform. MoveIt receives only nominal joints.
-class ArmJointCoordinateConverter
+class JointCoordinateConverter
 {
 public:
-    ArmJointCoordinateConverter(const rclcpp::Node::SharedPtr& node,
+    JointCoordinateConverter(const rclcpp::Node::SharedPtr& node,
                            const moveit::core::RobotModelConstPtr& robot_model,
-                           JointCalibration& calibration, bool enabled);
+                           JointCalibrationMap& joint_calibration_map, bool enabled);
 
     std::shared_ptr<const CalibrationSnapshot> snapshot() const;
     std::array<double, 4> apply_calibration_offsets(const std::array<double, 4>& nominal_joint_radians,
@@ -47,7 +47,7 @@ private:
 
     rclcpp::Node::SharedPtr node_;
     moveit::core::RobotModelConstPtr robot_model_;
-    JointCalibration& calibration_;
+    JointCalibrationMap& joint_calibration_map_;
     bool enabled_;
     rclcpp::CallbackGroup::SharedPtr feedback_callback_group_;
     rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr nominal_joint_state_publisher_;

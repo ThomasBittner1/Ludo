@@ -1,4 +1,4 @@
-#include <ludo_player/arm_joint_coordinate_converter.hpp>
+#include <ludo_player/joint_coordinate_converter.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -165,10 +165,10 @@ SampledJoints sample_nominal_trajectory(const trajectory_msgs::msg::JointTraject
 }
 }  // namespace
 
-ArmJointCoordinateConverter::ArmJointCoordinateConverter(const rclcpp::Node::SharedPtr& node,
+JointCoordinateConverter::JointCoordinateConverter(const rclcpp::Node::SharedPtr& node,
                                                const moveit::core::RobotModelConstPtr& robot_model,
-                                               JointCalibration& calibration, bool enabled)
-    : node_(node), robot_model_(robot_model), calibration_(calibration), enabled_(enabled)
+                                               JointCalibrationMap& joint_calibration_map, bool enabled)
+    : node_(node), robot_model_(robot_model), joint_calibration_map_(joint_calibration_map), enabled_(enabled)
 {
     if (!robot_model_ || !robot_model_->getLinkModel("piece_grasp_frame"))
         throw std::invalid_argument("Arm calibration requires the nominal piece_grasp_frame robot model.");
@@ -187,12 +187,12 @@ ArmJointCoordinateConverter::ArmJointCoordinateConverter(const rclcpp::Node::Sha
         [this](const sensor_msgs::msg::JointState& message) { receive_feedback(message); }, options);
 }
 
-std::shared_ptr<const CalibrationSnapshot> ArmJointCoordinateConverter::snapshot() const
+std::shared_ptr<const CalibrationSnapshot> JointCoordinateConverter::snapshot() const
 {
-    return calibration_.snapshot();
+    return joint_calibration_map_.snapshot();
 }
 
-std::array<double, 3> ArmJointCoordinateConverter::nominal_grasp_position(const JointVector& nominal_joint_radians) const
+std::array<double, 3> JointCoordinateConverter::nominal_grasp_position(const JointVector& nominal_joint_radians) const
 {
     require_finite_joints(nominal_joint_radians);
     moveit::core::RobotState nominal_state(robot_model_);
@@ -204,7 +204,7 @@ std::array<double, 3> ArmJointCoordinateConverter::nominal_grasp_position(const 
     return {nominal_position_m.x(), nominal_position_m.y(), nominal_position_m.z()};
 }
 
-JointVector ArmJointCoordinateConverter::apply_calibration_offsets(const JointVector& nominal_joint_radians,
+JointVector JointCoordinateConverter::apply_calibration_offsets(const JointVector& nominal_joint_radians,
                                                     const CalibrationSnapshot& calibration) const
 {
     require_finite_joints(nominal_joint_radians);
@@ -220,7 +220,7 @@ JointVector ArmJointCoordinateConverter::apply_calibration_offsets(const JointVe
     return motor_joint_radians;
 }
 
-Eigen::Matrix4d ArmJointCoordinateConverter::mapping_jacobian(const JointVector& nominal_joint_radians,
+Eigen::Matrix4d JointCoordinateConverter::mapping_jacobian(const JointVector& nominal_joint_radians,
                                                         const CalibrationSnapshot& calibration) const
 {
     Eigen::Matrix4d jacobian;
@@ -239,7 +239,7 @@ Eigen::Matrix4d ArmJointCoordinateConverter::mapping_jacobian(const JointVector&
     return jacobian;
 }
 
-JointVector ArmJointCoordinateConverter::motor_to_nominal(const JointVector& motor_joint_radians,
+JointVector JointCoordinateConverter::motor_to_nominal(const JointVector& motor_joint_radians,
                                                     const CalibrationSnapshot& calibration,
                                                     const std::optional<JointVector>& nominal_seed) const
 {
@@ -294,7 +294,7 @@ JointVector ArmJointCoordinateConverter::motor_to_nominal(const JointVector& mot
     return nominal_joint_radians;
 }
 
-std::map<std::string, double> ArmJointCoordinateConverter::nominal_home(
+std::map<std::string, double> JointCoordinateConverter::nominal_home(
     const std::map<std::string, double>& motor_home_joint_radians) const
 {
     auto nominal_home_joint_radians = motor_home_joint_radians;
@@ -310,7 +310,7 @@ std::map<std::string, double> ArmJointCoordinateConverter::nominal_home(
     return nominal_home_joint_radians;
 }
 
-void ArmJointCoordinateConverter::receive_feedback(const sensor_msgs::msg::JointState& motor_joint_state)
+void JointCoordinateConverter::receive_feedback(const sensor_msgs::msg::JointState& motor_joint_state)
 {
     try
     {
@@ -375,7 +375,7 @@ void ArmJointCoordinateConverter::receive_feedback(const sensor_msgs::msg::Joint
     }
 }
 
-void ArmJointCoordinateConverter::wait_for_feedback_revision(std::uint64_t revision, double timeout_seconds) const
+void JointCoordinateConverter::wait_for_feedback_revision(std::uint64_t revision, double timeout_seconds) const
 {
     if (!std::isfinite(timeout_seconds) || timeout_seconds <= 0.0)
         throw std::invalid_argument("Nominal feedback timeout must be positive and finite.");
@@ -385,7 +385,7 @@ void ArmJointCoordinateConverter::wait_for_feedback_revision(std::uint64_t revis
         throw std::runtime_error("No normalized motor feedback arrived for the current calibration revision.");
 }
 
-trajectory_msgs::msg::JointTrajectory ArmJointCoordinateConverter::convert_trajectory(
+trajectory_msgs::msg::JointTrajectory JointCoordinateConverter::convert_trajectory(
     const trajectory_msgs::msg::JointTrajectory& nominal_trajectory,
     double speed_scaling) const
 {

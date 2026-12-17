@@ -22,8 +22,8 @@ int main(int argc, char** argv)
         ludo_player::Scene planning_scene(node);
         planning_scene.initialize();
         ludo_player::MotionSafety motion_safety(node);
-        ludo_player::JointCalibration joint_calibration(node);
-        ludo_player::RobotMotion robot_motion(node, planning_scene, motion_safety, joint_calibration);
+        ludo_player::JointCalibrationMap joint_calibration_map(node);
+        ludo_player::RobotMotion robot_motion(node, planning_scene, motion_safety, joint_calibration_map);
         // Motion remains serialized. Planning from the home state can run
         // beside it; another executor thread serves MoveIt client responses.
         auto motion_callback_group = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);

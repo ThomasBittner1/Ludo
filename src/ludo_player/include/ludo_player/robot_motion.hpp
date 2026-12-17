@@ -14,7 +14,7 @@
 #include <trajectory_msgs/msg/joint_trajectory.hpp>
 
 #include <ludo_player/scene.hpp>
-#include <ludo_player/joint_calibration.hpp>
+#include <ludo_player/joint_calibration_map.hpp>
 #include <ludo_player/motion_safety.hpp>
 #include <ludo_player/msg/detected_piece.hpp>
 #include <ludo_player/msg/piece_move.hpp>
@@ -36,13 +36,13 @@ class SolutionBase;
 
 namespace ludo_player
 {
-class ArmJointCoordinateConverter;
+class JointCoordinateConverter;
 
 class RobotMotion
 {
 public:
     RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, MotionSafety& motion_safety,
-                JointCalibration& joint_calibration);
+                JointCalibrationMap& joint_calibration_map);
     void reload_joint_calibration();
     srv::MovePiecePlan::Response move_piece_plan(const srv::MovePiecePlan::Request& request);
     srv::MovePieceExecute::Response move_piece_execute(const srv::MovePieceExecute::Request& request);
@@ -121,8 +121,8 @@ private:
     std::mutex plan_state_mutex_;
     Scene& scene_;
     MotionSafety& motion_safety_;
-    JointCalibration& joint_calibration_;
-    std::shared_ptr<ArmJointCoordinateConverter> arm_joint_coordinate_converter_;
+    JointCalibrationMap& joint_calibration_map_;
+    std::shared_ptr<JointCoordinateConverter> joint_coordinate_converter_;
     // MoveIt interfaces for planning and executing arm and gripper motions.
     moveit::planning_interface::MoveGroupInterface arm_interface_;
     moveit::planning_interface::MoveGroupInterface gripper_interface_;

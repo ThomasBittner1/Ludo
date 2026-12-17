@@ -1,4 +1,4 @@
-#include <ludo_player/joint_calibration.hpp>
+#include <ludo_player/joint_calibration_map.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -239,7 +239,7 @@ std::array<double, 4> CalibrationSnapshot::interpolate(const std::array<double, 
     return offsets_radians;
 }
 
-JointCalibration::JointCalibration(const rclcpp::Node::SharedPtr& node)
+JointCalibrationMap::JointCalibrationMap(const rclcpp::Node::SharedPtr& node)
 {
     if (!node->has_parameter("joint_calibration_yaml"))
         node->declare_parameter("joint_calibration_yaml", std::string(LUDO_JOINT_CALIBRATION_YAML));
@@ -254,13 +254,13 @@ JointCalibration::JointCalibration(const rclcpp::Node::SharedPtr& node)
     reload();
 }
 
-std::shared_ptr<const CalibrationSnapshot> JointCalibration::snapshot() const
+std::shared_ptr<const CalibrationSnapshot> JointCalibrationMap::snapshot() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     return active_snapshot_;
 }
 
-void JointCalibration::reload()
+void JointCalibrationMap::reload()
 {
     std::lock_guard<std::mutex> lock(mutex_);
     try

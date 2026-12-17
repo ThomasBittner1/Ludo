@@ -40,10 +40,10 @@ private:
 };
 
 // Published snapshots remain valid when a requested reload changes the calibration.
-class JointCalibration
+class JointCalibrationMap
 {
 public:
-    explicit JointCalibration(const rclcpp::Node::SharedPtr& node);
+    explicit JointCalibrationMap(const rclcpp::Node::SharedPtr& node);
 
     std::shared_ptr<const CalibrationSnapshot> snapshot() const;
     void reload();

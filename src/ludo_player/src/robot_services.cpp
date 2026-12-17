@@ -1,7 +1,7 @@
 #include <ludo_player/robot_motion.hpp>
 #include <ludo_player/bowl_collision.hpp>
 #include <ludo_player/transfer_floor.hpp>
-#include <ludo_player/arm_joint_coordinate_converter.hpp>
+#include <ludo_player/joint_coordinate_converter.hpp>
 
 #include <algorithm>
 #include <array>
@@ -187,10 +187,10 @@ void RobotMotion::require_planned_motor_start_state(const moveit::core::RobotSta
     const auto actual_motor_joint_radians = motion_safety_.arm_motor_joint_radians();
     if (!actual_motor_joint_radians)
         throw std::runtime_error("Fresh arm motor feedback is unavailable.");
-    const auto planned_motor_joint_radians = arm_joint_coordinate_converter_->apply_calibration_offsets(
+    const auto planned_motor_joint_radians = joint_coordinate_converter_->apply_calibration_offsets(
         {planned_start_state.getVariablePosition("joint1"), planned_start_state.getVariablePosition("joint2"),
          planned_start_state.getVariablePosition("joint3"), planned_start_state.getVariablePosition("joint4")},
-        *arm_joint_coordinate_converter_->snapshot());
+        *joint_coordinate_converter_->snapshot());
     const double start_tolerance_radians = node_->get_parameter_or<double>(
         "trajectory_execution.allowed_start_tolerance", angles::from_degrees(5.0));
     for (std::size_t joint_index = 0; joint_index < planned_motor_joint_radians.size(); ++joint_index)
@@ -616,7 +616,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
                       << 100.0 * piece_transfer_radius_multiplier << "%";
     motion->add_piece_radius_propagator(radius_stage_name.str(),
                                        PIECE_COLLISION_RADIUS_M * piece_transfer_radius_multiplier);
-    motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01,
+    motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.025,
                                ArmStagePrecision{true, true, 0.5, 0.5});
     if (!request.move_to_pickup_only)
     {
@@ -713,7 +713,7 @@ void RobotMotion::preflight_steps(const mtc::SolutionBase& solution, const Motio
             trajectory->getRobotTrajectoryMsg(nominal_trajectory);
             try
             {
-                arm_joint_coordinate_converter_->convert_trajectory(nominal_trajectory.joint_trajectory,
+                joint_coordinate_converter_->convert_trajectory(nominal_trajectory.joint_trajectory,
                                                                    arm_speed_scaling_entry->second);
             }
             catch (const std::exception& error)
@@ -843,7 +843,7 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
             }
         }
         if (const auto& calibration_target_position_m = motion_tasks.front()->calibration_target_position_m)
-            response.joint_offsets_radians = joint_calibration_.snapshot()->interpolate(
+            response.joint_offsets_radians = joint_calibration_map_.snapshot()->interpolate(
                 {calibration_target_position_m->x, calibration_target_position_m->y});
         response.success = true;
         response.message = motion_tasks.front()->move_to_pickup_only ? "Robot moved to pickup position."
@@ -1058,7 +1058,7 @@ srv::RollDiceExecute::Response RobotMotion::roll_dice_execute(const srv::RollDic
     }
     srv::RollDiceExecute::Response response;
     if (const auto& calibration_target_position_m = dice_motion_task.calibration_target_position_m)
-        response.joint_offsets_radians = joint_calibration_.snapshot()->interpolate(
+        response.joint_offsets_radians = joint_calibration_map_.snapshot()->interpolate(
             {calibration_target_position_m->x, calibration_target_position_m->y});
     response.success = true;
     response.message = dice_motion_task.move_to_pickup_only ? "Robot moved to dice position." :
@@ -1068,9 +1068,9 @@ srv::RollDiceExecute::Response RobotMotion::roll_dice_execute(const srv::RollDic
 
 void RobotMotion::reload_joint_calibration()
 {
-    joint_calibration_.reload();
+    joint_calibration_map_.reload();
     // Planning must consume a current state expressed in the reloaded coordinates.
-    arm_joint_coordinate_converter_->wait_for_feedback_revision(joint_calibration_.snapshot()->revision);
+    joint_coordinate_converter_->wait_for_feedback_revision(joint_calibration_map_.snapshot()->revision);
 }
 
 srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimple::Request& request)
@@ -1097,7 +1097,7 @@ srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimp
     }
     scene_.restore_collisions();
     srv::MoveArmSimple::Response response;
-    response.joint_offsets_radians = joint_calibration_.snapshot()->interpolate(
+    response.joint_offsets_radians = joint_calibration_map_.snapshot()->interpolate(
         {target_position_m.x, target_position_m.y});
     response.success = true;
     response.message = "Grasp position adjusted.";

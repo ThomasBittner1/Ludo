@@ -1,5 +1,5 @@
 #include <ludo_player/robot_motion.hpp>
-#include <ludo_player/arm_joint_coordinate_converter.hpp>
+#include <ludo_player/joint_coordinate_converter.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,8 +18,8 @@
 namespace ludo_player
 {
 RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, MotionSafety& motion_safety,
-                         JointCalibration& joint_calibration)
-    : node_(node), scene_(scene), motion_safety_(motion_safety), joint_calibration_(joint_calibration),
+                         JointCalibrationMap& joint_calibration_map)
+    : node_(node), scene_(scene), motion_safety_(motion_safety), joint_calibration_map_(joint_calibration_map),
       arm_interface_(node, "arm"), gripper_interface_(node, "gripper")
 {
     if (node->has_parameter("default_joint_positions"))
@@ -32,8 +32,8 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
         for (std::size_t index = 0; index < home_joint_radians.size(); ++index)
             motor_home_joint_radians_["joint" + std::to_string(index + 1)] = home_joint_radians[index];
     }
-    arm_joint_coordinate_converter_ = std::make_shared<ArmJointCoordinateConverter>(
-        node_, arm_interface_.getRobotModel(), joint_calibration_,
+    joint_coordinate_converter_ = std::make_shared<JointCoordinateConverter>(
+        node_, arm_interface_.getRobotModel(), joint_calibration_map_,
         node_->get_parameter_or<bool>("apply_joint_calibration", true));
     arm_controller_ = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
         node, "arm_controller/follow_joint_trajectory");
@@ -52,7 +52,7 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
 
 std::map<std::string, double> RobotMotion::nominal_home_joint_radians() const
 {
-    return arm_joint_coordinate_converter_->nominal_home(motor_home_joint_radians_);
+    return joint_coordinate_converter_->nominal_home(motor_home_joint_radians_);
 }
 
 void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_radians,
@@ -98,7 +98,7 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
     if (arm_trajectory.joint_names.empty() || arm_trajectory.points.empty() ||
         arm_trajectory.points.front().positions.size() != arm_trajectory.joint_names.size())
         throw std::invalid_argument(stage_name + ": arm trajectory has no valid start point.");
-    arm_trajectory = arm_joint_coordinate_converter_->convert_trajectory(arm_trajectory, speed_scaling);
+    arm_trajectory = joint_coordinate_converter_->convert_trajectory(arm_trajectory, speed_scaling);
     const std::array<std::string, 4> arm_motor_joint_names{{"joint1", "joint2", "joint3", "joint4"}};
     std::array<std::size_t, 4> motor_joint_indices_by_trajectory_joint{};
     for (std::size_t joint_index = 0; joint_index < arm_trajectory.joint_names.size(); ++joint_index)
