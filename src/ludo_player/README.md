@@ -405,7 +405,10 @@ C++ loads calibration once at startup. Each custom service request includes
 `reload_joint_calibration`, defaulting to `false`. Game requests keep the cached
 map. Calibration-tool requests set it to `true`: C++ validates and replaces the
 map before handling the request and waits for nominal feedback using that map.
-Reloads serialize with robot motion. Invalid YAML returns an error while keeping
+Reloads serialize with robot motion and wait for active calibration calculations
+to finish. `JointCalibrationMap` owns one current set of samples and interpolation
+geometry. Each conversion reads that map under a shared lock; prepared plans do
+not retain calibration versions. Invalid YAML returns an error while keeping
 the previous active map. `/discard_plans` always discards/preempts first. Its
 optional reload requires idle motion; the client leaves its flag off so cancellation
 remains immediate. Safety stop/reset keep their standard ROS interfaces.

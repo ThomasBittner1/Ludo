@@ -189,8 +189,7 @@ void RobotMotion::require_planned_motor_start_state(const moveit::core::RobotSta
         throw std::runtime_error("Fresh arm motor feedback is unavailable.");
     const auto planned_motor_joint_radians = joint_coordinate_converter_->apply_calibration_offsets(
         {planned_start_state.getVariablePosition("joint1"), planned_start_state.getVariablePosition("joint2"),
-         planned_start_state.getVariablePosition("joint3"), planned_start_state.getVariablePosition("joint4")},
-        *joint_coordinate_converter_->snapshot());
+         planned_start_state.getVariablePosition("joint3"), planned_start_state.getVariablePosition("joint4")});
     const double start_tolerance_radians = node_->get_parameter_or<double>(
         "trajectory_execution.allowed_start_tolerance", angles::from_degrees(5.0));
     for (std::size_t joint_index = 0; joint_index < planned_motor_joint_radians.size(); ++joint_index)
@@ -843,7 +842,7 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
             }
         }
         if (const auto& calibration_target_position_m = motion_tasks.front()->calibration_target_position_m)
-            response.joint_offsets_radians = joint_calibration_map_.snapshot()->interpolate(
+            response.joint_offsets_radians = joint_calibration_map_.interpolate(
                 {calibration_target_position_m->x, calibration_target_position_m->y});
         response.success = true;
         response.message = motion_tasks.front()->move_to_pickup_only ? "Robot moved to pickup position."
@@ -1058,7 +1057,7 @@ srv::RollDiceExecute::Response RobotMotion::roll_dice_execute(const srv::RollDic
     }
     srv::RollDiceExecute::Response response;
     if (const auto& calibration_target_position_m = dice_motion_task.calibration_target_position_m)
-        response.joint_offsets_radians = joint_calibration_map_.snapshot()->interpolate(
+        response.joint_offsets_radians = joint_calibration_map_.interpolate(
             {calibration_target_position_m->x, calibration_target_position_m->y});
     response.success = true;
     response.message = dice_motion_task.move_to_pickup_only ? "Robot moved to dice position." :
@@ -1070,7 +1069,7 @@ void RobotMotion::reload_joint_calibration()
 {
     joint_calibration_map_.reload_from_file();
     // Planning must consume a current state expressed in the reloaded coordinates.
-    joint_coordinate_converter_->wait_for_feedback_revision(joint_calibration_map_.snapshot()->revision);
+    joint_coordinate_converter_->wait_for_feedback_revision(joint_calibration_map_.revision());
 }
 
 srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimple::Request& request)
@@ -1097,7 +1096,7 @@ srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimp
     }
     scene_.restore_collisions();
     srv::MoveArmSimple::Response response;
-    response.joint_offsets_radians = joint_calibration_map_.snapshot()->interpolate(
+    response.joint_offsets_radians = joint_calibration_map_.interpolate(
         {target_position_m.x, target_position_m.y});
     response.success = true;
     response.message = "Grasp position adjusted.";

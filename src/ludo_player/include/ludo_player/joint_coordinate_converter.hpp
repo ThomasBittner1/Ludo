@@ -4,7 +4,6 @@
 #include <condition_variable>
 #include <cstdint>
 #include <map>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -27,12 +26,7 @@ public:
                            const moveit::core::RobotModelConstPtr& robot_model,
                            JointCalibrationMap& joint_calibration_map, bool enabled);
 
-    std::shared_ptr<const CalibrationSnapshot> snapshot() const;
-    std::array<double, 4> apply_calibration_offsets(const std::array<double, 4>& nominal_joint_radians,
-                                          const CalibrationSnapshot& calibration) const;
-    std::array<double, 4> motor_to_nominal(const std::array<double, 4>& motor_joint_radians,
-                                          const CalibrationSnapshot& calibration,
-                                          const std::optional<std::array<double, 4>>& nominal_seed = std::nullopt) const;
+    std::array<double, 4> apply_calibration_offsets(const std::array<double, 4>& nominal_joint_radians) const;
     std::map<std::string, double> nominal_home(const std::map<std::string, double>& motor_home_joint_radians) const;
     trajectory_msgs::msg::JointTrajectory convert_trajectory(
         const trajectory_msgs::msg::JointTrajectory& nominal_trajectory,
@@ -41,8 +35,12 @@ public:
 
 private:
     std::array<double, 3> nominal_grasp_position(const std::array<double, 4>& nominal_joint_radians) const;
-    Eigen::Matrix4d mapping_jacobian(const std::array<double, 4>& nominal_joint_radians,
-                                     const CalibrationSnapshot& calibration) const;
+    // These calculations run while the caller holds the map's read lock.
+    std::array<double, 4> apply_calibration_offsets_unlocked(
+        const std::array<double, 4>& nominal_joint_radians) const;
+    std::array<double, 4> motor_to_nominal(const std::array<double, 4>& motor_joint_radians,
+                                        const std::optional<std::array<double, 4>>& nominal_seed = std::nullopt) const;
+    Eigen::Matrix4d mapping_jacobian(const std::array<double, 4>& nominal_joint_radians) const;
     void receive_feedback(const sensor_msgs::msg::JointState& motor_joint_state);
 
     rclcpp::Node::SharedPtr node_;
