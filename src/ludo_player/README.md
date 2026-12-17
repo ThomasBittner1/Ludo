@@ -445,15 +445,10 @@ the same board observation. Immediate game plans
 (including the first roll and use-current-dice) and manual calibration use the live
 arm and gripper state instead. Execution checks the arm against the plan's
 expected start. If the gripper opening differs from the preplanned approach,
-that approach alone is replanned with the actual opening and original motion
-scalings. The gripper receives its opening command only after the approach.
-`add_gripper_propagator()` takes `require_precise_completion=false` and
-`completion_tolerance_m=0.0005` after its scaling arguments. Both pickup-opening
-stages explicitly enable the flag; other gripper stages leave it disabled.
-Before lowering, opening waits for measured gripper-joint error within the
-configured tolerance, normally 0.5 mm (1 mm of pad-gap error), with a 2-second
-timeout. This avoids trusting
-the gripper controller's much looser action-success tolerance. Contact stops while
+that approach alone is replanned with the actual opening and original
+`speed_scaling`. The gripper receives its opening command only after the approach.
+Gripper completion uses the normal controller action result and `reached_goal`
+field, without an additional measured-position check. Contact stops while
 closing keep their existing behavior.
 
 ### Automatic motion stopping
@@ -526,9 +521,12 @@ Stopped-velocity checks and the goal grace period are unchanged. Gripper
 stages command their target opening independently of the preplanned start;
 slow release starts from the measured gripper position.
 
-`add_arm_propagator()` takes `const ArmStagePrecision& arm_stage_precision = {}`
-after velocity and acceleration scaling. This object passes intact through
-planning and execution. Its fields, in order, default to
+Arm and gripper stage factories take one `speed_scaling` argument after the
+target. The same factor scales planner velocity and acceleration limits and
+the calibrated arm converter's motor velocity and acceleration limits.
+`add_arm_propagator()` then takes `const ArmStagePrecision& arm_stage_precision = {}`.
+This object passes intact through planning and execution. Its fields, in order,
+default to
 `require_precise_completion=false`, `require_precise_start=false`,
 `completion_tolerance_degrees=1.0`, and `start_tolerance_degrees=1.0`.
 The flags are independent: `ArmStagePrecision{true}` enables precise completion
@@ -542,7 +540,9 @@ With precise start disabled, the configured 5-degree start guard rejects a
 mismatch immediately.
 
 Dice and piece pickup approaches use the loose 5-degree completion tolerance so the arm can
-continue settling while the gripper gradually opens. Opening uses 0.2 scaling
+continue settling while the gripper gradually opens. Piece pickup approach uses
+`speed_scaling=0.1`; dice approach uses `speed_scaling=0.25`.
+Opening uses `speed_scaling=0.2`
 (about 2 seconds for a 14-to-30 mm gap change, or the reverse). Before lowering to a pickup, execution
 uses the precise-start wait to check the calibrated approach target and stops
 if the arm does not settle. Lowering completes within
@@ -565,7 +565,7 @@ Each planner builds a private scene directly from its own inputs:
 **Move to lifted destination** ends at `TRANSFER_LIFT_FRACTION` (currently 0.45)
 of the joint-angle difference from the release pose to the full lifted destination,
 matching the partial pickup lift. **Lower to destination** then reaches the final
-release pose at 0.025 velocity and acceleration scaling before opening the gripper.
+release pose at `speed_scaling=0.025` before opening the gripper.
 The approach, pickup, and pickup lift have no transfer floor. After lifting,
 the selected transfer route adds its floor, aligned between the physical piece poses
 at the partial pickup and destination lifts, including their nominal tilt. The

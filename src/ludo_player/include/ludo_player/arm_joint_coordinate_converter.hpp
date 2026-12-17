@@ -36,7 +36,7 @@ public:
     std::map<std::string, double> nominal_home(const std::map<std::string, double>& motor_home_joint_radians) const;
     trajectory_msgs::msg::JointTrajectory convert_trajectory(
         const trajectory_msgs::msg::JointTrajectory& nominal_trajectory,
-        double velocity_scaling = 1.0, double acceleration_scaling = 1.0) const;
+        double speed_scaling = 1.0) const;
     void wait_for_feedback_revision(std::uint64_t revision, double timeout_seconds = 2.0) const;
 
 private:

@@ -387,11 +387,10 @@ void ArmJointCoordinateConverter::wait_for_feedback_revision(std::uint64_t revis
 
 trajectory_msgs::msg::JointTrajectory ArmJointCoordinateConverter::convert_trajectory(
     const trajectory_msgs::msg::JointTrajectory& nominal_trajectory,
-    double velocity_scaling, double acceleration_scaling) const
+    double speed_scaling) const
 {
-    if (!std::isfinite(velocity_scaling) || velocity_scaling <= 0.0 || velocity_scaling > 1.0 ||
-        !std::isfinite(acceleration_scaling) || acceleration_scaling <= 0.0 || acceleration_scaling > 1.0)
-        throw std::invalid_argument("Arm motion scaling must be finite and in (0, 1].");
+    if (!std::isfinite(speed_scaling) || speed_scaling <= 0.0 || speed_scaling > 1.0)
+        throw std::invalid_argument("Arm speed scaling must be finite and in (0, 1].");
     if (nominal_trajectory.joint_names.size() != 4 || nominal_trajectory.points.empty())
         throw std::invalid_argument("Calibrated arm trajectories must contain exactly four arm joints.");
     if (rclcpp::Duration(nominal_trajectory.points.front().time_from_start).nanoseconds() != 0)
@@ -570,10 +569,10 @@ trajectory_msgs::msg::JointTrajectory ArmJointCoordinateConverter::convert_traje
                 throw std::runtime_error("Finite motor velocity and acceleration limits are required for " + joint_name + ".");
             if (!point.velocities.empty())
                 time_scaling = std::max(time_scaling, std::abs(point.velocities[joint_indices[joint_index]]) /
-                    (bounds.max_velocity_ * velocity_scaling));
+                    (bounds.max_velocity_ * speed_scaling));
             if (!point.accelerations.empty())
                 time_scaling = std::max(time_scaling, std::sqrt(std::abs(point.accelerations[joint_indices[joint_index]]) /
-                    (bounds.max_acceleration_ * acceleration_scaling)));
+                    (bounds.max_acceleration_ * speed_scaling)));
             if (point_index > 0)
             {
                 const auto& previous_point = motor_trajectory.points[point_index - 1];
@@ -593,9 +592,9 @@ trajectory_msgs::msg::JointTrajectory ArmJointCoordinateConverter::convert_traje
                 const auto velocity_polynomial = polynomial_derivative(polynomial);
                 const auto acceleration_polynomial = polynomial_derivative(velocity_polynomial);
                 time_scaling = std::max(time_scaling, maximum_absolute_polynomial(velocity_polynomial) /
-                    (duration_seconds * bounds.max_velocity_ * velocity_scaling));
+                    (duration_seconds * bounds.max_velocity_ * speed_scaling));
                 time_scaling = std::max(time_scaling, std::sqrt(maximum_absolute_polynomial(acceleration_polynomial) /
-                    (duration_seconds * duration_seconds * bounds.max_acceleration_ * acceleration_scaling)));
+                    (duration_seconds * duration_seconds * bounds.max_acceleration_ * speed_scaling)));
             }
         }
     }

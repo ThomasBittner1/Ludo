@@ -56,14 +56,13 @@ std::map<std::string, double> RobotMotion::nominal_home_joint_radians() const
 }
 
 void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_radians,
-                           const std::string& stage_name, double velocity_scaling, double acceleration_scaling,
+                           const std::string& stage_name, double speed_scaling,
                            const ArmStagePrecision& arm_stage_precision)
 {
     motion_safety_.require_motion_allowed();
-    RCLCPP_INFO(node_->get_logger(), "Planning %s (velocity %.3f, acceleration %.3f).", stage_name.c_str(),
-                velocity_scaling, acceleration_scaling);
-    arm_interface_.setMaxVelocityScalingFactor(velocity_scaling);
-    arm_interface_.setMaxAccelerationScalingFactor(acceleration_scaling);
+    RCLCPP_INFO(node_->get_logger(), "Planning %s (speed %.3f).", stage_name.c_str(), speed_scaling);
+    arm_interface_.setMaxVelocityScalingFactor(speed_scaling);
+    arm_interface_.setMaxAccelerationScalingFactor(speed_scaling);
     arm_interface_.setStartStateToCurrentState();
     if (!arm_interface_.setJointValueTarget(target_joint_radians))
         throw std::runtime_error(stage_name + ": invalid joint target.");
@@ -81,12 +80,12 @@ void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_rad
     }
     RCLCPP_INFO(node_->get_logger(), "Executing %s.", stage_name.c_str());
     execute_arm_trajectory(std::move(arm_motion_plan.trajectory.joint_trajectory), stage_name,
-                           velocity_scaling, acceleration_scaling, arm_stage_precision);
+                           speed_scaling, arm_stage_precision);
 }
 
 void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory arm_trajectory,
-                                         const std::string& stage_name, double velocity_scaling,
-                                         double acceleration_scaling, const ArmStagePrecision& arm_stage_precision)
+                                         const std::string& stage_name, double speed_scaling,
+                                         const ArmStagePrecision& arm_stage_precision)
 {
     motion_safety_.require_motion_allowed();
     if (arm_stage_precision.require_precise_completion &&
@@ -99,8 +98,7 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
     if (arm_trajectory.joint_names.empty() || arm_trajectory.points.empty() ||
         arm_trajectory.points.front().positions.size() != arm_trajectory.joint_names.size())
         throw std::invalid_argument(stage_name + ": arm trajectory has no valid start point.");
-    arm_trajectory = arm_joint_coordinate_converter_->convert_trajectory(
-        arm_trajectory, velocity_scaling, acceleration_scaling);
+    arm_trajectory = arm_joint_coordinate_converter_->convert_trajectory(arm_trajectory, speed_scaling);
     const std::array<std::string, 4> arm_motor_joint_names{{"joint1", "joint2", "joint3", "joint4"}};
     std::array<std::size_t, 4> motor_joint_indices_by_trajectory_joint{};
     for (std::size_t joint_index = 0; joint_index < arm_trajectory.joint_names.size(); ++joint_index)
@@ -231,13 +229,13 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
 }
 
 void RobotMotion::move_gripper_gradually(double start_joint_position_m, double target_joint_position_m,
-                                         double motion_scaling)
+                                         double speed_scaling)
 {
     motion_safety_.require_motion_allowed();
     // GripperCommand ignores trajectory timing. Limit finger speed by sending small
     // position steps every 50 ms; full scaling corresponds to 20 mm/s per finger.
     const double motion_duration_seconds =
-        std::abs(target_joint_position_m - start_joint_position_m) / (0.02 * motion_scaling);
+        std::abs(target_joint_position_m - start_joint_position_m) / (0.02 * speed_scaling);
     const int position_step_count = std::max(1, static_cast<int>(std::ceil(motion_duration_seconds / 0.05)));
     RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Gradual gripper motion: %.2f seconds.", motion_duration_seconds);
     rclcpp_action::ClientGoalHandle<control_msgs::action::GripperCommand>::SharedPtr last_gripper_goal_handle;
