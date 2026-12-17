@@ -13,6 +13,9 @@ import monitoring.monitor_video
 import monitoring.recording_paths
 
 
+TRAINING_IMAGE_DURATION_SECONDS = 1.0
+
+
 class DiceCheckImageWriter(monitoring.monitor_video.FrameWorker):
     """Save the accepted die crop in the dice-check recording directory."""
 
@@ -48,22 +51,18 @@ class DiceCheckImageWriter(monitoring.monitor_video.FrameWorker):
 
 
 class TrainingImageRecorder(monitoring.monitor_video.FrameWorker):
-    """Save cropped frames with four visible markers during one game phase."""
+    """Save up to one second of cropped frames with four visible markers."""
 
     def __init__(self, recording_directory, recording_start_timestamp, camera_source, parent=None,
-                 *, camera_name, activity_description, crop_snapshot_provider, maximum_duration_seconds=None):
+                 *, camera_name, activity_description, crop_snapshot_provider):
         super().__init__(parent)
         if camera_name not in ("board", "dice"):
             raise ValueError("Training images must identify the board or dice camera.")
-        if maximum_duration_seconds is not None and (
-                not math.isfinite(maximum_duration_seconds) or maximum_duration_seconds <= 0):
-            raise ValueError("The training-image duration must be positive and finite.")
         self.camera_name = camera_name
         self.activity_description = activity_description
         self.recording_directory = pathlib.Path(recording_directory)
         self.recording_start_timestamp = recording_start_timestamp
-        self.recording_end_timestamp = (None if maximum_duration_seconds is None else
-                                        recording_start_timestamp + maximum_duration_seconds)
+        self.recording_end_timestamp = recording_start_timestamp + TRAINING_IMAGE_DURATION_SECONDS
         self.local_start_timestamp = datetime.datetime.now()
         self.image_directory = self.recording_directory / self.local_start_timestamp.strftime("%Y_%m_%d__%H_%M_%S")
         self.camera_source = camera_source
@@ -128,8 +127,7 @@ class TrainingImageRecorder(monitoring.monitor_video.FrameWorker):
                 f"Recording {self.camera_name} training images during {self.activity_description} to {self.image_directory}.")
             last_checked_frame_sequence = 0
             next_frame_timestamp = self.recording_start_timestamp
-            while (not self.isInterruptionRequested()
-                   and (self.recording_end_timestamp is None or time.monotonic() < self.recording_end_timestamp)):
+            while not self.isInterruptionRequested() and time.monotonic() < self.recording_end_timestamp:
                 camera_frame = self.camera_source.latest(after_sequence=last_checked_frame_sequence)
                 if camera_frame is not None and camera_frame.sequence > last_checked_frame_sequence:
                     last_checked_frame_sequence = camera_frame.sequence
@@ -137,7 +135,7 @@ class TrainingImageRecorder(monitoring.monitor_video.FrameWorker):
                     if not math.isfinite(capture_timestamp):
                         raise ValueError(f"The {self.camera_name} camera supplied an invalid frame timestamp.")
                     if (capture_timestamp + 1e-9 >= next_frame_timestamp
-                            and (self.recording_end_timestamp is None or capture_timestamp < self.recording_end_timestamp)):
+                            and capture_timestamp < self.recording_end_timestamp):
                         if self.save_training_frame(camera_frame.image):
                             next_frame_timestamp = capture_timestamp + 1 / monitoring.monitor_video.SOURCE_VIDEO_FPS
                 self.msleep(5)

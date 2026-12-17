@@ -42,11 +42,6 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
     arm_interface_.setPoseReferenceFrame("world");
     arm_interface_.setPlanningTime(10.0);
     arm_interface_.setNumPlanningAttempts(10);
-    arm_interface_.setMaxVelocityScalingFactor(0.025);
-    arm_interface_.setMaxAccelerationScalingFactor(0.025);
-    gripper_interface_.setPlanningTime(5.0);
-    gripper_interface_.setMaxVelocityScalingFactor(0.3);
-    gripper_interface_.setMaxAccelerationScalingFactor(0.3);
     initialize_arm_geometry();
     initialize_gripper_poses();
 }

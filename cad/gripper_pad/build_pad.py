@@ -120,7 +120,6 @@ def make_parameters(document, parameters):
     sheet.setColumnWidth("A", 150)
     sheet.setColumnWidth("B", 115)
     sheet.setColumnWidth("C", 420)
-    return sheet
 
 
 def build(parameters, destination):
@@ -221,7 +220,7 @@ def build(parameters, destination):
     if not mesh.isSolid() or not print_mesh.isSolid():
         raise RuntimeError("Exported meshes must be closed solids.")
     print(json.dumps(report, indent=2))
-    return document, body
+    return body
 
 
 def origin_placement(element):
@@ -357,7 +356,6 @@ def build_robot_assembly(parameters, destination, pad_shape):
     camera.height.setValue(bounds.DiagonalLength * 1.1)
     save_document(document, destination / "robot_with_pads.FCStd")
     print("Saved", destination / "robot_with_pads.FCStd")
-    return document
 
 
 def export_robot(parameters, directory):
@@ -447,7 +445,7 @@ def main():
     import FreeCADGui
 
     FreeCADGui.showMainWindow()
-    document, body = build(PARAMETERS, arguments.output_dir)
+    body = build(PARAMETERS, arguments.output_dir)
     if arguments.with_robot:
         build_robot_assembly(PARAMETERS, arguments.output_dir, body.Shape)
     if arguments.export_robot:

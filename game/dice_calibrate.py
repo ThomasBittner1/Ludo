@@ -25,7 +25,6 @@ import robot.motion_safety_controls
 import camera.preview_dialog
 import monitoring.recording_paths
 import robot.robot_client
-import helpers
 
 
 CALIBRATION_WINDOW_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config" / "ui" / "dice_calibration.json"

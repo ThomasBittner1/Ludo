@@ -521,7 +521,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         std::vector<geometry_msgs::msg::Pose> observed_piece_poses;
         for (const auto& piece_snapshot : piece_snapshots)
             observed_piece_poses.push_back(observed_piece_pose(piece_snapshot));
-        motion->initial_planning_scene = scene_.piece_scene(robot_model, piece_snapshots, observed_piece_poses,
+        motion->initial_planning_scene = scene_.piece_scene(piece_snapshots, observed_piece_poses,
                                                             planning_scene_before_move);
         if (!request.move_to_pickup_only)
         {
@@ -1137,7 +1137,7 @@ srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimp
         throw std::runtime_error("Current robot state is unavailable.");
     const auto target_joint_radians =
         get_arm_target_radians(target_position_m, request.gripper_tilt_radians);
-    scene_.allow_calibration_contact(true);
+    scene_.allow_calibration_contact();
     try
     {
         move_arm(target_joint_radians, "Move arm to position", 0.025, 0.025, true);

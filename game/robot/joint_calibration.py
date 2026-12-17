@@ -190,9 +190,7 @@ class JointCalibrationSettings:
             self.write_text_atomically(self.original_settings_text)
             self.settings_changed = False
 
-    def records(self, calibration_group, configuration=None):
-        if configuration is None:
-            configuration = self.read()
+    def records(self, calibration_group, configuration):
         records = []
         for sample in configuration["samples"]:
             if sample["calibration_group"] == calibration_group:
@@ -202,9 +200,7 @@ class JointCalibrationSettings:
                                     ("joint1", "joint2", "joint3", "joint4"), sample["joint_offsets_degrees"]))})
         return records
 
-    def get_mesh(self, configuration=None):
-        if configuration is None:
-            configuration = self.read()
+    def get_mesh(self, configuration):
         positions_m = [sample["position_m"][:] for sample in configuration["samples"]]
         edges = {tuple(sorted(segment)) for segment in configuration["segments"]}
         for triangle in configuration["triangles"]:

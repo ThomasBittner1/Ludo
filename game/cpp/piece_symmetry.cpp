@@ -24,7 +24,6 @@ struct Axis
 struct Candidate
 {
     int angle;
-    double mirror_score;
     double score;
     Axis axis;
 };
@@ -154,7 +153,7 @@ std::optional<Rectangle> fit_rectangle(const std::vector<cv::Point>& contour, co
 
 std::optional<Axis> fit_axis(const std::vector<cv::Point>& contour, int angle_step,
                              double offset_percent, double profile_weight,
-                             double min_symmetry, double min_confidence, bool exact_nearest)
+                             bool exact_nearest)
 {
     const cv::Rect bounds = cv::boundingRect(contour);
     if (std::min(bounds.width, bounds.height) < 3)
@@ -290,7 +289,7 @@ std::optional<Axis> fit_axis(const std::vector<cv::Point>& contour, int angle_st
             double score = mirror + profile_weight * profile;
             score += 0.02 * elongation - 0.002 * std::abs(offset) / std::max(1, offset_limit);
             if (!best || score > best->score)
-                best = Candidate{angle, mirror, score, *axis};
+                best = Candidate{angle, score, *axis};
         }
         return best;
     };
@@ -318,19 +317,6 @@ std::optional<Axis> fit_axis(const std::vector<cv::Point>& contour, int angle_st
             }
     }
     const auto& best = *std::max_element(candidates.begin(), candidates.end(), highest_score);
-    double alternative = -std::numeric_limits<double>::infinity();
-    for (const auto& candidate : candidates)
-    {
-        const int difference = std::abs(candidate.angle - best.angle);
-        if (std::min(difference, 180 - difference) >= 20)
-            alternative = std::max(alternative, candidate.score);
-    }
-    if (!std::isfinite(alternative))
-        alternative = best.score;
-    const double separation = std::max(0.0, best.score - alternative);
-    const double confidence = std::min(1.0, separation / 0.08) * best.mirror_score;
-    if (best.mirror_score < min_symmetry || confidence < min_confidence)
-        return std::nullopt;
     return best.axis;
 }
 }  // namespace
@@ -339,28 +325,23 @@ PYBIND11_MODULE(_piece_symmetry, module)
 {
     module.doc() = "Native symmetry fitting for Ludo piece contours.";
     module.def("fit_symmetry_axis", [](const ContourArray& array, int angle_step, double offset_percent,
-                                       double profile_weight, double min_symmetry, double min_confidence,
-                                       bool exact_nearest) -> pybind11::object {
+                                       double profile_weight, bool exact_nearest) -> pybind11::object {
         if (angle_step < 1 || angle_step > 180 || !std::isfinite(offset_percent) ||
             offset_percent < 0 || offset_percent > 20 || !std::isfinite(profile_weight) ||
-            profile_weight < 0 || profile_weight > 1 || !std::isfinite(min_symmetry) ||
-            min_symmetry < 0 || min_symmetry > 1 || !std::isfinite(min_confidence) ||
-            min_confidence < 0 || min_confidence > 1)
+            profile_weight < 0 || profile_weight > 1)
             throw std::invalid_argument("Symmetry settings are outside their supported ranges.");
         const auto contour = read_contour(array);
         std::optional<Axis> result;
         {
             pybind11::gil_scoped_release release;
-            result = fit_axis(contour, angle_step, offset_percent, profile_weight, min_symmetry, min_confidence,
-                              exact_nearest);
+            result = fit_axis(contour, angle_step, offset_percent, profile_weight, exact_nearest);
         }
         if (!result)
             return pybind11::none();
         return pybind11::make_tuple(pybind11::make_tuple(result->start.x, result->start.y),
                                    pybind11::make_tuple(result->end.x, result->end.y));
     }, pybind11::arg("contour"), pybind11::arg("angle_step"), pybind11::arg("offset_percent"),
-       pybind11::arg("profile_weight"), pybind11::arg("min_symmetry"), pybind11::arg("min_confidence"),
-       pybind11::arg("exact_nearest") = false);
+       pybind11::arg("profile_weight"), pybind11::arg("exact_nearest") = false);
 
     module.def("fit_symmetry_rectangle", [](const ContourArray& array, const std::array<int, 2>& start,
                                             const std::array<int, 2>& end) -> pybind11::object {

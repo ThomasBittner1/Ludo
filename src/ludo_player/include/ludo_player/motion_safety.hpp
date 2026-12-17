@@ -53,8 +53,6 @@ public:
     void begin_goal_submission();
     void end_goal_submission();
     void require_motion_allowed() const;
-    bool stop_requested() const;
-    std::string stop_reason() const;
     std::uint64_t stop_generation() const;
     void trigger_stop(const std::string& reason);
 

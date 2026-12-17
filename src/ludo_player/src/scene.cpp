@@ -459,13 +459,11 @@ void Scene::require_dice_geometry(const planning_scene::PlanningScene& planned_s
 }
 
 planning_scene::PlanningScenePtr
-Scene::piece_scene(const moveit::core::RobotModelConstPtr& robot_model,
-                   const std::vector<msg::DetectedPiece>& piece_snapshots,
+Scene::piece_scene(const std::vector<msg::DetectedPiece>& piece_snapshots,
                    const std::vector<geometry_msgs::msg::Pose>& observed_piece_poses,
                    const planning_scene::PlanningSceneConstPtr& planning_scene_before_move) const
 {
-    auto piece_planning_scene =
-        planning_scene_before_move ? planning_scene_before_move->diff() : environment_scene(robot_model)->diff();
+    auto piece_planning_scene = planning_scene_before_move->diff();
     std::vector<const moveit::core::AttachedBody*> attached_bodies;
     piece_planning_scene->getCurrentState().getAttachedBodies(attached_bodies);
     for (const auto* body : attached_bodies)
@@ -550,7 +548,7 @@ void Scene::apply_task_scene(const moveit_msgs::msg::PlanningScene& task_scene_m
     }
 }
 
-void Scene::allow_calibration_contact(bool include_bowl)
+void Scene::allow_calibration_contact()
 {
     if (collision_matrix_before_contact_)
         throw std::runtime_error("Contact permissions have not been restored.");
@@ -570,11 +568,8 @@ void Scene::allow_calibration_contact(bool include_bowl)
     for (const auto& collision_object_id : planning_scene_interface_.getKnownObjectNames())
         if (is_piece(collision_object_id))
             ignored_collision_object_ids.insert(collision_object_id);
-    if (include_bowl)
-    {
-        ignored_collision_object_ids.insert("ludo_bowl");
-        ignored_collision_object_ids.insert(TALL_BOWL_EXTENSION_ID);
-    }
+    ignored_collision_object_ids.insert("ludo_bowl");
+    ignored_collision_object_ids.insert(TALL_BOWL_EXTENSION_ID);
     for (const auto& collision_object_id : ignored_collision_object_ids)
     {
         calibration_collision_matrix.setEntry(collision_object_id, true);

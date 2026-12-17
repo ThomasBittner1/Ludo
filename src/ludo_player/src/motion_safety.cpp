@@ -154,18 +154,6 @@ void MotionSafety::require_motion_allowed() const
     require_motion_allowed_locked();
 }
 
-bool MotionSafety::stop_requested() const
-{
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    return stop_latched_;
-}
-
-std::string MotionSafety::stop_reason() const
-{
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    return stop_reason_;
-}
-
 std::uint64_t MotionSafety::stop_generation() const
 {
     std::lock_guard<std::mutex> lock(state_mutex_);

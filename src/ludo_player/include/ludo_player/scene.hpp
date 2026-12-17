@@ -56,16 +56,15 @@ public:
     void require_dice_geometry(const planning_scene::PlanningScene& planned_scene) const;
     // Build detected-piece geometry with collisions allowed; piece tasks enable their checks.
     planning_scene::PlanningScenePtr
-    piece_scene(const moveit::core::RobotModelConstPtr& robot_model,
-                const std::vector<msg::DetectedPiece>& piece_snapshots,
+    piece_scene(const std::vector<msg::DetectedPiece>& piece_snapshots,
                 const std::vector<geometry_msgs::msg::Pose>& observed_piece_poses,
-                const planning_scene::PlanningSceneConstPtr& planning_scene_before_move = nullptr) const;
+                const planning_scene::PlanningSceneConstPtr& planning_scene_before_move) const;
     void apply_task_scene(const moveit_msgs::msg::PlanningScene& task_scene_message);
     // Save permissions before applying a task's temporary collision changes.
     void apply_task_scene(const moveit_msgs::msg::PlanningScene& task_scene_message,
                           const moveit_msgs::msg::AllowedCollisionMatrix& collision_matrix_to_restore);
-    // Temporarily ignore board objects and, optionally, the bowl during calibration.
-    void allow_calibration_contact(bool include_bowl);
+    // Temporarily ignore board objects and the bowl during calibration.
+    void allow_calibration_contact();
     // Restore saved permissions and full world and attached piece radii after temporary task changes.
     void restore_collisions();
 

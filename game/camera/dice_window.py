@@ -378,7 +378,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         """Allow calibration windows to display detector images and settings."""
 
     def process_frame(self, frame, sequence, observation_timestamp, *, reset_detection=False):
-        """Process a live, saved, or recorded frame and return the detector state."""
+        """Process a live, saved, or recorded frame and update the preview."""
         try:
             if reset_detection:
                 self.reset_frame_processing()
@@ -445,7 +445,6 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             self.report_frame_processing_error(error)
         finally:
             self.update_menu_state()
-        return self.dice_detector
 
     def report_frame_processing_error(self, error):
         self.pose = None

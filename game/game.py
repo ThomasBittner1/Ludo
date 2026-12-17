@@ -357,7 +357,7 @@ class GameWindow(camera.board_window.BoardWindow):
         recorder = monitoring.source_video.TrainingImageRecorder(
             monitoring.recording_paths.CLEAR_BOARD_IMAGES_DIRECTORY, time.monotonic(), self.source.capture, self,
             camera_name="board", activity_description="dice rolling",
-            crop_snapshot_provider=self.frame_crop.snapshot, maximum_duration_seconds=1.0)
+            crop_snapshot_provider=self.frame_crop.snapshot)
         self.dice_roll_image_recorder = recorder
         self.source_recorders.append(recorder)
         recorder.message.connect(self.append_service_message)
@@ -382,7 +382,7 @@ class GameWindow(camera.board_window.BoardWindow):
         recorder = monitoring.source_video.TrainingImageRecorder(
             monitoring.recording_paths.CLEAR_DICE_IMAGES_DIRECTORY, time.monotonic(), self.dice_window.source.capture, self,
             camera_name="dice", activity_description="piece movement",
-            crop_snapshot_provider=self.dice_window.frame_crop.snapshot, maximum_duration_seconds=1.0)
+            crop_snapshot_provider=self.dice_window.frame_crop.snapshot)
         self.piece_move_image_recorder = recorder
         self.source_recorders.append(recorder)
         recorder.message.connect(self.append_service_message)

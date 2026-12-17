@@ -166,8 +166,6 @@ DISPLAY_DEFAULTS = {
 class BoardObservation:
     """One processed board frame, independent of the window's image widget."""
 
-    sequence: int = -1
-    observation_timestamp: float | None = None
     detected_pieces: list[PieceView] = dataclasses.field(default_factory=list)
     tracked_pieces: list[PieceView] = dataclasses.field(default_factory=list)
     projection: BoardProjection | None = None
@@ -181,8 +179,7 @@ class BoardObservation:
 
 
 def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose, mapping,
-                             piece_settings=None, piece_detection_enabled=True, frame_crop=None,
-                             sequence=-1, observation_timestamp=None):
+                             piece_settings=None, piece_detection_enabled=True, frame_crop=None):
     """Measure pieces and geometry, retaining the detector's diagnostic image."""
     annotated_frame = frame.copy()
     pieces = []
@@ -228,7 +225,6 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose,
         field_centers_px = list(numpy.asarray(mapping[0], dtype=numpy.float32).reshape(-1, 2).copy())
         board_rectangle_px = numpy.asarray(mapping[1], dtype=numpy.float32).reshape(-1, 2).copy()
     return BoardObservation(
-        sequence=sequence, observation_timestamp=observation_timestamp,
         detected_pieces=observed_pieces, projection=BoardProjection(pose, camera_matrix, distortion),
         marker_matches=list(matches), field_centers_px=field_centers_px, board_rectangle_px=board_rectangle_px,
         detection_image=annotated_frame, contour_count=contour_count, axis_count=axis_count,
@@ -370,13 +366,11 @@ class BoardImageWidget(camera.preview_dialog.ImagePreview):
         self.pieces = []
         self.offset_markers = []
         self.field_points = []
-        self.projection = None
 
-    def set_targets(self, pieces, projection, offset_markers=(), field_points=()):
+    def set_targets(self, pieces, offset_markers=(), field_points=()):
         self.pieces = list(pieces)
         self.offset_markers = list(offset_markers)
         self.field_points = list(field_points)
-        self.projection = projection
 
     def field_at(self, position):
         if self.field_points:
@@ -516,7 +510,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             self.last_four_marker_pose = None
             self.last_four_marker_mapping = None
             self.board_observation = BoardObservation()
-            self.image.set_targets([], None)
+            self.image.set_targets([])
             self.preview_dirty = True
 
     def set_display_option(self, attribute, enabled):
@@ -582,7 +576,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         self.piece_tracker.reset()
         self.board_observation = BoardObservation()
         self.board_observation_received_timestamp = None
-        self.image.set_targets([], None)
+        self.image.set_targets([])
         self.preview_dirty = True
 
     def on_pause_changed(self, _paused):
@@ -761,8 +755,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                 observation = detect_board_observation(
                     self.frame, matches, *self.camera_model, pose=pose, mapping=mapping,
                     piece_settings=piece_settings, piece_detection_enabled=self.piece_detection_enabled,
-                    frame_crop=self.frame_crop, sequence=self.sequence,
-                    observation_timestamp=self.frame_received_timestamp)
+                    frame_crop=self.frame_crop)
                 observation.tracked_pieces = self.track_piece_observations(observation.detected_pieces, piece_settings)
                 self.board_observation = observation
                 self.synchronize_joint_calibration()
@@ -784,7 +777,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                     crop_left_px, crop_top_px = self.frame_crop.origin_px
                     camera.preview_dialog.draw_label(preview, f"FPS: {0.0 if self.paused else self.fps:.1f}",
                                               (crop_left_px + 10, crop_top_px + 30))
-                self.image.set_targets(tracked_piece_views, projection, markers, observation.field_centers_px)
+                self.image.set_targets(tracked_piece_views, markers, observation.field_centers_px)
                 self.show_frame(preview)
                 self.observation_sequence = self.sequence
                 self.board_observation_received_timestamp = self.frame_received_timestamp
@@ -804,7 +797,6 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             print(error, file=sys.stderr)
             self.timer.stop()
             self.statusBar().showMessage(str(error))
-        return self.board_observation
 
     def closeEvent(self, event):
         self.timer.stop()

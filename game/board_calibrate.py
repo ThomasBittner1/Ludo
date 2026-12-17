@@ -22,7 +22,6 @@ import camera.preview_dialog
 import monitoring.recording_paths
 import robot.robot_client
 import camera.piece_detection
-import helpers
 
 
 CALIBRATION_WINDOW_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config" / "ui" / "board_calibration.json"
@@ -159,7 +158,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
                     shortcut.setEnabled(True)
                 group_controls.pick_button.setChecked(True)
                 self.image.setCursor(QtCore.Qt.CrossCursor)
-                self.image.set_targets([], None)
+                self.image.set_targets([])
                 self.show_frame(self.color_pick_frame)
                 self.preview_dirty = True
                 self.piece_controls.status.setText(
@@ -230,12 +229,10 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
 
     def process_frame(self, frame, sequence, observation_timestamp, *, reset_detection=False):
         if self.pending_color_pick_group is None or reset_detection:
-            observation = super().process_frame(
+            super().process_frame(
                 frame, sequence, observation_timestamp, reset_detection=reset_detection)
         else:  # Keep the image snapshot fixed while picking a calibration color.
             self.update_robot_controls()
-            observation = self.board_observation
-        return observation
 
     def save_piece_settings(self):
         try:

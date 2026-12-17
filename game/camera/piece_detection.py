@@ -434,7 +434,7 @@ def fit_symmetry_axis(contour, values):
     """Search the silhouette in C++, preserving the calibrated settings."""
     result = cpp._piece_symmetry.fit_symmetry_axis(
         contour, values["axis_angle_step"], values["axis_offset_percent"],
-        values["axis_profile_weight"], 0.0, 0.0,  # Overlap and confidence rejection are disabled.
+        values["axis_profile_weight"],
         exact_nearest=_EXACT_NEAREST,
     )
     return SymmetryAxis(*result) if result is not None else None
