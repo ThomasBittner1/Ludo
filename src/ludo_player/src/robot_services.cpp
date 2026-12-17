@@ -1075,25 +1075,25 @@ srv::RollDiceExecute::Response RobotMotion::roll_dice_execute(const srv::RollDic
         motion_tasks = std::move(prepared_plan_entry->second);
         dice_motion_tasks_by_plan_id_.erase(prepared_plan_entry); // A plan can only be executed once.
     }
-    const auto& motion = *motion_tasks.front();
-    preflight_steps(*motion.task.solutions().front(), motion);
-    scene_.require_dice_geometry(*motion.initial_planning_scene);
+    const MotionTask& dice_motion_task = *motion_tasks.front();
+    preflight_steps(*dice_motion_task.task.solutions().front(), dice_motion_task);
+    scene_.require_dice_geometry(*dice_motion_task.initial_planning_scene);
     const auto current_robot_state = arm_interface_.getCurrentState(2.0);
     if (!current_robot_state)
         throw std::runtime_error("Current robot state is unavailable.");
     require_arm_start_state(
-        *current_robot_state, motion.initial_planning_scene->getCurrentState(),
+        *current_robot_state, dice_motion_task.initial_planning_scene->getCurrentState(),
         node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", angles::from_degrees(5.0)));
     moveit_msgs::msg::PlanningScene collision_restore_scene_diff;
     collision_restore_scene_diff.is_diff = true;
     collision_restore_scene_diff.robot_state.is_diff = true;
-    collision_restore_scene_diff.allowed_collision_matrix = motion.collision_matrix_to_restore;
+    collision_restore_scene_diff.allowed_collision_matrix = dice_motion_task.collision_matrix_to_restore;
     try
     {
         moveit_msgs::msg::PlanningScene initial_scene_message;
-        motion.initial_planning_scene->getPlanningSceneMsg(initial_scene_message);
+        dice_motion_task.initial_planning_scene->getPlanningSceneMsg(initial_scene_message);
         scene_.apply_task_scene(initial_scene_message);
-        execute_steps(*motion.task.solutions().front(), motion);
+        execute_steps(*dice_motion_task.task.solutions().front(), dice_motion_task);
         scene_.apply_task_scene(collision_restore_scene_diff);
     }
     catch (...)
@@ -1109,11 +1109,11 @@ srv::RollDiceExecute::Response RobotMotion::roll_dice_execute(const srv::RollDic
         throw;
     }
     srv::RollDiceExecute::Response response;
-    if (const auto& calibration_target_position_m = motion.calibration_target_position_m)
+    if (const auto& calibration_target_position_m = dice_motion_task.calibration_target_position_m)
         response.joint_offsets_radians = joint_calibration_.snapshot()->interpolate(
             {calibration_target_position_m->x, calibration_target_position_m->y});
     response.success = true;
-    response.message = motion.move_to_pickup_only ? "Robot moved to dice position." :
+    response.message = dice_motion_task.move_to_pickup_only ? "Robot moved to dice position." :
         "Dice roll completed; arm returned home.";
     return response;
 }
