@@ -1,7 +1,7 @@
 #include <ludo_player/robot_motion.hpp>
 #include <ludo_player/bowl_collision.hpp>
 #include <ludo_player/transfer_floor.hpp>
-#include <ludo_player/calibrated_arm_execution.hpp>
+#include <ludo_player/arm_joint_coordinate_converter.hpp>
 
 #include <algorithm>
 #include <array>
@@ -699,7 +699,7 @@ void RobotMotion::preflight_steps(const mtc::SolutionBase& solution, const Motio
             trajectory->getRobotTrajectoryMsg(nominal_trajectory);
             try
             {
-                calibrated_arm_execution_->convert_trajectory(nominal_trajectory.joint_trajectory,
+                arm_joint_coordinate_converter_->convert_trajectory(nominal_trajectory.joint_trajectory,
                                                                arm_scaling_entry->second.first,
                                                                arm_scaling_entry->second.second);
             }
@@ -1122,7 +1122,7 @@ void RobotMotion::reload_joint_calibration()
 {
     joint_calibration_.reload();
     // Planning must consume a current state expressed in the reloaded coordinates.
-    calibrated_arm_execution_->wait_for_feedback_revision(joint_calibration_.snapshot()->revision);
+    arm_joint_coordinate_converter_->wait_for_feedback_revision(joint_calibration_.snapshot()->revision);
 }
 
 srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimple::Request& request)

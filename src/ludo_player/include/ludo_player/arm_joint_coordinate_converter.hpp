@@ -20,10 +20,10 @@
 namespace ludo_player
 {
 // Calibration is an actuator-coordinate transform. MoveIt receives only nominal joints.
-class CalibratedArmExecution
+class ArmJointCoordinateConverter
 {
 public:
-    CalibratedArmExecution(const rclcpp::Node::SharedPtr& node,
+    ArmJointCoordinateConverter(const rclcpp::Node::SharedPtr& node,
                            const moveit::core::RobotModelConstPtr& robot_model,
                            JointCalibration& calibration, bool enabled);
 

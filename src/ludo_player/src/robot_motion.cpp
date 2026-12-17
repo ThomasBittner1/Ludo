@@ -1,5 +1,5 @@
 #include <ludo_player/robot_motion.hpp>
-#include <ludo_player/calibrated_arm_execution.hpp>
+#include <ludo_player/arm_joint_coordinate_converter.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -28,7 +28,7 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
         for (std::size_t index = 0; index < home_joint_radians.size(); ++index)
             motor_home_joint_radians_["joint" + std::to_string(index + 1)] = home_joint_radians[index];
     }
-    calibrated_arm_execution_ = std::make_shared<CalibratedArmExecution>(
+    arm_joint_coordinate_converter_ = std::make_shared<ArmJointCoordinateConverter>(
         node_, arm_interface_.getRobotModel(), joint_calibration_,
         node_->get_parameter_or<bool>("apply_joint_calibration", true));
     arm_controller_ = rclcpp_action::create_client<control_msgs::action::FollowJointTrajectory>(
@@ -48,7 +48,7 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
 
 std::map<std::string, double> RobotMotion::nominal_home_joint_radians() const
 {
-    return calibrated_arm_execution_->nominal_home(motor_home_joint_radians_);
+    return arm_joint_coordinate_converter_->nominal_home(motor_home_joint_radians_);
 }
 
 void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_radians,
@@ -88,7 +88,7 @@ void RobotMotion::execute_arm_trajectory(const trajectory_msgs::msg::JointTrajec
     if (arm_trajectory.joint_names.empty() || arm_trajectory.points.empty() ||
         arm_trajectory.points.front().positions.size() != arm_trajectory.joint_names.size())
         throw std::invalid_argument(stage_name + ": arm trajectory has no valid start point.");
-    const auto motor_trajectory = calibrated_arm_execution_->convert_trajectory(
+    const auto motor_trajectory = arm_joint_coordinate_converter_->convert_trajectory(
         arm_trajectory, velocity_scaling, acceleration_scaling);
     const auto current_robot_state = arm_interface_.getCurrentState(2.0);
     if (!current_robot_state)

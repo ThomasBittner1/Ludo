@@ -36,7 +36,7 @@ class SolutionBase;
 
 namespace ludo_player
 {
-class CalibratedArmExecution;
+class ArmJointCoordinateConverter;
 
 class RobotMotion
 {
@@ -113,7 +113,7 @@ private:
     Scene& scene_;
     MotionSafety& motion_safety_;
     JointCalibration& joint_calibration_;
-    std::shared_ptr<CalibratedArmExecution> calibrated_arm_execution_;
+    std::shared_ptr<ArmJointCoordinateConverter> arm_joint_coordinate_converter_;
     // MoveIt interfaces for planning and executing arm and gripper motions.
     moveit::planning_interface::MoveGroupInterface arm_interface_;
     moveit::planning_interface::MoveGroupInterface gripper_interface_;

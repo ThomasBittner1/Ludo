@@ -387,12 +387,16 @@ the writable workspace file. Python reads the existing ROS parameter once to
 select that same canonical file before allowing edits; recorded-camera playback
 uses the workspace default.
 
-Before execution, the arm trajectory is sampled and converted using
+At execution entry, after any requested calibration reload,
+`prepare_motor_trajectories(MotionTask&)` samples and converts the selected
+solution's arm trajectories using
 `motor_angles = nominal_angles + correction(FK(nominal_angles).xy)`. Conversion
 also checks motor limits and adjusts timing for velocity and acceleration
-limits. Every prepared arm stage in the complete task or piece batch is checked
-before the first movement; each submitted stage is converted again using the
-active calibration. Raw motor feedback on `/hardware/joint_states` is inverted through the
+limits. The task retains these motor trajectories for execution, while its
+nominal MTC solution remains unchanged for checks. Every task in a piece batch
+is prepared before the first movement. Runtime replanned approaches and direct
+arm moves convert and validate each newly produced trajectory once before
+submission. Raw motor feedback on `/hardware/joint_states` is inverted through the
 same map and published as nominal `/joint_states` for MoveIt and RViz. Gripper
 positions pass through unchanged. Current telemetry, emergency cancellation,
 and motor hold commands remain in raw motor coordinates.
