@@ -1068,7 +1068,7 @@ srv::RollDiceExecute::Response RobotMotion::roll_dice_execute(const srv::RollDic
 
 void RobotMotion::reload_joint_calibration()
 {
-    joint_calibration_map_.reload();
+    joint_calibration_map_.reload_from_file();
     // Planning must consume a current state expressed in the reloaded coordinates.
     joint_coordinate_converter_->wait_for_feedback_revision(joint_calibration_map_.snapshot()->revision);
 }

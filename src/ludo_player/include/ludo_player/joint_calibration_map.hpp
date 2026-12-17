@@ -46,7 +46,7 @@ public:
     explicit JointCalibrationMap(const rclcpp::Node::SharedPtr& node);
 
     std::shared_ptr<const CalibrationSnapshot> snapshot() const;
-    void reload();
+    void reload_from_file();
 
 private:
     mutable std::mutex mutex_;

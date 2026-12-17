@@ -251,7 +251,7 @@ JointCalibrationMap::JointCalibrationMap(const rclcpp::Node::SharedPtr& node)
                               "config" / "joint_calibration.yaml";
     configuration_path_ = std::filesystem::canonical(configuration_path_);
     node->set_parameter(rclcpp::Parameter("joint_calibration_yaml", configuration_path_.string()));
-    reload();
+    reload_from_file();
 }
 
 std::shared_ptr<const CalibrationSnapshot> JointCalibrationMap::snapshot() const
@@ -260,7 +260,7 @@ std::shared_ptr<const CalibrationSnapshot> JointCalibrationMap::snapshot() const
     return active_snapshot_;
 }
 
-void JointCalibrationMap::reload()
+void JointCalibrationMap::reload_from_file()
 {
     std::lock_guard<std::mutex> lock(mutex_);
     try
