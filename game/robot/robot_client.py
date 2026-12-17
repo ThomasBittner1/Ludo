@@ -36,7 +36,6 @@ class RobotClient:
         self.pending_operation_client = None
         self.pending_operation_type = "Request"
         self.pending_operation_description = ""
-        self.pending_manual_task_requests = []
         self.operation_result_counter = 0
         self.last_operation_result = None
         self.piece_plan_futures = []
@@ -262,7 +261,6 @@ class RobotClient:
 
     def finish_request(self, success, message, completed_move_count=0):
         """Publish a terminal request result for controllers without interpreting status text."""
-        self.pending_manual_task_requests.clear()
         self.operation_result_counter += 1
         if self.pending_operation_description:
             message = f"{self.pending_operation_description}: {message}"
@@ -304,24 +302,6 @@ class RobotClient:
             operation_timeout_seconds = 30.0 if is_gripper_request else (120.0 if is_direct_arm_request else 180.0)
             self.operation_deadline_timestamp = time.monotonic() + operation_timeout_seconds
             return None
-
-    def submit_manual_task_plan(self, plan_request, operation_type, *, service_client, operation_description=""):
-        """Prepare the fixed task start, then continue through planning and execution."""
-        import ludo_player.srv
-
-        request_error_message = None
-        for required_client in (self.move_arm_home_client, self.move_gripper_client, service_client):
-            request_error_message = request_error_message or self.request_error(required_client)
-        if has_no_value(request_error_message):
-            gripper_pose = "release_piece" if service_client is self.dice_plan_client else "open_dice"
-            self.pending_manual_task_requests = [
-                (ludo_player.srv.MoveGripper.Request(pose=gripper_pose), self.move_gripper_client),
-                (plan_request, service_client)]
-            self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
-            request_error_message = self.submit_move(
-                ludo_player.srv.MoveArmHome.Request(), operation_type,
-                service_client=self.move_arm_home_client, operation_description=operation_description)
-        return request_error_message
 
     def request_tilt_ranges(self, table_heights_m):
         """Request tilt tables, queuing the heights until ROS discovers the service."""
@@ -529,6 +509,7 @@ class RobotClient:
                     plan_request = ludo_player.srv.MovePiecePlan.Request()
                     plan_request.reload_joint_calibration = self.reload_joint_calibration
                     plan_request.plan_id = uuid.uuid4().hex
+                    plan_request.start_from_home = False  # Manual calibration starts at the live robot position.
                     plan_request.piece_transfer_radius_multiplier = 0.5
                     plan_request.moves = [move_message]
                     if move_message.move_to_pickup_only:
@@ -536,11 +517,11 @@ class RobotClient:
                     print(f"sending service /move_piece_plan: pickup={pickup_position_m}, "
                           f"destination={move_arguments.get('destination_position_m')}, "
                           f"pieces={len(move_message.pieces)}", flush=True)
-                    request_error_message = self.submit_manual_task_plan(
+                    request_error_message = self.submit_move(
                         plan_request, "Move robot" if move_message.move_to_pickup_only else "Move piece",
                         service_client=self.piece_plan_client, operation_description=operation_description)
                     message = (self.last_operation_result.message if request_error_message else
-                               (operation_description + ": returning home…" if operation_description else "Returning home before the requested movement…"))
+                               (operation_description + ": planning…" if operation_description else "Planning complete robot movement…"))
             else:  # The planning request cannot be submitted yet.
                 message = f"{operation_description}: {request_error_message}" if operation_description else request_error_message
         else:  # ROS is unavailable; report the connection error.
@@ -548,7 +529,7 @@ class RobotClient:
                        if operation_description else self.ros_initialization_error)
         return message
 
-    def submit_piece_plan(self, move_messages, *, piece_transfer_radius_multiplier=0.5):
+    def submit_piece_plan(self, move_messages, *, start_from_home=True, piece_transfer_radius_multiplier=0.5):
         """Send one to four already-built PieceMove messages; return the planning future."""
         try:
             piece_transfer_radius_multiplier = float(piece_transfer_radius_multiplier)
@@ -572,6 +553,7 @@ class RobotClient:
         plan_request = ludo_player.srv.MovePiecePlan.Request()
         plan_request.reload_joint_calibration = self.reload_joint_calibration
         plan_request.plan_id = uuid.uuid4().hex
+        plan_request.start_from_home = start_from_home
         plan_request.piece_transfer_radius_multiplier = piece_transfer_radius_multiplier
         # Messages already contain ROS units. Submit them without rebuilding or converting.
         plan_request.moves = move_messages
@@ -652,7 +634,7 @@ class RobotClient:
         self.discard_plan(plan_future)
         self.piece_plan_futures = [pending for pending in self.piece_plan_futures if pending is not plan_future]
 
-    def build_dice_plan_request(self, pickup_position_m, *, move_to_pickup_only=False):
+    def build_dice_plan_request(self, pickup_position_m, *, move_to_pickup_only=False, start_from_home=False):
         import ludo_player.srv
 
         position = numpy.asarray(pickup_position_m, dtype=float)
@@ -661,12 +643,13 @@ class RobotClient:
         plan_request = ludo_player.srv.RollDicePlan.Request()
         plan_request.reload_joint_calibration = self.reload_joint_calibration
         plan_request.plan_id = uuid.uuid4().hex
+        plan_request.start_from_home = start_from_home
         plan_request.move_to_pickup_only = move_to_pickup_only
         plan_request.pickup_position.x, plan_request.pickup_position.y, plan_request.pickup_position.z = map(float, position)
         return plan_request
 
-    def submit_dice_plan(self, pickup_position_m):
-        """Plan a dice motion from home without executing it."""
+    def submit_dice_plan(self, pickup_position_m, *, start_from_home=True):
+        """Plan a dice motion from home or the live state without executing it."""
         motion_block_reason = self.motion_safety_block_reason()
         if motion_block_reason:
             raise RuntimeError(motion_block_reason)
@@ -674,7 +657,7 @@ class RobotClient:
             raise RuntimeError(self.ros_initialization_error)
         if not self.dice_plan_client.service_is_ready():
             raise RuntimeError("The dice planning service is unavailable.")
-        plan_request = self.build_dice_plan_request(pickup_position_m)
+        plan_request = self.build_dice_plan_request(pickup_position_m, start_from_home=start_from_home)
         print(f"sending service /roll_dice_plan: plan_id={plan_request.plan_id}, "
               f"pickup={list(pickup_position_m)} (world m)", flush=True)
         plan_future = self.dice_plan_client.call_async(plan_request)
@@ -699,9 +682,9 @@ class RobotClient:
                 else:  # The request is valid; submit it for planning.
                     if move_to_pickup_only:
                         self.pending_calibration_target_m = numpy.asarray(pickup_position_m, dtype=float).copy()
-                    request_error_message = self.submit_manual_task_plan(plan_request, "Move robot" if move_to_pickup_only else "Roll dice",
+                    request_error_message = self.submit_move(plan_request, "Move robot" if move_to_pickup_only else "Roll dice",
                                              service_client=self.dice_plan_client)
-                    message = request_error_message or "Returning home before the requested dice movement…"
+                    message = request_error_message or "Planning dice movement…"
             else:  # The dice planning request cannot be submitted yet.
                 message = request_error_message
         else:  # ROS is unavailable; report the connection error.
@@ -961,18 +944,7 @@ class RobotClient:
                 if self.pending_operation_client in (self.piece_plan_client, self.dice_plan_client):
                     self.discard_plan(completed_operation_future)
                 raise RuntimeError(self.motion_stop_reason or "Motion was stopped; submit a new request after reset.")
-            if operation_response.success and self.pending_manual_task_requests:
-                next_request, next_client = self.pending_manual_task_requests.pop(0)
-                request_error_message = self.request_error(next_client)
-                if has_value(request_error_message):
-                    raise RuntimeError(request_error_message)
-                request_error_message = self.submit_move(
-                    next_request, self.pending_operation_type, service_client=next_client,
-                    operation_description=self.pending_operation_description)
-                message = request_error_message or (
-                    "Setting the gripper opening before planning…" if next_client is self.move_gripper_client
-                    else "Planning the requested movement from home…")
-            elif operation_response.success and self.pending_operation_client in (self.piece_plan_client, self.dice_plan_client):
+            if operation_response.success and self.pending_operation_client in (self.piece_plan_client, self.dice_plan_client):
                 message = self.plan_finished(operation_response)
             else:  # Execution finished, or planning failed; publish the terminal operation result.
                 if operation_response.success and self.pending_operation_type in ("Move robot", "Offset"):

@@ -1,9 +1,6 @@
-# Reload joint_calibration.yaml before handling this request.
 bool reload_joint_calibration false
-# Execute a prepared dice motion once. No planning or fallback is performed.
 string plan_id
 ---
 bool success
 string message
-# Interpolated correction at the requested pickup XY after a successful pickup-only calibration move.
 float64[4] joint_offsets_radians

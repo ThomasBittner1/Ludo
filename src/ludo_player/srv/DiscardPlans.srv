@@ -1,7 +1,4 @@
-# Discard plans first; an optional reload requires idle motion and never delays preemption.
 bool reload_joint_calibration false
-# Discard ready plans and cancel queued or running planning by caller-generated ID.
-# Executing motions are unaffected. Repeated requests are harmless.
 string[] plan_ids
 ---
 bool success

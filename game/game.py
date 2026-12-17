@@ -800,7 +800,8 @@ class GameWindow(camera.board_window.BoardWindow):
                                             player=dice_plan.get("player"))
 
     def request_dice_plan(self, dice_position_m, *, planned_in_advance=False, player=None):
-        plan_future = self.sender.submit_dice_plan(dice_position_m)
+        plan_future = self.sender.submit_dice_plan(
+            dice_position_m, start_from_home=planned_in_advance)
         self.dice_roll_plan = {
             "plan_future": plan_future,
             "planned_in_advance": planned_in_advance,
@@ -1156,7 +1157,7 @@ class GameWindow(camera.board_window.BoardWindow):
                 f"Temporary piece collision radius: {piece_transfer_radius_multiplier:.0%} of full radius.")
             # Submission returns a future; its successful response contains the plan ID.
             piece_plan["plan_future"] = self.sender.submit_piece_plan(
-                move_messages,
+                move_messages, start_from_home=self.state is State.rolling_dice,
                 piece_transfer_radius_multiplier=piece_transfer_radius_multiplier)
             piece_plan["planning_deadline_timestamp"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
         else:  # A no-move outcome needs no ROS planning request.
@@ -1544,7 +1545,7 @@ class GameWindow(camera.board_window.BoardWindow):
             }
             try:
                 piece_batch.plan_future = self.sender.submit_piece_plan(
-                    piece_plan["move_messages"])
+                    piece_plan["move_messages"], start_from_home=False)
             except (OSError, ValueError, RuntimeError) as error:
                 self.defer_failed_piece_moves(-1, str(error))
             else:  # Wait for the complete batch before starting any physical movement.
