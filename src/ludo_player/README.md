@@ -387,11 +387,16 @@ the writable workspace file. Python reads the existing ROS parameter once to
 select that same canonical file before allowing edits; recorded-camera playback
 uses the workspace default.
 
-Before the first movement, execution preflight samples and converts every arm
-stage in the complete task or piece batch using
+Before the first movement, execution preflight converts every original arm
+trajectory waypoint in the complete task or piece batch using
 `motor_angles = nominal_angles + correction(FK(nominal_angles).xy)`. Conversion
-also checks motor limits and adjusts timing for velocity and acceleration
-limits; preflight discards the converted outputs. Each arm-stage executor then
+preserves the original waypoints and uses their existing velocities and
+accelerations as motor spline boundary conditions, without adding samples.
+Every waypoint, including each stage's start and end, receives its calibrated
+motor position; controller interpolation between waypoints may deviate from the
+nominal path. Conversion checks motor position, velocity, and acceleration limits
+at waypoints and along the controller splines, and slows the trajectory when
+needed. Preflight discards the converted outputs. Each arm-stage executor then
 converts its owned planned trajectory once and uses that motor trajectory for
 submission and execution checks against fresh raw arm-controller feedback.
 Runtime replanned approaches and direct arm moves follow the same conversion

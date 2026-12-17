@@ -3,10 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <limits>
 #include <shared_mutex>
 #include <stdexcept>
-#include <utility>
 #include <vector>
 
 #include <Eigen/LU>
@@ -18,9 +16,6 @@ namespace
 {
 constexpr double INVERSE_TOLERANCE_RADIANS = 1e-8;
 constexpr double DERIVATIVE_STEP_RADIANS = 1e-5;
-constexpr double MAX_SAMPLE_INTERVAL_SECONDS = 0.02;
-constexpr double MAX_RECONSTRUCTION_ERROR_RADIANS = 1e-4;
-constexpr std::size_t MAX_TRAJECTORY_POINTS = 100000;
 using JointVector = std::array<double, 4>;
 using Polynomial = std::vector<double>;
 
@@ -125,45 +120,6 @@ Polynomial trajectory_polynomial(const trajectory_msgs::msg::JointTrajectoryPoin
     return coefficients;
 }
 
-struct SampledJoints
-{
-    JointVector positions{};
-    JointVector velocities{};
-    JointVector accelerations{};
-};
-
-SampledJoints sample_nominal_trajectory(const trajectory_msgs::msg::JointTrajectory& trajectory,
-                                       const std::array<std::size_t, 4>& joint_indices, double timestamp_seconds)
-{
-    std::size_t end_index = 1;
-    while (end_index + 1 < trajectory.points.size() &&
-           rclcpp::Duration(trajectory.points[end_index].time_from_start).seconds() < timestamp_seconds)
-        ++end_index;
-    SampledJoints sample;
-    if (trajectory.points.size() == 1)
-    {
-        for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-            sample.positions[joint_index] = trajectory.points.front().positions[joint_indices[joint_index]];
-    }
-    else // Reconstruct the controller's linear, cubic, or quintic interpolation.
-    {
-        const auto& start = trajectory.points[end_index - 1];
-        const auto& end = trajectory.points[end_index];
-        const double start_seconds = rclcpp::Duration(start.time_from_start).seconds();
-        const double duration_seconds = rclcpp::Duration(end.time_from_start).seconds() - start_seconds;
-        const double fraction = std::clamp((timestamp_seconds - start_seconds) / duration_seconds, 0.0, 1.0);
-        for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-        {
-            const auto polynomial = trajectory_polynomial(start, end, joint_indices[joint_index], duration_seconds);
-            sample.positions[joint_index] = polynomial_value(polynomial, fraction);
-            sample.velocities[joint_index] = polynomial_value(polynomial_derivative(polynomial), fraction) / duration_seconds;
-            sample.accelerations[joint_index] =
-                polynomial_value(polynomial_derivative(polynomial_derivative(polynomial)), fraction) /
-                (duration_seconds * duration_seconds);
-        }
-    }
-    return sample;
-}
 }  // namespace
 
 JointCoordinateConverter::JointCoordinateConverter(const rclcpp::Node::SharedPtr& node,
@@ -421,131 +377,16 @@ trajectory_msgs::msg::JointTrajectory JointCoordinateConverter::convert_trajecto
     auto motor_trajectory = nominal_trajectory;
     if (enabled_ && !joint_calibration_map_.samples_.empty())
     {
-        std::vector<double> sample_times_seconds;
-        sample_times_seconds.push_back(rclcpp::Duration(nominal_trajectory.points.front().time_from_start).seconds());
-        for (std::size_t point_index = 1; point_index < nominal_trajectory.points.size(); ++point_index)
+        // Keep the planner's derivatives as motor spline boundary conditions.
+        for (auto& motor_point : motor_trajectory.points)
         {
-            const double start_seconds = rclcpp::Duration(nominal_trajectory.points[point_index - 1].time_from_start).seconds();
-            const double end_seconds = rclcpp::Duration(nominal_trajectory.points[point_index].time_from_start).seconds();
-            const std::size_t subdivisions = std::max<std::size_t>(1, static_cast<std::size_t>(
-                std::ceil((end_seconds - start_seconds) / MAX_SAMPLE_INTERVAL_SECONDS)));
-            if (sample_times_seconds.size() + subdivisions > MAX_TRAJECTORY_POINTS)
-                throw std::runtime_error("Calibrated arm trajectory would exceed the sampling limit.");
-            for (std::size_t subdivision = 1; subdivision <= subdivisions; ++subdivision)
-                sample_times_seconds.push_back(start_seconds + (end_seconds - start_seconds) *
-                                                static_cast<double>(subdivision) / static_cast<double>(subdivisions));
+            JointVector nominal_joint_radians;
+            for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
+                nominal_joint_radians[joint_index] = motor_point.positions[joint_indices[joint_index]];
+            const auto motor_joint_radians = apply_calibration_offsets_unlocked(nominal_joint_radians);
+            for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
+                motor_point.positions[joint_indices[joint_index]] = motor_joint_radians[joint_index];
         }
-        bool reconstructed_path_valid = false;
-        for (int refinement = 0; refinement < 9 && !reconstructed_path_valid; ++refinement)
-        {
-            motor_trajectory.points.clear();
-            std::vector<JointVector> mapped_positions;
-            for (double sample_seconds : sample_times_seconds)
-            {
-                const auto nominal_sample = sample_nominal_trajectory(nominal_trajectory, joint_indices, sample_seconds);
-                mapped_positions.push_back(apply_calibration_offsets_unlocked(nominal_sample.positions));
-                trajectory_msgs::msg::JointTrajectoryPoint point;
-                point.positions.resize(4);
-                point.velocities.resize(4);
-                point.accelerations.resize(4);
-                for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-                    point.positions[joint_indices[joint_index]] = mapped_positions.back()[joint_index];
-                point.time_from_start = rclcpp::Duration::from_seconds(sample_seconds);
-                motor_trajectory.points.push_back(std::move(point));
-            }
-            for (std::size_t sample_index = 0; sample_index < sample_times_seconds.size(); ++sample_index)
-            {
-                auto& point = motor_trajectory.points[sample_index];
-                if (sample_index > 0 && sample_index + 1 < sample_times_seconds.size())
-                {
-                    const double previous_interval = sample_times_seconds[sample_index] - sample_times_seconds[sample_index - 1];
-                    const double next_interval = sample_times_seconds[sample_index + 1] - sample_times_seconds[sample_index];
-                    for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-                    {
-                        const double previous_velocity = (mapped_positions[sample_index][joint_index] -
-                            mapped_positions[sample_index - 1][joint_index]) / previous_interval;
-                        const double next_velocity = (mapped_positions[sample_index + 1][joint_index] -
-                            mapped_positions[sample_index][joint_index]) / next_interval;
-                        point.velocities[joint_indices[joint_index]] =
-                            (next_interval * previous_velocity + previous_interval * next_velocity) /
-                            (previous_interval + next_interval);
-                        point.accelerations[joint_indices[joint_index]] =
-                            2.0 * (next_velocity - previous_velocity) / (previous_interval + next_interval);
-                    }
-                }
-                else // Preserve the original endpoint velocities through the calibration Jacobian.
-                {
-                    const auto nominal_sample = sample_nominal_trajectory(
-                        nominal_trajectory, joint_indices, sample_times_seconds[sample_index]);
-                    Eigen::Vector4d nominal_velocity;
-                    Eigen::Vector4d nominal_acceleration;
-                    for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-                    {
-                        nominal_velocity[joint_index] = nominal_sample.velocities[joint_index];
-                        nominal_acceleration[joint_index] = nominal_sample.accelerations[joint_index];
-                    }
-                    const auto jacobian = mapping_jacobian(nominal_sample.positions);
-                    const Eigen::Vector4d motor_velocity = jacobian * nominal_velocity;
-                    Eigen::Vector4d motor_acceleration = jacobian * nominal_acceleration;
-                    if (nominal_velocity.squaredNorm() > 1e-16)
-                    {
-                        auto earlier_joints = nominal_sample.positions;
-                        auto later_joints = nominal_sample.positions;
-                        constexpr double DIFFERENCE_SECONDS = 1e-3;
-                        for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-                        {
-                            earlier_joints[joint_index] -= DIFFERENCE_SECONDS * nominal_velocity[joint_index];
-                            later_joints[joint_index] += DIFFERENCE_SECONDS * nominal_velocity[joint_index];
-                        }
-                        const auto earlier_motor_joints = apply_calibration_offsets_unlocked(earlier_joints);
-                        const auto later_motor_joints = apply_calibration_offsets_unlocked(later_joints);
-                        for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-                            motor_acceleration[joint_index] += (later_motor_joints[joint_index] -
-                                2.0 * mapped_positions[sample_index][joint_index] + earlier_motor_joints[joint_index]) /
-                                (DIFFERENCE_SECONDS * DIFFERENCE_SECONDS);
-                    }
-                    for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-                    {
-                        point.velocities[joint_indices[joint_index]] = motor_velocity[joint_index];
-                        point.accelerations[joint_indices[joint_index]] = motor_acceleration[joint_index];
-                    }
-                }
-            }
-            reconstructed_path_valid = true;
-            std::vector<double> refined_sample_times_seconds{sample_times_seconds.front()};
-            for (std::size_t sample_index = 1; sample_index < sample_times_seconds.size(); ++sample_index)
-            {
-                const double start_seconds = sample_times_seconds[sample_index - 1];
-                const double duration_seconds = sample_times_seconds[sample_index] - start_seconds;
-                bool interval_valid = true;
-                for (double fraction : {0.25, 0.5, 0.75})
-                {
-                    const double sample_seconds = start_seconds + duration_seconds * fraction;
-                    const auto expected_nominal = sample_nominal_trajectory(nominal_trajectory, joint_indices, sample_seconds);
-                    JointVector interpolated_motor;
-                    for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-                        interpolated_motor[joint_index] = polynomial_value(trajectory_polynomial(
-                            motor_trajectory.points[sample_index - 1], motor_trajectory.points[sample_index],
-                            joint_indices[joint_index], duration_seconds), fraction);
-                    const auto reconstructed_nominal = motor_to_nominal(interpolated_motor,
-                                                                          expected_nominal.positions);
-                    for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-                        interval_valid = interval_valid && std::abs(reconstructed_nominal[joint_index] -
-                            expected_nominal.positions[joint_index]) <= MAX_RECONSTRUCTION_ERROR_RADIANS;
-                }
-                if (!interval_valid)
-                {
-                    reconstructed_path_valid = false;
-                    refined_sample_times_seconds.push_back(start_seconds + duration_seconds / 2.0);
-                }
-                refined_sample_times_seconds.push_back(sample_times_seconds[sample_index]);
-            }
-            if (refined_sample_times_seconds.size() > MAX_TRAJECTORY_POINTS)
-                throw std::runtime_error("Calibration path validation exceeded the trajectory sampling limit.");
-            sample_times_seconds = std::move(refined_sample_times_seconds);
-        }
-        if (!reconstructed_path_valid)
-            throw std::runtime_error("Corrected controller interpolation does not preserve the nominal arm path.");
     }
 
     double time_scaling = 1.0;
@@ -577,7 +418,7 @@ trajectory_msgs::msg::JointTrajectory JointCoordinateConverter::convert_trajecto
                 const double duration_seconds = rclcpp::Duration(point.time_from_start).seconds() -
                     rclcpp::Duration(previous_point.time_from_start).seconds();
                 if (!std::isfinite(duration_seconds) || duration_seconds <= 0.0)
-                    throw std::runtime_error("Corrected arm samples are too close to represent controller timestamps.");
+                    throw std::runtime_error("Corrected arm waypoints are too close to represent controller timestamps.");
                 const auto polynomial = trajectory_polynomial(previous_point, point,
                                                                joint_indices[joint_index], duration_seconds);
                 if (bounds.position_bounded_)
