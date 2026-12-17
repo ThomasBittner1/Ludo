@@ -204,7 +204,7 @@ std::array<double, 3> ArmJointCoordinateConverter::nominal_grasp_position(const 
     return {nominal_position_m.x(), nominal_position_m.y(), nominal_position_m.z()};
 }
 
-JointVector ArmJointCoordinateConverter::nominal_to_motor(const JointVector& nominal_joint_radians,
+JointVector ArmJointCoordinateConverter::apply_calibration_offsets(const JointVector& nominal_joint_radians,
                                                     const CalibrationSnapshot& calibration) const
 {
     require_finite_joints(nominal_joint_radians);
@@ -230,8 +230,8 @@ Eigen::Matrix4d ArmJointCoordinateConverter::mapping_jacobian(const JointVector&
         auto upper_joints = nominal_joint_radians;
         lower_joints[column] -= DERIVATIVE_STEP_RADIANS;
         upper_joints[column] += DERIVATIVE_STEP_RADIANS;
-        const auto lower_motor_joints = nominal_to_motor(lower_joints, calibration);
-        const auto upper_motor_joints = nominal_to_motor(upper_joints, calibration);
+        const auto lower_motor_joints = apply_calibration_offsets(lower_joints, calibration);
+        const auto upper_motor_joints = apply_calibration_offsets(upper_joints, calibration);
         for (std::size_t row = 0; row < 4; ++row)
             jacobian(row, column) =
                 (upper_motor_joints[row] - lower_motor_joints[row]) / (2.0 * DERIVATIVE_STEP_RADIANS);
@@ -251,7 +251,7 @@ JointVector ArmJointCoordinateConverter::motor_to_nominal(const JointVector& mot
         nominal_joint_radians = motor_joint_radians;
     for (int iteration = 0; iteration < 40 && !converged; ++iteration)
     {
-        const auto reconstructed_motor_joints = nominal_to_motor(nominal_joint_radians, calibration);
+        const auto reconstructed_motor_joints = apply_calibration_offsets(nominal_joint_radians, calibration);
         Eigen::Vector4d residual;
         for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
             residual[joint_index] = reconstructed_motor_joints[joint_index] - motor_joint_radians[joint_index];
@@ -268,7 +268,7 @@ JointVector ArmJointCoordinateConverter::motor_to_nominal(const JointVector& mot
                 auto candidate_joints = nominal_joint_radians;
                 for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
                     candidate_joints[joint_index] -= damping * correction[joint_index];
-                const auto candidate_motor_joints = nominal_to_motor(candidate_joints, calibration);
+                const auto candidate_motor_joints = apply_calibration_offsets(candidate_joints, calibration);
                 double candidate_error = 0.0;
                 for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
                     candidate_error = std::max(candidate_error,
@@ -281,7 +281,7 @@ JointVector ArmJointCoordinateConverter::motor_to_nominal(const JointVector& mot
                 throw std::runtime_error("Measured motor joints cannot be inverted through the current calibration.");
         }
     }
-    const auto reconstructed_motor_joints = nominal_to_motor(nominal_joint_radians, calibration);
+    const auto reconstructed_motor_joints = apply_calibration_offsets(nominal_joint_radians, calibration);
     for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
         if (std::abs(reconstructed_motor_joints[joint_index] - motor_joint_radians[joint_index]) > INVERSE_TOLERANCE_RADIANS)
             throw std::runtime_error("Joint-calibration inversion did not converge; nominal feedback was rejected.");
@@ -446,7 +446,7 @@ trajectory_msgs::msg::JointTrajectory ArmJointCoordinateConverter::convert_traje
             for (double sample_seconds : sample_times_seconds)
             {
                 const auto nominal_sample = sample_nominal_trajectory(nominal_trajectory, joint_indices, sample_seconds);
-                mapped_positions.push_back(nominal_to_motor(nominal_sample.positions, *calibration));
+                mapped_positions.push_back(apply_calibration_offsets(nominal_sample.positions, *calibration));
                 trajectory_msgs::msg::JointTrajectoryPoint point;
                 point.positions.resize(4);
                 point.velocities.resize(4);
@@ -500,8 +500,8 @@ trajectory_msgs::msg::JointTrajectory ArmJointCoordinateConverter::convert_traje
                             earlier_joints[joint_index] -= DIFFERENCE_SECONDS * nominal_velocity[joint_index];
                             later_joints[joint_index] += DIFFERENCE_SECONDS * nominal_velocity[joint_index];
                         }
-                        const auto earlier_motor_joints = nominal_to_motor(earlier_joints, *calibration);
-                        const auto later_motor_joints = nominal_to_motor(later_joints, *calibration);
+                        const auto earlier_motor_joints = apply_calibration_offsets(earlier_joints, *calibration);
+                        const auto later_motor_joints = apply_calibration_offsets(later_joints, *calibration);
                         for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
                             motor_acceleration[joint_index] += (later_motor_joints[joint_index] -
                                 2.0 * mapped_positions[sample_index][joint_index] + earlier_motor_joints[joint_index]) /

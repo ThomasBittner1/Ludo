@@ -28,7 +28,7 @@ public:
                            JointCalibration& calibration, bool enabled);
 
     std::shared_ptr<const CalibrationSnapshot> snapshot() const;
-    std::array<double, 4> nominal_to_motor(const std::array<double, 4>& nominal_joint_radians,
+    std::array<double, 4> apply_calibration_offsets(const std::array<double, 4>& nominal_joint_radians,
                                           const CalibrationSnapshot& calibration) const;
     std::array<double, 4> motor_to_nominal(const std::array<double, 4>& motor_joint_radians,
                                           const CalibrationSnapshot& calibration,
