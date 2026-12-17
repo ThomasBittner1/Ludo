@@ -21,7 +21,7 @@
 #include <ludo_player/srv/move_piece_plan.hpp>
 #include <ludo_player/srv/move_piece_execute.hpp>
 #include <ludo_player/srv/discard_plans.hpp>
-#include <ludo_player/srv/roll_dice.hpp>
+#include <ludo_player/srv/roll_dice_execute.hpp>
 #include <ludo_player/srv/roll_dice_plan.hpp>
 #include <ludo_player/srv/move_arm_simple.hpp>
 #include <ludo_player/srv/move_arm_home.hpp>
@@ -47,7 +47,7 @@ public:
     srv::MovePiecePlan::Response move_piece_plan(const srv::MovePiecePlan::Request& request);
     srv::MovePieceExecute::Response move_piece_execute(const srv::MovePieceExecute::Request& request);
     srv::DiscardPlans::Response discard_plans(const srv::DiscardPlans::Request& request);
-    srv::RollDice::Response roll_dice(const srv::RollDice::Request& request);
+    srv::RollDiceExecute::Response roll_dice_execute(const srv::RollDiceExecute::Request& request);
     srv::RollDicePlan::Response roll_dice_plan(const srv::RollDicePlan::Request& request);
     srv::MoveArmSimple::Response move_arm_simple(const srv::MoveArmSimple::Request& request);
     srv::MoveArmHome::Response move_arm_home(const srv::MoveArmHome::Request& request);
@@ -56,7 +56,7 @@ public:
 
 private:
     struct MotionTask;
-    void set_planning_start(planning_scene::PlanningScene& planning_scene, bool start_from_home,
+    void set_planning_start(planning_scene::PlanningScene& planning_scene, bool use_home_start_state,
                             const std::string& expected_gripper_pose);
     // These helpers require plan_state_mutex_.
     void require_plan_active(const std::string& plan_id) const;

@@ -1,7 +1,7 @@
 bool reload_joint_calibration false
 geometry_msgs/Point pickup_position
 bool move_to_pickup_only
-bool start_from_home
+bool use_home_start_state true # Calibration tools set false to use the measured state.
 string plan_id
 ---
 bool success

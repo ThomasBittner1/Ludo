@@ -509,7 +509,7 @@ class RobotClient:
                     plan_request = ludo_player.srv.MovePiecePlan.Request()
                     plan_request.reload_joint_calibration = self.reload_joint_calibration
                     plan_request.plan_id = uuid.uuid4().hex
-                    plan_request.start_from_home = False  # Manual calibration starts at the live robot position.
+                    plan_request.use_home_start_state = False  # Manual calibration starts at the live robot position.
                     plan_request.piece_transfer_radius_multiplier = 0.5
                     plan_request.moves = [move_message]
                     if move_message.move_to_pickup_only:
@@ -529,7 +529,7 @@ class RobotClient:
                        if operation_description else self.ros_initialization_error)
         return message
 
-    def submit_piece_plan(self, move_messages, *, start_from_home=True, piece_transfer_radius_multiplier=0.5):
+    def submit_piece_plan(self, move_messages, *, use_home_start_state=True, piece_transfer_radius_multiplier=0.5):
         """Send one to four already-built PieceMove messages; return the planning future."""
         try:
             piece_transfer_radius_multiplier = float(piece_transfer_radius_multiplier)
@@ -553,7 +553,7 @@ class RobotClient:
         plan_request = ludo_player.srv.MovePiecePlan.Request()
         plan_request.reload_joint_calibration = self.reload_joint_calibration
         plan_request.plan_id = uuid.uuid4().hex
-        plan_request.start_from_home = start_from_home
+        plan_request.use_home_start_state = use_home_start_state
         plan_request.piece_transfer_radius_multiplier = piece_transfer_radius_multiplier
         # Messages already contain ROS units. Submit them without rebuilding or converting.
         plan_request.moves = move_messages
@@ -634,7 +634,7 @@ class RobotClient:
         self.discard_plan(plan_future)
         self.piece_plan_futures = [pending for pending in self.piece_plan_futures if pending is not plan_future]
 
-    def build_dice_plan_request(self, pickup_position_m, *, move_to_pickup_only=False, start_from_home=False):
+    def build_dice_plan_request(self, pickup_position_m, *, move_to_pickup_only=False, use_home_start_state=False):
         import ludo_player.srv
 
         position = numpy.asarray(pickup_position_m, dtype=float)
@@ -643,12 +643,12 @@ class RobotClient:
         plan_request = ludo_player.srv.RollDicePlan.Request()
         plan_request.reload_joint_calibration = self.reload_joint_calibration
         plan_request.plan_id = uuid.uuid4().hex
-        plan_request.start_from_home = start_from_home
+        plan_request.use_home_start_state = use_home_start_state
         plan_request.move_to_pickup_only = move_to_pickup_only
         plan_request.pickup_position.x, plan_request.pickup_position.y, plan_request.pickup_position.z = map(float, position)
         return plan_request
 
-    def submit_dice_plan(self, pickup_position_m, *, start_from_home=True):
+    def submit_dice_plan(self, pickup_position_m, *, use_home_start_state=True):
         """Plan a dice motion from home or the live state without executing it."""
         motion_block_reason = self.motion_safety_block_reason()
         if motion_block_reason:
@@ -657,7 +657,7 @@ class RobotClient:
             raise RuntimeError(self.ros_initialization_error)
         if not self.dice_plan_client.service_is_ready():
             raise RuntimeError("The dice planning service is unavailable.")
-        plan_request = self.build_dice_plan_request(pickup_position_m, start_from_home=start_from_home)
+        plan_request = self.build_dice_plan_request(pickup_position_m, use_home_start_state=use_home_start_state)
         print(f"sending service /roll_dice_plan: plan_id={plan_request.plan_id}, "
               f"pickup={list(pickup_position_m)} (world m)", flush=True)
         plan_future = self.dice_plan_client.call_async(plan_request)
@@ -699,13 +699,13 @@ class RobotClient:
             import ludo_player.srv
 
             if has_no_value(self.dice_execute_client):
-                self.dice_execute_client = self.node.create_client(ludo_player.srv.RollDice, "/roll_dice")
+                self.dice_execute_client = self.node.create_client(ludo_player.srv.RollDiceExecute, "/roll_dice_execute")
             request_error_message = self.request_error(self.dice_execute_client)
             if not request_error_message:
-                request = ludo_player.srv.RollDice.Request()
+                request = ludo_player.srv.RollDiceExecute.Request()
                 request.reload_joint_calibration = self.reload_joint_calibration
                 request.plan_id = plan_id
-                print(f"sending service /roll_dice: plan_id={plan_id}", flush=True)
+                print(f"sending service /roll_dice_execute: plan_id={plan_id}", flush=True)
                 request_error_message = self.submit_move(
                     request, operation_type, service_client=self.dice_execute_client,
                     operation_description=operation_description)

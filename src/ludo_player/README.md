@@ -409,7 +409,7 @@ remains immediate. Safety stop/reset keep their standard ROS interfaces.
 Changing or reloading calibration does not invalidate prepared plans. Normal
 start-state and motor-limit checks still apply. Camera overlays read sample
 positions and triangle or segment edges directly from the local YAML and update
-when the file changes. Successful pickup-only `MovePieceExecute` and `RollDice`
+when the file changes. Successful pickup-only `MovePieceExecute` and `RollDiceExecute`
 responses, and successful `MoveArmSimple` responses, return
 `joint_offsets_radians` interpolated by C++ at the requested nominal target.
 Calibration controls display these offsets as soon as the movement succeeds.
@@ -434,9 +434,10 @@ motor-space `default_joint_positions`, leaving the gripper at its last release o
 The explicit Home command also moves only the arm. Pickup-only calibration moves
 stop at the requested pickup pose.
 
-Game lookahead planning uses `start_from_home=true`: piece plans start with the
-30 mm opening left by dice release, and dice plans with the 14 mm opening left by
-piece release. Every outcome uses the same board observation. Immediate game plans
+Planning services default `use_home_start_state` to `true`. Game lookahead uses
+that home state: piece plans start with the 30 mm opening left by dice release,
+and dice plans with the 14 mm opening left by piece release. Every outcome uses
+the same board observation. Immediate game plans
 (including the first roll and use-current-dice) and manual calibration use the live
 arm and gripper state instead. Execution checks the arm against the plan's
 expected start. If the gripper opening differs from the preplanned approach,
@@ -569,7 +570,7 @@ calibration still matches the plan. Piece observations are verified by the game.
 | `/move_piece_plan` | Prepare a complete piece move sequence. |
 | `/move_piece_execute` | Execute one prepared piece plan. |
 | `/roll_dice_plan` | Prepare a full dice roll or pickup-only motion. |
-| `/roll_dice` | Execute one prepared dice plan using only `plan_id`. |
+| `/roll_dice_execute` | Execute one prepared dice plan using only `plan_id`. |
 | `/discard_plans` | Discard ready plans and cancel queued or running planning by ID. |
 
 Python generates a fresh UUID for every planning request. The server requires

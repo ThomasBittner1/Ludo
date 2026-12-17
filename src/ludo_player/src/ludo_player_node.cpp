@@ -56,12 +56,12 @@ int main(int argc, char** argv)
                 std::shared_ptr<ludo_player::srv::MovePiecePlan::Response> response)
             {
                 std::unique_lock<std::mutex> motion_lock(motion_mutex, std::defer_lock);
-                if (!request->start_from_home || request->reload_joint_calibration)
+                if (!request->use_home_start_state || request->reload_joint_calibration)
                     motion_lock.lock();
                 const auto planning_start_timestamp = std::chrono::steady_clock::now();
                 try
                 {
-                    if (!request->start_from_home)
+                    if (!request->use_home_start_state)
                         planning_scene.restore_collisions();
                     if (request->reload_joint_calibration)
                         robot_motion.reload_joint_calibration();
@@ -130,7 +130,7 @@ int main(int argc, char** argv)
                 std::shared_ptr<ludo_player::srv::RollDicePlan::Response> response)
             {
                 std::unique_lock<std::mutex> motion_lock(motion_mutex, std::defer_lock);
-                if (!request->start_from_home || request->reload_joint_calibration)
+                if (!request->use_home_start_state || request->reload_joint_calibration)
                     motion_lock.lock();
                 const auto planning_start_timestamp = std::chrono::steady_clock::now();
                 try
@@ -152,17 +152,17 @@ int main(int argc, char** argv)
                 response->message = planning_message.str();
             },
             rclcpp::ServicesQoS(), planning_callback_group);
-        auto dice_execute_service = node->create_service<ludo_player::srv::RollDice>(
-            "roll_dice",
-            [&](const std::shared_ptr<ludo_player::srv::RollDice::Request> request,
-                std::shared_ptr<ludo_player::srv::RollDice::Response> response)
+        auto dice_execute_service = node->create_service<ludo_player::srv::RollDiceExecute>(
+            "roll_dice_execute",
+            [&](const std::shared_ptr<ludo_player::srv::RollDiceExecute::Request> request,
+                std::shared_ptr<ludo_player::srv::RollDiceExecute::Response> response)
             {
                 std::lock_guard<std::mutex> motion_lock(motion_mutex);
                 try
                 {
                     if (request->reload_joint_calibration)
                         robot_motion.reload_joint_calibration();
-                    *response = robot_motion.roll_dice(*request);
+                    *response = robot_motion.roll_dice_execute(*request);
                 }
                 catch (const std::exception& error)
                 {
@@ -237,7 +237,7 @@ int main(int argc, char** argv)
             rclcpp::ServicesQoS(), motion_callback_group);
         RCLCPP_INFO(
             node->get_logger(),
-            "Ready: /move_piece_plan, /discard_plans, /move_piece_execute, /roll_dice_plan, /roll_dice, /move_arm_simple, /move_arm_home, /get_tilt_range_tables and /move_gripper.");
+            "Ready: /move_piece_plan, /discard_plans, /move_piece_execute, /roll_dice_plan, /roll_dice_execute, /move_arm_simple, /move_arm_home, /get_tilt_range_tables and /move_gripper.");
         rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 4);
         executor.add_node(node);
         executor.spin();

@@ -273,11 +273,11 @@ void RobotMotion::move_gripper_to_joint_position(double gripper_joint_position_m
     }
 }
 
-void RobotMotion::set_planning_start(planning_scene::PlanningScene& planning_scene, bool start_from_home,
+void RobotMotion::set_planning_start(planning_scene::PlanningScene& planning_scene, bool use_home_start_state,
                                      const std::string& expected_gripper_pose)
 {
     auto& planning_start_state = planning_scene.getCurrentStateNonConst();
-    if (start_from_home)
+    if (use_home_start_state)
     {
         if (motor_home_joint_radians_.empty())
             throw std::runtime_error("The home joint positions are not configured.");
@@ -387,7 +387,7 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     }
     std::vector<std::shared_ptr<MotionTask>> motion_tasks;
     auto initial_planning_scene = scene_.environment_scene(arm_interface_.getRobotModel());
-    set_planning_start(*initial_planning_scene, request.start_from_home, "open_dice");
+    set_planning_start(*initial_planning_scene, request.use_home_start_state, "open_dice");
     planning_scene::PlanningSceneConstPtr planning_scene_before_move = initial_planning_scene;
     for (const auto& move : request.moves)
     {
@@ -1050,7 +1050,7 @@ srv::RollDicePlan::Response RobotMotion::roll_dice_plan(const srv::RollDicePlan:
     }
     geometry_msgs::msg::Point release_position_m;
     auto initial_planning_scene = scene_.dice_scene(arm_interface_.getRobotModel(), release_position_m);
-    set_planning_start(*initial_planning_scene, request.start_from_home, "release_piece");
+    set_planning_start(*initial_planning_scene, request.use_home_start_state, "release_piece");
     std::vector<std::shared_ptr<MotionTask>> motion_tasks;
     motion_tasks.push_back(prepare_dice_task(request, initial_planning_scene, release_position_m, plan_id));
     std::lock_guard<std::mutex> lock(plan_state_mutex_);
@@ -1063,7 +1063,7 @@ srv::RollDicePlan::Response RobotMotion::roll_dice_plan(const srv::RollDicePlan:
     return response;
 }
 
-srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& request)
+srv::RollDiceExecute::Response RobotMotion::roll_dice_execute(const srv::RollDiceExecute::Request& request)
 {
     MotionSafety::MotionScope monitored_motion(motion_safety_);
     std::vector<std::shared_ptr<MotionTask>> motion_tasks;
@@ -1108,7 +1108,7 @@ srv::RollDice::Response RobotMotion::roll_dice(const srv::RollDice::Request& req
         }
         throw;
     }
-    srv::RollDice::Response response;
+    srv::RollDiceExecute::Response response;
     if (const auto& calibration_target_position_m = motion.calibration_target_position_m)
         response.joint_offsets_radians = joint_calibration_.snapshot()->interpolate(
             {calibration_target_position_m->x, calibration_target_position_m->y});
