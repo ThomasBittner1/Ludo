@@ -41,7 +41,7 @@ private:
     std::array<double, 4> motor_to_nominal(const std::array<double, 4>& motor_joint_radians,
                                         const std::optional<std::array<double, 4>>& nominal_seed = std::nullopt) const;
     Eigen::Matrix4d mapping_jacobian(const std::array<double, 4>& nominal_joint_radians) const;
-    void receive_feedback(const sensor_msgs::msg::JointState& motor_joint_state);
+    void convert_and_publish_nominal_joint_state(const sensor_msgs::msg::JointState& motor_joint_state);
 
     rclcpp::Node::SharedPtr node_;
     moveit::core::RobotModelConstPtr robot_model_;

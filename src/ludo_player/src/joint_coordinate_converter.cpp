@@ -141,7 +141,7 @@ JointCoordinateConverter::JointCoordinateConverter(const rclcpp::Node::SharedPtr
     options.callback_group = feedback_callback_group_;
     motor_joint_state_subscription_ = node_->create_subscription<sensor_msgs::msg::JointState>(
         "/hardware/joint_states", rclcpp::SensorDataQoS().keep_last(1),
-        [this](const sensor_msgs::msg::JointState& message) { receive_feedback(message); }, options);
+        [this](const sensor_msgs::msg::JointState& message) { convert_and_publish_nominal_joint_state(message); }, options);
 }
 
 std::array<double, 3> JointCoordinateConverter::nominal_grasp_position(const JointVector& nominal_joint_radians) const
@@ -266,7 +266,7 @@ std::map<std::string, double> JointCoordinateConverter::nominal_home(
     return nominal_home_joint_radians;
 }
 
-void JointCoordinateConverter::receive_feedback(const sensor_msgs::msg::JointState& motor_joint_state)
+void JointCoordinateConverter::convert_and_publish_nominal_joint_state(const sensor_msgs::msg::JointState& motor_joint_state)
 {
     try
     {
