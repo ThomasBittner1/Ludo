@@ -356,7 +356,8 @@ class GameWindow(camera.board_window.BoardWindow):
     def start_dice_roll_image_recording(self):
         recorder = monitoring.source_video.TrainingImageRecorder(
             monitoring.recording_paths.CLEAR_BOARD_IMAGES_DIRECTORY, time.monotonic(), self.source.capture, self,
-            camera_name="board", activity_description="dice rolling", crop_snapshot_provider=self.frame_crop.snapshot)
+            camera_name="board", activity_description="dice rolling",
+            crop_snapshot_provider=self.frame_crop.snapshot, maximum_duration_seconds=1.0)
         self.dice_roll_image_recorder = recorder
         self.source_recorders.append(recorder)
         recorder.message.connect(self.append_service_message)
@@ -381,7 +382,7 @@ class GameWindow(camera.board_window.BoardWindow):
         recorder = monitoring.source_video.TrainingImageRecorder(
             monitoring.recording_paths.CLEAR_DICE_IMAGES_DIRECTORY, time.monotonic(), self.dice_window.source.capture, self,
             camera_name="dice", activity_description="piece movement",
-            crop_snapshot_provider=self.dice_window.frame_crop.snapshot, maximum_duration_seconds=3.0)
+            crop_snapshot_provider=self.dice_window.frame_crop.snapshot, maximum_duration_seconds=1.0)
         self.piece_move_image_recorder = recorder
         self.source_recorders.append(recorder)
         recorder.message.connect(self.append_service_message)
@@ -407,9 +408,7 @@ class GameWindow(camera.board_window.BoardWindow):
             snapshot_frame = self.dice_window.dice_detector.crop_dice_image()
             if has_value(snapshot_frame):
                 image_writer = monitoring.source_video.DiceCheckImageWriter(
-                    monitoring.recording_paths.DICE_CHECKS_DIRECTORY, snapshot_frame, dice_value, self,
-                    checked_camera_frame=self.dice_window.dice_detector.frame,
-                    crop_geometry=self.dice_window.frame_crop.snapshot())
+                    monitoring.recording_paths.DICE_CHECKS_DIRECTORY, snapshot_frame, dice_value, self)
                 self.source_recorders.append(image_writer)
                 image_writer.message.connect(self.append_service_message)
                 image_writer.failed.connect(self.append_service_message)

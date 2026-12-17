@@ -1,5 +1,3 @@
 
 
-The MoveGripper service is just for some actions in the calibration tools, right?
-Maybe we could get rid of it? It wouldn't affect game.py stuff, right?
 
