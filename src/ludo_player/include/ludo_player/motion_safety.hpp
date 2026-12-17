@@ -53,6 +53,8 @@ public:
     void begin_goal_submission();
     void end_goal_submission();
     void require_motion_allowed() const;
+    // Fresh raw controller positions in joint1..joint4 order, or no value if unavailable.
+    std::optional<std::array<double, 4>> arm_motor_joint_radians() const;
     std::uint64_t stop_generation() const;
     void trigger_stop(const std::string& reason);
 

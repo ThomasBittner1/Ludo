@@ -16,7 +16,6 @@
 #include <stdexcept>
 #include <utility>
 #include <angles/angles.h>
-#include <moveit/robot_state/conversions.hpp>
 #include <moveit/task_constructor/container.h>
 #include <moveit/task_constructor/solvers/joint_interpolation.h>
 #include <moveit/task_constructor/solvers/pipeline_planner.h>
@@ -176,17 +175,24 @@ double dice_transfer_rotation(const mtc::SolutionBase& solution, const mtc::Stag
     return total_joint1_travel_radians;
 }
 
-void require_arm_start_state(const moveit::core::RobotState& actual_robot_state,
-                             const moveit::core::RobotState& planned_start_state, double angular_tolerance_radians)
-{
-    for (const auto* joint : planned_start_state.getRobotModel()->getJointModelGroup("arm")->getActiveJointModels())
-    {
-        if (joint->distance(actual_robot_state.getJointPositions(joint),
-                            planned_start_state.getJointPositions(joint)) > angular_tolerance_radians)
-            throw std::runtime_error("Robot moved since planning; prepare the motion again.");
-    }
-}
 }  // namespace
+
+void RobotMotion::require_planned_motor_start_state(const moveit::core::RobotState& planned_start_state) const
+{
+    const auto actual_motor_joint_radians = motion_safety_.arm_motor_joint_radians();
+    if (!actual_motor_joint_radians)
+        throw std::runtime_error("Fresh arm motor feedback is unavailable.");
+    const auto planned_motor_joint_radians = arm_joint_coordinate_converter_->apply_calibration_offsets(
+        {planned_start_state.getVariablePosition("joint1"), planned_start_state.getVariablePosition("joint2"),
+         planned_start_state.getVariablePosition("joint3"), planned_start_state.getVariablePosition("joint4")},
+        *arm_joint_coordinate_converter_->snapshot());
+    const double start_tolerance_radians = node_->get_parameter_or<double>(
+        "trajectory_execution.allowed_start_tolerance", angles::from_degrees(5.0));
+    for (std::size_t joint_index = 0; joint_index < planned_motor_joint_radians.size(); ++joint_index)
+        if (std::abs((*actual_motor_joint_radians)[joint_index] - planned_motor_joint_radians[joint_index]) >
+            start_tolerance_radians)
+            throw std::runtime_error("Robot moved since planning; prepare the motion again.");
+}
 
 void RobotMotion::initialize_gripper_poses()
 {
@@ -772,40 +778,6 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
             if (is_piece_transfer)
                 scene_.show_piece_transfer_workspace(subtrajectory_solution->creator()->properties()
                     .get<moveit_msgs::msg::Constraints>("path_constraints"));
-            if (subtrajectory_solution->creator()->name() == "Lower to dice" ||
-                subtrajectory_solution->creator()->name() == "Lower to pickup")
-            {
-                const auto& stage_name = subtrajectory_solution->creator()->name();
-                // Allow settling during opening, then require the precise approach pose before lowering.
-                double arm_settling_tolerance_degrees = 1.0;
-                if (stage_name == "Lower to pickup")
-                    arm_settling_tolerance_degrees = 0.5;
-                const double arm_settling_tolerance_radians = angles::from_degrees(arm_settling_tolerance_degrees);
-                const auto& arm_joints = trajectory->getGroup()->getActiveJointModels();
-                const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-                while (true)
-                {
-                    motion_safety_.require_motion_allowed();
-                    const auto actual_state = arm_interface_.getCurrentState(0.1);
-                    if (actual_state && std::all_of(arm_joints.begin(), arm_joints.end(), [&](const auto* joint)
-                        {
-                            return joint->distance(actual_state->getJointPositions(joint),
-                                                   trajectory->getFirstWayPoint().getJointPositions(joint))
-                                   <= arm_settling_tolerance_radians;
-                        }))
-                        break;
-                    if (std::chrono::steady_clock::now() >= settling_deadline_timestamp)
-                    {
-                        std::ostringstream settling_error_message;
-                        settling_error_message << stage_name << ": arm did not settle within "
-                                               << arm_settling_tolerance_degrees
-                                               << " degrees of the approach target within 10 seconds.";
-                        throw std::runtime_error(settling_error_message.str());
-                    }
-                    if (!rclcpp::sleep_for(std::chrono::milliseconds(20)))
-                        throw std::runtime_error(stage_name + ": interrupted while waiting for the arm to settle.");
-                }
-            }
             const auto arm_scaling_entry = motion.arm_motion_scaling_by_stage.find(subtrajectory_solution->creator());
             bool replan_approach = false;
             if (subtrajectory_solution->creator() == motion.approach_stage)
@@ -827,10 +799,9 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
             }
             else // Reuse the prepared arm path when its gripper geometry still matches.
             {
-                moveit::planning_interface::MoveGroupInterface::Plan trajectory_plan;
-                moveit::core::robotStateToRobotStateMsg(trajectory->getFirstWayPoint(), trajectory_plan.start_state);
-                trajectory->getRobotTrajectoryMsg(trajectory_plan.trajectory);
-                execute_arm_trajectory(trajectory_plan.trajectory.joint_trajectory,
+                moveit_msgs::msg::RobotTrajectory arm_trajectory;
+                trajectory->getRobotTrajectoryMsg(arm_trajectory);
+                execute_arm_trajectory(std::move(arm_trajectory.joint_trajectory),
                                        subtrajectory_solution->creator()->name(),
                                        motion.precise_arm_stages.count(subtrajectory_solution->creator()),
                                        arm_scaling_entry->second.first, arm_scaling_entry->second.second);
@@ -871,12 +842,7 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
         {
             try
             {
-                const auto current_robot_state = arm_interface_.getCurrentState(2.0);
-                if (!current_robot_state)
-                    throw std::runtime_error("Current robot state is unavailable.");
-                require_arm_start_state(*current_robot_state, motion->initial_planning_scene->getCurrentState(),
-                                    node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance",
-                                                                    angles::from_degrees(5.0)));
+                require_planned_motor_start_state(motion->initial_planning_scene->getCurrentState());
                 moveit_msgs::msg::PlanningScene initial_scene_message;
                 motion->initial_planning_scene->getPlanningSceneMsg(initial_scene_message);
                 scene_.apply_task_scene(initial_scene_message, motion->collision_matrix_to_restore);
@@ -1078,12 +1044,7 @@ srv::RollDiceExecute::Response RobotMotion::roll_dice_execute(const srv::RollDic
     const MotionTask& dice_motion_task = *motion_tasks.front();
     preflight_steps(*dice_motion_task.task.solutions().front(), dice_motion_task);
     scene_.require_dice_geometry(*dice_motion_task.initial_planning_scene);
-    const auto current_robot_state = arm_interface_.getCurrentState(2.0);
-    if (!current_robot_state)
-        throw std::runtime_error("Current robot state is unavailable.");
-    require_arm_start_state(
-        *current_robot_state, dice_motion_task.initial_planning_scene->getCurrentState(),
-        node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", angles::from_degrees(5.0)));
+    require_planned_motor_start_state(dice_motion_task.initial_planning_scene->getCurrentState());
     moveit_msgs::msg::PlanningScene collision_restore_scene_diff;
     collision_restore_scene_diff.is_diff = true;
     collision_restore_scene_diff.robot_state.is_diff = true;

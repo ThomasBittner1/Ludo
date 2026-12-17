@@ -58,6 +58,7 @@ private:
     struct MotionTask;
     void set_planning_start(planning_scene::PlanningScene& planning_scene, bool use_home_start_state,
                             const std::string& expected_gripper_pose);
+    void require_planned_motor_start_state(const moveit::core::RobotState& planned_start_state) const;
     // These helpers require plan_state_mutex_.
     void require_plan_active(const std::string& plan_id) const;
     void plan_task(const std::shared_ptr<MotionTask>& motion_task, const std::string& plan_id);
@@ -94,7 +95,7 @@ private:
     void move_arm(const std::map<std::string, double>& target_joint_radians, const std::string& stage_name,
                   double velocity_scaling, double acceleration_scaling, bool require_precise_goal = false);
     void move_gripper_to_joint_position(double gripper_joint_position_m, bool require_reached_goal = true);
-    void execute_arm_trajectory(const trajectory_msgs::msg::JointTrajectory& arm_trajectory,
+    void execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory arm_trajectory,
                                 const std::string& stage_name, bool require_precise_goal,
                                 double velocity_scaling = 1.0, double acceleration_scaling = 1.0);
     void move_gripper_gradually(double start_joint_position_m, double target_joint_position_m, double motion_scaling);

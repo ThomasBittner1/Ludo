@@ -387,16 +387,16 @@ the writable workspace file. Python reads the existing ROS parameter once to
 select that same canonical file before allowing edits; recorded-camera playback
 uses the workspace default.
 
-At execution entry, after any requested calibration reload,
-`prepare_motor_trajectories(MotionTask&)` samples and converts the selected
-solution's arm trajectories using
+Before the first movement, execution preflight samples and converts every arm
+stage in the complete task or piece batch using
 `motor_angles = nominal_angles + correction(FK(nominal_angles).xy)`. Conversion
 also checks motor limits and adjusts timing for velocity and acceleration
-limits. The task retains these motor trajectories for execution, while its
-nominal MTC solution remains unchanged for checks. Every task in a piece batch
-is prepared before the first movement. Runtime replanned approaches and direct
-arm moves convert and validate each newly produced trajectory once before
-submission. Raw motor feedback on `/hardware/joint_states` is inverted through the
+limits; preflight discards the converted outputs. Each arm-stage executor then
+converts its owned planned trajectory once and uses that motor trajectory for
+submission and execution checks against fresh raw arm-controller feedback.
+Runtime replanned approaches and direct arm moves follow the same conversion
+path. MTC solutions and planning scenes remain nominal for planning and
+replanning. Raw motor feedback on `/hardware/joint_states` is inverted through the
 same map and published as nominal `/joint_states` for MoveIt and RViz. Gripper
 positions pass through unchanged. Current telemetry, emergency cancellation,
 and motor hold commands remain in raw motor coordinates.
@@ -516,6 +516,8 @@ Piece pickup lowering requires 0.5-degree completion. Piece placement, dice pick
 and release, and manual calibration moves require 1-degree completion through a
 per-goal controller override. Set
 `require_precise_goal=true` when adding an arm stage that needs that accuracy.
+The additional precise-goal check compares the calibrated motor target against
+fresh raw arm-controller feedback.
 Stopped-velocity checks and the goal grace period are unchanged. Gripper
 stages command their target opening independently of the preplanned start;
 slow release starts from the measured gripper position.
@@ -523,7 +525,7 @@ slow release starts from the measured gripper position.
 Dice and piece pickup approaches use the loose 5-degree completion tolerance so the arm can
 continue settling while the gripper gradually opens. Opening uses 0.2 scaling
 (about 2 seconds for a 14-to-30 mm gap change, or the reverse). Before lowering to a pickup, execution
-checks every arm joint against the planned approach pose within 0.5 degrees for
+checks every raw motor joint against the calibrated approach target within 0.5 degrees for
 pieces or 1 degree for dice, polling
 for up to 10 seconds and stopping if it does not settle. Lowering completes within
 0.5 degrees for pieces or 1 degree for dice.

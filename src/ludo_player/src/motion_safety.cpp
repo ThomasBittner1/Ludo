@@ -154,6 +154,26 @@ void MotionSafety::require_motion_allowed() const
     require_motion_allowed_locked();
 }
 
+std::optional<std::array<double, 4>> MotionSafety::arm_motor_joint_radians() const
+{
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    std::optional<std::array<double, 4>> observed_motor_joint_radians;
+    const auto observation_timestamp = SteadyClock::now();
+    if (std::all_of(joint_feedback_.begin(), joint_feedback_.begin() + 4,
+                   [this, observation_timestamp](const JointFeedback& joint_feedback)
+                   {
+                       return joint_feedback.is_valid &&
+                              std::chrono::duration<double>(observation_timestamp - joint_feedback.measurement_timestamp)
+                                      .count() <= feedback_timeout_seconds_;
+                   }))
+    {
+        observed_motor_joint_radians.emplace();
+        for (std::size_t joint_index = 0; joint_index < observed_motor_joint_radians->size(); ++joint_index)
+            (*observed_motor_joint_radians)[joint_index] = joint_feedback_[joint_index].joint_position;
+    }
+    return observed_motor_joint_radians;
+}
+
 std::uint64_t MotionSafety::stop_generation() const
 {
     std::lock_guard<std::mutex> lock(state_mutex_);
