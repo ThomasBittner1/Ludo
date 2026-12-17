@@ -515,19 +515,28 @@ including home, lift, transfer and pickup approach movements.
 Piece pickup lowering requires 0.5-degree completion. Piece placement, dice pickup
 and release, and manual calibration moves require 1-degree completion through a
 per-goal controller override. Set
-`require_precise_goal=true` when adding an arm stage that needs that accuracy.
+`require_precise_completion=true` when adding an arm stage that needs that accuracy.
 The additional precise-goal check compares the calibrated motor target against
 fresh raw arm-controller feedback.
 Stopped-velocity checks and the goal grace period are unchanged. Gripper
 stages command their target opening independently of the preplanned start;
 slow release starts from the measured gripper position.
 
+`add_arm_propagator()` takes two independent Boolean flags after velocity and
+acceleration scaling, in this order: `require_precise_completion`, then
+`require_precise_start`. Both default to `false`: `false, true` enables precise
+start only, while `true, true` enables both. Precise start waits for fresh raw
+motor feedback within 1 degree per joint of the calibrated start target, or
+0.5 degrees for `Lower to pickup`, polling every 20 ms for up to 10 seconds.
+With precise start disabled, the configured 5-degree start guard rejects a
+mismatch immediately. `Lower to pickup` and `Lower to dice` explicitly enable
+both flags.
+
 Dice and piece pickup approaches use the loose 5-degree completion tolerance so the arm can
 continue settling while the gripper gradually opens. Opening uses 0.2 scaling
 (about 2 seconds for a 14-to-30 mm gap change, or the reverse). Before lowering to a pickup, execution
-checks every raw motor joint against the calibrated approach target within 0.5 degrees for
-pieces or 1 degree for dice, polling
-for up to 10 seconds and stopping if it does not settle. Lowering completes within
+uses the precise-start wait to check the calibrated approach target and stops
+if the arm does not settle. Lowering completes within
 0.5 degrees for pieces or 1 degree for dice.
 
 `MovePiecePlan.moves` contains one to four `PieceMove` entries. A capture puts

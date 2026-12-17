@@ -67,7 +67,8 @@ struct RobotMotion::MotionTask
     std::map<const mtc::Stage*, double> gripper_velocity_scaling_by_stage;
     std::map<const mtc::Stage*, std::pair<double, double>> arm_motion_scaling_by_stage;
     const mtc::Stage* approach_stage = nullptr;
-    std::set<const mtc::Stage*> precise_arm_stages;
+    std::set<const mtc::Stage*> precise_arm_completion_stages;
+    std::set<const mtc::Stage*> precise_arm_start_stages;
     moveit_msgs::msg::AllowedCollisionMatrix collision_matrix_to_restore;
     bool move_to_pickup_only = false;
     std::optional<geometry_msgs::msg::Point> calibration_target_position_m;
@@ -76,7 +77,8 @@ struct RobotMotion::MotionTask
     mtc::stages::MoveTo* add_arm_propagator(mtc::ContainerBase& container, const std::string& stage_name,
                                             const std::map<std::string, double>& target_joint_radians,
                                             double velocity_scaling, double acceleration_scaling,
-                                            bool require_precise_goal = false)
+                                            bool require_precise_completion = false,
+                                            bool require_precise_start = false)
     {
         auto planner = std::make_shared<mtc::solvers::PipelinePlanner>(node);
         planner->setMaxVelocityScalingFactor(velocity_scaling);
@@ -92,9 +94,11 @@ struct RobotMotion::MotionTask
         arm_motion_scaling_by_stage[arm_move_stage] = {velocity_scaling, acceleration_scaling};
         if (!approach_stage)
             approach_stage = arm_move_stage;
-        // Tighten controller completion tolerance; the trajectory start check is independent.
-        if (require_precise_goal)
-            precise_arm_stages.insert(arm_move_stage);
+        // Start and completion precision can be requested independently.
+        if (require_precise_completion)
+            precise_arm_completion_stages.insert(arm_move_stage);
+        if (require_precise_start)
+            precise_arm_start_stages.insert(arm_move_stage);
         return arm_move_stage;
     }
 
@@ -611,7 +615,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
                       << 100.0 * piece_transfer_radius_multiplier << "%";
     motion->add_piece_radius_propagator(radius_stage_name.str(),
                                        PIECE_COLLISION_RADIUS_M * piece_transfer_radius_multiplier);
-    motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01, true);
+    motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01, 0.01, true, true);
     if (!request.move_to_pickup_only)
     {
         motion->add_gripper_propagator("Close gripper", gripper_joint_target("close_piece"), 0.3, 0.3);
@@ -779,6 +783,10 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                 scene_.show_piece_transfer_workspace(subtrajectory_solution->creator()->properties()
                     .get<moveit_msgs::msg::Constraints>("path_constraints"));
             const auto arm_scaling_entry = motion.arm_motion_scaling_by_stage.find(subtrajectory_solution->creator());
+            const bool require_precise_completion =
+                motion.precise_arm_completion_stages.count(subtrajectory_solution->creator()) > 0;
+            const bool require_precise_start =
+                motion.precise_arm_start_stages.count(subtrajectory_solution->creator()) > 0;
             bool replan_approach = false;
             if (subtrajectory_solution->creator() == motion.approach_stage)
             {
@@ -795,7 +803,7 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                     target_joint_radians[joint->getName()] = trajectory->getLastWayPoint().getJointPositions(joint)[0];
                 move_arm(target_joint_radians, subtrajectory_solution->creator()->name(),
                          arm_scaling_entry->second.first, arm_scaling_entry->second.second,
-                         motion.precise_arm_stages.count(subtrajectory_solution->creator()));
+                         require_precise_completion, require_precise_start);
             }
             else // Reuse the prepared arm path when its gripper geometry still matches.
             {
@@ -803,8 +811,9 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                 trajectory->getRobotTrajectoryMsg(arm_trajectory);
                 execute_arm_trajectory(std::move(arm_trajectory.joint_trajectory),
                                        subtrajectory_solution->creator()->name(),
-                                       motion.precise_arm_stages.count(subtrajectory_solution->creator()),
-                                       arm_scaling_entry->second.first, arm_scaling_entry->second.second);
+                                       require_precise_completion,
+                                       arm_scaling_entry->second.first, arm_scaling_entry->second.second,
+                                       require_precise_start);
             }
             if (is_piece_transfer)
                 scene_.clear_piece_transfer_workspace();
@@ -974,7 +983,7 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
     motion.add_gripper_propagator("Open gripper", gripper_joint_target("open_dice"), 0.2, 0.2);
     motion.add_collision_propagator("Allow bowl contact", pickup_collisions);
 
-    motion.add_arm_propagator(task_container, "Lower to dice", pickup_joint_radians, 0.2, 0.2, true);
+    motion.add_arm_propagator(task_container, "Lower to dice", pickup_joint_radians, 0.2, 0.2, true, true);
     mtc::stages::MoveTo* lift_propagator = nullptr;
     mtc::stages::MoveTo* transfer_propagator = nullptr;
     if (!request.move_to_pickup_only)

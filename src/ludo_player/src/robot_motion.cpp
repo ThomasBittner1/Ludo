@@ -57,7 +57,7 @@ std::map<std::string, double> RobotMotion::nominal_home_joint_radians() const
 
 void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_radians,
                            const std::string& stage_name, double velocity_scaling, double acceleration_scaling,
-                           bool require_precise_goal)
+                           bool require_precise_completion, bool require_precise_start)
 {
     motion_safety_.require_motion_allowed();
     RCLCPP_INFO(node_->get_logger(), "Planning %s (velocity %.3f, acceleration %.3f).", stage_name.c_str(),
@@ -80,13 +80,14 @@ void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_rad
         throw std::runtime_error(planning_error_message);
     }
     RCLCPP_INFO(node_->get_logger(), "Executing %s.", stage_name.c_str());
-    execute_arm_trajectory(std::move(arm_motion_plan.trajectory.joint_trajectory), stage_name, require_precise_goal,
-                           velocity_scaling, acceleration_scaling);
+    execute_arm_trajectory(std::move(arm_motion_plan.trajectory.joint_trajectory), stage_name, require_precise_completion,
+                           velocity_scaling, acceleration_scaling, require_precise_start);
 }
 
 void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory arm_trajectory,
-                                         const std::string& stage_name, bool require_precise_goal,
-                                         double velocity_scaling, double acceleration_scaling)
+                                         const std::string& stage_name, bool require_precise_completion,
+                                         double velocity_scaling, double acceleration_scaling,
+                                         bool require_precise_start)
 {
     motion_safety_.require_motion_allowed();
     if (arm_trajectory.joint_names.empty() || arm_trajectory.points.empty() ||
@@ -115,7 +116,7 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
                          target_motor_joint_radians[joint_index]) <= tolerance_radians;
         return target_is_reached;
     };
-    if (stage_name == "Lower to dice" || stage_name == "Lower to pickup")
+    if (require_precise_start)
     {
         const double arm_settling_tolerance_degrees = stage_name == "Lower to pickup" ? 0.5 : 1.0;
         const double arm_settling_tolerance_radians = angles::from_degrees(arm_settling_tolerance_degrees);
@@ -133,7 +134,7 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
                 std::ostringstream settling_error_message;
                 settling_error_message << stage_name << ": arm did not settle within "
                                        << arm_settling_tolerance_degrees
-                                       << " degrees of the approach target within 10 seconds.";
+                                       << " degrees of the trajectory start target within 10 seconds.";
                 throw std::runtime_error(settling_error_message.str());
             }
             if (!rclcpp::sleep_for(std::chrono::milliseconds(20)))
@@ -150,7 +151,7 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
         throw std::runtime_error(stage_name + ": arm motors are outside the trajectory start tolerance.");
     control_msgs::action::FollowJointTrajectory::Goal arm_goal;
     arm_goal.trajectory = arm_trajectory;
-    if (require_precise_goal)
+    if (require_precise_completion)
     {
         double arm_goal_tolerance_degrees = 1.0;
         if (stage_name == "Lower to pickup")
@@ -205,7 +206,7 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
         throw std::runtime_error(stage_name + ": arm trajectory failed" +
                                  (arm_result.result ? ": " + arm_result.result->error_string : "."));
     }
-    if (require_precise_goal)
+    if (require_precise_completion)
     {
         const double motor_goal_tolerance_radians =
             angles::from_degrees(stage_name == "Lower to pickup" ? 0.5 : 1.0);
