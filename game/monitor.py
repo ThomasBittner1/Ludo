@@ -379,7 +379,8 @@ class SourceVideoWindows(QtCore.QObject):
         for camera_name in ("board", "dice"):
             video_path = monitoring.recording_paths.resolve_camera_video_path(recording_path, camera_name)
             frame_index_path = monitoring.recording_paths.resolve_camera_frame_index_path(recording_path, camera_name)
-            if video_path.exists() and frame_index_path.exists():
+            if (monitoring.recording_paths.resolve_video_part_path(video_path, 1).is_file()
+                    and frame_index_path.exists()):
                 try:
                     source = RecordedCameraSource(recording_path, camera_name, self)
                     sender = robot.robot_client.RobotClient(connect_to_ros=False)

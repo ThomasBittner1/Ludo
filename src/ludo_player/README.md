@@ -342,7 +342,9 @@ home piece available, another legal board move is chosen.
 recording. The monitor uses it through the shared video panel.
 
 The monitor records the DJI USB camera and its matching USB microphone into
-`monitor.mp4`, with later half-hour parts named `monitor.part002.mp4`, etc.
+`monitor.part001.mp4`, with later half-hour parts named `monitor.part002.mp4`, etc.
+Board and dice recordings also start at `.part001.mp4`. Playback still accepts
+older sessions whose first part is named `monitor.mp4`, `board.mp4`, or `dice.mp4`.
 FFmpeg captures video and audio together, rotates the image 180°, and writes
 H.264 video with AAC audio. Capture timestamps determine playback speed even
 when the camera delivers fewer frames than requested. The microphone is matched
@@ -353,6 +355,15 @@ Install the system `ffmpeg` package and the Python packages in
 same encoded frames as the MP4. Saved playback supports real capture timing and
 older constant-rate recordings, keeping video aligned with telemetry. The
 monitor's frame viewer displays video; open the MP4 in a media player for sound.
+
+Run `python game/combine_recordings.py` without arguments and choose a session
+from the dialog, listed newest to oldest. The script concatenates its monitor
+parts, preserving audio and video without re-encoding, and creates one
+2024-pixel-wide dice-check grid for each value from 1 to 6 using all saved
+dice-check images. Grids have 16 columns and grow in height as needed.
+Outputs go into `game/recorded_combinations/<session-name>/`; the script asks
+before replacing existing combinations. Cancel exits without creating files.
+Errors and completion appear in message boxes; progress is printed to the console.
 
 # Joint calibration after planning
 

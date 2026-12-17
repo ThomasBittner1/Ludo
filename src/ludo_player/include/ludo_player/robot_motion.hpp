@@ -56,7 +56,7 @@ public:
 
 private:
     struct MotionTask;
-    void set_planning_start(planning_scene::PlanningScene& planning_scene, bool start_from_home,
+    void set_planning_start(planning_scene::PlanningScene& planning_scene,
                             const std::string& expected_gripper_pose);
     // These helpers require plan_state_mutex_.
     void require_plan_active(const std::string& plan_id) const;

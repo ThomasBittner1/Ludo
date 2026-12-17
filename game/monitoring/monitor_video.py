@@ -27,15 +27,6 @@ def format_session_time(elapsed_seconds):
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
 
 
-def video_part_path(video_path, part_number):
-    video_path = pathlib.Path(video_path)
-    if part_number == 1:
-        part_path = video_path
-    else:  # Later parts keep the session filename and add their sequence number.
-        part_path = video_path.with_name(f"{video_path.stem}.part{part_number:03d}{video_path.suffix}")
-    return part_path
-
-
 def load_frame_index(frame_index_path):
     elapsed_times_seconds = []
     part_first_frame_indices = []
@@ -136,7 +127,7 @@ class VideoReader(FrameWorker):
                         if part_number != opened_part_number:
                             if capture is not None:
                                 capture.close()
-                            part_path = video_part_path(self.video_path, part_number)
+                            part_path = monitoring.recording_paths.resolve_video_part_path(self.video_path, part_number)
                             try:
                                 capture = av.open(str(part_path))
                             except (OSError, av.FFmpegError) as error:
@@ -282,7 +273,7 @@ class VideoPanel(QtWidgets.QGroupBox):
         for camera_name in ("monitor", "board", "dice"):
             video_path = monitoring.recording_paths.resolve_camera_video_path(recording_path, camera_name)
             index_path = monitoring.recording_paths.resolve_camera_frame_index_path(recording_path, camera_name)
-            if video_path.exists() and index_path.exists():
+            if monitoring.recording_paths.resolve_video_part_path(video_path, 1).is_file() and index_path.exists():
                 selected_camera_name = camera_name
                 break
         if selected_camera_name is not None:

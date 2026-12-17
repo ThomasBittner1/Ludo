@@ -56,13 +56,11 @@ int main(int argc, char** argv)
                 std::shared_ptr<ludo_player::srv::MovePiecePlan::Response> response)
             {
                 std::unique_lock<std::mutex> motion_lock(motion_mutex, std::defer_lock);
-                if (!request->start_from_home || request->reload_joint_calibration)
+                if (request->reload_joint_calibration)
                     motion_lock.lock();
                 const auto planning_start_timestamp = std::chrono::steady_clock::now();
                 try
                 {
-                    if (!request->start_from_home)
-                        planning_scene.restore_collisions();
                     if (request->reload_joint_calibration)
                         robot_motion.reload_joint_calibration();
                     *response = robot_motion.move_piece_plan(*request);
@@ -130,7 +128,7 @@ int main(int argc, char** argv)
                 std::shared_ptr<ludo_player::srv::RollDicePlan::Response> response)
             {
                 std::unique_lock<std::mutex> motion_lock(motion_mutex, std::defer_lock);
-                if (!request->start_from_home || request->reload_joint_calibration)
+                if (request->reload_joint_calibration)
                     motion_lock.lock();
                 const auto planning_start_timestamp = std::chrono::steady_clock::now();
                 try

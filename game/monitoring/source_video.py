@@ -177,7 +177,8 @@ class SourceVideoRecorder(monitoring.monitor_video.FrameWorker):
         video_writer = None
         try:
             self.video_path.parent.mkdir(parents=True, exist_ok=True)
-            if self.video_path.exists() or self.frame_index_path.exists():
+            if (self.video_path.exists() or self.frame_index_path.exists()
+                    or any(self.video_path.parent.glob(f"{self.video_path.stem}.part*{self.video_path.suffix}"))):
                 raise FileExistsError(f"A {self.camera_name} recording already exists for this session.")
             with self.frame_index_path.open("x", newline="", encoding="utf-8") as index_file:
                 index_writer = csv.writer(index_file)
@@ -219,7 +220,7 @@ class SourceVideoRecorder(monitoring.monitor_video.FrameWorker):
                                 part_frame_counter = 0
                                 index_file.flush()
                             if video_writer is None:
-                                part_path = monitoring.monitor_video.video_part_path(self.video_path, part_number)
+                                part_path = monitoring.recording_paths.video_part_path(self.video_path, part_number)
                                 if part_path.exists():
                                     raise FileExistsError(f"Camera recording already exists: {part_path.name}")
                                 video_writer = cv2.VideoWriter(

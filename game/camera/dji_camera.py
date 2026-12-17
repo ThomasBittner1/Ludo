@@ -165,9 +165,6 @@ class CameraRecorder(QtCore.QThread):
                     frame_wallclock_timestamp = decoded_frame.pts * decoded_frame.time_base
                     if first_frame_wallclock_timestamp is None:
                         first_frame_wallclock_timestamp = frame_wallclock_timestamp
-                        first_part_path = self.video_path.with_name(
-                            f"{self.video_path.stem}.part001{self.video_path.suffix}")
-                        first_part_path.rename(self.video_path)
                     # Match FFmpeg's segment boundary: the first keyframe at or after each interval.
                     if (decoded_frame.key_frame and frame_index > 0
                             and frame_wallclock_timestamp >= first_frame_wallclock_timestamp + part_number * self.part_duration_seconds):
