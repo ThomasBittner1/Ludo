@@ -55,6 +55,14 @@ public:
     srv::MoveGripper::Response move_gripper(const srv::MoveGripper::Request& request);
 
 private:
+    struct ArmStagePrecision
+    {
+        bool require_precise_completion = false;
+        bool require_precise_start = false;
+        double completion_tolerance_degrees = 1.0;
+        double start_tolerance_degrees = 1.0;
+    };
+
     struct MotionTask;
     void set_planning_start(planning_scene::PlanningScene& planning_scene, bool use_home_start_state,
                             const std::string& expected_gripper_pose);
@@ -93,13 +101,11 @@ private:
     std::map<std::string, double> get_arm_target_radians(const geometry_msgs::msg::Point& target_position_m,
                                                          double gripper_tilt_radians) const;
     void move_arm(const std::map<std::string, double>& target_joint_radians, const std::string& stage_name,
-                  double velocity_scaling, double acceleration_scaling, bool require_precise_completion = false,
-                  bool require_precise_start = false);
+                  double velocity_scaling, double acceleration_scaling, const ArmStagePrecision& arm_stage_precision);
     void move_gripper_to_joint_position(double gripper_joint_position_m, bool require_reached_goal = true);
     void execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory arm_trajectory,
-                                const std::string& stage_name, bool require_precise_completion,
-                                double velocity_scaling = 1.0, double acceleration_scaling = 1.0,
-                                bool require_precise_start = false);
+                                const std::string& stage_name, double velocity_scaling, double acceleration_scaling,
+                                const ArmStagePrecision& arm_stage_precision);
     void move_gripper_gradually(double start_joint_position_m, double target_joint_position_m, double motion_scaling);
 
     std::map<std::string, double> nominal_home_joint_radians() const;

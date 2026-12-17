@@ -447,8 +447,12 @@ arm and gripper state instead. Execution checks the arm against the plan's
 expected start. If the gripper opening differs from the preplanned approach,
 that approach alone is replanned with the actual opening and original motion
 scalings. The gripper receives its opening command only after the approach.
-Before lowering, that opening stage waits for measured gripper-joint error to be
-at most 0.5 mm (1 mm of pad-gap error), with a 2-second timeout. This avoids trusting
+`add_gripper_propagator()` takes `require_precise_completion=false` and
+`completion_tolerance_m=0.0005` after its scaling arguments. Both pickup-opening
+stages explicitly enable the flag; other gripper stages leave it disabled.
+Before lowering, opening waits for measured gripper-joint error within the
+configured tolerance, normally 0.5 mm (1 mm of pad-gap error), with a 2-second
+timeout. This avoids trusting
 the gripper controller's much looser action-success tolerance. Contact stops while
 closing keep their existing behavior.
 
@@ -515,22 +519,27 @@ including home, lift, transfer and pickup approach movements.
 Piece pickup lowering requires 0.5-degree completion. Piece placement, dice pickup
 and release, and manual calibration moves require 1-degree completion through a
 per-goal controller override. Set
-`require_precise_completion=true` when adding an arm stage that needs that accuracy.
+`require_precise_completion=true` in the arm stage's precision configuration for that accuracy.
 The additional precise-goal check compares the calibrated motor target against
 fresh raw arm-controller feedback.
 Stopped-velocity checks and the goal grace period are unchanged. Gripper
 stages command their target opening independently of the preplanned start;
 slow release starts from the measured gripper position.
 
-`add_arm_propagator()` takes two independent Boolean flags after velocity and
-acceleration scaling, in this order: `require_precise_completion`, then
-`require_precise_start`. Both default to `false`: `false, true` enables precise
-start only, while `true, true` enables both. Precise start waits for fresh raw
-motor feedback within 1 degree per joint of the calibrated start target, or
-0.5 degrees for `Lower to pickup`, polling every 20 ms for up to 10 seconds.
+`add_arm_propagator()` takes `const ArmStagePrecision& arm_stage_precision = {}`
+after velocity and acceleration scaling. This object passes intact through
+planning and execution. Its fields, in order, default to
+`require_precise_completion=false`, `require_precise_start=false`,
+`completion_tolerance_degrees=1.0`, and `start_tolerance_degrees=1.0`.
+The flags are independent: `ArmStagePrecision{true}` enables precise completion
+only, while `ArmStagePrecision{false, true}` enables precise start only.
+Piece pickup lowering uses `ArmStagePrecision{true, true, 0.5, 0.5}`; dice pickup
+lowering uses `ArmStagePrecision{true, true}` with the default 1-degree tolerances.
+Stage names are display labels and do not select behavior.
+Precise start waits for fresh raw motor feedback within the configured tolerance
+of the calibrated start target, polling every 20 ms for up to 10 seconds.
 With precise start disabled, the configured 5-degree start guard rejects a
-mismatch immediately. `Lower to pickup` and `Lower to dice` explicitly enable
-both flags.
+mismatch immediately.
 
 Dice and piece pickup approaches use the loose 5-degree completion tolerance so the arm can
 continue settling while the gripper gradually opens. Opening uses 0.2 scaling
@@ -571,8 +580,10 @@ around the pickup and their destination XY coordinates, with 5 cm of padding on 
 horizontal side. The permitted height extends from Z = 0 to the ceiling. This
 constraint checks the grasp point rather than containing the whole gripper.
 During execution, its exact region appears as a green box at 30% opacity in
-RViz's **Scene markers** display and disappears after the transfer. The obsolete
-far, left and right wall objects and their orange guide markers are removed.
+RViz's **Scene markers** display and disappears after the transfer. Transfer
+stages are explicitly registered by stage pointer for this overlay, independently
+of their display labels. The obsolete far, left and right wall objects and their
+orange guide markers are removed.
 
 Planning never reads another operation's mutable execution scene. Intermediate
 steps of a piece sequence share their own predicted state; no scene or state

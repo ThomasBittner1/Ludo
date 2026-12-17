@@ -57,7 +57,7 @@ std::map<std::string, double> RobotMotion::nominal_home_joint_radians() const
 
 void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_radians,
                            const std::string& stage_name, double velocity_scaling, double acceleration_scaling,
-                           bool require_precise_completion, bool require_precise_start)
+                           const ArmStagePrecision& arm_stage_precision)
 {
     motion_safety_.require_motion_allowed();
     RCLCPP_INFO(node_->get_logger(), "Planning %s (velocity %.3f, acceleration %.3f).", stage_name.c_str(),
@@ -80,16 +80,22 @@ void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_rad
         throw std::runtime_error(planning_error_message);
     }
     RCLCPP_INFO(node_->get_logger(), "Executing %s.", stage_name.c_str());
-    execute_arm_trajectory(std::move(arm_motion_plan.trajectory.joint_trajectory), stage_name, require_precise_completion,
-                           velocity_scaling, acceleration_scaling, require_precise_start);
+    execute_arm_trajectory(std::move(arm_motion_plan.trajectory.joint_trajectory), stage_name,
+                           velocity_scaling, acceleration_scaling, arm_stage_precision);
 }
 
 void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory arm_trajectory,
-                                         const std::string& stage_name, bool require_precise_completion,
-                                         double velocity_scaling, double acceleration_scaling,
-                                         bool require_precise_start)
+                                         const std::string& stage_name, double velocity_scaling,
+                                         double acceleration_scaling, const ArmStagePrecision& arm_stage_precision)
 {
     motion_safety_.require_motion_allowed();
+    if (arm_stage_precision.require_precise_completion &&
+        (!std::isfinite(arm_stage_precision.completion_tolerance_degrees) ||
+         arm_stage_precision.completion_tolerance_degrees <= 0.0))
+        throw std::invalid_argument(stage_name + ": precise completion tolerance must be positive and finite.");
+    if (arm_stage_precision.require_precise_start &&
+        (!std::isfinite(arm_stage_precision.start_tolerance_degrees) || arm_stage_precision.start_tolerance_degrees <= 0.0))
+        throw std::invalid_argument(stage_name + ": precise start tolerance must be positive and finite.");
     if (arm_trajectory.joint_names.empty() || arm_trajectory.points.empty() ||
         arm_trajectory.points.front().positions.size() != arm_trajectory.joint_names.size())
         throw std::invalid_argument(stage_name + ": arm trajectory has no valid start point.");
@@ -116,10 +122,9 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
                          target_motor_joint_radians[joint_index]) <= tolerance_radians;
         return target_is_reached;
     };
-    if (require_precise_start)
+    if (arm_stage_precision.require_precise_start)
     {
-        const double arm_settling_tolerance_degrees = stage_name == "Lower to pickup" ? 0.5 : 1.0;
-        const double arm_settling_tolerance_radians = angles::from_degrees(arm_settling_tolerance_degrees);
+        const double precise_start_tolerance_radians = angles::from_degrees(arm_stage_precision.start_tolerance_degrees);
         const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (true)
         {
@@ -127,13 +132,13 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
             const auto measured_motor_joint_radians = motion_safety_.arm_motor_joint_radians();
             if (measured_motor_joint_radians && motor_target_is_reached(
                     *measured_motor_joint_radians, arm_trajectory.points.front().positions,
-                    arm_settling_tolerance_radians))
+                    precise_start_tolerance_radians))
                 break;
             if (std::chrono::steady_clock::now() >= settling_deadline_timestamp)
             {
                 std::ostringstream settling_error_message;
                 settling_error_message << stage_name << ": arm did not settle within "
-                                       << arm_settling_tolerance_degrees
+                                       << arm_stage_precision.start_tolerance_degrees
                                        << " degrees of the trajectory start target within 10 seconds.";
                 throw std::runtime_error(settling_error_message.str());
             }
@@ -151,16 +156,13 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
         throw std::runtime_error(stage_name + ": arm motors are outside the trajectory start tolerance.");
     control_msgs::action::FollowJointTrajectory::Goal arm_goal;
     arm_goal.trajectory = arm_trajectory;
-    if (require_precise_completion)
+    if (arm_stage_precision.require_precise_completion)
     {
-        double arm_goal_tolerance_degrees = 1.0;
-        if (stage_name == "Lower to pickup")
-            arm_goal_tolerance_degrees = 0.5;
         for (const auto& joint_name : arm_trajectory.joint_names)
         {
             control_msgs::msg::JointTolerance goal_tolerance;
             goal_tolerance.name = joint_name;
-            goal_tolerance.position = angles::from_degrees(arm_goal_tolerance_degrees);
+            goal_tolerance.position = angles::from_degrees(arm_stage_precision.completion_tolerance_degrees);
             arm_goal.goal_tolerance.push_back(goal_tolerance);
         }
     }
@@ -206,10 +208,9 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
         throw std::runtime_error(stage_name + ": arm trajectory failed" +
                                  (arm_result.result ? ": " + arm_result.result->error_string : "."));
     }
-    if (require_precise_completion)
+    if (arm_stage_precision.require_precise_completion)
     {
-        const double motor_goal_tolerance_radians =
-            angles::from_degrees(stage_name == "Lower to pickup" ? 0.5 : 1.0);
+        const double motor_goal_tolerance_radians = angles::from_degrees(arm_stage_precision.completion_tolerance_degrees);
         const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         bool motor_goal_reached = false;
         while (!motor_goal_reached)
