@@ -2,9 +2,10 @@
 <package format="3">
     <name>ludo_player</name>
     <version>0.1.0</version>
-    <description>Show camera-detected pieces in the OpenManipulator-X simulation.</description>
-    <maintainer email="thoma@todo.todo">thoma</maintainer>
+    <description>ROS 2 motion planning and execution for a camera-guided Ludo-playing OpenMANIPULATOR-X robot.</description>
+    <maintainer email="thomasbittner83@gmail.com">Thomas Bittner</maintainer>
     <license>BSD-3-Clause</license>
+    <license>Apache-2.0</license>
 
     <buildtool_depend>ament_cmake</buildtool_depend>
     <buildtool_depend>rosidl_default_generators</buildtool_depend>

@@ -334,3 +334,13 @@ FreeCAD editing and Arduino programming are optional workflows. See the
 
 See the [technical guide](src/ludo_player/README.md) for the game state machine,
 calibration, planning, and execution details.
+
+## License and attribution
+
+Original project code and custom gripper-pad designs use the
+[BSD 3-Clause License](LICENSE).
+
+ROBOTIS-derived gripper meshes and reference geometry retain their
+[Apache 2.0 license](src/ludo_player/config/meshes/LICENSE-ROBOTIS.txt).
+Their source and modifications are documented in the
+[mesh attribution notes](src/ludo_player/config/meshes/README.txt).

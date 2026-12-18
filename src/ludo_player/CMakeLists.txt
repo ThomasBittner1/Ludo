@@ -64,6 +64,8 @@ ament_target_dependencies(ludo_player_node moveit_ros_planning_interface moveit_
 target_link_libraries(ludo_player_node "${cpp_typesupport_target}" yaml-cpp::yaml-cpp)
 install(TARGETS ludo_player_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../LICENSE"
+  DESTINATION share/${PROJECT_NAME})
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/runtime_dependency_prefixes.yaml"
   DESTINATION share/${PROJECT_NAME}/config)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../game/config/bowl.yaml"
