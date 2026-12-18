@@ -776,14 +776,27 @@ class GameWindow(camera.board_window.BoardWindow):
         except Exception as error:
             self.append_service_message(f"Discarding the selected piece plan failed: {error}")
         self.selected_piece_plan_id = None
-        for piece_plan in self.piece_plans_by_dice_value.values():
-            plan_future = piece_plan.get("plan_future")
+        piece_plan_futures = {piece_plan.get("plan_future")
+                              for piece_plan in self.piece_plans_by_dice_value.values()}
+        for plan_future in piece_plan_futures:
             if has_value(plan_future):
                 try:
                     self.sender.cancel_piece_plan(plan_future)
                 except Exception as error:
                     self.append_service_message(f"Cancelling piece planning failed: {error}")
         self.piece_plans_by_dice_value.clear()
+
+    def retain_piece_plan_for_dice_value(self, dice_value):
+        """Keep the selected outcome and cancel other unique planning requests."""
+        if self.piece_plans_by_dice_value:
+            selected_piece_plan = self.piece_plans_by_dice_value[dice_value]
+            selected_plan_future = selected_piece_plan.get("plan_future")
+            piece_plan_futures = {piece_plan.get("plan_future")
+                                  for piece_plan in self.piece_plans_by_dice_value.values()}
+            for plan_future in piece_plan_futures:
+                if has_value(plan_future) and plan_future is not selected_plan_future:
+                    self.sender.cancel_piece_plan(plan_future)
+            self.piece_plans_by_dice_value = {dice_value: selected_piece_plan}
 
     def discard_next_dice_plan(self, reason=None):
         if has_value(self.dice_roll_plan):
@@ -948,6 +961,9 @@ class GameWindow(camera.board_window.BoardWindow):
             else:  # Wait for a dice observation newer than the cutoff.
                 self.show_status_message("Waiting for a fresh dice observation.")
 
+        if has_value(self.dice_value):
+            self.retain_piece_plan_for_dice_value(self.dice_value)
+
         if has_value(self.dice_value) and self.verify_piece_fields_before_move():  # Verify fields, then select the plan.
             if self.piece_plans_by_dice_value:
                 piece_moves_prepared = True
@@ -970,11 +986,7 @@ class GameWindow(camera.board_window.BoardWindow):
                         else:  # The planning future completed without raising an exception.
                             planning_error = plan_response.message if has_value(plan_response) else "No planning response received."
                         if has_value(plan_response) and plan_response.success and plan_response.plan_id:
-                            for planned_dice_value, unused_piece_plan in self.piece_plans_by_dice_value.items():
-                                if planned_dice_value != self.dice_value and has_value(unused_piece_plan.get("plan_future")):
-                                    self.sender.cancel_piece_plan(unused_piece_plan["plan_future"])
                             piece_plan["plan_future"] = None
-                            self.piece_plans_by_dice_value = {self.dice_value: piece_plan}
                             self.use_existing_dice_value = False
                             self.selected_game_moves = list(piece_plan["game_moves"])
                             self.selected_piece_plan_id = plan_response.plan_id
@@ -1149,16 +1161,20 @@ class GameWindow(camera.board_window.BoardWindow):
         piece_plan = self.piece_plans_by_dice_value[dice_value]
         move_messages = piece_plan["move_messages"]
         if move_messages:
-            retry_counter = piece_plan.get("planning_retry_counter", 0)
-            piece_transfer_radius_multiplier = 0.5 * max(0, PIECE_PLAN_MAX_RETRIES - retry_counter) / PIECE_PLAN_MAX_RETRIES
-            self.append_service_message(
-                f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}. "
-                f"Temporary piece collision radius: {piece_transfer_radius_multiplier:.0%} of full radius.")
-            # Submission returns a future; its successful response contains the plan ID.
-            piece_plan["plan_future"] = self.sender.submit_piece_plan(
-                move_messages, use_home_start_state=self.state is State.rolling_dice,
-                piece_transfer_radius_multiplier=piece_transfer_radius_multiplier)
-            piece_plan["planning_deadline_timestamp"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
+            if has_value(piece_plan.get("plan_future")):
+                self.append_service_message(
+                    f"Reusing piece planning for dice value {dice_value}: {piece_plan['description']}.")
+            else:  # This move sequence has not been submitted for another dice outcome.
+                retry_counter = piece_plan.get("planning_retry_counter", 0)
+                piece_transfer_radius_multiplier = 0.5 * max(0, PIECE_PLAN_MAX_RETRIES - retry_counter) / PIECE_PLAN_MAX_RETRIES
+                self.append_service_message(
+                    f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}. "
+                    f"Temporary piece collision radius: {piece_transfer_radius_multiplier:.0%} of full radius.")
+                # Identical outcomes share this dictionary, future, deadline, and plan ID.
+                piece_plan["plan_future"] = self.sender.submit_piece_plan(
+                    move_messages, use_home_start_state=self.state is State.rolling_dice,
+                    piece_transfer_radius_multiplier=piece_transfer_radius_multiplier)
+                piece_plan["planning_deadline_timestamp"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
         else:  # A no-move outcome needs no ROS planning request.
             self.append_service_message(f"No legal move for dice value {dice_value}.")
 
@@ -1242,7 +1258,15 @@ class GameWindow(camera.board_window.BoardWindow):
             piece_plan_options_by_dice_value = {}
             for dice_value in dice_values:
                 game_moves = self.choose_turn_moves(dice_value)
-                piece_plan_options_by_dice_value[dice_value] = self.build_piece_plan_option(game_moves, observed_pieces)
+                candidate_piece_plan = self.build_piece_plan_option(game_moves, observed_pieces)
+                matching_piece_plan = next(
+                    (piece_plan for piece_plan in piece_plan_options_by_dice_value.values()
+                     if piece_plan["game_moves"] == candidate_piece_plan["game_moves"]
+                     and piece_plan["move_messages"] == candidate_piece_plan["move_messages"]), None)
+                if has_value(matching_piece_plan):
+                    piece_plan_options_by_dice_value[dice_value] = matching_piece_plan
+                else:  # Keep a separate plan when either the game moves or ROS inputs differ.
+                    piece_plan_options_by_dice_value[dice_value] = candidate_piece_plan
             self.piece_plans_by_dice_value = piece_plan_options_by_dice_value
         return moves_prepared
 

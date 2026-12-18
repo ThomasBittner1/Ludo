@@ -628,6 +628,11 @@ planning with dice execution, selecting a candidate, cancelling unused work,
 preparing the next dice roll during piece execution, and waiting for successful
 completion before executing it. `game/robot/robot_client.py` transports those requests;
 its manual controls retain single-motion plan-and-execute convenience.
+Dice outcomes with identical game moves and complete ROS move messages share one
+planning request, future, and plan ID. Once the dice value is confirmed, the game
+cancels unused requests before board verification or waiting for the selected plan.
+It retains any request shared with the selected outcome. Planning requests are
+processed one at a time; cancelling unused work frees the queue for the selected plan.
 
 There is no exported snapshot, snapshot registry, or predecessor-plan lookup.
 Rebuild/install `ludo_player` and restart the node and Python clients together
