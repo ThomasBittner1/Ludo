@@ -36,7 +36,8 @@ position without smoothing, prediction or a matching-distance cutoff.
 together with mirror axis, base center, and tracking controls. Minimum area,
 maximum area, and minimum circularity apply to every color's combined mask.
 Opening radius, closing radius, and median blur also apply to all colors.
-Older calibrations initially use Yellow's saved cleanup values.
+Piece calibrations use version 6 of `game/config/pieces_colors.json`; older
+formats are not supported.
 The **Display** tab independently switches contours, mirror axes, bounding boxes,
 base edges, height midpoints, dimensions, and detected/tracked centers. Piece lines
 use thin one-pixel strokes; hiding overlays leaves detection and tracking active.

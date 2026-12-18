@@ -136,7 +136,6 @@ SHARED_SLIDER_GROUPS = (
 DEFAULT_GROUP_COUNT = 1
 MAX_GROUP_COUNT = 4
 GROUP_SPECS = {spec.key: spec for _, group in COLOR_RANGE_GROUPS.values() for spec in group}
-CONTOUR_SPECS = {spec.key: spec for spec in SHARED_SLIDER_GROUPS[0][1]}
 SHARED_SPECS = {spec.key: spec for _, group in SHARED_SLIDER_GROUPS for spec in group}
 
 
@@ -243,76 +242,43 @@ def validate_group_settings(group_values, settings_location):
 
 
 def validate_settings(settings):
-    """Migrate old calibrations and reject invalid files before changing controls."""
-    if not isinstance(settings, dict) or settings.get("version") not in (1, 2, 3, 4, 5, 6):
-        raise ValueError("Expected a settings object with version 1, 2, 3, 4, 5 or 6.")
+    """Validate version 6 calibrations before changing controls."""
+    if not isinstance(settings, dict) or settings.get("version") != 6:
+        raise ValueError("Expected a settings object with version 6.")
     color_settings = settings.get("colors")
     if not isinstance(color_settings, dict):
         raise ValueError("Missing color settings.")
-    legacy_shared_specs = {key: spec for key, spec in SHARED_SPECS.items() if key not in CONTOUR_SPECS}
-    shared_values = None
-    if settings["version"] >= 5:
-        saved_shared_values = settings.get("shared")
-        if not isinstance(saved_shared_values, dict):
-            raise ValueError("Missing shared settings.")
-        shared_specs = SHARED_SPECS if settings["version"] == 6 else legacy_shared_specs
-        shared_values = validate_slider_values(saved_shared_values, shared_specs, "shared")
+    saved_shared_values = settings.get("shared")
+    if not isinstance(saved_shared_values, dict):
+        raise ValueError("Missing shared settings.")
+    shared_values = validate_slider_values(saved_shared_values, SHARED_SPECS, "shared")
     colors = {}
     for color in COLORS:
         values = color_settings.get(color)
         if not isinstance(values, dict):
             raise ValueError(f"Missing {color} settings.")
-        if settings["version"] < 5:
-            values = {"base_offset_percent": 50,
-                      "tracking_disappear_time_ms": DEFAULT_TRACKING_DISAPPEAR_TIME_MS, **values}
-        if settings["version"] == 1:
-            # Retain old calibration as the first group and independent hidden copies.
-            first_group_values = validate_group_settings(values, f"{color}.groups[0]")
-            groups = [dict(first_group_values) for _group_index in range(MAX_GROUP_COUNT)]
-            group_count = DEFAULT_GROUP_COUNT
-            contour_values = values
-        else:  # Group-based versions save every slot, including temporarily hidden groups.
-            group_count = values.get("group_count")
-            if type(group_count) is not int or not DEFAULT_GROUP_COUNT <= group_count <= MAX_GROUP_COUNT:
-                raise ValueError(f"{color}.group_count must be an integer from 1 to {MAX_GROUP_COUNT}.")
-            saved_groups = values.get("groups")
-            if not isinstance(saved_groups, list) or len(saved_groups) != MAX_GROUP_COUNT:
-                raise ValueError(f"{color}.groups must contain {MAX_GROUP_COUNT} groups.")
-            groups = [validate_group_settings(group_values, f"{color}.groups[{group_index}]")
-                      for group_index, group_values in enumerate(saved_groups)]
-            if settings["version"] < 6:
-                contour_values = values if settings["version"] >= 3 else saved_groups[0]
-        if settings["version"] < 6:
-            contour_values = validate_slider_values(contour_values, CONTOUR_SPECS, color)
-            if contour_values["min_area"] > contour_values["max_area"]:
-                raise ValueError(f"{color}.min_area must not exceed max_area.")
-        if settings["version"] >= 4:
-            cancel_group_count = values.get("cancel_group_count")
-            if type(cancel_group_count) is not int or not 0 <= cancel_group_count <= MAX_GROUP_COUNT:
-                raise ValueError(f"{color}.cancel_group_count must be an integer from 0 to {MAX_GROUP_COUNT}.")
-            saved_cancel_groups = values.get("cancel_groups")
-            if not isinstance(saved_cancel_groups, list) or len(saved_cancel_groups) != MAX_GROUP_COUNT:
-                raise ValueError(f"{color}.cancel_groups must contain {MAX_GROUP_COUNT} groups.")
-            cancel_groups = [validate_group_settings(group_values, f"{color}.cancel_groups[{group_index}]")
-                             for group_index, group_values in enumerate(saved_cancel_groups)]
-        else:  # Existing calibrations start without any mask subtraction.
-            cancel_group_count = 0
-            cancel_groups = [{**groups[0], "enabled": True} for _group_index in range(MAX_GROUP_COUNT)]
+        group_count = values.get("group_count")
+        if type(group_count) is not int or not DEFAULT_GROUP_COUNT <= group_count <= MAX_GROUP_COUNT:
+            raise ValueError(f"{color}.group_count must be an integer from 1 to {MAX_GROUP_COUNT}.")
+        saved_groups = values.get("groups")
+        if not isinstance(saved_groups, list) or len(saved_groups) != MAX_GROUP_COUNT:
+            raise ValueError(f"{color}.groups must contain {MAX_GROUP_COUNT} groups.")
+        groups = [validate_group_settings(group_values, f"{color}.groups[{group_index}]")
+                  for group_index, group_values in enumerate(saved_groups)]
+        cancel_group_count = values.get("cancel_group_count")
+        if type(cancel_group_count) is not int or not 0 <= cancel_group_count <= MAX_GROUP_COUNT:
+            raise ValueError(f"{color}.cancel_group_count must be an integer from 0 to {MAX_GROUP_COUNT}.")
+        saved_cancel_groups = values.get("cancel_groups")
+        if not isinstance(saved_cancel_groups, list) or len(saved_cancel_groups) != MAX_GROUP_COUNT:
+            raise ValueError(f"{color}.cancel_groups must contain {MAX_GROUP_COUNT} groups.")
+        cancel_groups = [validate_group_settings(group_values, f"{color}.cancel_groups[{group_index}]")
+                         for group_index, group_values in enumerate(saved_cancel_groups)]
         colors[color] = {
             "group_count": group_count, "groups": groups,
             "cancel_group_count": cancel_group_count, "cancel_groups": cancel_groups,
         }
-        if settings["version"] < 5:
-            legacy_shared_values = validate_slider_values(values, legacy_shared_specs, color)
-            if color == COLORS[0]:
-                # Legacy files used yellow's cleanup, geometry and tracking values for all colors.
-                shared_values = legacy_shared_values
-        if settings["version"] < 6 and color == COLORS[0]:
-            # Shared contour filters adopt yellow's legacy calibration.
-            shared_values.update(contour_values)
     if shared_values["min_area"] > shared_values["max_area"]:
         raise ValueError("shared.min_area must not exceed max_area.")
-    # Older files also stored display preferences; only calibration belongs here.
     return {"version": 6, "shared": shared_values, "colors": colors}
 
 
