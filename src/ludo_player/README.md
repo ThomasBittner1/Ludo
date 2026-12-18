@@ -2,9 +2,21 @@
 
 ## 1. What the file does
 
-`game.py` coordinates a game played with cameras and a robot. It remembers
-whose turn it is, reads the dice, chooses a piece move, requests robot plans,
-and waits for the robot to finish. Most of this happens inside `GameWindow`.
+`game.py` coordinates a game played with cameras and a robot. Its `GameWindow`
+remembers whose turn it is, reads the dice, advances the state machine, and
+waits for the robot to finish. Move selection and planning coordination live
+outside the window:
+
+- `game/game_rules.py` defines board fields and chooses moves from the board
+  model, current player, and dice value. It has no camera, Qt, or ROS dependencies.
+- `game/robot/game_planning.py` contains `GamePlanCoordinator`. It builds move
+  messages, shares identical outcome plans, submits and cancels requests, tracks
+  deadlines and retries, and reports completed plans. It receives observation
+  snapshots and callbacks for move parameters and messages from the window.
+
+The window keeps camera freshness checks, board verification, state transitions,
+and UI updates. The coordinator reports through the existing status and service-log
+methods, preserving their state prefixes and player labels.
 
 `GameWindow` inherits camera and board-preview functionality from
 `camera.board_window.BoardWindow`. It uses `dice_window` for dice observations and
@@ -133,9 +145,11 @@ For example, `("blue", 0, 5, 8)` moves Blue's first piece from field 5 to
 field 8. A capture has two entries: return the opponent's piece home, then
 move the current player's piece onto the vacated field.
 
-`piece_plans_by_dice_value` stores a candidate move sequence and its robot
-planning information for each possible dice result. `selected_piece_plan_id`
-identifies the selected robot plan once planning has succeeded.
+`game_planning.piece_plans_by_dice_value` stores a candidate move sequence and its
+robot planning information for each possible dice result.
+`game_planning.selected_piece_plan_id` identifies the selected robot plan once
+planning has succeeded. These and the cached `dice_roll_plan` belong to the
+window's `GamePlanCoordinator` instance.
 
 ## 4. Setup: establish a board the robot can use
 
@@ -207,9 +221,11 @@ The current 150 ms outline interval plus 100 ms count interval total about 250 m
 plus frame timing; there is no additional 250 ms delay. Yellow and pip settings
 save together, and independent still-image calibration bypasses these timers.
 
-For our example, it accepts three and waits for the plan stored under
-`piece_plans_by_dice_value[3]`. Once that plan succeeds, it cancels unused
-candidates, copies the chosen board moves into `selected_game_moves`, stores the
+For our example, it accepts three and immediately asks the coordinator to cancel
+unused candidates, retaining any request shared with that outcome. This happens
+before board verification or waiting for the plan stored under
+`game_planning.piece_plans_by_dice_value[3]`. Once that plan succeeds, it copies the
+chosen board moves into `selected_game_moves`, stores the coordinator's
 `selected_piece_plan_id`, and enters `moving_piece`.
 
 If the user chose to read the existing dice at startup, this handler prepares
@@ -303,14 +319,15 @@ observed pieces to their assigned fields, and `finish_setup_or_correct_piece()`
 either finishes setup or requests the largest correction. These helpers keep
 the measurement loops separate from the handlers' phase decisions.
 
-After that, follow the helper chain: `choose_turn_moves()` chooses board
-moves, `build_piece_plan_option()` converts them into robot messages,
-`request_piece_move_plan()` submits planning, and the checking and moving handlers
-select and execute the result. `choose_turn_moves()` is also where to study
-the implemented movement rules and preferences.
+After that, follow the helper chain: `game_rules.choose_turn_moves()` chooses
+board moves. In `GamePlanCoordinator`, `build_piece_plan_option()` converts them
+into robot messages and `request_piece_move_plan()` submits planning. The checking
+and moving handlers in `GameWindow` select and execute the result.
+`game_rules.choose_turn_moves()` is also where to study the implemented movement
+rules and preferences.
 
 A piece can leave its home area for its color's start field on a six.
-`MOVE_PIECE_OUT_OF_HOME_WHEN_NO_PIECES_OUT` in `game.py` defaults to `True` and
+`MOVE_PIECE_OUT_OF_HOME_WHEN_NO_PIECES_OUT` in `game_rules.py` defaults to `True` and
 also allows this on rolls 1–5 when that player has no pieces on the main path.
 Pieces already in finish fields do not prevent this exception. Set the constant
 to `False` to require a six for every home exit.
@@ -631,10 +648,11 @@ a plan does not stop an executing motion. Cancellation markers cover requests
 still queued in ROS; they expire after 30 minutes.
 
 `game/game.py` owns turn scheduling: initial homing, overlapping outcome
-planning with dice execution, selecting a candidate, cancelling unused work,
-preparing the next dice roll during piece execution, and waiting for successful
-completion before executing it. `game/robot/robot_client.py` transports those requests;
-its manual controls retain single-motion plan-and-execute convenience.
+planning with dice execution, selecting a candidate, preparing the next dice roll
+during piece execution, and waiting for successful completion before executing it.
+`game/robot/game_planning.py` owns the prepared plans, reuse, cancellation, and retry
+bookkeeping. `game/robot/robot_client.py` transports those requests; its manual
+controls retain single-motion plan-and-execute convenience.
 Dice outcomes with identical game moves and complete ROS move messages share one
 planning request, future, and plan ID. Once the dice value is confirmed, the game
 cancels unused requests before board verification or waiting for the selected plan.

@@ -65,6 +65,12 @@ Fresh camera observation → verify placement and correct if needed
    displaced from their field centers. A timer-driven state machine keeps the Qt
    interface responsive while cameras, planning requests, or movements are pending.
 
+The Python code separates the [window and state machine](game/game.py),
+[board rules and move selection](game/game_rules.py), and
+[planning coordination](game/robot/game_planning.py). The coordinator prepares,
+reuses, and cancels plans through the [ROS client](game/robot/robot_client.py);
+the window handles camera observations, state transitions, and display updates.
+
 ## Calibration and mechanical work
 
 Accurate image coordinates alone are not enough to place a piece. The physical
