@@ -83,16 +83,16 @@ def real_hardware_actions(context, ludo_config_directory, bringup_config_directo
     hardware_state_publisher_node = launch_ros.actions.Node(
         package="robot_state_publisher", executable="robot_state_publisher", output="both",
         parameters=[{**hardware_parameters, "use_sim_time": False}],
-        remappings=[("joint_states", "/hardware/joint_states")])
+        remappings=[("joint_states", "/motor/joint_states")])
     controller_spawner_node = launch_ros.actions.Node(
         package="controller_manager", executable="spawner", output="both",
         arguments=["arm_controller", "gripper_controller", "joint_state_broadcaster",
-                   "--controller-ros-args=--remap /joint_states:=/hardware/joint_states"],
+                   "--controller-ros-args=--remap /joint_states:=/motor/joint_states"],
         parameters=[hardware_parameters])
     initial_pose_node = launch_ros.actions.Node(
         package="open_manipulator_bringup", executable="joint_trajectory_executor", output="both",
         parameters=[str(ludo_config_directory / "initial_positions.yaml"),
-                    {"joint_states_topic": "/hardware/joint_states"}],
+                    {"joint_states_topic": "/motor/joint_states"}],
         condition=launch.conditions.IfCondition(launch.substitutions.LaunchConfiguration("init_position")))
 
     def controllers_ready(controller_exit_event, context):
@@ -152,7 +152,7 @@ def launch_robot(context):
         arguments=["joint_state_broadcaster", "arm_controller", "gripper_controller",
                    "--param-file", str(ludo_config_directory / "arm_controller.yaml"),
                    "--controller-manager-timeout", "30",
-                   "--controller-ros-args=--remap /joint_states:=/hardware/joint_states"],
+                   "--controller-ros-args=--remap /joint_states:=/motor/joint_states"],
     )
     move_group_node = launch_ros.actions.Node(
         package="moveit_ros_move_group", executable="move_group", output="screen",

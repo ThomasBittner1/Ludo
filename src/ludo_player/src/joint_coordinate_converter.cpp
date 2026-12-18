@@ -140,7 +140,7 @@ JointCoordinateConverter::JointCoordinateConverter(const rclcpp::Node::SharedPtr
     rclcpp::SubscriptionOptions options;
     options.callback_group = feedback_callback_group_;
     motor_joint_state_subscription_ = node_->create_subscription<sensor_msgs::msg::JointState>(
-        "/hardware/joint_states", rclcpp::SensorDataQoS().keep_last(1),
+        "/motor/joint_states", rclcpp::SensorDataQoS().keep_last(1),
         [this](const sensor_msgs::msg::JointState& message) { convert_and_publish_nominal_joint_state(message); }, options);
 }
 
@@ -199,53 +199,32 @@ JointVector JointCoordinateConverter::motor_to_nominal(const JointVector& motor_
                                                     const std::optional<JointVector>& nominal_seed) const
 {
     require_finite_joints(motor_joint_radians);
-    JointVector nominal_joint_radians = nominal_seed.value_or(motor_joint_radians);
+    JointVector nominal_joint_radians = motor_joint_radians;
+    if (enabled_)
+        nominal_joint_radians = nominal_seed.value_or(motor_joint_radians);
     require_finite_joints(nominal_joint_radians);
-    bool converged = !enabled_;
-    if (!enabled_)
-        nominal_joint_radians = motor_joint_radians;
-    for (int iteration = 0; iteration < 40 && !converged; ++iteration)
+    bool inversion_converged = !enabled_;
+    for (int iteration = 0; iteration < 40 && !inversion_converged; ++iteration)
     {
-        const auto reconstructed_motor_joints = apply_calibration_offsets_unlocked(nominal_joint_radians);
-        Eigen::Vector4d residual;
+        // Use the current nominal guess to find offsets, then subtract them from the measured motor angles.
+        const auto nominal_position_m = nominal_grasp_position(nominal_joint_radians);
+        const auto joint_offsets_radians = joint_calibration_map_.interpolate_unlocked(
+            {nominal_position_m[0], nominal_position_m[1]});
+        double maximum_joint_change_radians = 0.0;
         for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-            residual[joint_index] = reconstructed_motor_joints[joint_index] - motor_joint_radians[joint_index];
-        converged = residual.lpNorm<Eigen::Infinity>() <= INVERSE_TOLERANCE_RADIANS;
-        if (!converged)
         {
-            const auto decomposition = mapping_jacobian(nominal_joint_radians).fullPivLu();
-            if (!decomposition.isInvertible() || decomposition.rcond() < 1e-7)
-                throw std::runtime_error("Joint calibration has a singular inverse at the measured motor position.");
-            const Eigen::Vector4d correction = decomposition.solve(residual);
-            bool improved = false;
-            for (double damping = 1.0; damping >= 1.0 / 128.0 && !improved; damping /= 2.0)
-            {
-                auto candidate_joints = nominal_joint_radians;
-                for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-                    candidate_joints[joint_index] -= damping * correction[joint_index];
-                const auto candidate_motor_joints = apply_calibration_offsets_unlocked(candidate_joints);
-                double candidate_error = 0.0;
-                for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
-                    candidate_error = std::max(candidate_error,
-                                                std::abs(candidate_motor_joints[joint_index] - motor_joint_radians[joint_index]));
-                improved = candidate_error < residual.lpNorm<Eigen::Infinity>();
-                if (improved)
-                    nominal_joint_radians = candidate_joints;
-            }
-            if (!improved)
-                throw std::runtime_error("Measured motor joints cannot be inverted through the current calibration.");
+            const double updated_joint_angle_radians = motor_joint_radians[joint_index] - joint_offsets_radians[joint_index];
+            maximum_joint_change_radians = std::max(maximum_joint_change_radians,
+                std::abs(updated_joint_angle_radians - nominal_joint_radians[joint_index]));
+            nominal_joint_radians[joint_index] = updated_joint_angle_radians;
         }
+        require_finite_joints(nominal_joint_radians);
+        inversion_converged = maximum_joint_change_radians <= INVERSE_TOLERANCE_RADIANS;
     }
     const auto reconstructed_motor_joints = apply_calibration_offsets_unlocked(nominal_joint_radians);
     for (std::size_t joint_index = 0; joint_index < 4; ++joint_index)
         if (std::abs(reconstructed_motor_joints[joint_index] - motor_joint_radians[joint_index]) > INVERSE_TOLERANCE_RADIANS)
             throw std::runtime_error("Joint-calibration inversion did not converge; nominal feedback was rejected.");
-    if (enabled_)
-    {
-        const auto decomposition = mapping_jacobian(nominal_joint_radians).fullPivLu();
-        if (!decomposition.isInvertible() || decomposition.rcond() < 1e-7)
-            throw std::runtime_error("Joint calibration is not locally invertible at the nominal feedback position.");
-    }
     return nominal_joint_radians;
 }
 

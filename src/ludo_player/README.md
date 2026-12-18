@@ -401,10 +401,18 @@ converts its owned planned trajectory once and uses that motor trajectory for
 submission and execution checks against fresh raw arm-controller feedback.
 Runtime replanned approaches and direct arm moves follow the same conversion
 path. MTC solutions and planning scenes remain nominal for planning and
-replanning. Raw motor feedback on `/hardware/joint_states` is inverted through the
+replanning. Raw motor feedback on `/motor/joint_states` is inverted through the
 same map and published as nominal `/joint_states` for MoveIt and RViz. Gripper
 positions pass through unchanged. Current telemetry, emergency cancellation,
 and motor hold commands remain in raw motor coordinates.
+
+Feedback and home-position inversion repeatedly subtract map offsets from the
+input motor angles, using the current nominal guess to select the map's XY
+position. The initial guess is the previous nominal feedback position when
+available, or the motor angles otherwise. Conversion allows up to 40 iterations
+and verifies the result through the forward map with a maximum per-joint error
+of `1e-8` radians; non-converging or non-finite results are rejected. The Jacobian
+is used only to convert measured velocities into nominal feedback velocities.
 
 C++ loads calibration once at startup. Each custom service request includes
 `reload_joint_calibration`, defaulting to `false`. Game requests keep the cached
