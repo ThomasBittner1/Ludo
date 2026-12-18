@@ -65,7 +65,7 @@ struct RobotMotion::MotionTask
     std::string piece_move_description;
 
     mtc::stages::MoveTo* add_arm_propagator(mtc::ContainerBase& container, const std::string& stage_name,
-                                            const std::map<std::string, double>& target_joint_radians,
+                                            const ArmJointRadians& target_joint_radians,
                                             double speed_scaling,
                                             const ArmStagePrecision& arm_stage_precision = {})
     {
@@ -82,7 +82,7 @@ struct RobotMotion::MotionTask
         planner->setProperty("num_planning_attempts", 10u);
         auto arm_move_propagator = std::make_unique<mtc::stages::MoveTo>(stage_name, planner);
         arm_move_propagator->setGroup("arm");
-        arm_move_propagator->setGoal(target_joint_radians);
+        arm_move_propagator->setGoal(to_named_arm_joint_radians(target_joint_radians));
         arm_move_propagator->setTimeout(10.0);
         arm_move_propagator->restrictDirection(mtc::stages::MoveTo::FORWARD);
         auto* arm_move_stage = arm_move_propagator.get();
@@ -109,7 +109,7 @@ struct RobotMotion::MotionTask
         task.add(std::move(gripper_move_propagator));
     }
 
-    void add_home(const std::map<std::string, double>& home_arm_joint_radians)
+    void add_home(const ArmJointRadians& home_arm_joint_radians)
     {
         add_arm_propagator(*task.stages(), "Home pose", home_arm_joint_radians, 1.0);
     }
@@ -279,10 +279,10 @@ void RobotMotion::set_planning_start(planning_scene::PlanningScene& planning_sce
     auto& planning_start_state = planning_scene.getCurrentStateNonConst();
     if (use_home_start_state)
     {
-        if (motor_home_joint_radians_.empty())
+        if (!motor_home_joint_radians_)
             throw std::runtime_error("The home joint positions are not configured.");
         planning_start_state.setToDefaultValues();
-        planning_start_state.setVariablePositions(nominal_home_joint_radians());
+        planning_start_state.setVariablePositions(to_named_arm_joint_radians(nominal_home_joint_radians()));
         // Lookahead starts with the opening left by the preceding task.
         planning_start_state.setVariablePosition("gripper_left_joint", gripper_joint_target(expected_gripper_pose));
     }
@@ -436,7 +436,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
 {
     if (!request.move_to_pickup_only && request.pieces.empty())
         throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
-    if (!request.move_to_pickup_only && motor_home_joint_radians_.empty())
+    if (!request.move_to_pickup_only && !motor_home_joint_radians_)
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
     const auto& pickup_position_m = request.pickup_position;
     const auto& lifted_pickup_position_m = request.lifted_position;
@@ -467,12 +467,12 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     const auto lifted_joint_radians = get_arm_target_radians("Piece above pickup", lifted_pickup_position_m,
                                                             request.lifted_tilt_radians);
     auto pickup_transfer_lift_joint_radians = pickup_joint_radians;
-    for (auto& [joint_name, joint_radians] : pickup_transfer_lift_joint_radians)
-        joint_radians +=
-            TRANSFER_LIFT_FRACTION * (lifted_joint_radians.at(joint_name) - joint_radians);
-    std::map<std::string, double> release_joint_radians;
-    std::map<std::string, double> destination_lift_joint_radians;
-    std::map<std::string, double> destination_transfer_lift_joint_radians;
+    for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
+        pickup_transfer_lift_joint_radians[joint_index] +=
+            TRANSFER_LIFT_FRACTION * (lifted_joint_radians[joint_index] - pickup_transfer_lift_joint_radians[joint_index]);
+    ArmJointRadians release_joint_radians{};
+    ArmJointRadians destination_lift_joint_radians{};
+    ArmJointRadians destination_transfer_lift_joint_radians{};
     if (!request.move_to_pickup_only)
     {
         release_joint_radians = get_arm_target_radians("Piece placement", destination_position_m,
@@ -481,9 +481,10 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
             get_arm_target_radians("Piece above placement", lifted_destination_position_m,
                                    request.lifted_destination_tilt_radians);
         destination_transfer_lift_joint_radians = release_joint_radians;
-        for (auto& [joint_name, joint_radians] : destination_transfer_lift_joint_radians)
-            joint_radians +=
-                TRANSFER_LIFT_FRACTION * (destination_lift_joint_radians.at(joint_name) - joint_radians);
+        for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
+            destination_transfer_lift_joint_radians[joint_index] +=
+                TRANSFER_LIFT_FRACTION *
+                (destination_lift_joint_radians[joint_index] - destination_transfer_lift_joint_radians[joint_index]);
     }
 
     auto motion = std::make_shared<MotionTask>(node_, "piece_move", motion_safety_.stop_generation());
@@ -514,11 +515,11 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         {
             moveit::core::RobotState transfer_robot_state(robot_model);
             transfer_robot_state.setToDefaultValues();
-            transfer_robot_state.setVariablePositions(pickup_joint_radians);
+            transfer_robot_state.setVariablePositions(to_named_arm_joint_radians(pickup_joint_radians));
             transfer_robot_state.update();
             const Eigen::Isometry3d pickup_grasp_transform =
                 transfer_robot_state.getGlobalLinkTransform("piece_grasp_frame");
-            transfer_robot_state.setVariablePositions(destination_transfer_lift_joint_radians);
+            transfer_robot_state.setVariablePositions(to_named_arm_joint_radians(destination_transfer_lift_joint_radians));
             transfer_robot_state.update();
             const Eigen::Isometry3d destination_grasp_transform =
                 transfer_robot_state.getGlobalLinkTransform("piece_grasp_frame");
@@ -527,7 +528,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
             lifted_destination_piece_transform = destination_grasp_transform * grasp_to_piece_transform;
             piece_transfer_constraints = make_piece_transfer_constraints(
                 pickup_grasp_transform.translation(), destination_grasp_transform.translation());
-            transfer_robot_state.setVariablePositions(release_joint_radians);
+            transfer_robot_state.setVariablePositions(to_named_arm_joint_radians(release_joint_radians));
             transfer_robot_state.update();
             const Eigen::Isometry3d release_grasp_transform =
                 transfer_robot_state.getGlobalLinkTransform("piece_grasp_frame");
@@ -753,9 +754,10 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
             }
             if (replan_approach)
             {
-                std::map<std::string, double> target_joint_radians;
-                for (const auto* joint : trajectory->getGroup()->getActiveJointModels())
-                    target_joint_radians[joint->getName()] = trajectory->getLastWayPoint().getJointPositions(joint)[0];
+                ArmJointRadians target_joint_radians;
+                for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
+                    target_joint_radians[joint_index] =
+                        trajectory->getLastWayPoint().getVariablePosition(ARM_JOINT_NAMES[joint_index]);
                 plan_and_execute_arm_to_joint_target(target_joint_radians, subtrajectory_solution->creator()->name(),
                                                       arm_speed_scaling_entry->second, arm_stage_precision);
             }
@@ -850,7 +852,7 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
     if (!std::isfinite(pickup_position_m.x) || !std::isfinite(pickup_position_m.y) ||
         !std::isfinite(pickup_position_m.z))
         throw std::invalid_argument("Dice pickup must contain finite world coordinates in metres.");
-    if (motor_home_joint_radians_.empty())
+    if (!motor_home_joint_radians_)
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
     const auto describe_target = [](const char* stage_description, const geometry_msgs::msg::Point& target_position_m)
     {
@@ -931,7 +933,7 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
         dice_release_position_m.z = pickup_position_m.z + DICE_RELEASE_HEIGHT_OFFSET_M;
         const auto release_joint_radians =
             get_arm_target_radians("Dice release", dice_release_position_m, release_tilt_radians);
-        if (std::abs(release_joint_radians.at("joint1") - pickup_joint_radians.at("joint1")) > std::acos(-1.0))
+        if (std::abs(release_joint_radians[0] - pickup_joint_radians[0]) > std::acos(-1.0))
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
         motion.add_gripper_propagator("Close gripper", gripper_joint_target("close_dice"), 0.3);
         lift_propagator =
@@ -1072,7 +1074,7 @@ srv::MoveArmHome::Response RobotMotion::move_arm_home(const srv::MoveArmHome::Re
     // Validate the request before explicit Home changes the scene; automatic returns keep the pieces.
     scene_.clear_pieces();
     scene_.update_bowl();
-    if (motor_home_joint_radians_.empty())
+    if (!motor_home_joint_radians_)
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");

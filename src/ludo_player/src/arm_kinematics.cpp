@@ -15,8 +15,7 @@ void RobotMotion::initialize_arm_geometry()
 {
     moveit::core::RobotState zero_joint_robot_state(arm_interface_.getRobotModel());
     zero_joint_robot_state.setToDefaultValues();
-    zero_joint_robot_state.setVariablePositions(
-        std::map<std::string, double>{{"joint1", 0.0}, {"joint2", 0.0}, {"joint3", 0.0}, {"joint4", 0.0}});
+    zero_joint_robot_state.setVariablePositions(to_named_arm_joint_radians(ArmJointRadians{}));
     zero_joint_robot_state.update();
     const Eigen::Vector3d shoulder_position_m = zero_joint_robot_state.getGlobalLinkTransform("link3").translation();
     const Eigen::Vector3d elbow_position_m = zero_joint_robot_state.getGlobalLinkTransform("link4").translation();
@@ -29,9 +28,9 @@ void RobotMotion::initialize_arm_geometry()
         std::atan2((elbow_position_m - shoulder_position_m).z(), (elbow_position_m - shoulder_position_m).x())};
 }
 
-std::map<std::string, double> RobotMotion::nominal_arm_target(const geometry_msgs::msg::Point& target_position_m,
-                                                              double gripper_tilt_radians,
-                                                              moveit::core::RobotState& candidate_robot_state) const
+ArmJointRadians RobotMotion::nominal_arm_target(const geometry_msgs::msg::Point& target_position_m,
+                                                double gripper_tilt_radians,
+                                                moveit::core::RobotState& candidate_robot_state) const
 {
     // The vendor's position-only IK does not constrain the grasp-frame orientation.
     const auto& [shoulder_position_m, upper_arm_length_m, forearm_length_m, wrist_to_grasp_length_m,
@@ -56,13 +55,12 @@ std::map<std::string, double> RobotMotion::nominal_arm_target(const geometry_msg
                        upper_arm_length_m + forearm_length_m * std::cos(elbow_angle_radians));
         const double joint2_position_radians = upper_arm_zero_angle_radians - shoulder_angle_radians;
         const double joint3_position_radians = -elbow_angle_radians - upper_arm_zero_angle_radians;
-        std::map<std::string, double> target_joint_positions_radians = {
-            {"joint1",
-             std::atan2(target_position_m.y - shoulder_position_m.y(), target_position_m.x - shoulder_position_m.x())},
-            {"joint2", joint2_position_radians},
-            {"joint3", joint3_position_radians},
-            {"joint4", std::acos(-1.0) / 2 + gripper_tilt_radians - joint2_position_radians - joint3_position_radians}};
-        candidate_robot_state.setVariablePositions(target_joint_positions_radians);
+        const ArmJointRadians target_joint_positions_radians{
+            std::atan2(target_position_m.y - shoulder_position_m.y(), target_position_m.x - shoulder_position_m.x()),
+            joint2_position_radians,
+            joint3_position_radians,
+            std::acos(-1.0) / 2 + gripper_tilt_radians - joint2_position_radians - joint3_position_radians};
+        candidate_robot_state.setVariablePositions(to_named_arm_joint_radians(target_joint_positions_radians));
         candidate_robot_state.update();
         const Eigen::Vector3d expected_grasp_position_m(target_position_m.x, target_position_m.y, target_position_m.z);
         if (candidate_robot_state.satisfiesBounds(candidate_robot_state.getJointModelGroup("arm")) &&
@@ -74,9 +72,9 @@ std::map<std::string, double> RobotMotion::nominal_arm_target(const geometry_msg
     throw std::invalid_argument("The robot cannot reach that position with the requested gripper tilt.");
 }
 
-std::map<std::string, double> RobotMotion::get_arm_target_radians(const std::string& stage_description,
-                                                                  const geometry_msgs::msg::Point& target_position_m,
-                                                                  double gripper_tilt_radians) const
+ArmJointRadians RobotMotion::get_arm_target_radians(const std::string& stage_description,
+                                                   const geometry_msgs::msg::Point& target_position_m,
+                                                   double gripper_tilt_radians) const
 {
     try
     {

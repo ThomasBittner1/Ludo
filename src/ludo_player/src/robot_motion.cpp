@@ -25,12 +25,12 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
     if (node->has_parameter("default_joint_positions"))
     {
         const auto home_joint_radians = node->get_parameter("default_joint_positions").as_double_array();
-        if (home_joint_radians.size() != 4 ||
+        if (home_joint_radians.size() != ARM_JOINT_COUNT ||
             !std::all_of(home_joint_radians.begin(), home_joint_radians.end(),
                          [](double joint_radians) { return std::isfinite(joint_radians); }))
             throw std::invalid_argument("The startup pose must contain four finite joint angles in radians.");
-        for (std::size_t index = 0; index < home_joint_radians.size(); ++index)
-            motor_home_joint_radians_["joint" + std::to_string(index + 1)] = home_joint_radians[index];
+        auto& motor_home_joint_radians = motor_home_joint_radians_.emplace();
+        std::copy(home_joint_radians.begin(), home_joint_radians.end(), motor_home_joint_radians.begin());
     }
     joint_coordinate_converter_ = std::make_shared<JointCoordinateConverter>(
         node_, arm_interface_.getRobotModel(), joint_calibration_map_,
@@ -50,12 +50,12 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
     initialize_gripper_poses();
 }
 
-std::map<std::string, double> RobotMotion::nominal_home_joint_radians() const
+ArmJointRadians RobotMotion::nominal_home_joint_radians() const
 {
-    return joint_coordinate_converter_->nominal_home(motor_home_joint_radians_);
+    return joint_coordinate_converter_->nominal_home(motor_home_joint_radians_.value());
 }
 
-void RobotMotion::plan_and_execute_arm_to_joint_target(const std::map<std::string, double>& target_joint_radians,
+void RobotMotion::plan_and_execute_arm_to_joint_target(const ArmJointRadians& target_joint_radians,
                                                       const std::string& stage_name, double speed_scaling,
                                                       const ArmStagePrecision& arm_stage_precision)
 {
@@ -64,7 +64,7 @@ void RobotMotion::plan_and_execute_arm_to_joint_target(const std::map<std::strin
     arm_interface_.setMaxVelocityScalingFactor(speed_scaling);
     arm_interface_.setMaxAccelerationScalingFactor(speed_scaling);
     arm_interface_.setStartStateToCurrentState();
-    if (!arm_interface_.setJointValueTarget(target_joint_radians))
+    if (!arm_interface_.setJointValueTarget(to_named_arm_joint_radians(target_joint_radians)))
         throw std::runtime_error(stage_name + ": invalid joint target.");
     moveit::planning_interface::MoveGroupInterface::Plan arm_motion_plan;
     const auto planning_result = arm_interface_.plan(arm_motion_plan);
@@ -99,17 +99,16 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
         arm_trajectory.points.front().positions.size() != arm_trajectory.joint_names.size())
         throw std::invalid_argument(stage_name + ": arm trajectory has no valid start point.");
     arm_trajectory = joint_coordinate_converter_->convert_trajectory(arm_trajectory, speed_scaling);
-    const std::array<std::string, 4> arm_motor_joint_names{{"joint1", "joint2", "joint3", "joint4"}};
-    std::array<std::size_t, 4> motor_joint_indices_by_trajectory_joint{};
+    std::array<std::size_t, ARM_JOINT_COUNT> motor_joint_indices_by_trajectory_joint{};
     for (std::size_t joint_index = 0; joint_index < arm_trajectory.joint_names.size(); ++joint_index)
     {
         const auto& joint_name = arm_trajectory.joint_names[joint_index];
-        const auto motor_joint_entry = std::find(arm_motor_joint_names.begin(), arm_motor_joint_names.end(), joint_name);
-        if (motor_joint_entry == arm_motor_joint_names.end())
+        const auto motor_joint_entry = std::find(ARM_JOINT_NAMES.begin(), ARM_JOINT_NAMES.end(), joint_name);
+        if (motor_joint_entry == ARM_JOINT_NAMES.end())
             throw std::invalid_argument(stage_name + ": unsupported arm trajectory joint " + joint_name);
-        motor_joint_indices_by_trajectory_joint[joint_index] = motor_joint_entry - arm_motor_joint_names.begin();
+        motor_joint_indices_by_trajectory_joint[joint_index] = motor_joint_entry - ARM_JOINT_NAMES.begin();
     }
-    const auto motor_target_is_reached = [&](const std::array<double, 4>& measured_motor_joint_radians,
+    const auto motor_target_is_reached = [&](const ArmJointRadians& measured_motor_joint_radians,
                                             const std::vector<double>& target_motor_joint_radians,
                                             double tolerance_radians)
     {
