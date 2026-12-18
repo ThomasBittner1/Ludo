@@ -504,6 +504,13 @@ separately from motion-service callbacks and the Python UI and stays active
 between operations after the first monitored movement. Normal controller errors
 and operation timeouts use the existing motion-result/error handling.
 
+Arm and gripper goal-acceptance waits are limited to two seconds. An unanswered
+request latches a cancel-and-hold stop and returns an error to the caller. The
+goal-response callback keeps the submission reserved until acceptance or rejection
+arrives, so a late goal triggers a fresh cancellation/holding cycle before reset
+is allowed. If the controller never responds, reset stays blocked; recover the
+controller and relaunch rather than treating the unresolved goal as cancelled.
+
 Manual arm, Home, and gripper requests carry `motion_safety_generation`, obtained
 from the transient-local `/motion_safety/generation` topic. The supplied Python
 client fills it automatically; other clients must copy the current value. This

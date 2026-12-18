@@ -236,20 +236,8 @@ void RobotMotion::move_gripper_to_joint_position(double gripper_joint_position_m
     if (!gripper_controller_->action_server_is_ready())
         throw std::runtime_error("Gripper controller is unavailable.");
 
-    rclcpp_action::ClientGoalHandle<control_msgs::action::GripperCommand>::SharedPtr gripper_goal_handle;
-    {
-        MotionSafety::GoalSubmissionScope goal_submission(motion_safety_);
-        auto gripper_goal_future = gripper_controller_->async_send_goal(gripper_goal);
-        const bool acknowledgement_timed_out =
-            gripper_goal_future.wait_for(std::chrono::seconds(2)) != std::future_status::ready;
-        gripper_goal_handle = gripper_goal_future.get();
-        if (acknowledgement_timed_out)
-        {
-            if (gripper_goal_handle)
-                gripper_controller_->async_cancel_goal(gripper_goal_handle);
-            throw std::runtime_error("Gripper controller did not acknowledge the goal within 2 seconds.");
-        }
-    }
+    const auto gripper_goal_handle = motion_safety_.send_goal_and_wait_for_acceptance(
+        gripper_controller_, gripper_goal, "Gripper controller did not acknowledge the goal within 2 seconds.");
     motion_safety_.require_motion_allowed();
     if (!gripper_goal_handle)
         throw std::runtime_error("Gripper command was rejected.");

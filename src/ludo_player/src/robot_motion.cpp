@@ -165,21 +165,8 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
     }
     if (!arm_controller_->action_server_is_ready())
         throw std::runtime_error(stage_name + ": arm controller is unavailable.");
-    rclcpp_action::ClientGoalHandle<control_msgs::action::FollowJointTrajectory>::SharedPtr arm_goal_handle;
-    {
-        MotionSafety::GoalSubmissionScope goal_submission(motion_safety_);
-        auto arm_goal_future = arm_controller_->async_send_goal(arm_goal);
-        const bool acknowledgement_timed_out =
-            arm_goal_future.wait_for(std::chrono::seconds(2)) != std::future_status::ready;
-        // Keep the reservation until acceptance resolves, so a delayed goal cannot outlive reset.
-        arm_goal_handle = arm_goal_future.get();
-        if (acknowledgement_timed_out)
-        {
-            if (arm_goal_handle)
-                arm_controller_->async_cancel_goal(arm_goal_handle);
-            throw std::runtime_error(stage_name + ": arm controller did not acknowledge the goal within 2 seconds.");
-        }
-    }
+    const auto arm_goal_handle = motion_safety_.send_goal_and_wait_for_acceptance(
+        arm_controller_, arm_goal, stage_name + ": arm controller did not acknowledge the goal within 2 seconds.");
     motion_safety_.require_motion_allowed();
     if (!arm_goal_handle)
         throw std::runtime_error(stage_name + ": arm trajectory was rejected.");
@@ -249,15 +236,9 @@ void RobotMotion::move_gripper_gradually(double start_joint_position_m, double t
             gripper_goal.command.position =
                 start_joint_position_m +
                 (target_joint_position_m - start_joint_position_m) * position_step_index / position_step_count;
-            {
-                MotionSafety::GoalSubmissionScope goal_submission(motion_safety_);
-                auto gripper_goal_future = gripper_controller_->async_send_goal(gripper_goal);
-                const bool acknowledgement_timed_out =
-                    gripper_goal_future.wait_for(std::chrono::seconds(2)) != std::future_status::ready;
-                last_gripper_goal_handle = gripper_goal_future.get();
-                if (acknowledgement_timed_out)
-                    throw std::runtime_error("Gripper controller did not acknowledge the position step within 2 seconds.");
-            }
+            last_gripper_goal_handle = motion_safety_.send_goal_and_wait_for_acceptance(
+                gripper_controller_, gripper_goal,
+                "Gripper controller did not acknowledge the position step within 2 seconds.");
             motion_safety_.require_motion_allowed();
             if (!last_gripper_goal_handle)
                 throw std::runtime_error("Gripper controller did not accept the position step.");

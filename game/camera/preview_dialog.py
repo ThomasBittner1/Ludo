@@ -24,8 +24,7 @@ from PyQt5 import QtWidgets
 import camera.frame_crop
 
 LOG = logging.getLogger(__name__)
-CAMERA_USERNAME = "tbittner"
-CAMERA_PASSWORD = "eben55555"
+CAMERA_CREDENTIALS_JSON = pathlib.Path(__file__).resolve().parents[1] / "config" / "camera_credentials.local.json"
 IO_TIMEOUT_SECONDS = 5.0
 RECONNECT_DELAY_SECONDS = 0.5
 MAX_FRAME_AGE_SECONDS = 0.5
@@ -48,6 +47,32 @@ def approximate_camera_model(image_size):
                           [0, focal_length_px, (height - 1) / 2],
                           [0, 0, 1]], dtype=numpy.float64)
     return camera_matrix, numpy.zeros(5)
+
+
+def load_camera_credentials():
+    """Load shared HTTP credentials from the ignored local camera configuration."""
+    if CAMERA_CREDENTIALS_JSON.exists():
+        try:
+            credentials_configuration = json.loads(CAMERA_CREDENTIALS_JSON.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise ValueError(f"Could not read camera credentials from {CAMERA_CREDENTIALS_JSON}: {error}") from error
+        if not isinstance(credentials_configuration, dict):
+            raise ValueError("Camera credentials must be a JSON object with username and password strings.")
+        username = credentials_configuration.get("username")
+        password = credentials_configuration.get("password")
+        if not isinstance(username, str) or not isinstance(password, str):
+            raise ValueError("Camera credentials need username and password strings.")
+        if username:
+            if ":" in username:
+                raise ValueError("The camera username must not contain a colon.")
+            credentials = username, password
+        else:  # Blank credentials select an unauthenticated camera stream.
+            if password:
+                raise ValueError("A camera password requires a username.")
+            credentials = None
+    else:  # Cameras without authentication do not need a local credential file.
+        credentials = None
+    return credentials
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -161,8 +186,11 @@ class IPhoneCamera:
             raise ValueError("Use an HTTP(S) URL without credentials")
         self._request = urllib.request.Request(
             url, headers={"Cache-Control": "no-cache", "Accept-Encoding": "identity"})
-        authorization = base64.b64encode(f"{CAMERA_USERNAME}:{CAMERA_PASSWORD}".encode()).decode()
-        self._request.add_unredirected_header("Authorization", "Basic " + authorization)
+        credentials = load_camera_credentials()
+        if credentials is not None:
+            username, password = credentials
+            authorization = base64.b64encode(f"{username}:{password}".encode()).decode()
+            self._request.add_unredirected_header("Authorization", "Basic " + authorization)
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         self._condition, self._stop = threading.Condition(), threading.Event()
         self._threads, self._pending, self._latest = (), None, None
@@ -311,7 +339,7 @@ class VideoSource:
         else:  # No decoded live frame is available yet.
             error = self.capture.last_error
             if error == "HTTP 401":
-                raise RuntimeError("HTTP 401: check camera credentials in preview_dialog.py")
+                raise RuntimeError("HTTP 401: check game/config/camera_credentials.local.json")
             if self.sequence == 0 and current_timestamp >= self.startup_deadline_timestamp:
                 raise RuntimeError(f"No camera frame: {error or 'stream stalled'}")
         return camera_frame

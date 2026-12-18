@@ -6,6 +6,7 @@ install
 game/.venv/
 __pycache__
 /game/config/ui/
+/game/config/camera_credentials.local.json
 *.mp4
 /game/cpp/_piece_symmetry*.so
 /game/logs/motors/

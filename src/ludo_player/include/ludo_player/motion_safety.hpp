@@ -4,9 +4,11 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <stdexcept>
 #include <vector>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
 #include <control_msgs/action/gripper_command.hpp>
@@ -48,6 +50,25 @@ public:
     private:
         MotionSafety& safety_;
     };
+    template<class Action>
+    typename rclcpp_action::ClientGoalHandle<Action>::SharedPtr send_goal_and_wait_for_acceptance(
+        const std::shared_ptr<rclcpp_action::Client<Action>>& controller,
+        const typename Action::Goal& goal, const std::string& timeout_message)
+    {
+        auto goal_submission = std::make_shared<GoalSubmissionScope>(*this);
+        typename rclcpp_action::Client<Action>::SendGoalOptions options;
+        // The response callback retains the reservation even after the caller times out.
+        options.goal_response_callback =
+            [goal_submission](typename rclcpp_action::ClientGoalHandle<Action>::SharedPtr) {};
+        auto goal_future = controller->async_send_goal(goal, options);
+        if (goal_future.wait_for(std::chrono::seconds(2)) == std::future_status::ready)
+            return goal_future.get();
+        else // A latched stop blocks new motion and cancels any goal accepted later.
+        {
+            trigger_stop(timeout_message);
+            throw std::runtime_error(timeout_message);
+        }
+    }
     void begin_motion(std::optional<std::uint64_t> expected_generation = std::nullopt);
     void end_motion();
     void begin_goal_submission();
