@@ -345,6 +345,8 @@ to exactly 0.0 on retry 10. These values directly multiply the full piece radius
 which is restored before transfer. Manual and centering plans keep the default
 multiplier of 0.5. Zero collapses the cylinder radius while keeping its height and
 the other collision checks.
+This is intentional: retries favor completing the pickup while accepting that
+contact may slide pieces and require correction afterward.
 Retry progress and the previous failure are logged; exhausting the budget stops the
 game with the final reason. Execution failures and planning timeouts still stop immediately.
 On a six, a move into the finish area takes priority. Otherwise, an own piece on
@@ -624,6 +626,13 @@ RViz's **Scene markers** display and disappears after the transfer. Transfer
 stages are explicitly registered by stage pointer for this overlay, independently
 of their display labels.
 The ceiling and bowl geometry appear through RViz's **PlanningScene** display.
+
+During piece release and **Lift after release**, the task temporarily allows
+collisions between all listed robot links and scene objects. This intentionally
+favors releasing the piece and lifting away despite modeled contact. Normal
+collision permissions are restored after the lift. Motor-current monitoring
+remains active as a reactive stop; contact can still displace pieces and require
+correction afterward.
 
 Planning never reads another operation's mutable execution scene. Intermediate
 steps of a piece sequence share their own predicted state; no scene or state
