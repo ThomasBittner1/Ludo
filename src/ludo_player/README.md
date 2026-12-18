@@ -36,8 +36,7 @@ position without smoothing, prediction or a matching-distance cutoff.
 together with mirror axis, base center, and tracking controls. Minimum area,
 maximum area, and minimum circularity apply to every color's combined mask.
 Opening radius, closing radius, and median blur also apply to all colors.
-Piece calibrations use version 6 of `game/config/pieces_colors.json`; older
-formats are not supported.
+Piece-detection settings are saved in `game/config/pieces_colors.json`.
 The **Display** tab independently switches contours, mirror axes, bounding boxes,
 base edges, height midpoints, dimensions, and detected/tracked centers. Piece lines
 use thin one-pixel strokes; hiding overlays leaves detection and tracking active.
@@ -391,8 +390,8 @@ and tilts, without joint corrections. Python edits calibration samples in YAML;
 Python also stores the triangle topology, while C++ performs interpolation and
 all trajectory/feedback conversions.
 
-Python reads and atomically writes `config/joint_calibration.yaml`, migrated from the existing board and
-bowl anchors. Positions are explicit nominal world coordinates in metres (the
+Python reads and atomically writes `config/joint_calibration.yaml`.
+Positions are explicit nominal world coordinates in metres (the
 board Y shift has already been applied), with human-readable joint corrections
 in degrees. Board and bowl anchors form one continuous XY Delaunay map. Inside
 triangles corrections use barycentric interpolation; outside the hull they use

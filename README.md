@@ -82,16 +82,19 @@ MoveIt plans in nominal coordinates; the execution layer converts trajectory
 waypoints to motor coordinates. Measured motor feedback is converted back so the
 planner and RViz continue to use the same nominal model.
 
-Before calibrating, the robot definition also needed a geometry correction: the
-Jazzy model used for this setup was missing a 17 mm vertical offset at the first
-arm joint. Restoring it aligns the downstream arm frames with the physical base;
-this is separate from the measured joint-angle corrections. The
-[setup instructions](#robot-definition-17-mm-base-offset) include the required fix.
+The robot definition requires a 17 mm vertical offset at the first arm joint
+to align the arm frames with the physical base. The
+[setup instructions](#robot-definition-17-mm-base-offset) describe this correction.
 
-The gripper uses custom pads designed in FreeCAD. The parameterized model exports
-printable geometry and updates the robot's visual mesh, collision geometry, and
-inertial properties. Editable CAD, STEP, and STL files are in
+I used AI to create the custom gripper pads because I had no CAD experience at
+the time. The same geometry is used for printing and for the robot's visual
+mesh, collision geometry, and inertial properties. Editable CAD, STEP, and STL
+files are in
 [`cad/gripper_pad/`](cad/gripper_pad/).
+
+![Rendering of the custom gripper pad's stepped profile and recessed mounting hole](docs/images/gripper-pad.png)
+
+Rendered from the [print-oriented STL model](cad/gripper_pad/pad_print_orientation.stl).
 
 ## Calibration and debugging tools
 
@@ -196,10 +199,9 @@ origin, in metres:
 <origin xyz="0.012 0.0 0.017" rpy="0 0 0"/>
 ```
 
-The Jazzy package used during development had `xyz="0.012 0.0 0.0"`, omitting the
-17 mm vertical offset. Both the planning model and the real-hardware description
-include this vendor arm file, so this correction must be in place before camera
-mapping and joint calibration. Do not add another 17 mm offset to the world frame.
+Both the planning model and the real-hardware description include this vendor
+arm file. Its origin must include the 17 mm vertical offset before camera mapping
+and joint calibration. Do not add another 17 mm offset to the world frame.
 
 If setup reports the uncorrected origin, back up and patch the active package:
 
