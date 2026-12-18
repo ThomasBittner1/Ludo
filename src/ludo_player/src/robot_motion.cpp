@@ -55,9 +55,9 @@ std::map<std::string, double> RobotMotion::nominal_home_joint_radians() const
     return joint_coordinate_converter_->nominal_home(motor_home_joint_radians_);
 }
 
-void RobotMotion::move_arm(const std::map<std::string, double>& target_joint_radians,
-                           const std::string& stage_name, double speed_scaling,
-                           const ArmStagePrecision& arm_stage_precision)
+void RobotMotion::plan_and_execute_arm_to_joint_target(const std::map<std::string, double>& target_joint_radians,
+                                                      const std::string& stage_name, double speed_scaling,
+                                                      const ArmStagePrecision& arm_stage_precision)
 {
     motion_safety_.require_motion_allowed();
     RCLCPP_INFO(node_->get_logger(), "Planning %s (speed %.3f).", stage_name.c_str(), speed_scaling);

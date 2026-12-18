@@ -2,7 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
+#include <angles/angles.h>
 #include <Eigen/Geometry>
 
 namespace ludo_player
@@ -70,14 +74,27 @@ std::map<std::string, double> RobotMotion::nominal_arm_target(const geometry_msg
     throw std::invalid_argument("The robot cannot reach that position with the requested gripper tilt.");
 }
 
-std::map<std::string, double> RobotMotion::get_arm_target_radians(const geometry_msgs::msg::Point& target_position_m,
+std::map<std::string, double> RobotMotion::get_arm_target_radians(const std::string& stage_description,
+                                                                  const geometry_msgs::msg::Point& target_position_m,
                                                                   double gripper_tilt_radians) const
 {
-    if (!std::isfinite(gripper_tilt_radians))
-        throw std::invalid_argument("Gripper tilt must be a finite angle in radians.");
-    moveit::core::RobotState nominal_robot_state(arm_interface_.getRobotModel());
-    nominal_robot_state.setToDefaultValues();
-    return nominal_arm_target(target_position_m, gripper_tilt_radians, nominal_robot_state);
+    try
+    {
+        if (!std::isfinite(gripper_tilt_radians))
+            throw std::invalid_argument("Gripper tilt must be a finite angle in radians.");
+        moveit::core::RobotState nominal_robot_state(arm_interface_.getRobotModel());
+        nominal_robot_state.setToDefaultValues();
+        return nominal_arm_target(target_position_m, gripper_tilt_radians, nominal_robot_state);
+    }
+    catch (const std::exception& error)
+    {
+        std::ostringstream error_description;
+        error_description << stage_description << " at world (x=" << std::fixed << std::setprecision(4)
+                          << target_position_m.x << ", y=" << target_position_m.y << ", z=" << target_position_m.z
+                          << ") m, tilt=" << std::setprecision(1) << angles::to_degrees(gripper_tilt_radians)
+                          << " deg: " << error.what();
+        throw std::runtime_error(error_description.str());
+    }
 }
 
 geometry_msgs::msg::Pose RobotMotion::observed_piece_pose(const msg::DetectedPiece& piece) const

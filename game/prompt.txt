@@ -1,9 +1,4 @@
 
 
-On moves that are further away, he's doing a bit of jumping at (or just before??) here:
-    motion->add_arm_propagator(task_container, "Lower to pickup", pickup_joint_radians, 0.01,
-                               ArmStagePrecision{true, true, 0.5, 0.5});
-probably because he's so slow, and with being far away he has to do more juggling to have the arms under control?
-Anything I can tweak?
 
-
+do we need nominal_home_joint_radians???

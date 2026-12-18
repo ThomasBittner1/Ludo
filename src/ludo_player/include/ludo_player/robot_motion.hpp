@@ -98,10 +98,12 @@ private:
     msg::TiltRange get_tilt_intervals(const geometry_msgs::msg::Point& target_position_m, double min_tilt_radians,
                                       double max_tilt_radians, moveit::core::RobotState& tilt_search_robot_state) const;
     // Tilt from vertically down, in radians; negative values tilt forward.
-    std::map<std::string, double> get_arm_target_radians(const geometry_msgs::msg::Point& target_position_m,
+    std::map<std::string, double> get_arm_target_radians(const std::string& stage_description,
+                                                         const geometry_msgs::msg::Point& target_position_m,
                                                          double gripper_tilt_radians) const;
-    void move_arm(const std::map<std::string, double>& target_joint_radians, const std::string& stage_name,
-                  double speed_scaling, const ArmStagePrecision& arm_stage_precision);
+    void plan_and_execute_arm_to_joint_target(const std::map<std::string, double>& target_joint_radians,
+                                              const std::string& stage_name, double speed_scaling,
+                                              const ArmStagePrecision& arm_stage_precision);
     void move_gripper_to_joint_position(double gripper_joint_position_m, bool require_reached_goal = true);
     void execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory arm_trajectory,
                                 const std::string& stage_name, double speed_scaling,
