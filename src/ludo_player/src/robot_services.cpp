@@ -739,8 +739,11 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
         {
             const bool show_transfer_workspace = motion.transfer_workspace_stages.count(subtrajectory_solution->creator()) > 0;
             if (show_transfer_workspace)
-                scene_.show_piece_transfer_workspace(subtrajectory_solution->creator()->properties()
-                    .get<moveit_msgs::msg::Constraints>("path_constraints"));
+            {
+                const auto& transfer_constraints = subtrajectory_solution->creator()->properties()
+                    .get<moveit_msgs::msg::Constraints>("path_constraints");
+                scene_.publish_transfer_constraint_marker(&transfer_constraints);
+            }
             const auto arm_speed_scaling_entry = motion.arm_speed_scaling_by_stage.find(subtrajectory_solution->creator());
             const auto& arm_stage_precision = motion.arm_stage_precision_by_stage.at(subtrajectory_solution->creator());
             bool replan_approach = false;
@@ -771,7 +774,7 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                                        arm_stage_precision);
             }
             if (show_transfer_workspace)
-                scene_.clear_piece_transfer_workspace();
+                scene_.publish_transfer_constraint_marker();
         }
         else
         {

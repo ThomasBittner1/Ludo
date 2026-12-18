@@ -598,8 +598,8 @@ constraint checks the grasp point rather than containing the whole gripper.
 During execution, its exact region appears as a green box at 30% opacity in
 RViz's **Scene markers** display and disappears after the transfer. Transfer
 stages are explicitly registered by stage pointer for this overlay, independently
-of their display labels. The obsolete far, left and right wall objects and their
-orange guide markers are removed.
+of their display labels.
+The ceiling and bowl geometry appear through RViz's **PlanningScene** display.
 
 Planning never reads another operation's mutable execution scene. Intermediate
 steps of a piece sequence share their own predicted state; no scene or state

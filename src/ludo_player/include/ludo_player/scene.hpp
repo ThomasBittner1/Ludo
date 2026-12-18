@@ -47,8 +47,7 @@ public:
     void initialize();
     void update_bowl();
     void clear_pieces();
-    void show_piece_transfer_workspace(const moveit_msgs::msg::Constraints& transfer_constraints);
-    void clear_piece_transfer_workspace();
+    void publish_transfer_constraint_marker(const moveit_msgs::msg::Constraints* transfer_constraints = nullptr);
     // Private planning worlds never read another task's mutable execution scene.
     planning_scene::PlanningScenePtr environment_scene(const moveit::core::RobotModelConstPtr& robot_model) const;
     planning_scene::PlanningScenePtr dice_scene(const moveit::core::RobotModelConstPtr& robot_model,
@@ -69,8 +68,6 @@ public:
     void restore_collisions();
 
 private:
-    void publish_environment_markers(const moveit_msgs::msg::Constraints* transfer_constraints = nullptr);
-
     rclcpp::Node::SharedPtr node_;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr environment_marker_publisher_;
     rclcpp::Client<moveit_msgs::srv::GetPlanningScene>::SharedPtr planning_scene_client_;

@@ -271,10 +271,10 @@ void Scene::initialize()
 {
     const auto ceiling = ceiling_object();
     std::vector<moveit_msgs::msg::CollisionObject> initial_collision_objects{ceiling};
-    // Clear the previous transfer floor, old bowl IDs and obsolete board walls on node restart.
+    // Clear the previous transfer floor and old bowl IDs on node restart.
     for (const auto& [collision_object_id, object] :
          planning_scene_interface_.getObjects(
-             {TRANSFER_FLOOR_ID, "ludo_box", "ludo_box_extension", "ludo_board_side_wall"}))
+             {TRANSFER_FLOOR_ID, "ludo_box", "ludo_box_extension"}))
     {
         auto removal = object;
         removal.operation = removal.REMOVE;
@@ -322,7 +322,7 @@ void Scene::initialize()
     {
         RCLCPP_WARN(node_->get_logger(), "Bowl collisions are not ready: %s Motion requests will retry.", error.what());
     }
-    publish_environment_markers();
+    publish_transfer_constraint_marker();
 }
 
 void Scene::update_bowl()
@@ -350,7 +350,7 @@ void Scene::update_bowl()
                                                              {tall_extension_color}))
             throw std::runtime_error("MoveIt rejected the bowl walls.");
         cached_bowl_geometry_yaml_ = bowl_geometry_yaml;
-        publish_environment_markers();
+        publish_transfer_constraint_marker();
         RCLCPP_INFO(node_->get_logger(),
                     "Loaded vertical bowl walls from bowl_tip in %s: %.1f mm outward, %.1f mm inward.",
                     bowl_yaml_path_.c_str(), BOWL_OUTWARD_THICKNESS_M * 1000, BOWL_INWARD_THICKNESS_M * 1000);
@@ -363,7 +363,7 @@ void Scene::update_bowl()
 
 void Scene::clear_pieces()
 {
-    clear_piece_transfer_workspace();
+    publish_transfer_constraint_marker();
     moveit_msgs::msg::PlanningScene piece_removal_scene_diff;
     piece_removal_scene_diff.is_diff = true;
     piece_removal_scene_diff.robot_state.is_diff = true;
@@ -586,7 +586,7 @@ void Scene::allow_calibration_contact()
 
 void Scene::restore_collisions()
 {
-    clear_piece_transfer_workspace();
+    publish_transfer_constraint_marker();
     if (collision_matrix_before_contact_)
     {
         moveit_msgs::msg::PlanningScene collision_restore_scene_diff;
@@ -615,61 +615,13 @@ void Scene::restore_collisions()
     }
 }
 
-void Scene::show_piece_transfer_workspace(const moveit_msgs::msg::Constraints& transfer_constraints)
-{
-    publish_environment_markers(&transfer_constraints);
-}
-
-void Scene::clear_piece_transfer_workspace()
-{
-    publish_environment_markers();
-}
-
-void Scene::publish_environment_markers(const moveit_msgs::msg::Constraints* transfer_constraints)
+void Scene::publish_transfer_constraint_marker(const moveit_msgs::msg::Constraints* transfer_constraints)
 {
     visualization_msgs::msg::MarkerArray environment_markers;
-    visualization_msgs::msg::Marker ceiling_marker;
-    ceiling_marker.header.frame_id = "world";
-    ceiling_marker.header.stamp = node_->now();
-    // Clear the old bowl guides from RViz instances that were already displaying them.
-    for (const char* obsolete_bowl_namespace : {"bowl_tip", "bowl_extension"})
-    {
-        visualization_msgs::msg::Marker obsolete_bowl_overlay_marker;
-        obsolete_bowl_overlay_marker.header = ceiling_marker.header;
-        obsolete_bowl_overlay_marker.ns = obsolete_bowl_namespace;
-        obsolete_bowl_overlay_marker.id = 0;
-        obsolete_bowl_overlay_marker.action = obsolete_bowl_overlay_marker.DELETE;
-        environment_markers.markers.push_back(obsolete_bowl_overlay_marker);
-    }
-    // Show the same finite ceiling used by collision checking.
-    ceiling_marker.ns = "ceiling";
-    ceiling_marker.id = 0;
-    ceiling_marker.type = ceiling_marker.CUBE;
-    ceiling_marker.action = ceiling_marker.ADD;
-    ceiling_marker.pose.position.y = CEILING_MAX_Y_M - CEILING_SIZE_M / 2;
-    ceiling_marker.pose.position.z = CEILING_HEIGHT_M + CEILING_THICKNESS_M / 2;
-    ceiling_marker.pose.orientation.w = 1.0;
-    ceiling_marker.scale.x = CEILING_SIZE_M;
-    ceiling_marker.scale.y = CEILING_SIZE_M;
-    ceiling_marker.scale.z = CEILING_THICKNESS_M;
-    ceiling_marker.color.r = 0.3;
-    ceiling_marker.color.g = 0.6;
-    ceiling_marker.color.b = 1.0;
-    ceiling_marker.color.a = 0.2;
-    environment_markers.markers.push_back(ceiling_marker);
-    // Clear guide markers retained by RViz from versions that displayed three board walls.
-    for (int legacy_wall_index = 0; legacy_wall_index < 3; ++legacy_wall_index)
-    {
-        visualization_msgs::msg::Marker wall_marker;
-        wall_marker.header = ceiling_marker.header;
-        wall_marker.ns = "board_side_wall";
-        wall_marker.id = legacy_wall_index;
-        wall_marker.action = wall_marker.DELETE;
-        environment_markers.markers.push_back(wall_marker);
-    }
-    // Show only the executing transfer's exact permitted region; static snapshots clear it.
     visualization_msgs::msg::Marker workspace_marker;
-    workspace_marker.header = ceiling_marker.header;
+    workspace_marker.header.frame_id = "world";
+    workspace_marker.header.stamp = node_->now();
+    // Show only the executing transfer's exact permitted region; static snapshots clear it.
     workspace_marker.ns = "piece_transfer_workspace";
     workspace_marker.id = 0;
     workspace_marker.type = workspace_marker.CUBE;
