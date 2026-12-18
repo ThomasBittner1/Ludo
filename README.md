@@ -76,6 +76,12 @@ MoveIt plans in nominal coordinates; the execution layer converts trajectory
 waypoints to motor coordinates. Measured motor feedback is converted back so the
 planner and RViz continue to use the same nominal model.
 
+Before calibrating, the robot definition also needed a geometry correction: the
+Jazzy model used for this setup was missing a 17 mm vertical offset at the first
+arm joint. Restoring it aligns the downstream arm frames with the physical base;
+this is separate from the measured joint-angle corrections. The
+[setup instructions](#robot-definition-17-mm-base-offset) include the required fix.
+
 The gripper uses custom pads designed in FreeCAD. The parameterized model exports
 printable geometry and updates the robot's visual mesh, collision geometry, and
 inertial properties. Editable CAD, STEP, and STL files are in
@@ -127,30 +133,150 @@ inertial properties. Editable CAD, STEP, and STL files are in
 
 ## Build and run
 
-Install and source ROS 2 Jazzy, MoveIt 2, MoveIt Task Constructor, and the ROBOTIS
-OpenMANIPULATOR description, MoveIt configuration, and bringup packages first.
-MoveIt Task Constructor may be supplied by a separate sourced workspace. The
-native vision helper also needs CMake, a C++17 compiler, Python development headers,
-and OpenCV development libraries (`libopencv-dev` on Ubuntu).
+The supported development platform is **Ubuntu 24.04, x86_64, Python 3.12,
+and ROS 2 Jazzy**. Start with the
+[official ROS 2 Jazzy Debian installation](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html),
+including the ROS apt repository. The setup script installs project dependencies;
+it does not configure a new Ubuntu or ROS installation.
 
-From the repository root, in that ROS environment:
+### First setup
+
+From the repository root:
 
 ```bash
-colcon build --symlink-install --packages-select ludo_player
-source install/setup.bash
-
-python3 -m venv --system-site-packages game/.venv
-game/.venv/bin/python -m pip install -r game/requirements.txt
-
-cmake -S game/cpp -B build/piece_symmetry \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DPython_EXECUTABLE="$PWD/game/.venv/bin/python"
-cmake --build build/piece_symmetry --parallel 2
+./setup.sh --install-system
 ```
 
-The native helper is required by piece detection. Configure the local camera
-connections and calibrations before starting the game; the checked-in settings
-come from the development setup.
+This command:
+
+1. Sources ROS 2 Jazzy and installs the Ubuntu build tools, Python headers/venv,
+   OpenCV development libraries, FFmpeg, colcon, and the listed ROS packages.
+   This phase uses `sudo apt-get` and `rosdep`.
+2. Checks the required [robot-definition correction](#robot-definition-17-mm-base-offset).
+   If it is missing, apply the fix below and rerun `./setup.sh`.
+3. Creates `game/.venv` if needed and installs the exact versions in
+   [`game/requirements.txt`](game/requirements.txt).
+4. Configures and builds the mandatory C++/pybind11 piece-detection helper with
+   that venv's interpreter.
+5. Builds the `ludo_player` ROS package with colcon and sources the result.
+6. Checks the pip dependencies, imports the ROS messages and vision libraries,
+   verifies ArUco support, and calls the native geometry helper with NumPy data.
+
+The script does not launch cameras, upload Arduino firmware, move the robot, or
+replace camera credentials, board/bowl calibration, or detector settings.
+
+If system dependencies are already installed, omit the system installation:
+
+```bash
+./setup.sh
+```
+
+Check an existing installation without downloading, installing, or building:
+
+```bash
+./setup.sh --check
+```
+
+Both builds default to two compiler jobs. Use `./setup.sh --jobs 4` to change this.
+The script resolves paths from its own location, so it can also be called from
+another directory.
+
+### Robot definition: 17 mm base offset
+
+For this physical setup, `joint1` must connect `link1` to `link2` with the following
+origin, in metres:
+
+```xml
+<origin xyz="0.012 0.0 0.017" rpy="0 0 0"/>
+```
+
+The Jazzy package used during development had `xyz="0.012 0.0 0.0"`, omitting the
+17 mm vertical offset. Both the planning model and the real-hardware description
+include this vendor arm file, so this correction must be in place before camera
+mapping and joint calibration. Do not add another 17 mm offset to the world frame.
+
+If setup reports the uncorrected origin, back up and patch the active package:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+robot_arm_xacro="$(ros2 pkg prefix --share open_manipulator_description)/urdf/open_manipulator_x/open_manipulator_x_arm.urdf.xacro"
+sudo cp -n "$robot_arm_xacro" "$robot_arm_xacro.original"
+sudo sed -i \
+  's/xyz="0.012 0.0 0.0"/xyz="0.012 0.0 0.017"/' \
+  "$robot_arm_xacro"
+./setup.sh
+```
+
+The backup command preserves an existing `.original` file, and the substitution
+leaves an already-corrected origin unchanged. Package updates can replace this
+file; setup checks it every time without modifying system files. If the reported
+origin differs from both values above, inspect that robot definition before
+applying a correction. Restart the robot/MoveIt launch after changing the xacro.
+
+### Version baseline
+
+The Python requirements pin the application and its Qt wheel dependencies. They
+are taken from the working game environment, rather than a new resolver run that
+could select different NumPy, OpenCV, or Qt releases.
+
+The working native-tool baseline is:
+
+| Component | Version |
+| --- | --- |
+| Ubuntu | 24.04.5 LTS, x86_64 |
+| Python | 3.12.3 |
+| GCC | 13.3.0 |
+| CMake | 3.28.3 |
+| OpenCV C++ development libraries | 4.6.0 |
+| Python OpenCV wheel | 5.0.0.93 (`cv2` reports 5.0.0) |
+| FFmpeg | 6.1.1 |
+
+The Python wheel and the C++ OpenCV libraries are separate dependencies. The
+native helper uses system OpenCV, while Python camera processing uses the pinned
+wheel. The setup verification checks that they can be used together.
+
+[`dependencies/ros-jazzy.txt`](dependencies/ros-jazzy.txt) records the working
+upstream versions of MoveIt, MTC, ROBOTIS, DYNAMIXEL, and the ROS controllers. It
+also supplies the ROS package names for system installation. Setup reports any
+version differences from this baseline.
+
+The ROS list is **a recorded baseline, not an apt lockfile**. Jazzy's repositories
+replace some older binaries, so the script installs the available Jazzy packages
+and does not force unavailable builds or downgrade a working system. Ubuntu
+security updates and Debian build revisions are not frozen. For bit-for-bit
+reproduction, a separate apt snapshot or container image would be needed.
+
+### Existing MTC overlays
+
+Fresh installations use the official `ros-jazzy-moveit-task-constructor-core`
+binary package and its dependencies. There is no need to clone a moving MTC Git
+branch. The original development machine used the same MTC 0.1.8 packages extracted
+into a separate prefix.
+
+If MTC or another dependency is already supplied by an external overlay, source
+that overlay before running setup:
+
+```bash
+source /path/to/dependency/install/setup.bash
+./setup.sh
+```
+
+After the first successful build, this project's `install/setup.bash` includes
+its recorded dependency prefixes. For a repeat check on such an installation:
+
+```bash
+source install/setup.bash
+./setup.sh --check
+```
+
+The game venv stays isolated from system site-packages. Sourcing ROS supplies its
+Python modules through `PYTHONPATH`; they are not installed with pip. The pip
+consistency check runs separately from apt-managed ROS package metadata.
+
+### Camera configuration
+
+Configure the camera connections and calibrations before starting the game; the
+checked-in settings come from the development setup.
 
 For camera streams requiring HTTP authentication, create the ignored local
 credential file and enter the camera's username and password there:
@@ -165,23 +291,38 @@ application connects without authentication. Camera stream URLs are configured i
 [`board_window.py`](game/camera/board_window.py) and
 [`dice_window.py`](game/camera/dice_window.py).
 
-Start the mock robot and RViz:
+### Rebuilding and running
+
+Run `./setup.sh` after changing dependencies or native code. If a CMake cache
+belongs to another checkout or Python environment, the script reports the build
+directory to move aside instead of deleting it automatically.
+
+In each terminal used to run the project:
+
+```bash
+source install/setup.bash
+```
+
+Start the mock robot:
 
 ```bash
 ros2 launch ludo_player simulation.launch.py
 ```
 
-In another terminal with the same ROS environment and `install/setup.bash` sourced:
+In a second sourced terminal:
 
 ```bash
 game/.venv/bin/python game/game.py
 ```
 
 The mock launch replaces the motor hardware; the game still needs its camera
-inputs. For the physical arm, use `real_robot.launch.py` instead. That launch
-homes the arm on startup by default; `init_position:=false` disables startup
-homing.
+inputs and does not simulate contact physics. For the physical arm, use
+`real_robot.launch.py` instead. That launch homes the arm on startup by
+default; `init_position:=false` disables startup homing.
+
+FreeCAD editing and Arduino programming are optional workflows. See the
+[CAD notes](src/ludo_player/config/meshes/README.txt) and
+[LCD guide](arduino_lcd/README.md) for their separate tools and dependencies.
 
 See the [technical guide](src/ludo_player/README.md) for the game state machine,
-calibration, planning, and execution details, and the
-[LCD guide](arduino_lcd/README.md) for wiring and firmware setup.
+calibration, planning, and execution details.
