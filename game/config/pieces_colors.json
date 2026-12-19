@@ -1,7 +1,7 @@
 {
   "version": 6,
   "shared": {
-    "min_area": 219,
+    "min_area": 372,
     "max_area": 1208,
     "min_circularity": 0.0,
     "opening_radius": 2,

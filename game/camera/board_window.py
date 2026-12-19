@@ -149,7 +149,7 @@ class BoardProjection:
             return None
 
 
-CAMERA_URL = "http://192.168.178.104:8080/mjpeg"  # Board iPhone's MJPEG address.
+CAMERA_URL = "http://192.168.178.107:8080/mjpeg"  # Board iPhone's MJPEG address.
 DISPLAY_DEFAULTS = {
     "always_calculate": False,
     "mask_enabled": False,

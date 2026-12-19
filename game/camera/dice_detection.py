@@ -364,13 +364,21 @@ class DiceDetector:
             cv2.addWeighted(image, 1 - mask_opacity, mask_preview, mask_opacity, 0, dst=image)
 
     def draw_circles(self, image):
-        """Draw the currently detected pips in red."""
+        """Draw red pip outlines thicker once the count is confirmed."""
+        if self.filtered_dice_value is not None and 1 <= self.filtered_dice_value <= 6:
+            pip_outline_thickness_px = 3
+        else:  # The pip count has not passed its stability interval.
+            pip_outline_thickness_px = 1
         for contour in self.circle_contours:
             cv2.polylines(image, [contour.round().astype(numpy.int32)], True,
-                          (0, 0, 255), 1, cv2.LINE_AA)
+                          (0, 0, 255), pip_outline_thickness_px, cv2.LINE_AA)
 
     def draw_blob(self, image):
-        """Draw the die silhouette even while it is waiting to become stable."""
+        """Draw the die silhouette thicker once it passes its stability interval."""
+        if self.blob_is_stable:
+            die_outline_thickness_px = 3
+        else:  # The die silhouette has not passed its stability interval.
+            die_outline_thickness_px = 1
         for contour in self.blob_contours:
             cv2.polylines(image, [contour.round().astype(numpy.int32)], True,
-                          (255, 255, 0), 1, cv2.LINE_AA)
+                          (255, 255, 0), die_outline_thickness_px, cv2.LINE_AA)
