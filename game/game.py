@@ -180,7 +180,7 @@ class GameWindow(camera.board_window.BoardWindow):
             elif self.state is State.checking_dice:
                 if has_no_value(self.dice_value):
                     dice_recognition_needed = True
-                else:  # Field verification and any selected-plan retries need the board.
+                else:  # Field verification needs the board after the dice value is confirmed.
                     board_recognition_needed = True
             elif self.state is State.moving_piece:
                 if self.awaiting_piece_move_result:
@@ -867,8 +867,10 @@ class GameWindow(camera.board_window.BoardWindow):
                             message = f"{self.current_player.capitalize()} rolled {self.dice_value}."
                             self.show_status_message(message)
                             logging.info("%s", message)
-                        else:  # Rebuild a failed plan from a newer observation before trying again.
-                            self.retry_piece_move_plan(piece_plan, planning_error)
+                        else:  # The selected planning request failed or returned no usable plan.
+                            raise RuntimeError(
+                                f"{piece_plan['description']}: planning failed for roll {self.dice_value}: "
+                                f"{planning_error}")
                     else:  # The selected piece plan is still being calculated.
                         if helpers.has_timed_out(piece_plan["planning_deadline_timestamp"]):
                             raise RuntimeError(f"{piece_plan['description']}: planning timed out for roll {self.dice_value}.")
@@ -942,22 +944,6 @@ class GameWindow(camera.board_window.BoardWindow):
             self.game_planning.dice_roll_plan["player"] = self.current_player
         self.set_state(State.rolling_dice, rolling_dice_again=roll_again_after_six)
         self.show_status_message(message)
-
-    def retry_piece_move_plan(self, piece_plan, planning_error):
-        retry_counter = piece_plan.get("planning_retry_counter", 0)
-        retry_cutoff_timestamp = self.game_planning.piece_plan_retry_cutoff_timestamp(
-            piece_plan, dice_value=self.dice_value, planning_error=planning_error)
-        if (has_value(self.board_observation_received_timestamp)
-                and self.board_observation_received_timestamp > retry_cutoff_timestamp):
-            observed_pieces = self.observe_pieces_for_planning()
-            if has_value(observed_pieces):
-                self.game_planning.retry_piece_move_plan(
-                    piece_plan, observed_pieces, dice_value=self.dice_value, planning_error=planning_error,
-                    use_home_start_state=self.state is State.rolling_dice)
-        else:  # Keep the failed plan until an observation newer than the retry cutoff arrives.
-            self.show_status_message(
-                f"Rolled {self.dice_value}; waiting for a fresh board observation for planning retry "
-                f"{retry_counter + 1}/{robot.game_planning.PIECE_PLAN_MAX_RETRIES}.")
 
     def observe_pieces_for_planning(self):
         """Collect a fresh, complete observation matching the modeled board fields."""

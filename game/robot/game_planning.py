@@ -13,8 +13,6 @@ from helpers import has_value
 
 PREPLAN_POSITION_TOLERANCE_MM = 3.0
 PREPLAN_TIMEOUT_SECONDS = 600.0
-PIECE_PLAN_MAX_RETRIES = 10
-PIECE_PLAN_RETRY_DELAY_SECONDS = 0.3
 DICE_PLAN_TIMEOUT_SECONDS = 120.0
 
 
@@ -176,15 +174,11 @@ class GamePlanCoordinator:
                 self.report_service_message(
                     f"Reusing piece planning for dice value {dice_value}: {piece_plan['description']}.")
             else:  # This move sequence has not been submitted for another dice outcome.
-                retry_counter = piece_plan.get("planning_retry_counter", 0)
-                piece_transfer_radius_multiplier = 0.5 * max(0, PIECE_PLAN_MAX_RETRIES - retry_counter) / PIECE_PLAN_MAX_RETRIES
                 self.report_service_message(
-                    f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}. "
-                    f"Temporary piece collision radius: {piece_transfer_radius_multiplier:.0%} of full radius.")
+                    f"Planning piece moves for dice value {dice_value}: {piece_plan['description']}.")
                 # Identical outcomes share this dictionary, future, deadline, and plan ID.
                 piece_plan["plan_future"] = self.sender.submit_piece_plan(
-                    move_messages, use_home_start_state=use_home_start_state,
-                    piece_transfer_radius_multiplier=piece_transfer_radius_multiplier)
+                    move_messages, use_home_start_state=use_home_start_state)
                 piece_plan["planning_deadline_timestamp"] = time.monotonic() + PREPLAN_TIMEOUT_SECONDS
         else:  # A no-move outcome needs no ROS planning request.
             self.report_service_message(f"No legal move for dice value {dice_value}.")
@@ -224,26 +218,3 @@ class GamePlanCoordinator:
                     piece_plan_options_by_dice_value[dice_value] = candidate_piece_plan
             self.piece_plans_by_dice_value = piece_plan_options_by_dice_value
         return moves_prepared
-
-    def piece_plan_retry_cutoff_timestamp(self, piece_plan, *, dice_value, planning_error):
-        """Validate the retry budget and keep its first fresh-observation cutoff."""
-        retry_counter = piece_plan.get("planning_retry_counter", 0)
-        if retry_counter >= PIECE_PLAN_MAX_RETRIES:
-            raise RuntimeError(
-                f"{piece_plan['description']}: planning failed for roll {dice_value} "
-                f"after {retry_counter} retries: {planning_error}")
-        retry_cutoff_timestamp = piece_plan.setdefault(
-            "planning_retry_cutoff_timestamp", time.monotonic() + PIECE_PLAN_RETRY_DELAY_SECONDS)
-        return retry_cutoff_timestamp
-
-    def retry_piece_move_plan(self, piece_plan, observed_pieces, *, dice_value, planning_error, use_home_start_state):
-        """Replace a failed selected plan after the caller supplies a fresh observation."""
-        retry_counter = piece_plan.get("planning_retry_counter", 0)
-        retry_plan = self.build_piece_plan_option(piece_plan["game_moves"], observed_pieces)
-        retry_plan["planning_retry_counter"] = retry_counter + 1
-        self.discard_piece_plans()
-        self.piece_plans_by_dice_value = {dice_value: retry_plan}
-        self.report_service_message(
-            f"Retrying piece planning {retry_counter + 1}/{PIECE_PLAN_MAX_RETRIES}: "
-            f"{retry_plan['description']}. Previous failure: {planning_error}")
-        self.request_piece_move_plan(dice_value, use_home_start_state=use_home_start_state)

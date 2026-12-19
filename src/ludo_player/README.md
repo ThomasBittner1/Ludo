@@ -11,7 +11,7 @@ outside the window:
   model, current player, and dice value. It has no camera, Qt, or ROS dependencies.
 - `game/robot/game_planning.py` contains `GamePlanCoordinator`. It builds move
   messages, shares identical outcome plans, submits and cancels requests, tracks
-  deadlines and retries, and reports completed plans. It receives observation
+  deadlines, and reports completed plans. It receives observation
   snapshots and callbacks for move parameters and messages from the window.
 
 The window keeps camera freshness checks, board verification, state transitions,
@@ -335,20 +335,34 @@ Pieces already on the path can move on other rolls. If a roll has no legal move,
 the game sends no piece-planning or
 execution request, cancels unused prepared outcomes, and finishes the turn.
 The existing extra-roll rule for a six still applies.
-If the selected piece plan fails before execution, the game allows up to 10 retries
-after the initial attempt. Each retry waits at least 0.3 seconds for a newer complete
-board observation matching the modeled fields, then rebuilds all measured positions
-while preserving the chosen move and capture sequence. Unused plans are discarded.
-Each retry reduces the temporary piece collision radius by one tenth of its starting
-value: the request multiplier goes from 0.5 initially through 0.45, 0.4, and so on,
-to exactly 0.0 on retry 10. These values directly multiply the full piece radius,
-which is restored before transfer. Manual and centering plans keep the default
-multiplier of 0.5. Zero collapses the cylinder radius while keeping its height and
-the other collision checks.
-This is intentional: retries favor completing the pickup while accepting that
-contact may slide pieces and require correction afterward.
-Retry progress and the previous failure are logged; exhausting the budget stops the
-game with the final reason. Execution failures and planning timeouts still stop immediately.
+The game submits one piece-planning request for each distinct outcome. Within that
+request, the C++ planner uses separate ordered MoveIt Task Constructor `Fallbacks`
+containers for pickup and transfer. It plans these alternatives against the same
+observation snapshot; Python does not submit repeated requests with new camera
+measurements after a planning failure.
+
+Pickup alternatives start at `MovePiecePlan.piece_transfer_radius_multiplier`
+(default 0.5), then reduce it in ten equal steps to 0.0. With the default this is
+50%, 45%, 40%, and so on through 0% of the full piece collision radius. Approach
+and gripper opening are common stages before the alternatives. Each pickup
+alternative contains lowering, closing the gripper, attaching the piece, and the
+partial pickup lift. A pickup-only calibration request contains lowering without
+closing, attachment, or lifting, and restores full radii before finishing.
+
+Transfer alternatives choose their radii independently of the successful pickup.
+They first try the lifted route at full radii, then direct placement at full radii.
+If both fail, direct placement is tried at 90%, 80%, and so on through 0% of full
+radii. The lifted route is not retried at reduced radii. All multipliers apply to
+world and attached piece collision cylinders; their heights and the other
+collision checks remain unchanged. Full radii are restored after transfer,
+under the existing release collision permissions, before opening the gripper and
+detaching the piece.
+
+These are planning alternatives, not repeated physical pickup or placement
+attempts. Only a complete selected plan can execute. A final planning failure
+stops the game with the returned reason; execution failures and planning timeouts
+also stop it. Reduced collision radii can permit contact that slides pieces and
+requires correction afterward.
 On a six, a move into the finish area takes priority. Otherwise, an own piece on
 the start field is moved first when legal, freeing the start; if that move is blocked,
 another legal board move is chosen. When the start is free or occupied by an opponent,
@@ -615,7 +629,12 @@ floor clears both endpoint cylinders by at least 0.1 mm along its normal.
 If planning this route fails, **Move to destination** is tried as a fallback,
 going directly to the release pose without the lifted waypoint or separate
 lowering stage. Its transfer floor aligns to the final release pose instead.
-Both routes keep collision checks against real obstacles and require 1-degree
+The transfer `Fallbacks` container lists full-radius lifted and direct routes
+first, followed by direct-only routes with piece radii at 90%, 80%, down to 0%.
+It does not nest a second route fallback inside each radius alternative or repeat
+the lifted route with reduced radii. Each candidate sets its own piece radii;
+its starting multiplier does not depend on the pickup alternative that succeeded.
+Both route types retain the remaining obstacle checks and require 1-degree
 completion. The floor is removed before lowering or release, and on interrupted-task cleanup.
 Both transfer stages constrain the `piece_grasp_frame` origin to a box fitted
 around the pickup and their destination XY coordinates, with 5 cm of padding on each
@@ -629,8 +648,10 @@ The ceiling and bowl geometry appear through RViz's **PlanningScene** display.
 
 During piece release and **Lift after release**, the task temporarily allows
 collisions between all listed robot links and scene objects. This intentionally
-favors releasing the piece and lifting away despite modeled contact. Normal
-collision permissions are restored after the lift. Motor-current monitoring
+favors releasing the piece and lifting away despite modeled contact. The task
+enables these permissions first, then restores full world and attached piece radii
+before opening the gripper and detaching the piece. Normal collision permissions
+are restored after the lift. Motor-current monitoring
 remains active as a reactive stop; contact can still displace pieces and require
 correction afterward.
 
@@ -659,8 +680,9 @@ still queued in ROS; they expire after 30 minutes.
 `game/game.py` owns turn scheduling: initial homing, overlapping outcome
 planning with dice execution, selecting a candidate, preparing the next dice roll
 during piece execution, and waiting for successful completion before executing it.
-`game/robot/game_planning.py` owns the prepared plans, reuse, cancellation, and retry
-bookkeeping. `game/robot/robot_client.py` transports those requests; its manual
+`game/robot/game_planning.py` owns the prepared plans, reuse, cancellation, and
+deadlines. The C++ planner owns pickup and transfer alternatives within each request.
+`game/robot/robot_client.py` transports those requests; its manual
 controls retain single-motion plan-and-execute convenience.
 Dice outcomes with identical game moves and complete ROS move messages share one
 planning request, future, and plan ID. Once the dice value is confirmed, the game
