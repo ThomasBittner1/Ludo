@@ -4,6 +4,8 @@ A robot that plays a physical game of Ludo (Mensch ärgere dich nicht), using
 cameras to observe the game and an OpenMANIPULATOR-X arm to roll the dice and
 move the pieces.
 
+[mp4 link]
+
 **Contents**
 
 - [Locating the pieces](#locating-the-pieces)
@@ -14,32 +16,10 @@ move the pieces.
 - [Custom Gripper](#custom-gripper)
 - [Finding the right Dice Bowl](#finding-the-right-dice-bowl)
 - [Game Flow and Rules](#game-flow-and-rules)
+- [8-hour endurance test](#8-hour-endurance-test)
 - [Hardware and software](#hardware-and-software)
 - [Installation](#installation)
 - [License and attribution](#license-and-attribution)
-
-## Stress test
-
-[mp4 link]
-
-Here's the full video of an 8-hour, 5-minute, 58-second stress test:
-[youtube video]
-
-The robot completed **2 games**, rolled the dice **789 times**, and performed
-**880 piece transfers**. Motor temperatures ranged from **36 to 51 °C**.
-
-![Motor temperatures over the session: one-minute averages with shaded minimum–maximum ranges](docs/images/motor-temperatures.png)
-
-The dice pip counts were read correctly **100% of the time** during this test.
-The saved images below show the readings grouped by pip count for visual verification:
-
-[<img src="docs/images/dice-check-1.png" width="120" alt="Dice rolls showing 1 pip">](docs/images/dice-check-1.png)
-[<img src="docs/images/dice-check-2.png" width="120" alt="Dice rolls showing 2 pips">](docs/images/dice-check-2.png)
-[<img src="docs/images/dice-check-3.png" width="120" alt="Dice rolls showing 3 pips">](docs/images/dice-check-3.png)
-[<img src="docs/images/dice-check-4.png" width="120" alt="Dice rolls showing 4 pips">](docs/images/dice-check-4.png)
-[<img src="docs/images/dice-check-5.png" width="120" alt="Dice rolls showing 5 pips">](docs/images/dice-check-5.png)
-[<img src="docs/images/dice-check-6.png" width="120" alt="Dice rolls showing 6 pips">](docs/images/dice-check-6.png)
-
 
 The project combines computer vision, robot motion planning, calibration, and
 custom gripper hardware. Python handles perception and game control; C++ handles
@@ -48,11 +28,11 @@ motion planning and execution through ROS 2 and MoveIt 2.
 
 ## Locating the pieces
 
-Pieces are located using basic Computer Vision, no machine learning or deep learning.
+The pieces are located using classical computer vision techniques, without machine learning or deep learning.
 
 ![First saved board image with all piece calibration overlays enabled: contours, mirror axes, bounding boxes, base edges, height midpoints, dimensions, and detected and tracked base centers](docs/images/piece-calibration.png)
 
-1. Getting those results, first the pieces are extracted using HSV and/or LAB colors, here are the contours resulting from those:
+1. First, the pieces are isolated using HSV and/or LAB color thresholds, producing the contours shown below:
 
 ![Close-up of the four yellow pieces with only their detected contours overlaid](docs/images/yellow-piece-contours.png)
 
@@ -181,10 +161,14 @@ limiting these unnecessary detours.
 ### Handling the Dice Bowl Collisions
 
 In [dice_calibrate.py](game/dice_calibrate.py), I define the bowl's rim using four
-control points and a known height. The C++ code uses this outline to build the
-bowl's collision geometry for MoveIt.
+control points and a known height. 
 
-[picture of rviz bowl]
+![Dice bowl rim outlined in the calibration tool](docs/images/dice-bowl-rim.png)
+
+
+The C++ code uses this outline to build the bowl's collision geometry for MoveIt:
+
+![Dice bowl collision geometry shown in RViz](docs/images/rviz-bowl.png)
 
 The model shown in RViz has vertical walls and leaves out the real bowl's inward
 curve near the base. This lets the planner approach the dice near the edge, while
@@ -310,6 +294,26 @@ These adjustments reduce the number of rolls that produce no movement and keep
 the physical game from taking too long.
 
 
+
+## 8-hour endurance test
+
+Here's the full video of an endurance test lasting 8 hours, 5 minutes, 58 seconds:
+[youtube video]
+
+The robot completed **2 games**, rolled the dice **789 times**, and performed
+**880 piece transfers**. Motor temperatures ranged from **36 to 51 °C**.
+
+![Motor temperatures over the session: one-minute averages with shaded minimum–maximum ranges](docs/images/motor-temperatures.png)
+
+The dice pip counts were read correctly **100% of the time** during this test.
+The saved images below show the readings grouped by pip count for visual verification:
+
+[<img src="docs/images/dice-check-1.png" width="120" alt="Dice rolls showing 1 pip">](docs/images/dice-check-1.png)
+[<img src="docs/images/dice-check-2.png" width="120" alt="Dice rolls showing 2 pips">](docs/images/dice-check-2.png)
+[<img src="docs/images/dice-check-3.png" width="120" alt="Dice rolls showing 3 pips">](docs/images/dice-check-3.png)
+[<img src="docs/images/dice-check-4.png" width="120" alt="Dice rolls showing 4 pips">](docs/images/dice-check-4.png)
+[<img src="docs/images/dice-check-5.png" width="120" alt="Dice rolls showing 5 pips">](docs/images/dice-check-5.png)
+[<img src="docs/images/dice-check-6.png" width="120" alt="Dice rolls showing 6 pips">](docs/images/dice-check-6.png)
 
 ## Hardware and software
 
