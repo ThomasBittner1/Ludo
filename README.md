@@ -130,31 +130,62 @@ So there's some logic in the Python code that finds the best tilt value with the
 
 
 ## Ros2 - MoveIt
+In planning, we use MoveIt Task Constructor to build different stages - for example approach, set gripper opening,
+pickup, lift, transfer, release and go back to home.
+Each stage has different settings of how fast it should happen, how precise it should be (being too precise can result in too long waiting times),
+some extra collisions and some constraints.
+
+The Python code is calling Ros services created in C++ that are moving the pieces and rolling the dice.  
+There's 2 services for each task - planning and executing. This is because planning one move can take 
+up to a few seconds, so while moving pieces, we already plan the dice rolling. And while we roll the dice,
+we already plan the piece moves for each possible dice number. So once the rolling is finished and the pips are
+counted, we pick the matching piece plan and execute it.  
+
+
+### Avoiding Piece Obstacles
+
+To avoid crashing into other pieces, all the piece where passed to Ros as cylinders:  
+[picture of the cylinders]
+
+The radii of those cylinders are getting changed per stage. For example on pick up where the motion is slower,
+the radius of the cylinders can be smaller, because small intersections would most likely not cause big issues.  
+On faster motions such as moving from pickup location to destination location, the robot usually deviates slightly
+from the exact assigned path. Therefore the collision cylinders need to be thicker to avoid pieces even coming too close
+together. During planning we also try a few different radii settings using Fallbacks containers. This is because ideally
+we want to have thick collision cylinders to avoid collisions at all cost - but we also don't want the game to halt just
+because some tiny and harmless collisions are detected.
+
+The real robot deviating from its assigned path on fast motions has been a big troubling factor. If instead of a $1.5k robot
+I had bought a $20k robot, this would have been easier - but on this project at first in around 1 of every 100 moves the 
+robot on bigger moves got dragged down by gravity into the floor, which made him loose the piece he was holding. To avoid
+that, a transfer collision floor was created, that is lifted slightly above the ground.  
+Also once every while, MoveIt created some moves that might be efficient from a calculation point, but made the robot 
+move far away and come back, resulting in some risky situations.  Some position constraints where implemented to make 
+the grasp position not go unnecessary far away. 
+
+
+### Handling the Dice Bowl
+
+
+## Robot Calibration
+Ideally the real physical robot would be behaving exactly the same as in the mathematical models or in simulation. 
+But that's not the case. The resulting grasp position on the real robot is up to 5mm different to what we see in rviz.
+This change is mainly vertically due to gravity, but some horizontal errors exist, too.  
+But what made it challenging for the project is that based on the location of the board or the bowl, we need different 
+calibration values. For example for pieces further away from the robot, we need to add more extra rotation to some joints
+than for pieces that are closer to the robot.  
+I created a tool that lets me create those values. It's board_calibrate.py, same tool what we use for the piece color 
+calibrations. But with j you can show the joint offsets map:    
+![Board calibration joint offsets map with calibration points, connecting triangles, and joint-angle offsets](docs/images/joint-offsets-map.png)
+With the tool you just assign the points, but then it creates the triangles using Delaunay triangulation
+(`scipy.spatial.Delaunay`), and saves all those results into
+[`src/ludo_player/config/joint_calibration.yaml`](src/ludo_player/config/joint_calibration.yaml).
+Ros later in C++ grabs that file and calculates the needed offset using barycentric coordinates.
 
 
 
-3. **Prepare the next move while the robot is busy**
 
-   During the dice roll, the game requests piece plans for the possible outcomes
-   using a shared board observation and the expected home start state. Identical
-   outcomes share a plan. Once the roll is known, unused requests are cancelled.
-   The next dice roll can also be planned while the robot moves a piece.
 
-4. **Plan the complete manipulation**
-
-   MoveIt Task Constructor builds the approach, gripper, pickup, lift, transfer,
-   and release stages. Each task has its own planning scene, including the other
-   pieces and the carried piece's attachment to the gripper. A position constraint
-   bounds the transfer workspace, and a temporary collision floor prevents low
-   transfer paths. If the route via a raised destination cannot be planned, a
-   direct placement route is tried as a fallback.
-
-5. **Execute and verify**
-
-   The game waits for operation results and fresh observations before advancing.
-   It checks the observed board against the expected fields and can correct pieces
-   displaced from their field centers. A timer-driven state machine keeps the Qt
-   interface responsive while cameras, planning requests, or movements are pending.
 
 The Python code separates the [window and state machine](game/game.py),
 [board rules and move selection](game/game_rules.py), and
