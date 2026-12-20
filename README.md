@@ -42,10 +42,12 @@ The pieces are located using classical computer vision techniques, without machi
 
 ### Handling special cases
 
-Finding the pieces has been somewhat stable, but due to shadows sometimes having very similar colors 
-like some parts of the pieces themselves, there have been issues.  
-Especially in situations where pieces are closer together, the contours wrongfully merge them. Some extra logic
-checks if the areas are higher than a threshold, and then only checks which middles of fields the contour goes around:  
+Piece detection is generally relatively reliable, but shadows can have colors similar to the
+pieces themselves. This can cause nearby pieces to merge into a single detected
+contour. When a contour's area exceeds a threshold, additional logic identifies
+the board field centers enclosed by that contour and uses them as piece positions:
+
+[<img src="docs/images/merged-piece-contours.png" width="14%" alt="Red pieces with merged contours and detected field centers">](docs/images/merged-piece-contours.png)
 
 ### Finding base points relative to the robot
 
@@ -75,7 +77,7 @@ projection setup as for the pieces, but detecting the dice itself is simpler.
 First, HSV color thresholds identify its yellow body, outlined in light blue.
 Hough circle detection then finds the dark pips inside it, shown in red:
 
-[<img src="docs/images/dice-classification.png" width="50%" alt="Dice classification detecting four pips, with the dice outline and pip circles overlaid">](docs/images/dice-classification.png)
+[<img src="docs/images/dice-classification.png" width="25%" alt="Dice classification detecting four pips, with the dice outline and pip circles overlaid">](docs/images/dice-classification.png)
 
 The dice's center, shown as a blue dot, is estimated from the median X and Y
 coordinates of the detected pip centers.
@@ -199,7 +201,7 @@ I use [board_calibrate.py](game/board_calibrate.py), which also handles piece-co
 calibration, to adjust and save joint offsets at selected board positions.
 Pressing `J` shows the joint offsets map:
 
-![Board calibration joint offsets map with calibration points, connecting triangles, and joint-angle offsets](docs/images/joint-offsets-map.png)
+[<img src="docs/images/joint-offsets-map.png" width="50%" alt="Board calibration joint offsets map with calibration points, connecting triangles, and joint-angle offsets">](docs/images/joint-offsets-map.png)
 
 The tool stores each calibration point and its four joint-angle offsets, then
 builds a mesh from the points' XY coordinates using Delaunay triangulation
