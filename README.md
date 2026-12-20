@@ -182,14 +182,20 @@ With the tool you just assign the points, but then it creates the triangles usin
 [`src/ludo_player/config/joint_calibration.yaml`](src/ludo_player/config/joint_calibration.yaml).
 Ros later in C++ grabs that file and calculates the needed offset using barycentric coordinates.
 
-The planning services still work with clean and uncalibrated values. The calibration values (joint offsets) are being 
-added in the execution steps.  
-This has the advantage that handling the scene (collisions, constraints, ..) can be much cleaner, however the 
-disadvantage is that some operations from Ros need to know the nominal angles, when they just see the motor angles.
-(Nominal angles are the uncalibrated values, while motor angles are those that are being read from the motor, so they have
-calibration values added).  
-Using launch file and joint_coordinate_converter.cpp, we make the topic /jointState actually deliver the nominal joint angles
-instead of the motor joint angles.
+The planning services use nominal joint angles, which are the angles in the robot model before
+joint calibration offsets are applied. Before executing a trajectory, the C++ execution
+layer adds the position-dependent offsets to its arm joint positions to produce motor
+angles, which are the coordinates used to command the motors and read their feedback.
+
+This keeps motion planning, collision checking, and constraints consistent with the
+nominal robot model. It also means that feedback from the motors must be converted
+back to nominal angles for MoveIt and RViz to use the same coordinates as the planner.
+
+The [launch file](src/ludo_player/launch/robot.launch.py) routes raw joint feedback to
+`/motor/joint_states`. The C++ [joint coordinate converter](src/ludo_player/src/joint_coordinate_converter.cpp)
+iteratively removes the arm calibration offsets and publishes the resulting nominal
+joint states on `/joint_states`. This conversion is iterative because the offsets
+depend on the grasp position calculated from the nominal joint angles.
 
 
 
