@@ -9,7 +9,7 @@ pieces with an OpenMANIPULATOR-X arm.
 Here's a full video him playing 8 hours, 5 minutes, 58 seconds:
 [youtube video]
 
-He rolled the dice **789** times, did **880** completed piece transfers 
+He did **2** completed games, rolled the dice **789** times, and did **880** completed piece transfers. 
 Motor temperatures where **36–51 °C** overall.
 ![Motor temperatures over the session: one-minute averages with shaded minimum–maximum ranges](docs/images/motor-temperatures.png)
 
@@ -42,14 +42,50 @@ MoveIt task planning → joint calibration → motor commands
 Fresh camera observation → verify placement and correct if needed
 ```
 
-1. **Locate the board and pieces**
 
-   ArUco markers establish the board's location in the image. Camera calibration
-   and pose estimation map observations into the robot's coordinate system.
-   Color masks and contours separate the pieces. A custom C++ symmetry-fitting
-   helper estimates their base centers, rather than treating the center of the
-   visible silhouette as the contact point on the board. Matching detections
-   across frames maintains piece tracks.
+### Locating the board and pieces
+
+ArUco markers establish the board's location in the image.
+
+![Top view of the Ludo board](docs/images/board_top.png)
+They are used for solvePnP, where the 3d points inputs are in robot space.
+
+Pieces are located using basic Computer Vision, no machine learning or deep learning.
+
+![First saved board image with all piece calibration overlays enabled: contours, mirror axes, bounding boxes, base edges, height midpoints, dimensions, and detected and tracked base centers](docs/images/piece-calibration.png)
+
+1. Getting those results, first the pieces are extracted using HSV and/or LAB colors, here are the contours resulting from those:
+
+![Close-up of the four yellow pieces with only their detected contours overlaid](docs/images/yellow-piece-contours.png)
+
+2. A C++ tool estimates symmetry lines from the contours:
+
+![Close-up of the four yellow pieces with only their mirror axes overlaid](docs/images/yellow-piece-mirror-axes.png)
+
+
+3. And from those we estimate the points where the pieces meet the board, providing the position used for pickup:
+
+![Close-up of the four yellow pieces with only their estimated base centers overlaid](docs/images/yellow-piece-base-centers.png)
+
+4. Using the Arucos
+
+
+Finding the pieces has been somewhat stable, but due to shadows sometimes having very similar colors 
+like some parts of the pieces themselves, there have been issues.  
+Especially in situations where pieces are closer together, the contours wrongfully merge them. Some extra logic
+checks if the areas are higher than a threshold, and then only checks which middles of fields the contour goes around:  
+
+
+[how the positions relative to the robot are calucated from the base points]
+
+Camera calibration
+
+
+and pose estimation map observations into the robot's coordinate system.
+Color masks and contours separate the pieces. A custom C++ symmetry-fitting
+helper estimates their base centers, rather than treating the center of the
+visible silhouette as the contact point on the board. Matching detections
+across frames maintains piece tracks.
 
 2. **Roll and read the die**
 
