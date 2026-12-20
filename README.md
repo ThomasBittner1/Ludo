@@ -9,7 +9,11 @@ pieces with an OpenMANIPULATOR-X arm.
 - [Overview](#overview)
 - [Locating the pieces](#locating-the-pieces)
 - [Classifying the dice](#classifying-the-dice)
-- [Calibration and mechanical work](#calibration-and-mechanical-work)
+- [Kinematics](#kinematics)
+- [Ros2 - MoveIt](#ros2---moveit)
+- [Robot Calibration](#robot-calibration)
+- [Custom Gripper](#custom-gripper)
+- [The Dice Bowl](#the-dice-bowl)
 - [Calibration and debugging tools](#calibration-and-debugging-tools)
 - [Difficulties and current limitations](#difficulties-and-current-limitations)
 - [Hardware and software](#hardware-and-software)
@@ -164,8 +168,13 @@ move far away and come back, resulting in some risky situations.  Some position 
 the grasp position not go unnecessary far away. 
 
 
-### Handling the Dice Bowl
-
+### Handling the Dice Bowl Collisions
+In the dice_calibration.py tool we draw the bowl using just 4 points. He knows how high the bowl is, and from that he 
+creates the required geometry for the collisions.  
+[picture of rviz bowl]
+As you can see in this rviz screenshot, the computer model is not curved in at the base like it is in real. This is so
+that not knowing about those curvings, the gripper correctly "bend" into the that part and this way he's able to pick up
+the dice when it's at the edge. More detail further below - Finding the right Dice Bowl
 
 ## Robot Calibration
 Ideally, the physical robot would match its mathematical model and simulation.
@@ -238,9 +247,14 @@ This worked surprisingly well - since then, I haven't observed a single case whe
 the die slipped from the gripper after pickup.
 
 
-## The Dice Bowl
-
-
+## Finding the right Dice Bowl
+For pickup, ideally we'd just roll the dice on the flat ground. But obviously that has the issue that the dice would
+roll away in a lot of cases.
+So I needed a bowl that is high enough so that the dice doesn't bounce outside. But it has to be low enough so that it's
+not in the way of the robot when he needs to pick up the dice when it's located close or even at the edge.   
+With the right curviness of the bowl, and the right bendiness of the gripper, he was able to pick up the dice even when
+it's located at the edge.
+More detail on that is further above - ### Handling the Dice Bowl Collisions
 
 
 ## Calibration and debugging tools
