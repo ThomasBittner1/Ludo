@@ -14,6 +14,7 @@ pieces with an OpenMANIPULATOR-X arm.
 - [Robot Calibration](#robot-calibration)
 - [Custom Gripper](#custom-gripper)
 - [Finding the right Dice Bowl](#finding-the-right-dice-bowl)
+- [Game Flow and Rules](#game-flow-and-rules)
 - [Hardware and software](#hardware-and-software)
 - [Installation](#installation)
 - [License and attribution](#license-and-attribution)
@@ -278,20 +279,39 @@ also helps make this approach possible, as described in
 [Handling the Dice Bowl Collisions](#handling-the-dice-bowl-collisions).
 
 
-## Game Logic
-The game logic is happening in a state machine defined mainly in game.py.   
-The different stages are: xxx
+## Game Flow and Rules
 
-I adjusted the rules slightly: 
-- when a player has no pieces on the path fields, he usually has to roll a 6 to move a piece from his home fields
-to the start of the path. I changed the rule that any dice number would allow him to move a piece to the path, as long 
-as he doesn't have any other pieces on the path at that time. The only extra reward you would get from rolling a 6 is that
-you may roll the dice and move piece again in this move.
-- In the end, when a player is close to the finish, simply moving back to the start field or beyond would let him finish this piece and move it
-into the destination area.
+The game runs through a state machine defined mainly in [game.py](game/game.py).
+Its states are:
 
-Both adjustments are done to keep the game not lasting too long, as otherwise we might end up with a ton of dice rolling but not so many
-piece moves.
+| State | Purpose |
+| --- | --- |
+| `not_initialized` | Wait for the board observations and robot readiness needed to initialize the game. |
+| `fixing_pieces` | Check piece placement and center displaced pieces on their assigned fields. |
+| `resetting_game` | Return pieces to their home fields for a new game. |
+| `rolling_dice` | Plan and execute a dice roll. |
+| `checking_dice` | Wait for a stable pip count, verify the board, and select the matching piece-move plan. |
+| `moving_piece` | Execute the selected move, including returning any captured piece home. |
+| `game_over` | Prepare to reset the board and start the next game automatically. |
+
+A normal turn proceeds from rolling the die to checking its value, moving a
+piece, and verifying or correcting the placement. If no legal move is available,
+the turn ends without moving a piece.
+
+I adjusted two rules to keep games shorter:
+
+- **Leaving home:** when a player has no pieces on the main path, any roll allows
+  a home piece to enter at that player's start field. Otherwise, a six is required
+  to bring another piece out, and the start field must not contain one of the
+  player's own pieces. A six also grants another roll, provided the player has
+  not finished all four pieces.
+- **Finishing:** once a piece has traveled far enough around the main path for
+  its roll to reach or pass its own start field, it moves directly into the first
+  free field in its finish area. An exact roll is not required, and finished
+  pieces do not move again.
+
+These adjustments reduce the number of rolls that produce no movement and keep
+the physical game from taking too long.
 
 
 
