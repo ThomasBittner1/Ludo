@@ -4,6 +4,18 @@ A robot that plays a physical game of Ludo (Mensch ärgere dich nicht). It finds
 in camera images, picks up and drops the die in a bowl, reads the result, and then moves the
 pieces with an OpenMANIPULATOR-X arm. 
 
+**Contents**
+
+- [Overview](#overview)
+- [Locating the pieces](#locating-the-pieces)
+- [Classifying the dice](#classifying-the-dice)
+- [Calibration and mechanical work](#calibration-and-mechanical-work)
+- [Calibration and debugging tools](#calibration-and-debugging-tools)
+- [Difficulties and current limitations](#difficulties-and-current-limitations)
+- [Hardware and software](#hardware-and-software)
+- [Build and run](#build-and-run)
+- [License and attribution](#license-and-attribution)
+
 [mp4 link]
 
 Here's a full video him playing 8 hours, 5 minutes, 58 seconds:
@@ -100,6 +112,24 @@ order has been quite crucial:
 First the yellow blob is detected, and needs to stay unchanged for 150 ms, then the dots are detected and those need to stay unchanged for 200 ms.
 Only then the count is confirmed, and the robot can start its move.
 
+
+## Kinematics
+
+While in most of the code we deal with position of the grasp point of the gripper, the information we pass to ros2 MoveIt is just 
+joint angles.  
+[image of the grasp point]
+The C++ inverse-kinematics code calculates the robot’s joint angles from the desired grasp position and gripper tilt, 
+using trigonometry such as the law of cosines.  
+Gripper tilt is the angle of how much we want the gripper to be rotated. A value of 0 would make it just rotate downwards.
+Ideally we would always want to just rotate it downwards, however the robot arm is not long enough to reach the furthest away
+pieces by having the gripper rotated downwards.  
+To pickup pieces that are closer to the robot, it cannot be rotated too much otherwise the arm could collide with itself.  
+The next problem is that when he picks up a piece, the tilt has to be as similar as possible to where he places the same piece. 
+If those tilt values are too different, the placing would get so unstable to a point that a piece might fall over right away.  
+So there's some logic in the Python code that finds the best tilt value with the least amount of error.
+
+
+## Ros2 - MoveIt
 
 
 
