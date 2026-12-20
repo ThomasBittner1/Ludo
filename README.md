@@ -30,7 +30,7 @@ motion planning and execution through ROS 2 and MoveIt 2.
 
 The pieces are located using classical computer vision techniques, without machine learning or deep learning.
 
-![First saved board image with all piece calibration overlays enabled: contours, mirror axes, bounding boxes, base edges, height midpoints, dimensions, and detected and tracked base centers](docs/images/piece-calibration.png)
+[<img src="docs/images/piece-calibration.png" width="50%" alt="First saved board image with all piece calibration overlays enabled: contours, mirror axes, bounding boxes, base edges, height midpoints, dimensions, and detected and tracked base centers">](docs/images/piece-calibration.png)
 
 1. First, the pieces are isolated using HSV and/or LAB color thresholds, producing the contours shown below:
 
