@@ -153,24 +153,34 @@ selects the matching plan and executes it.
 
 ### Avoiding Piece Obstacles
 
-To avoid crashing into other pieces, all the piece were passed to Ros as cylinders:  
+To avoid collisions with surrounding pieces, each detected piece is represented
+as a cylinder in the MoveIt planning scene:
+
 [picture of the cylinders]
 
-The radii of those cylinders are getting changed per stage. For example on pick up where the motion is slower,
-the radius of the cylinders can be smaller, because small intersections would most likely not cause big issues.  
-On faster motions such as moving from pickup location to destination location, the robot usually deviates slightly
-from the exact assigned path. Therefore the collision cylinders need to be thicker to avoid pieces even coming too close
-together. During planning we also try a few different radii settings using Fallbacks containers. This is because ideally
-we want to have thick collision cylinders to avoid collisions at all cost - but we also don't want the game to halt just
-because some tiny and harmless collisions are detected.
+The cylinder radii change between stages. During a slow pickup, smaller radii
+allow the gripper to reach pieces in crowded areas. During faster transfers,
+larger radii provide more clearance to account for the physical robot deviating
+slightly from the planned path.
 
-The real robot deviating from its assigned path on fast motions has been a big troubling factor. If instead of a $1.5k robot
-I had bought a $20k robot, this would have been easier - but on this project at first in around 1 of every 100 moves the 
-robot on bigger moves got dragged down by gravity into the floor, which made him loose the piece he was holding. To avoid
-that, a transfer collision floor was created, that is lifted slightly above the ground.  
-Also once every while, MoveIt created some moves that might be efficient from a calculation point, but made the robot 
-move far away and come back, resulting in some risky situations.  Some position constraints where implemented to make 
-the grasp position not go unnecessary far away. 
+MoveIt Task Constructor's `Fallbacks` containers try alternative routes and
+progressively smaller radii when planning fails. This balances keeping clearance
+around the pieces with avoiding planning failures caused by small overlaps in the
+simplified collision model.
+
+Tracking the planned path during fast movements was a particular challenge with
+this roughly $1,500 robot. Early on, in about one out of every 100 larger moves,
+the robot sagged enough to make contact with the board and drop the piece it was
+holding. A higher-end robot might have made this easier. To provide more
+clearance, I added a temporary virtual collision floor beneath the transfer
+route. Its position and orientation are calculated from the carried piece's
+poses at the start and end of the transfer, keeping planned paths from dipping
+too low.
+
+Occasionally, MoveIt also produced paths that took the gripper far away before
+returning to the destination. I added position constraints that keep the grasp
+point within a bounded region around the pickup and destination positions,
+limiting these unnecessary detours.
 
 
 ### Handling the Dice Bowl Collisions
