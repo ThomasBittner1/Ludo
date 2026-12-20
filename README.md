@@ -206,6 +206,28 @@ iteratively removes the arm calibration offsets and publishes the resulting nomi
 joint states on `/joint_states`. This conversion is iterative because the offsets
 depend on the grasp position calculated from the nominal joint angles.
 
+# Gripper Part
+
+The default openmanipulator-x robot has a number of issues:
+- with the finger link being too wide, picking up or placing pieces would crash into surrounding pieces
+- the arm is too short to pick up pieces far away
+- he would never be able to pick up the dice when it's near the edge of the bowl
+
+So I needed to design an extra piece that eliminates those issues, and can handle pieces and dice.
+- To handle pieces that are further away, it needs to be longer
+- To be able to pick up pieces that in crowded areas, and also the dice, it needed to be not too wide but also not too narrow
+- To be able to pick up the dice when it's closer to the bowl's edge, it needs to be somewhat bendy, but still strong enough go pick up the dice.
+
+This is the model I ended up with:
+![Rendering of the custom gripper pad's stepped profile and recessed mounting hole](docs/images/gripper-pad.png)
+I used AI to create the custom gripper pads (just because I had no CAD experience at
+the time). Then I sent the mtl file to the gripper shop, asking for TPU, since that has the right amount of bendiness.  
+
+The next issue was that it was too slippery. Especially the dice slipped away in almost 50 % of the cases. To solve that,
+I've cut parts from a rubber glove and stuck it onto the gripper.  
+This worked surprisingly well, from that point there hasn't been a single watched case where the dice would slip from the gripper after pickup.
+
+
 
 
 
@@ -232,15 +254,7 @@ The robot definition requires a 17 mm vertical offset at the first arm joint
 to align the arm frames with the physical base. The
 [setup instructions](#robot-definition-17-mm-base-offset) describe this correction.
 
-I used AI to create the custom gripper pads because I had no CAD experience at
-the time. The same geometry is used for printing and for the robot's visual
-mesh, collision geometry, and inertial properties. Editable CAD, STEP, and STL
-files are in
-[`cad/gripper_pad/`](cad/gripper_pad/).
 
-![Rendering of the custom gripper pad's stepped profile and recessed mounting hole](docs/images/gripper-pad.png)
-
-Rendered from the [print-oriented STL model](cad/gripper_pad/pad_print_orientation.stl).
 
 ## Calibration and debugging tools
 
