@@ -1,8 +1,9 @@
 # Ludo Robot
 
-A robot that plays a physical game of Ludo (Mensch ärgere dich nicht). It finds the board and colored pieces
-in camera images, picks up and drops the dice in a bowl, reads the result, and then moves the
-pieces with an OpenMANIPULATOR-X arm. 
+A robot that plays a physical game of Ludo (Mensch ärgere dich nicht). It uses
+camera images to locate the board and colored pieces, then rolls the dice by
+picking it up and dropping it into a bowl. After reading the result, it moves
+the pieces using an OpenMANIPULATOR-X arm.
 
 **Contents**
 
