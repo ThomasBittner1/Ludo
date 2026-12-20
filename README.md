@@ -32,26 +32,22 @@ The pieces are located using classical computer vision techniques, without machi
 
 [<img src="docs/images/piece-calibration.png" width="50%" alt="First saved board image with all piece calibration overlays enabled: contours, mirror axes, bounding boxes, base edges, height midpoints, dimensions, and detected and tracked base centers">](docs/images/piece-calibration.png)
 
-1. First, the pieces are isolated using HSV and/or LAB color thresholds, producing the contours shown below:
+[<img src="docs/images/piece-detection-stages.png" width="50%" alt="Three stages of piece detection, connected by arrows: contours, mirror axes, and estimated base centers">](docs/images/piece-detection-stages.png)
 
-![Close-up of the four yellow pieces with only their detected contours overlaid](docs/images/yellow-piece-contours.png)
+1. **Contours:** HSV and/or LAB color thresholds isolate the pieces from the
+   background, producing a contour around each piece.
+2. **Mirror axes:** a C++ tool estimates each piece's symmetry line from its contour.
+3. **Base centers:** these lines help estimate where each piece meets the board,
+   providing the position used for pickup.
 
-2. A C++ tool estimates symmetry lines from the contours:
-
-![Close-up of the four yellow pieces with only their mirror axes overlaid](docs/images/yellow-piece-mirror-axes.png)
-
-3. And from those we estimate the points where the pieces meet the board, providing the position used for pickup:
-
-![Close-up of the four yellow pieces with only their estimated base centers overlaid](docs/images/yellow-piece-base-centers.png)
-
-4. Handling special cases
+### Handling special cases
 
 Finding the pieces has been somewhat stable, but due to shadows sometimes having very similar colors 
 like some parts of the pieces themselves, there have been issues.  
 Especially in situations where pieces are closer together, the contours wrongfully merge them. Some extra logic
 checks if the areas are higher than a threshold, and then only checks which middles of fields the contour goes around:  
 
-5. Finding base points relative to the robot
+### Finding base points relative to the robot
 
 There are 4 ArUco around the board that have known positions relative to the robot, so their detected
 image corners and the camera calibration let OpenCV's `solvePnP()` calculate the camera's position 
