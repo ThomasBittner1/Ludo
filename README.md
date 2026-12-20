@@ -14,10 +14,8 @@ pieces with an OpenMANIPULATOR-X arm.
 - [Robot Calibration](#robot-calibration)
 - [Custom Gripper](#custom-gripper)
 - [Finding the right Dice Bowl](#finding-the-right-dice-bowl)
-- [Calibration and debugging tools](#calibration-and-debugging-tools)
-- [Difficulties and current limitations](#difficulties-and-current-limitations)
 - [Hardware and software](#hardware-and-software)
-- [Build and run](#build-and-run)
+- [Installation](#installation)
 - [License and attribution](#license-and-attribution)
 
 [mp4 link]
@@ -280,13 +278,21 @@ also helps make this approach possible, as described in
 [Handling the Dice Bowl Collisions](#handling-the-dice-bowl-collisions).
 
 
+## Game Logic
+The game logic is happening in a state machine defined mainly in game.py.   
+The different stages are: xxx
 
+I adjusted the rules slightly: 
+- when a player has no pieces on the path fields, he usually has to roll a 6 to move a piece from his home fields
+to the start of the path. I changed the rule that any dice number would allow him to move a piece to the path, as long 
+as he doesn't have any other pieces on the path at that time. The only extra reward you would get from rolling a 6 is that
+you may roll the dice and move piece again in this move.
+- In the end, when a player is close to the finish, simply moving back to the start field or beyond would let him finish this piece and move it
+into the destination area.
 
-## Difficulties and current limitations
+Both adjustments are done to keep the game not lasting too long, as otherwise we might end up with a ton of dice rolling but not so many
+piece moves.
 
-- **Planning latency:** advance planning avoids some idle time, but difficult
-  collision scenes and failed routes can still take time to solve. Distinct
-  planning requests currently run one at a time.
 
 
 ## Hardware and software
@@ -301,7 +307,8 @@ also helps make this approach possible, as described in
 - FreeCAD for editing the pads; Arduino and LCD are optional.
 - FFmpeg for recording the DJI monitoring video.
 
-## Build and run
+
+## Installation
 
 The supported development platform is **Ubuntu 24.04, x86_64, Python 3.12,
 and ROS 2 Jazzy**. Start with the
@@ -309,7 +316,6 @@ and ROS 2 Jazzy**. Start with the
 including the ROS apt repository. The setup script installs project dependencies;
 it does not configure a new Ubuntu or ROS installation.
 
-### First setup
 
 From the repository root:
 
