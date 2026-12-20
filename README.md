@@ -182,6 +182,15 @@ With the tool you just assign the points, but then it creates the triangles usin
 [`src/ludo_player/config/joint_calibration.yaml`](src/ludo_player/config/joint_calibration.yaml).
 Ros later in C++ grabs that file and calculates the needed offset using barycentric coordinates.
 
+The planning services still work with clean and uncalibrated values. The calibration values (joint offsets) are being 
+added in the execution steps.  
+This has the advantage that handling the scene (collisions, constraints, ..) can be much cleaner, however the 
+disadvantage is that some operations from Ros need to know the nominal angles, when they just see the motor angles.
+(Nominal angles are the uncalibrated values, while motor angles are those that are being read from the motor, so they have
+calibration values added).  
+Using launch file and joint_coordinate_converter.cpp, we make the topic /jointState actually deliver the nominal joint angles
+instead of the motor joint angles.
+
 
 
 
