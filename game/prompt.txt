@@ -1,4 +1,6 @@
 
+understand: position_on_plane
 
 
-do we need nominal_home_joint_radians???
+in piece calibrate - I just noticed that we are always just using one mask group and no cancel groups.
+So you could simplify the UI. But don't change the format of the calibration file, because the robot is running currently and I don't want to mess with that.

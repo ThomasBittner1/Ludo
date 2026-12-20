@@ -43,12 +43,7 @@ Fresh camera observation → verify placement and correct if needed
 ```
 
 
-### Locating the board and pieces
-
-ArUco markers establish the board's location in the image.
-
-![Top view of the Ludo board](docs/images/board_top.png)
-They are used for solvePnP, where the 3d points inputs are in robot space.
+### Locating the pieces
 
 Pieces are located using basic Computer Vision, no machine learning or deep learning.
 
@@ -62,38 +57,51 @@ Pieces are located using basic Computer Vision, no machine learning or deep lear
 
 ![Close-up of the four yellow pieces with only their mirror axes overlaid](docs/images/yellow-piece-mirror-axes.png)
 
-
 3. And from those we estimate the points where the pieces meet the board, providing the position used for pickup:
 
 ![Close-up of the four yellow pieces with only their estimated base centers overlaid](docs/images/yellow-piece-base-centers.png)
 
-4. Using the Arucos
-
+4. Handling special cases
 
 Finding the pieces has been somewhat stable, but due to shadows sometimes having very similar colors 
 like some parts of the pieces themselves, there have been issues.  
 Especially in situations where pieces are closer together, the contours wrongfully merge them. Some extra logic
 checks if the areas are higher than a threshold, and then only checks which middles of fields the contour goes around:  
 
+5. Finding base points relative to the robot
 
-[how the positions relative to the robot are calucated from the base points]
+There are 4 ArUco around the board that have known positions relative to the robot, so their detected
+image corners and the camera calibration let OpenCV's `solvePnP()` calculate the camera's position 
+and orientation relative to the robot. Each detected base-center pixel is corrected for 
+lens distortion and converted into a viewing ray in robot coordinates. Intersecting that 
+ray with the board plane at its known height gives the piece's base position in metres 
+relative to the robot.
 
-Camera calibration
+![Top view of the Ludo board](docs/images/board_top.png)
+
+#### Handling different lighting situations throughout the day
+There's a lot of parameters involved for all the steps shown above.
+
+![Piece calibration controls for HSV and LAB color ranges, mask groups, and mask visibility](docs/images/piece-calibration-parameters.png)
+
+To find the best values that work with most lighting situations, the game can store images at it plays throughout the day.
+In board_calibrate.py there's a slider that can slide through those images, so when you make some changes to fix 
+the detections in certain image, you can immediately check the other situations if it's still holding up.
 
 
-and pose estimation map observations into the robot's coordinate system.
-Color masks and contours separate the pieces. A custom C++ symmetry-fitting
-helper estimates their base centers, rather than treating the center of the
-visible silhouette as the contact point on the board. Matching detections
-across frames maintains piece tracks.
+## Classifying the dice
+Finding the dice has a similar Aruco and projection setup, but everything before that is much simpler:  
+We just find a yellow blob first using HSV colors, and in there use Hough Circles to count the dots:  
+![Dice classification detecting four pips, with the die outline and pip circles overlaid](docs/images/dice-classification.png)  
+The actual position of the dice is estimated by just getting the middle of all the detected dots.  
 
-2. **Roll and read the die**
+While the detection is relatively simple, it has been challenging to read the dice quickly but reliable, so the
+order has been quite crucial:  
+First the yellow blob is detected, and needs to stay unchanged for 150 ms, then the dots are detected and those need to stay unchanged for 200 ms.
+Only then the count is confirmed, and the robot can start its move.
 
-   The arm picks up the die and drops it into the bowl. The dice camera segments
-   its yellow body and detects black pips with Hough circles and color filtering.
-   The silhouette must stop changing, and the pip count must remain consistent,
-   before the game accepts a value. This detector uses classical image processing;
-   it does not require a trained model.
+
+
 
 3. **Prepare the next move while the robot is busy**
 
