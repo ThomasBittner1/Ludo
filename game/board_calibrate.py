@@ -63,10 +63,6 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             self.color_pick_cancel_shortcuts.append(shortcut)
             self.shortcuts.append(shortcut)
 
-    def display_defaults(self):
-        return {attribute: default for attribute, default in super().display_defaults().items()
-                if attribute != "always_calculate"}
-
     def create_controls(self, piece_settings, piece_message, display_state):
         self.piece_calibration_window = QtWidgets.QDialog(self)
         self.piece_calibration_window.setWindowTitle("Piece calibration")

@@ -185,10 +185,6 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
         self.sender.reload_joint_calibration = True
         super().__init__(source, settings_path=settings_path, title=title)
 
-    def display_defaults(self):
-        return {attribute: default for attribute, default in super().display_defaults().items()
-                if attribute != "always_calculate"}
-
     def create_image(self, bowl):
         return camera.bowl_widget.BowlImageWidget(camera.dice_window.BOWL_YAML, bowl, editable=True)
 

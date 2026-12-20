@@ -1,7 +1,5 @@
 """Board rules and move selection independent of cameras, ROS, and Qt."""
 
-import random
-
 from helpers import has_no_value
 
 
@@ -23,6 +21,13 @@ FINISH_FIELDS = {
     "green": tuple(range(68, 72)),
 }
 START_FIELDS = {"blue": 0, "red": 10, "yellow": 20, "green": 30}
+# Nearest to each color's start first, based on the board.yaml field positions.
+HOME_EXIT_FIELD_INDICES_BY_COLOR = {
+    "blue": (40, 43, 41, 42),
+    "red": (47, 46, 44, 45),
+    "yellow": (48, 49, 51, 50),
+    "green": (53, 54, 52, 55),
+}
 PLAYER_ORDER = tuple(START_FIELDS)
 
 
@@ -36,7 +41,7 @@ def piece_path_progress(color, field_index):
 
 
 def turn_move_options(piece_fields_by_color, current_player, dice_value):
-    """Order full legal move sequences by strategy, randomizing the home-exit choices."""
+    """Order legal move sequences by strategy, trying home exits nearest to the start first."""
     color = current_player
     if color not in piece_fields_by_color or dice_value not in range(1, 7):
         raise ValueError("Moving a piece needs a current player and a dice value from 1 to 6.")
@@ -76,8 +81,9 @@ def turn_move_options(piece_fields_by_color, current_player, dice_value):
             legal_moves.append((index, source, destination))
     game_move_options = []
     if legal_moves:
-        home_exit_moves = [move for move in legal_moves if move[1] in HOME_FIELDS[color]]
-        random.shuffle(home_exit_moves)
+        home_exit_moves = sorted(
+            (move for move in legal_moves if move[1] in HOME_FIELDS[color]),
+            key=lambda move: HOME_EXIT_FIELD_INDICES_BY_COLOR[color].index(move[1]))
         path_moves = sorted(
             (move for move in legal_moves if move[1] in MAIN_PATH_FIELDS),
             key=lambda move: (-piece_path_progress(color, move[1]), move[0]))

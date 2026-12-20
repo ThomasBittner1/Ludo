@@ -152,11 +152,10 @@ class BoardProjection:
 
 CAMERA_URL = "http://192.168.178.107:8080/mjpeg"  # Board iPhone's MJPEG address.
 DISPLAY_DEFAULTS = {
-    "always_calculate": False,
     "mask_enabled": False,
     "show_fields": True,
     "show_arucos": True,
-    "piece_detection_enabled": True,
+    "show_pieces": True,
     "show_piece_labels": True,
     "show_joint_offsets": True,
     "show_fps": True,
@@ -234,7 +233,7 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose,
 
 def draw_board_observation(frame, observation, *, mask_enabled=False, show_fields=True, show_arucos=True,
                            saved_offsets=(), calibration_positions_m=(), calibration_edge_indices=(), camera_label="Approximate camera",
-                           show_joint_offsets=True):
+                           show_joint_offsets=True, show_pieces=True):
     """Draw one measured observation without detecting or changing its piece data."""
     projection = observation.projection
     pose = projection.pose
@@ -242,7 +241,10 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
     matches = observation.marker_matches
     mapping = ((observation.field_centers_px, observation.board_rectangle_px)
                if observation.board_rectangle_px is not None else None)
-    annotated_frame = observation.detection_image.copy()
+    if show_pieces:
+        annotated_frame = observation.detection_image.copy()
+    else:  # Hide detector overlays while retaining the measured piece data.
+        annotated_frame = frame.copy()
     pieces = observation.detected_pieces
     contour_count, axis_count = observation.contour_count, observation.axis_count
     piece_detection_enabled = observation.detection_enabled
@@ -436,8 +438,8 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         display_state = self.saved_settings.get("display_state", {})
         if not isinstance(display_state, dict):
             display_state = {}
-        if "piece_detection_enabled" not in display_state and "show_pieces" in display_state:
-            display_state = dict(display_state, piece_detection_enabled=display_state["show_pieces"])
+        if "show_pieces" not in display_state and "piece_detection_enabled" in display_state:
+            display_state = dict(display_state, show_pieces=display_state["piece_detection_enabled"])
         for name, default in self.display_defaults().items():
             value = display_state.get(name, default)
             setattr(self, name, value if isinstance(value, bool) else default)
@@ -490,11 +492,10 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         self.create_board_view_menu()
 
     def create_board_view_menu(self):
-        options = (("Always calculate", "always_calculate", None),
-                   ("Mask", "mask_enabled", "M"),
+        options = (("Mask", "mask_enabled", "M"),
                    ("Fields", "show_fields", "F"),
                    ("ArUco markers", "show_arucos", "A"),
-                   ("Pieces", "piece_detection_enabled", "P"),
+                   ("Pieces", "show_pieces", "P"),
                    ("Piece labels", "show_piece_labels", "L"),
                    ("Joint offset markers", "show_joint_offsets", "J"),
                    ("FPS", "show_fps", None))
@@ -542,7 +543,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         return f"{piece.color.capitalize()} #{identifier}" if identifier is not None else f"{piece.color.capitalize()} piece"
 
     def draw_model(self, frame):
-        if self.piece_detection_enabled and self.show_piece_labels and self.board_observation.tracked_pieces:
+        if self.show_pieces and self.show_piece_labels and self.board_observation.tracked_pieces:
             preview = frame.copy()
             identifiers = self.piece_ids()
             for piece in self.board_observation.tracked_pieces:
@@ -609,7 +610,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             self.piece_tracker.reset()
             self.piece_detection_settings_at_tracking = detection_settings
         enabled_colors = tuple(color for color in piece_settings["colors"]
-                               if self.piece_detection_enabled and piece_settings["enabled_colors"].get(color, True))
+                               if piece_settings["enabled_colors"].get(color, True))
         isolated_group_selection = piece_settings.get("isolated_group_selection")
         if isolated_group_selection is not None:
             self.piece_tracker.reset()
@@ -757,8 +758,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                 piece_settings = self.piece_settings()
                 observation = detect_board_observation(
                     self.frame, matches, *self.camera_model, pose=pose, mapping=mapping,
-                    piece_settings=piece_settings, piece_detection_enabled=self.piece_detection_enabled,
-                    frame_crop=self.frame_crop)
+                    piece_settings=piece_settings, frame_crop=self.frame_crop)
                 observation.tracked_pieces = self.track_piece_observations(observation.detected_pieces, piece_settings)
                 self.board_observation = observation
                 self.synchronize_joint_calibration()
@@ -767,10 +767,11 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                     show_arucos=self.show_arucos, saved_offsets=self.saved_offsets,
                     calibration_positions_m=self.calibration_positions_m,
                     calibration_edge_indices=self.calibration_edge_indices,
-                    camera_label=self.calibration.description, show_joint_offsets=self.show_joint_offsets)
+                    camera_label=self.calibration.description, show_joint_offsets=self.show_joint_offsets,
+                    show_pieces=self.show_pieces)
                 projection = observation.projection
                 tracked_piece_views = observation.tracked_pieces
-                if piece_settings["display_elements"]["tracked_base_centers"]:
+                if self.show_pieces and piece_settings["display_elements"]["tracked_base_centers"]:
                     for piece in tracked_piece_views:
                         center_px = tuple(int(round(coordinate)) for coordinate in piece.center)
                         cv2.circle(preview, center_px, 9, (0, 0, 0), 4, cv2.LINE_AA)

@@ -192,10 +192,9 @@ class GameWindow(camera.board_window.BoardWindow):
                     self.initial_homing_complete and not self.awaiting_piece_move_result
                     and (has_no_value(self.active_piece_batch)
                          or has_no_value(self.active_piece_batch.plan_future)))
-        self.set_recognition_enabled((board_recognition_needed or self.always_calculate) and not self.paused)
+        self.set_recognition_enabled(board_recognition_needed and not self.paused)
         self.dice_window.set_recognition_enabled(
-            (dice_recognition_needed or self.dice_window.always_calculate)
-            and not self.paused and not self.dice_window.paused)
+            dice_recognition_needed and not self.paused and not self.dice_window.paused)
 
     def tick(self):
         # This timer also runs while game sequencing is stopped or awaiting a dialog.
@@ -469,7 +468,7 @@ class GameWindow(camera.board_window.BoardWindow):
     def assign_observed_pieces_to_fields(self):
         """Return a candidate field model without changing the current model."""
         observed_fields_by_color = None
-        if (self.piece_detection_enabled and self.recognition_enabled and has_value(self.frame)
+        if (self.recognition_enabled and has_value(self.frame)
                 and helpers.is_timestamp_recent(
                     self.board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)):
             pieces = [piece for piece in self.board_observation.tracked_pieces if piece.color in self.piece_fields_by_color]
@@ -490,8 +489,8 @@ class GameWindow(camera.board_window.BoardWindow):
                     self.show_status_message("Waiting for measured piece positions. Keep the ArUco markers visible.")
             else:  # An extra detection makes the candidate model unreliable.
                 self.show_status_message("Waiting to observe at most four pieces of each color.")
-        else:  # Field assignment needs a fresh analyzed frame and enabled piece detection.
-            self.show_status_message("Waiting for a fresh board observation with Pieces enabled.")
+        else:  # Field assignment needs a fresh analyzed frame.
+            self.show_status_message("Waiting for a fresh board observation.")
         return observed_fields_by_color
 
     def initialize(self):
@@ -953,8 +952,7 @@ class GameWindow(camera.board_window.BoardWindow):
         board_observation_received_timestamp = self.board_observation_received_timestamp
         observed_pieces = None
         observed_fields_by_color = None
-        if (self.piece_detection_enabled
-                and helpers.is_timestamp_recent(board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)):
+        if helpers.is_timestamp_recent(board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS):
             observed_fields_by_color = self.assign_observed_pieces_to_fields()
         if (has_value(observed_fields_by_color) and all(
                 set(observed_fields_by_color[color]) == set(field_indices)
@@ -1069,7 +1067,7 @@ class GameWindow(camera.board_window.BoardWindow):
                     raise RuntimeError("The robot did not complete all prepared moves.")
                 self.start_piece_correction(completed_turn=True)
         else:  # Verify the board and request the selected move.
-            if not self.paused and self.piece_detection_enabled:
+            if not self.paused:
                 board_observation_received_timestamp = self.board_observation_received_timestamp
                 if (has_value(board_observation_received_timestamp)
                         and board_observation_received_timestamp > self.board_observation_cutoff_timestamp
@@ -1090,13 +1088,13 @@ class GameWindow(camera.board_window.BoardWindow):
                         self.game_planning.discard_next_dice_plan()
                         self.prepare_next_dice_roll()
                         self.show_status_message(message)
-            else:  # Resume the preview and enable piece detection before moving.
-                self.show_status_message("Resume the board preview and turn on Pieces to move.")
+            else:  # Resume the preview before moving.
+                self.show_status_message("Resume the board preview to move.")
 
     def verify_piece_fields_before_move(self):
         """Verify field assignments without restarting plans for coordinate changes."""
         fields_verified = False
-        if (not self.paused and self.piece_detection_enabled
+        if (not self.paused
                 and helpers.is_timestamp_recent(
                     self.board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)
                 and has_no_value(self.sender.pending_operation_future)):
@@ -1205,7 +1203,7 @@ class GameWindow(camera.board_window.BoardWindow):
 
     def fresh_observed_pieces_for_piece_moves(self):
         observed_pieces = None
-        if (not self.paused and self.piece_detection_enabled
+        if (not self.paused
                 and helpers.is_timestamp_recent(
                     self.board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)
                 and self.board_observation_received_timestamp > self.board_observation_cutoff_timestamp

@@ -25,7 +25,6 @@ BOWL_YAML = pathlib.Path(__file__).resolve().parents[1] / "config" / "bowl.yaml"
 DICE_GRASP_HEIGHT = 0.015  # Grasp-frame height above the marker plane, in metres.
 
 DISPLAY_DEFAULTS = {
-    "always_calculate": False,
     "show_arucos": True,
     "show_robot_base": True,
     "show_bowl_outlines": True,
@@ -207,7 +206,6 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
 
     def create_dice_view_menu(self):
         options = (
-            ("Always calculate", "always_calculate", None),
             ("ArUco markers", "show_arucos", "A"),
             ("Robot base and axes", "show_robot_base", None),
             ("Bowl outlines", "show_bowl_outlines", None),
