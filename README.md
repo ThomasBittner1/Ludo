@@ -307,15 +307,15 @@ the physical game from taking too long.
 
 ## 8-hour endurance test
 
-Here's the full video of an endurance test lasting 8 hours, 5 minutes, 58 seconds:
+Here's the full recording of the endurance test, lasting 8 hours, 6 minutes, 21 seconds:
 [youtube video]
 
-The robot completed **2 games**, rolled the dice **789 times**, and performed
-**880 piece transfers**. Motor temperatures ranged from **36 to 51 °C**.
+The robot completed **1 game**, rolled the dice **784 times**, and performed
+**884 piece transfers**. Motor temperatures ranged from **28 to 51 °C**.
 
 ![Motor temperatures over the session: one-minute averages with shaded minimum–maximum ranges](docs/images/motor-temperatures.png)
 
-The dice pip counts were read correctly **100% of the time** during this test.
+Visual inspection of the saved dice readings found **no incorrect pip counts**.
 The saved images below show the readings grouped by pip count for visual verification:
 
 [<img src="docs/images/dice-check-1.png" width="120" alt="Dice rolls showing 1 pip">](docs/images/dice-check-1.png)
