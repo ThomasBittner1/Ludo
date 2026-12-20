@@ -1,11 +1,28 @@
 # Ludo Robot
 
-A robot that plays a physical game of Ludo. It finds the board and colored pieces
-in camera images, picks up and drops the die in a bowl, reads the result, and moves
-pieces with an OpenMANIPULATOR-X arm. Capturing a piece includes returning the
-opponent's piece to its home field before placing the moving piece.
+A robot that plays a physical game of Ludo (Mensch ärgere dich nicht). It finds the board and colored pieces
+in camera images, picks up and drops the die in a bowl, reads the result, and then moves the
+pieces with an OpenMANIPULATOR-X arm. 
 
-![OpenMANIPULATOR-X moving a blue piece on the Ludo board, beside the dice bowl and LCD](docs/images/ludo-robot.png)
+[mp4 link]
+
+Here's a full video him playing 8 hours, 5 minutes, 58 seconds:
+[youtube video]
+
+He rolled the dice **789** times, did **880** completed piece transfers 
+Motor temperatures where **36–51 °C** overall.
+![Motor temperatures over the session: one-minute averages with shaded minimum–maximum ranges](docs/images/motor-temperatures.png)
+
+Dice pip count readings was 100 % correct. To verify this, those images got created that can be easily checked by human eye:
+
+[<img src="docs/images/dice-check-1.png" width="120" alt="Dice rolls showing 1 pip">](docs/images/dice-check-1.png)
+[<img src="docs/images/dice-check-2.png" width="120" alt="Dice rolls showing 2 pips">](docs/images/dice-check-2.png)
+[<img src="docs/images/dice-check-3.png" width="120" alt="Dice rolls showing 3 pips">](docs/images/dice-check-3.png)
+[<img src="docs/images/dice-check-4.png" width="120" alt="Dice rolls showing 4 pips">](docs/images/dice-check-4.png)
+[<img src="docs/images/dice-check-5.png" width="120" alt="Dice rolls showing 5 pips">](docs/images/dice-check-5.png)
+[<img src="docs/images/dice-check-6.png" width="120" alt="Dice rolls showing 6 pips">](docs/images/dice-check-6.png)
+
+
 
 The project combines computer vision, robot motion planning, calibration, and
 custom gripper hardware. Python handles perception and game control; C++ handles
