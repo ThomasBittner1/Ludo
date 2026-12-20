@@ -60,12 +60,12 @@ lens distortion and converted into a viewing ray in robot coordinates. Intersect
 ray with the board plane at its known height gives the piece's base position in metres 
 relative to the robot.
 
-![Top view of the Ludo board](docs/images/board_top.png)
+[<img src="docs/images/board_top.png" width="50%" alt="Top view of the Ludo board">](docs/images/board_top.png)
 
 #### Handling different lighting situations throughout the day
 There's a lot of parameters involved for all the steps shown above.
 
-![Piece calibration controls for HSV and LAB color ranges, mask groups, and mask visibility](docs/images/piece-calibration-parameters.png)
+[<img src="docs/images/piece-calibration-parameters.png" width="50%" alt="Piece calibration controls for HSV and LAB color ranges, mask groups, and mask visibility">](docs/images/piece-calibration-parameters.png)
 
 To find the best values that work with most lighting situations, the game can store images at it plays throughout the day.
 In board_calibrate.py there's a slider that can slide through those images, so when you make some changes to fix 
@@ -79,7 +79,7 @@ projection setup as for the pieces, but detecting the dice itself is simpler.
 First, HSV color thresholds identify its yellow body, outlined in light blue.
 Hough circle detection then finds the dark pips inside it, shown in red:
 
-![Dice classification detecting four pips, with the dice outline and pip circles overlaid](docs/images/dice-classification.png)
+[<img src="docs/images/dice-classification.png" width="50%" alt="Dice classification detecting four pips, with the dice outline and pip circles overlaid">](docs/images/dice-classification.png)
 
 The dice's center, shown as a blue dot, is estimated from the median X and Y
 coordinates of the detected pip centers.
@@ -129,9 +129,8 @@ selects the matching plan and executes it.
 ### Avoiding Piece Obstacles
 
 To avoid collisions with surrounding pieces, each detected piece is represented
-as a cylinder in the MoveIt planning scene:
-
-[picture of the cylinders]
+as a cylinder in the MoveIt planning scene. These are the red, blue, green, and
+yellow cylinders in the RViz screenshot below.
 
 The cylinder radii change between stages. During a slow pickup, smaller radii
 allow the gripper to reach pieces in crowded areas. During faster transfers,
@@ -148,33 +147,42 @@ this roughly $1,500 robot. Early on, in about one out of every 100 larger moves,
 the robot sagged enough to make contact with the board and drop the piece it was
 holding. A higher-end robot might have made this easier. To provide more
 clearance, I added a temporary virtual collision floor beneath the transfer
-route. Its position and orientation are calculated from the carried piece's
+route, shown as the dark blue surface in the screenshot. Its position and
+orientation are calculated from the carried piece's
 poses at the start and end of the transfer, keeping planned paths from dipping
 too low.
 
 Occasionally, MoveIt also produced paths that took the gripper far away before
 returning to the destination. I added position constraints that keep the grasp
 point within a bounded region around the pickup and destination positions,
-limiting these unnecessary detours.
+limiting these unnecessary detours. The transparent green box in the screenshot
+shows this allowed region for the grasp point.
 
+
+[<img src="docs/images/rviz-piece-obstacles.png" width="50%" alt="RViz scene showing colored piece collision cylinders, the transparent green constraint box, and the dark blue transfer floor">](docs/images/rviz-piece-obstacles.png)
 
 ### Handling the Dice Bowl Collisions
 
 In [dice_calibrate.py](game/dice_calibrate.py), I define the bowl's rim using four
 control points and a known height. 
 
-![Dice bowl rim outlined in the calibration tool](docs/images/dice-bowl-rim.png)
+[<img src="docs/images/dice-bowl-rim.png" width="50%" alt="Dice bowl rim outlined in the calibration tool">](docs/images/dice-bowl-rim.png)
 
 
 The C++ code uses this outline to build the bowl's collision geometry for MoveIt:
 
-![Dice bowl collision geometry shown in RViz](docs/images/rviz-bowl.png)
+[<img src="docs/images/rviz-bowl.png" width="50%" alt="Dice bowl collision geometry shown in RViz">](docs/images/rviz-bowl.png)
 
-The model shown in RViz has vertical walls and leaves out the real bowl's inward
+The RViz model in the image above has vertical walls and leaves out the real bowl's inward
 curve near the base. This lets the planner approach the dice near the edge, while
 the flexible gripper pads bend against the actual bowl surface during pickup.
 The collision model does not simulate that bending. More details are in
 [Finding the right Dice Bowl](#finding-the-right-dice-bowl).
+
+The tall extension on the right side of the image is a virtual collision wall
+that helps keep the gripper over the bowl while carrying the dice. It is a
+precaution to prevent the dice from falling outside the bowl if the gripper
+accidentally drops it.
 
 ## Robot Calibration
 Ideally, the physical robot would match its mathematical model and simulation.
@@ -236,8 +244,9 @@ This is the model I ended up with:
 ![Rendering of the custom gripper pad's stepped profile and recessed mounting hole](docs/images/gripper-pad.png)
 
 I used AI to create the custom gripper pads because I had no CAD experience at
-the time. Then I sent the STL file to a print shop, asking for TPU because it had
-the right amount of flexibility.
+the time. Then I sent the STL file to a print shop and asked for the pads to be
+printed in TPU so they could bend against the bowl while still holding the dice
+securely.
 
 The next issue was that the pads were too slippery. The dice slipped out in almost
 50% of pickup attempts. To solve that, I cut pieces from a rubber glove and stuck
