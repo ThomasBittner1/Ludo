@@ -28,7 +28,7 @@ The project combines computer vision, robot motion planning, calibration, and
 custom gripper hardware. Python handles perception and game control; C++ handles
 motion planning and execution through ROS 2 and MoveIt 2.
 
-## How it works
+## Overview
 
 ```text
 Board and dice cameras
@@ -43,7 +43,7 @@ Fresh camera observation → verify placement and correct if needed
 ```
 
 
-### Locating the pieces
+## Locating the pieces
 
 Pieces are located using basic Computer Vision, no machine learning or deep learning.
 
@@ -91,9 +91,9 @@ the detections in certain image, you can immediately check the other situations 
 
 ## Classifying the dice
 Finding the dice has a similar Aruco and projection setup, but everything before that is much simpler:  
-We just find a yellow blob first using HSV colors, and in there use Hough Circles to count the dots:  
+We just find a yellow blob first (light blue contours) using HSV colors, and in there use Hough Circles (red) to count the dots:  
 ![Dice classification detecting four pips, with the die outline and pip circles overlaid](docs/images/dice-classification.png)  
-The actual position of the dice is estimated by just getting the middle of all the detected dots.  
+The actual position of the dice (blue dot) is estimated by just getting the middle of all the detected dots.  
 
 While the detection is relatively simple, it has been challenging to read the dice quickly but reliable, so the
 order has been quite crucial:  
