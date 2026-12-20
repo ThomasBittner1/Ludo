@@ -4,3 +4,9 @@ understand: position_on_plane
 
 in piece calibrate - I just noticed that we are always just using one mask group and no cancel groups.
 So you could simplify the UI. But don't change the format of the calibration file, because the robot is running currently and I don't want to mess with that.
+
+
+
+
+I created a new session: session_20261220_020032_558025Z
+please update the 8-hour endurance test in README.md

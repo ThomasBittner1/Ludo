@@ -1,5 +1,6 @@
 """Request robot motion over ROS, track results and safety, and receive motor feedback."""
 
+import copy
 import datetime
 import time
 import types
@@ -13,6 +14,8 @@ from helpers import has_no_value
 from helpers import has_value
 
 TILT_MARGIN_DEGREES = 0.1
+# Match the startup table cutoff in src/ludo_player/src/robot_services.cpp.
+TILT_SELF_COLLISION_CHECK_MAX_DISTANCE_M = 0.075
 GRIPPER_POSE_NAMES = ("open_piece", "open_dice", "close_piece", "close_dice", "release_piece")
 MOTOR_LABELS = (("joint1", "Joint 1"), ("joint2", "Joint 2"),
                 ("joint3", "Joint 3"), ("joint4", "Joint 4"),
@@ -390,7 +393,25 @@ class RobotClient:
                 or distance_from_shoulder_m > tilt_rows_at_height[-1].distance + 1e-9):
             raise ValueError("outside the 20–400 mm table")
         # Round up to the next sampled distance, tolerating floating-point noise at grid points.
-        return next(row for row in tilt_rows_at_height if row.distance >= distance_from_shoulder_m - 1e-9)
+        selected_row_index = next(index for index, row in enumerate(tilt_rows_at_height)
+                                  if row.distance >= distance_from_shoulder_m - 1e-9)
+        selected_row = tilt_rows_at_height[selected_row_index]
+        if (selected_row.distance <= TILT_SELF_COLLISION_CHECK_MAX_DISTANCE_M + 1e-9
+                and selected_row_index > 0 and selected_row.distance > distance_from_shoulder_m + 1e-9):
+            # A pose between samples must satisfy both neighboring self-collision-filtered rows.
+            lower_distance_row = tilt_rows_at_height[selected_row_index - 1]
+            common_tilt_intervals_radians = [
+                (max(low_tilt_radians, other_low_tilt_radians), min(high_tilt_radians, other_high_tilt_radians))
+                for low_tilt_radians, high_tilt_radians in zip(selected_row.min_tilts_radians, selected_row.max_tilts_radians)
+                for other_low_tilt_radians, other_high_tilt_radians in zip(
+                    lower_distance_row.min_tilts_radians, lower_distance_row.max_tilts_radians)
+                if max(low_tilt_radians, other_low_tilt_radians) <= min(high_tilt_radians, other_high_tilt_radians)]
+            selected_row = copy.copy(selected_row)
+            selected_row.min_tilts_radians = [
+                low_tilt_radians for low_tilt_radians, high_tilt_radians in common_tilt_intervals_radians]
+            selected_row.max_tilts_radians = [
+                high_tilt_radians for low_tilt_radians, high_tilt_radians in common_tilt_intervals_radians]
+        return selected_row
 
     def choose_tilt_degrees(self, positions_and_heights_m, *, preferred_tilt_degrees=0.0):
         """Choose the tilt nearest the preference, with a margin inside the shared ranges."""

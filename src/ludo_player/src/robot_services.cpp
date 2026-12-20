@@ -43,6 +43,8 @@ constexpr double DICE_RELEASE_HEIGHT_OFFSET_M = 0.15;
 constexpr double TRANSFER_LIFT_FRACTION = 0.45;
 constexpr int PICKUP_RADIUS_REDUCTION_STEPS = 10;
 constexpr int DIRECT_TRANSFER_RADIUS_REDUCTION_STEPS = 10;
+// Field 45 is 74.262 mm from the shoulder; include its rounded-up 1 mm table row.
+constexpr int TILT_SELF_COLLISION_CHECK_MAX_DISTANCE_MM = 75;
 }  // namespace
 
 struct RobotMotion::MotionTask
@@ -1169,6 +1171,9 @@ RobotMotion::get_tilt_range_tables(const srv::GetTiltRangeTables::Request& reque
     }
     moveit::core::RobotState tilt_search_robot_state(robot_model);
     tilt_search_robot_state.setToDefaultValues();
+    planning_scene::PlanningScene self_collision_scene(robot_model);
+    // Match the normal scene's fixed-base exemption and retain the SRDF allowances.
+    self_collision_scene.getAllowedCollisionMatrixNonConst().setEntry("link1", true);
     srv::GetTiltRangeTables::Response response;
     response.shoulder.x = arm_geometry_.shoulder_position_m.x();
     response.shoulder.y = arm_geometry_.shoulder_position_m.y();
@@ -1181,7 +1186,9 @@ RobotMotion::get_tilt_range_tables(const srv::GetTiltRangeTables::Request& reque
             sample_position_m.x += radial_distance_mm / 1000.0;
             sample_position_m.z = height_m;
             response.ranges.push_back(
-                get_tilt_intervals(sample_position_m, min_tilt_radians, max_tilt_radians, tilt_search_robot_state));
+                get_tilt_intervals(sample_position_m, min_tilt_radians, max_tilt_radians, tilt_search_robot_state,
+                                   radial_distance_mm <= TILT_SELF_COLLISION_CHECK_MAX_DISTANCE_MM
+                                       ? &self_collision_scene : nullptr));
         }
     response.success = true;
     return response;

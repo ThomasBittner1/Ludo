@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <angles/angles.h>
 #include <Eigen/Geometry>
+#include <moveit/collision_detection/collision_common.hpp>
 
 namespace ludo_player
 {
@@ -110,7 +111,8 @@ geometry_msgs::msg::Pose RobotMotion::observed_piece_pose(const msg::DetectedPie
 
 msg::TiltRange RobotMotion::get_tilt_intervals(const geometry_msgs::msg::Point& target_position_m,
                                                double min_tilt_radians, double max_tilt_radians,
-                                               moveit::core::RobotState& tilt_search_robot_state) const
+                                               moveit::core::RobotState& tilt_search_robot_state,
+                                               const planning_scene::PlanningScene* self_collision_scene) const
 {
     msg::TiltRange reachable_tilt_ranges;
     reachable_tilt_ranges.distance = std::hypot(target_position_m.x - arm_geometry_.shoulder_position_m.x(),
@@ -126,13 +128,33 @@ msg::TiltRange RobotMotion::get_tilt_intervals(const geometry_msgs::msg::Point& 
         try
         {
             nominal_arm_target(target_position_m, gripper_tilt_radians, tilt_search_robot_state);
-            if (!previous_tilt_was_reachable)
+            bool tilt_is_collision_free = true;
+            if (self_collision_scene)
             {
-                reachable_tilt_ranges.min_tilts_radians.push_back(gripper_tilt_radians);
-                reachable_tilt_ranges.max_tilts_radians.push_back(gripper_tilt_radians);
+                collision_detection::CollisionRequest collision_request;
+                for (const auto* gripper_pose : {"open_piece", "close_piece"})
+                {
+                    if (tilt_is_collision_free)
+                    {
+                        tilt_search_robot_state.setVariablePosition("gripper_left_joint", gripper_joint_target(gripper_pose));
+                        tilt_search_robot_state.update();
+                        collision_detection::CollisionResult collision_result;
+                        self_collision_scene->checkSelfCollision(collision_request, collision_result,
+                                                                  tilt_search_robot_state);
+                        tilt_is_collision_free = !collision_result.collision;
+                    }
+                }
             }
-            reachable_tilt_ranges.max_tilts_radians.back() = gripper_tilt_radians;
-            previous_tilt_was_reachable = true;
+            if (tilt_is_collision_free)
+            {
+                if (!previous_tilt_was_reachable)
+                {
+                    reachable_tilt_ranges.min_tilts_radians.push_back(gripper_tilt_radians);
+                    reachable_tilt_ranges.max_tilts_radians.push_back(gripper_tilt_radians);
+                }
+                reachable_tilt_ranges.max_tilts_radians.back() = gripper_tilt_radians;
+            }
+            previous_tilt_was_reachable = tilt_is_collision_free;
         }
         catch (const std::invalid_argument&)
         {

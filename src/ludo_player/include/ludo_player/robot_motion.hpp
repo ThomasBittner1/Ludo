@@ -97,7 +97,8 @@ private:
                                        double gripper_tilt_radians,
                                        moveit::core::RobotState& candidate_robot_state) const;
     msg::TiltRange get_tilt_intervals(const geometry_msgs::msg::Point& target_position_m, double min_tilt_radians,
-                                      double max_tilt_radians, moveit::core::RobotState& tilt_search_robot_state) const;
+                                      double max_tilt_radians, moveit::core::RobotState& tilt_search_robot_state,
+                                      const planning_scene::PlanningScene* self_collision_scene = nullptr) const;
     // Tilt from vertically down, in radians; negative values tilt forward.
     ArmJointRadians get_arm_target_radians(const std::string& stage_description,
                                           const geometry_msgs::msg::Point& target_position_m,
