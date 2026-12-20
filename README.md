@@ -1,9 +1,8 @@
 # Ludo Robot
 
-A robot that plays a physical game of Ludo (Mensch ärgere dich nicht). It uses
-camera images to locate the board and colored pieces, then rolls the dice by
-picking it up and dropping it into a bowl. After reading the result, it moves
-the pieces using an OpenMANIPULATOR-X arm.
+A robot that plays a physical game of Ludo (Mensch ärgere dich nicht), using
+cameras to observe the game and an OpenMANIPULATOR-X arm to roll the dice and
+move the pieces.
 
 **Contents**
 
@@ -22,7 +21,7 @@ the pieces using an OpenMANIPULATOR-X arm.
 
 [mp4 link]
 
-Here's a full video him playing 8 hours, 5 minutes, 58 seconds:
+Here's a stress test - full video of him playing 8 hours, 5 minutes, 58 seconds:
 [youtube video]
 
 He did **2** completed games, rolled the dice **789** times, and did **880** completed piece transfers. 
