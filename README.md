@@ -13,7 +13,7 @@ pieces with an OpenMANIPULATOR-X arm.
 - [Ros2 - MoveIt](#ros2---moveit)
 - [Robot Calibration](#robot-calibration)
 - [Custom Gripper](#custom-gripper)
-- [The Dice Bowl](#the-dice-bowl)
+- [Finding the right Dice Bowl](#finding-the-right-dice-bowl)
 - [Calibration and debugging tools](#calibration-and-debugging-tools)
 - [Difficulties and current limitations](#difficulties-and-current-limitations)
 - [Hardware and software](#hardware-and-software)
@@ -169,12 +169,18 @@ the grasp position not go unnecessary far away.
 
 
 ### Handling the Dice Bowl Collisions
-In the dice_calibration.py tool we draw the bowl using just 4 points. He knows how high the bowl is, and from that he 
-creates the required geometry for the collisions.  
+
+In [dice_calibrate.py](game/dice_calibrate.py), I define the bowl's rim using four
+control points and a known height. The C++ code uses this outline to build the
+bowl's collision geometry for MoveIt.
+
 [picture of rviz bowl]
-As you can see in this rviz screenshot, the computer model is not curved in at the base like it is in real. This is so
-that not knowing about those curvings, the gripper correctly "bend" into the that part and this way he's able to pick up
-the dice when it's at the edge. More detail further below - Finding the right Dice Bowl
+
+The model shown in RViz has vertical walls and leaves out the real bowl's inward
+curve near the base. This lets the planner approach the die near the edge, while
+the flexible gripper pads bend against the actual bowl surface during pickup.
+The collision model does not simulate that bending. More details are in
+[Finding the right Dice Bowl](#finding-the-right-dice-bowl).
 
 ## Robot Calibration
 Ideally, the physical robot would match its mathematical model and simulation.
@@ -248,46 +254,25 @@ the die slipped from the gripper after pickup.
 
 
 ## Finding the right Dice Bowl
-For pickup, ideally we'd just roll the dice on the flat ground. But obviously that has the issue that the dice would
-roll away in a lot of cases.
-So I needed a bowl that is high enough so that the dice doesn't bounce outside. But it has to be low enough so that it's
-not in the way of the robot when he needs to pick up the dice when it's located close or even at the edge.   
-With the right curviness of the bowl, and the right bendiness of the gripper, he was able to pick up the dice even when
-it's located at the edge.
-More detail on that is further above - ### Handling the Dice Bowl Collisions
+
+A flat surface would make the die easy to pick up, but it would often roll out of
+reach. I needed a bowl with sides high enough to keep the die from bouncing out,
+but low enough to let the gripper reach it, even near the edge.
+
+With a suitable bowl shape and flexible gripper pads, the robot could pick up the
+die even when it rested against the bowl's edge. The simplified collision model
+also helps make this approach possible, as described in
+[Handling the Dice Bowl Collisions](#handling-the-dice-bowl-collisions).
 
 
-## Calibration and debugging tools
 
-- [`board_calibrate.py`](game/board_calibrate.py) and
-  [`dice_calibrate.py`](game/dice_calibrate.py) provide camera overlays, detector
-  controls, and joint-offset calibration. Saved-image modes allow visual inspection
-  without connecting to the robot.
-- [`monitor.py`](game/monitor.py) shows motor currents and temperatures and opens
-  recorded session data. Sessions combine camera video with timestamped telemetry
-  and game events, making it possible to review a failed move afterward.
-- RViz shows the robot, collision objects, carried pieces, and the permitted
-  transfer region. Execution checks feedback freshness, trajectory results, and
-  start/goal tolerances; a current watchdog stops sustained overcurrent.
-- An optional Arduino UNO and 20×4 LCD show the current player, game phase, and
-  dice value. Its connection and display animations run outside the game loop.
 
 ## Difficulties and current limitations
 
-- **Finding the actual pickup point:** perspective, highlights, overlapping
-  contours, and the shape of the pieces make a silhouette center an unreliable
-  grasp target. Base-center estimation and interactive calibration address this,
-  but color ranges still depend on the pieces and lighting.
-- **Keeping geometry consistent:** camera mapping, nominal robot coordinates,
-  motor corrections, and attached collision objects must agree throughout a move.
-  The calibration files describe this particular physical setup and need adjustment
-  for another robot, board, or camera arrangement.
 - **Planning latency:** advance planning avoids some idle time, but difficult
   collision scenes and failed routes can still take time to solve. Distinct
   planning requests currently run one at a time.
-- **Project scope:** this is a developing tabletop prototype. Move selection uses
-  simple preferences among legal moves and a configurable Ludo rule variant.
-  The mock launch exercises the ROS interfaces without simulating contact physics.
+
 
 ## Hardware and software
 
