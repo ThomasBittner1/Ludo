@@ -206,53 +206,40 @@ iteratively removes the arm calibration offsets and publishes the resulting nomi
 joint states on `/joint_states`. This conversion is iterative because the offsets
 depend on the grasp position calculated from the nominal joint angles.
 
-# Gripper Part
+## Custom Gripper
 
-The default openmanipulator-x robot has a number of issues:
-- with the finger link being too wide, picking up or placing pieces would crash into surrounding pieces
-- the arm is too short to pick up pieces far away
-- he would never be able to pick up the dice when it's near the edge of the bowl
+[picture of gripper]
 
-So I needed to design an extra piece that eliminates those issues, and can handle pieces and dice.
-- To handle pieces that are further away, it needs to be longer
-- To be able to pick up pieces that in crowded areas, and also the dice, it needed to be not too wide but also not too narrow
-- To be able to pick up the dice when it's closer to the bowl's edge, it needs to be somewhat bendy, but still strong enough go pick up the dice.
+The default OpenMANIPULATOR-X robot has a few issues for this setup:
+
+- The fingers are too wide: picking up or placing a piece can cause collisions with surrounding pieces.
+- The arm cannot reach pieces that are too far away.
+- The gripper cannot pick up the die when it is near the edge of the bowl.
+
+So I needed to design an extra part that addresses these issues and can handle both pieces and dice.
+
+- It needed to be longer to reach pieces farther away.
+- It needed to be narrow enough to handle pieces in crowded areas, but wide enough to grip the die.
+- It needed to be somewhat flexible to pick up the die near the bowl's edge, while still being strong enough to hold it.
 
 This is the model I ended up with:
+
 ![Rendering of the custom gripper pad's stepped profile and recessed mounting hole](docs/images/gripper-pad.png)
-I used AI to create the custom gripper pads (just because I had no CAD experience at
-the time). Then I sent the mtl file to the gripper shop, asking for TPU, since that has the right amount of bendiness.  
 
-The next issue was that it was too slippery. Especially the dice slipped away in almost 50 % of the cases. To solve that,
-I've cut parts from a rubber glove and stuck it onto the gripper.  
-This worked surprisingly well, from that point there hasn't been a single watched case where the dice would slip from the gripper after pickup.
+I used AI to create the custom gripper pads because I had no CAD experience at
+the time. Then I sent the STL file to a print shop, asking for TPU because it had
+the right amount of flexibility.
+
+The next issue was that the pads were too slippery. The die slipped out in almost
+50% of pickup attempts. To solve that, I cut pieces from a rubber glove and stuck
+them onto the gripper pads using a double-sided tape.
+
+This worked surprisingly well - since then, I haven't observed a single case where
+the die slipped from the gripper after pickup.
 
 
+## The Dice Bowl
 
-
-
-
-
-The Python code separates the [window and state machine](game/game.py),
-[board rules and move selection](game/game_rules.py), and
-[planning coordination](game/robot/game_planning.py). The coordinator prepares,
-reuses, and cancels plans through the [ROS client](game/robot/robot_client.py);
-the window handles camera observations, state transitions, and display updates.
-
-## Calibration and mechanical work
-
-Accurate image coordinates alone are not enough to place a piece. The physical
-arm also differs from the ideal model used for planning.
-
-The calibration tools save joint-angle corrections at measured board and bowl
-locations. A triangulated map interpolates those corrections across the workspace.
-MoveIt plans in nominal coordinates; the execution layer converts trajectory
-waypoints to motor coordinates. Measured motor feedback is converted back so the
-planner and RViz continue to use the same nominal model.
-
-The robot definition requires a 17 mm vertical offset at the first arm joint
-to align the arm frames with the physical base. The
-[setup instructions](#robot-definition-17-mm-base-offset) describe this correction.
 
 
 
