@@ -168,19 +168,28 @@ the grasp position not go unnecessary far away.
 
 
 ## Robot Calibration
-Ideally the real physical robot would be behaving exactly the same as in the mathematical models or in simulation. 
-But that's not the case. The resulting grasp position on the real robot is up to 5mm different to what we see in rviz.
-This change is mainly vertically due to gravity, but some horizontal errors exist, too.  
-But what made it challenging for the project is that based on the location of the board or the bowl, we need different 
-calibration values. For example for pieces further away from the robot, we need to add more extra rotation to some joints
-than for pieces that are closer to the robot.  
-I created a tool that lets me create those values. It's board_calibrate.py, same tool what we use for the piece color 
-calibrations. But with j you can show the joint offsets map:    
+Ideally, the physical robot would match its mathematical model and simulation.
+In this setup, I observed grasp-position errors of up to 5 mm compared with the
+nominal position shown in RViz. The errors were mainly vertical, consistent with
+mechanical sag under gravity, with some horizontal deviation as well.
+
+The required joint corrections also vary across the workspace. An offset that
+works near the robot may not work farther away, so a single set of joint offsets
+is insufficient for all positions on the board and around the bowl.
+
+I use [board_calibrate.py](game/board_calibrate.py), which also handles piece-color
+calibration, to adjust and save joint offsets at selected board positions.
+Pressing `J` shows the joint offsets map:
+
 ![Board calibration joint offsets map with calibration points, connecting triangles, and joint-angle offsets](docs/images/joint-offsets-map.png)
-With the tool you just assign the points, but then it creates the triangles using Delaunay triangulation
-(`scipy.spatial.Delaunay`), and saves all those results into
+
+The tool stores each calibration point and its four joint-angle offsets, then
+builds a mesh from the points' XY coordinates using Delaunay triangulation
+(`scipy.spatial.Delaunay`). It saves the samples and mesh to
 [`src/ludo_player/config/joint_calibration.yaml`](src/ludo_player/config/joint_calibration.yaml).
-Ros later in C++ grabs that file and calculates the needed offset using barycentric coordinates.
+The C++ ROS 2 node reads this file and interpolates each joint's offset using
+barycentric weights inside the mesh triangles. Outside the mesh, it interpolates
+along the nearest boundary edge.
 
 The planning services use nominal joint angles, which are the angles in the robot model before
 joint calibration offsets are applied. Before executing a trajectory, the C++ execution
