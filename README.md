@@ -10,7 +10,7 @@ pieces with an OpenMANIPULATOR-X arm.
 - [Locating the pieces](#locating-the-pieces)
 - [Classifying the dice](#classifying-the-dice)
 - [Kinematics](#kinematics)
-- [Ros2 - MoveIt](#ros2---moveit)
+- [ROS 2 - MoveIt](#ros-2---moveit)
 - [Robot Calibration](#robot-calibration)
 - [Custom Gripper](#custom-gripper)
 - [Finding the right Dice Bowl](#finding-the-right-dice-bowl)
@@ -133,22 +133,27 @@ If those tilt values are too different, the placing would get so unstable to a p
 So there's some logic in the Python code that finds the best tilt value with the least amount of error.
 
 
-## Ros2 - MoveIt
-In planning, we use MoveIt Task Constructor to build different stages - for example approach, set gripper opening,
-pickup, lift, transfer, release and go back to home.
-Each stage has different settings of how fast it should happen, how precise it should be (being too precise can result in too long waiting times),
-some extra collisions and some constraints.
+## ROS 2 - MoveIt
 
-The Python code is calling Ros services created in C++ that are moving the pieces and rolling the dice.  
-There's 2 services for each task - planning and executing. This is because planning one move can take 
-up to a few seconds, so while moving pieces, we already plan the dice rolling. And while we roll the dice,
-we already plan the piece moves for each possible dice number. So once the rolling is finished and the pips are
-counted, we pick the matching piece plan and execute it.  
+MoveIt Task Constructor divides each task into stages, such as approaching the
+target, opening the gripper, picking up, lifting, transferring, releasing, and
+returning home. Each stage can have its own speed and precision settings,
+collision geometry, and motion constraints. Very tight precision tolerances can
+lead to long waits for a movement to be considered complete.
+
+The Python code calls ROS 2 services implemented in C++ to move pieces and roll
+the die. Each task has separate planning and execution services, allowing the
+next task to be planned while the robot is still moving.
+
+Planning can take several seconds, so the robot plans the next dice roll while
+moving a piece. During the dice roll, it prepares piece-move plans for each
+possible outcome. Once the die has settled and the pips have been counted, it
+selects the matching plan and executes it.
 
 
 ### Avoiding Piece Obstacles
 
-To avoid crashing into other pieces, all the piece where passed to Ros as cylinders:  
+To avoid crashing into other pieces, all the piece were passed to Ros as cylinders:  
 [picture of the cylinders]
 
 The radii of those cylinders are getting changed per stage. For example on pick up where the motion is slower,
