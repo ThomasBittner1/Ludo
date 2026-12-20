@@ -1,7 +1,7 @@
 # Ludo Robot
 
 A robot that plays a physical game of Ludo (Mensch ärgere dich nicht). It finds the board and colored pieces
-in camera images, picks up and drops the die in a bowl, reads the result, and then moves the
+in camera images, picks up and drops the dice in a bowl, reads the result, and then moves the
 pieces with an OpenMANIPULATOR-X arm. 
 
 **Contents**
@@ -105,15 +105,23 @@ the detections in certain image, you can immediately check the other situations 
 
 
 ## Classifying the dice
-Finding the dice has a similar Aruco and projection setup, but everything before that is much simpler:  
-We just find a yellow blob first (light blue contours) using HSV colors, and in there use Hough Circles (red) to count the dots:  
-![Dice classification detecting four pips, with the die outline and pip circles overlaid](docs/images/dice-classification.png)  
-The actual position of the dice (blue dot) is estimated by just getting the middle of all the detected dots.  
 
-While the detection is relatively simple, it has been challenging to read the dice quickly but reliable, so the
-order has been quite crucial:  
-First the yellow blob is detected, and needs to stay unchanged for 150 ms, then the dots are detected and those need to stay unchanged for 200 ms.
-Only then the count is confirmed, and the robot can start its move.
+Mapping the dice's position to robot coordinates uses a similar ArUco and
+projection setup as for the pieces, but detecting the dice itself is simpler.
+First, HSV color thresholds identify its yellow body, outlined in light blue.
+Hough circle detection then finds the dark pips inside it, shown in red:
+
+![Dice classification detecting four pips, with the dice outline and pip circles overlaid](docs/images/dice-classification.png)
+
+The dice's center, shown as a blue dot, is estimated from the median X and Y
+coordinates of the detected pip centers.
+
+Although the detection is relatively simple, reading the dice quickly and reliably
+required careful timing. With the current settings, the yellow blob must remain
+stable within a configured tolerance for 150 ms before pip detection begins.
+The detected pip count must then remain the same across fresh camera frames for
+100 ms. Only after both checks pass is the result accepted for selecting the
+next piece move. Both intervals can be adjusted in the calibration settings.
 
 
 ## Kinematics
@@ -141,12 +149,12 @@ collision geometry, and motion constraints. Very tight precision tolerances can
 lead to long waits for a movement to be considered complete.
 
 The Python code calls ROS 2 services implemented in C++ to move pieces and roll
-the die. Each task has separate planning and execution services, allowing the
+the dice. Each task has separate planning and execution services, allowing the
 next task to be planned while the robot is still moving.
 
 Planning can take several seconds, so the robot plans the next dice roll while
 moving a piece. During the dice roll, it prepares piece-move plans for each
-possible outcome. Once the die has settled and the pips have been counted, it
+possible outcome. Once the dice has settled and the pips have been counted, it
 selects the matching plan and executes it.
 
 
@@ -191,7 +199,7 @@ bowl's collision geometry for MoveIt.
 [picture of rviz bowl]
 
 The model shown in RViz has vertical walls and leaves out the real bowl's inward
-curve near the base. This lets the planner approach the die near the edge, while
+curve near the base. This lets the planner approach the dice near the edge, while
 the flexible gripper pads bend against the actual bowl surface during pickup.
 The collision model does not simulate that bending. More details are in
 [Finding the right Dice Bowl](#finding-the-right-dice-bowl).
@@ -243,13 +251,13 @@ The default OpenMANIPULATOR-X robot has a few issues for this setup:
 
 - The fingers are too wide: picking up or placing a piece can cause collisions with surrounding pieces.
 - The arm cannot reach pieces that are too far away.
-- The gripper cannot pick up the die when it is near the edge of the bowl.
+- The gripper cannot pick up the dice when it is near the edge of the bowl.
 
 So I needed to design an extra part that addresses these issues and can handle both pieces and dice.
 
 - It needed to be longer to reach pieces farther away.
-- It needed to be narrow enough to handle pieces in crowded areas, but wide enough to grip the die.
-- It needed to be somewhat flexible to pick up the die near the bowl's edge, while still being strong enough to hold it.
+- It needed to be narrow enough to handle pieces in crowded areas, but wide enough to grip the dice.
+- It needed to be somewhat flexible to pick up the dice near the bowl's edge, while still being strong enough to hold it.
 
 This is the model I ended up with:
 
@@ -259,22 +267,22 @@ I used AI to create the custom gripper pads because I had no CAD experience at
 the time. Then I sent the STL file to a print shop, asking for TPU because it had
 the right amount of flexibility.
 
-The next issue was that the pads were too slippery. The die slipped out in almost
+The next issue was that the pads were too slippery. The dice slipped out in almost
 50% of pickup attempts. To solve that, I cut pieces from a rubber glove and stuck
 them onto the gripper pads using a double-sided tape.
 
 This worked surprisingly well - since then, I haven't observed a single case where
-the die slipped from the gripper after pickup.
+the dice slipped from the gripper after pickup.
 
 
 ## Finding the right Dice Bowl
 
-A flat surface would make the die easy to pick up, but it would often roll out of
-reach. I needed a bowl with sides high enough to keep the die from bouncing out,
+A flat surface would make the dice easy to pick up, but it would often roll out of
+reach. I needed a bowl with sides high enough to keep the dice from bouncing out,
 but low enough to let the gripper reach it, even near the edge.
 
 With a suitable bowl shape and flexible gripper pads, the robot could pick up the
-die even when it rested against the bowl's edge. The simplified collision model
+dice even when it rested against the bowl's edge. The simplified collision model
 also helps make this approach possible, as described in
 [Handling the Dice Bowl Collisions](#handling-the-dice-bowl-collisions).
 
@@ -294,7 +302,7 @@ Its states are:
 | `moving_piece` | Execute the selected move, including returning any captured piece home. |
 | `game_over` | Prepare to reset the board and start the next game automatically. |
 
-A normal turn proceeds from rolling the die to checking its value, moving a
+A normal turn proceeds from rolling the dice to checking its value, moving a
 piece, and verifying or correcting the placement. If no legal move is available,
 the turn ends without moving a piece.
 
