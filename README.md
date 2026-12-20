@@ -6,7 +6,6 @@ move the pieces.
 
 **Contents**
 
-- [Overview](#overview)
 - [Locating the pieces](#locating-the-pieces)
 - [Classifying the dice](#classifying-the-dice)
 - [Kinematics](#kinematics)
@@ -19,16 +18,20 @@ move the pieces.
 - [Installation](#installation)
 - [License and attribution](#license-and-attribution)
 
+## Stress test
+
 [mp4 link]
 
-Here's a stress test - full video of him playing 8 hours, 5 minutes, 58 seconds:
+Here's the full video of an 8-hour, 5-minute, 58-second stress test:
 [youtube video]
 
-He did **2** completed games, rolled the dice **789** times, and did **880** completed piece transfers. 
-Motor temperatures where **36–51 °C** overall.
+The robot completed **2 games**, rolled the dice **789 times**, and performed
+**880 piece transfers**. Motor temperatures ranged from **36 to 51 °C**.
+
 ![Motor temperatures over the session: one-minute averages with shaded minimum–maximum ranges](docs/images/motor-temperatures.png)
 
-Dice pip count readings was 100 % correct. To verify this, those images got created that can be easily checked by human eye:
+The dice pip counts were read correctly **100% of the time** during this test.
+The saved images below show the readings grouped by pip count for visual verification:
 
 [<img src="docs/images/dice-check-1.png" width="120" alt="Dice rolls showing 1 pip">](docs/images/dice-check-1.png)
 [<img src="docs/images/dice-check-2.png" width="120" alt="Dice rolls showing 2 pips">](docs/images/dice-check-2.png)
@@ -38,24 +41,9 @@ Dice pip count readings was 100 % correct. To verify this, those images got crea
 [<img src="docs/images/dice-check-6.png" width="120" alt="Dice rolls showing 6 pips">](docs/images/dice-check-6.png)
 
 
-
 The project combines computer vision, robot motion planning, calibration, and
 custom gripper hardware. Python handles perception and game control; C++ handles
 motion planning and execution through ROS 2 and MoveIt 2.
-
-## Overview
-
-```text
-Board and dice cameras
-    ↓
-Board pose, piece positions, and stable dice count
-    ↓
-Game state and legal move selection
-    ↓
-MoveIt task planning → joint calibration → motor commands
-    ↓
-Fresh camera observation → verify placement and correct if needed
-```
 
 
 ## Locating the pieces
