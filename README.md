@@ -105,6 +105,15 @@ The next problem is that when he picks up a piece, the tilt has to be as similar
 If those tilt values are too different, the placing would get so unstable to a point that a piece might fall over right away.  
 So there's some logic in the Python code that finds the best tilt value with the least amount of error.
 
+Moving a piece from the far side of the board to a home field very close to the
+robot can fail because no common tilt is available for pickup and placement.
+If returning a captured Red piece fails for this reason, the game tries home field
+**44**, the one closest to the board's center, instead. If field 44 is occupied,
+it first moves that piece to another free Red home field with a compatible tilt.
+It then returns the captured piece to field 44 and moves the capturing piece.
+The entire sequence is planned before execution. If no tilt-compatible sequence
+can be prepared, the game tries another legal move.
+
 The startup tilt tables also check for self-collisions within 75 mm of the shoulder
 axis, covering field 45 and closer positions. These checks use the open and closed
 piece-gripper poses. Positions between near-base table samples use the overlap of

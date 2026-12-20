@@ -7,6 +7,7 @@ import numpy
 
 import game_rules
 import helpers
+import robot.robot_client
 from helpers import has_no_value
 from helpers import has_value
 
@@ -166,10 +167,81 @@ class GamePlanCoordinator:
         return {"game_moves": game_moves, "move_messages": move_messages,
                 "description": "; then ".join(move_descriptions) or "No legal move"}
 
+    def build_turn_piece_plan_option(self, game_moves, observed_pieces, piece_fields_by_color):
+        """Retry a captured Red piece via field 44 only when its normal return has no shared tilt."""
+        try:
+            piece_plan = self.build_piece_plan_option(game_moves, observed_pieces)
+        except PieceMovePreparationError as error:
+            is_red_capture_return = (
+                len(game_moves) == 2 and game_moves[0][0] == "red"
+                and game_moves[0][2] in game_rules.MAIN_PATH_FIELDS
+                and game_moves[0][3] in game_rules.HOME_FIELDS["red"]
+                and game_moves[1][0] != "red" and game_moves[1][3] == game_moves[0][2])
+            fallback_home_field = game_rules.RED_CAPTURE_FALLBACK_HOME_FIELD
+            if (is_red_capture_return and error.failed_move_index == 0
+                    and isinstance(error.__cause__, robot.robot_client.NoCommonTiltError)
+                    and game_moves[0][3] != fallback_home_field):
+                captured_color, captured_piece_index, captured_source, _destination = game_moves[0]
+                captured_piece_return = (captured_color, captured_piece_index, captured_source, fallback_home_field)
+                # Check the captured piece's tilt before considering an occupant relocation.
+                self.build_piece_plan_option([captured_piece_return], observed_pieces)
+                red_piece_fields = piece_fields_by_color["red"]
+                if fallback_home_field in red_piece_fields:
+                    occupant_index = red_piece_fields.index(fallback_home_field)
+                    occupied_fields = {field for field_indices in piece_fields_by_color.values()
+                                       for field in field_indices if field >= 0}
+                    free_home_fields = [field for field in game_rules.HOME_FIELDS["red"]
+                                        if field not in occupied_fields]
+                    piece_plan = None
+                    relocation_errors = []
+                    for home_field in free_home_fields:
+                        if has_no_value(piece_plan):
+                            relocation = ("red", occupant_index, fallback_home_field, home_field)
+                            fallback_game_moves = [relocation, captured_piece_return, game_moves[1]]
+                            try:
+                                piece_plan = self.build_piece_plan_option(fallback_game_moves, observed_pieces)
+                            except PieceMovePreparationError as relocation_error:
+                                relocation_errors.append(str(relocation_error))
+                    if has_no_value(piece_plan):
+                        raise PieceMovePreparationError(
+                            "Cannot prepare the Red capture via home field 44: "
+                            + ("; ".join(relocation_errors) or "no other home field is free."),
+                            failed_move_index=0) from error
+                else:  # Field 44 is free, so no additional transfer is necessary.
+                    piece_plan = self.build_piece_plan_option(
+                        [captured_piece_return, game_moves[1]], observed_pieces)
+            else:  # Other failures and already attempted field-44 returns cannot use this fallback.
+                raise
+        return piece_plan
+
+    def prepare_turn_piece_plan(self, piece_fields_by_color, current_player, dice_value, observed_pieces):
+        """Try legal turn choices in priority order, retaining preparation failures for this roll."""
+        game_move_options = game_rules.turn_move_options(piece_fields_by_color, current_player, dice_value)
+        if game_move_options:
+            piece_plan = None
+            preparation_errors = []
+            for game_moves in game_move_options:
+                if has_no_value(piece_plan):
+                    try:
+                        piece_plan = self.build_turn_piece_plan_option(
+                            game_moves, observed_pieces, piece_fields_by_color)
+                    except PieceMovePreparationError as error:
+                        preparation_errors.append(str(error))
+            if has_no_value(piece_plan):
+                piece_plan = {"game_moves": [], "move_messages": [],
+                              "description": "No legal piece move could be prepared",
+                              "preparation_error": "; ".join(preparation_errors)}
+        else:  # A genuinely blocked roll has no game move to prepare.
+            piece_plan = self.build_piece_plan_option([], observed_pieces)
+        return piece_plan
+
     def request_piece_move_plan(self, dice_value, *, use_home_start_state):
         piece_plan = self.piece_plans_by_dice_value[dice_value]
         move_messages = piece_plan["move_messages"]
-        if move_messages:
+        if "preparation_error" in piece_plan:
+            self.report_service_message(
+                f"Preparing piece moves for dice value {dice_value} failed: {piece_plan['preparation_error']}")
+        elif move_messages:
             if has_value(piece_plan.get("plan_future")):
                 self.report_service_message(
                     f"Reusing piece planning for dice value {dice_value}: {piece_plan['description']}.")
@@ -206,12 +278,13 @@ class GamePlanCoordinator:
         if moves_prepared:
             piece_plan_options_by_dice_value = {}
             for dice_value in dice_values:
-                game_moves = game_rules.choose_turn_moves(piece_fields_by_color, current_player, dice_value)
-                candidate_piece_plan = self.build_piece_plan_option(game_moves, observed_pieces)
+                candidate_piece_plan = self.prepare_turn_piece_plan(
+                    piece_fields_by_color, current_player, dice_value, observed_pieces)
                 matching_piece_plan = next(
                     (piece_plan for piece_plan in piece_plan_options_by_dice_value.values()
                      if piece_plan["game_moves"] == candidate_piece_plan["game_moves"]
-                     and piece_plan["move_messages"] == candidate_piece_plan["move_messages"]), None)
+                     and piece_plan["move_messages"] == candidate_piece_plan["move_messages"]
+                     and piece_plan.get("preparation_error") == candidate_piece_plan.get("preparation_error")), None)
                 if has_value(matching_piece_plan):
                     piece_plan_options_by_dice_value[dice_value] = matching_piece_plan
                 else:  # Keep a separate plan when either the game moves or ROS inputs differ.

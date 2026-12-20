@@ -15,6 +15,7 @@ import camera.camera_mapping
 import helpers
 import robot.joint_offsets
 import robot.motion_safety_controls
+import robot.robot_client
 import camera.preview_dialog
 import camera.piece_detection
 
@@ -646,6 +647,8 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                 [(lifted_destination_position_m, TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
             snapshot = self.piece_snapshot(piece, pieces=pieces)
+        except robot.robot_client.NoCommonTiltError as error:
+            raise robot.robot_client.NoCommonTiltError(f"Cannot move piece: {error}") from error
         except ValueError as error:
             raise ValueError(f"Cannot move piece: {error}.") from error
         return {

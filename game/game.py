@@ -846,6 +846,9 @@ class GameWindow(camera.board_window.BoardWindow):
             if piece_moves_prepared:
                 self.game_planning.report_completed_piece_plans(required_dice_value=self.dice_value)
                 piece_plan = self.game_planning.piece_plans_by_dice_value[self.dice_value]
+                if "preparation_error" in piece_plan:
+                    raise RuntimeError(
+                        f"Cannot prepare piece moves for roll {self.dice_value}: {piece_plan['preparation_error']}")
                 if piece_plan["game_moves"]:
                     plan_future = piece_plan["plan_future"]
                     if plan_future.done():

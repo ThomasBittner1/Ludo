@@ -29,6 +29,10 @@ MOTOR_CURRENT_MAX_AGE_SECONDS = 1.0
 MOTOR_TEMPERATURE_MAX_AGE_SECONDS = 1.0
 
 
+class NoCommonTiltError(ValueError):
+    """The requested positions have no shared reachable gripper tilt."""
+
+
 class RobotClient:
     def __init__(self, *, connect_to_ros=True):
         self.node = None
@@ -429,7 +433,7 @@ class RobotClient:
                 for other_low_tilt_radians, other_high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians)
                 if max(low_tilt_radians, other_low_tilt_radians) <= min(high_tilt_radians, other_high_tilt_radians)]
             if not tilt_intervals_radians:
-                raise ValueError("No common tilt is reachable at these positions.")
+                raise NoCommonTiltError("No common tilt is reachable at these positions.")
         candidate_tilts_radians = []
         for low_tilt_radians, high_tilt_radians in tilt_intervals_radians:
             margin_radians = min(numpy.deg2rad(TILT_MARGIN_DEGREES), (high_tilt_radians - low_tilt_radians) / 2)
