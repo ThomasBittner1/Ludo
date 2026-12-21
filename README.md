@@ -55,7 +55,8 @@ the board field centers enclosed by that contour and uses them as piece position
 
 ### Finding base points relative to the robot
 
-There are 4 ArUco around the board that have known positions relative to the robot, so their detected
+The red arrows in the image below point to the four ArUco markers, the black-and-white
+square patterns around the board. Their positions relative to the robot are known, so their detected
 image corners and the camera calibration let OpenCV's `solvePnP()` calculate the camera's position 
 and orientation relative to the robot. Each detected base-center pixel is corrected for 
 lens distortion and converted into a viewing ray in robot coordinates. Intersecting that 
