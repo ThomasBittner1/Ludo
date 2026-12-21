@@ -22,7 +22,7 @@ motion planning and execution through ROS 2 and MoveIt 2.
 - [Classifying the dice](#classifying-the-dice)
 - [Locating the camera relative to the robot](#locating-the-camera-relative-to-the-robot)
 - [Kinematics](#kinematics)
-- [Finding the right Dice Bowl](#finding-the-right-dice-bowl)
+- [Dice bowl design and collision model](#dice-bowl-design-and-collision-model)
 - [ROS 2 - MoveIt](#ros-2---moveit)
 - [Robot Calibration](#robot-calibration)
 - [Custom Gripper](#custom-gripper)
@@ -129,7 +129,9 @@ In the worst case, if the robot cannot find a common tilt for pickup and placeme
 it tries to rearrange the pieces to keep the game going without stopping.
 
 
-## Finding the right Dice Bowl
+## Dice bowl design and collision model
+
+### Choosing the bowl
 
 A flat surface would make the dice easy to pick up, but it would often roll out of
 reach. I needed a bowl with sides high enough to keep the dice from bouncing out,
@@ -138,18 +140,29 @@ but low enough to let the gripper reach it, even near the edge.
 With a suitable bowl shape and flexible gripper pads, the robot could pick up the
 dice even when it rested against the bowl's edge.
 
+### Calibrating the bowl
+
 To represent the bowl in MoveIt, I define its rim using four control points and a
 known height in [dice_calibrate.py](game/dice_calibrate.py):
 
 [<img src="docs/images/dice-bowl-rim.png" width="50%" alt="Dice bowl rim outlined in the calibration tool">](docs/images/dice-bowl-rim.png)
 
-These measurements form the basis of a simplified collision model that lets the
-planner approach the dice near the bowl's edge. The flexible pads can then bend
-against the real bowl during pickup. See
-[Handling the Dice Bowl Collisions](#handling-the-dice-bowl-collisions) for details.
+### Building the collision model
 
+The C++ code uses the calibrated rim outline and height to build the bowl's
+collision geometry for MoveIt:
 
+[<img src="docs/images/rviz-bowl.png" width="50%" alt="Dice bowl collision geometry shown in RViz">](docs/images/rviz-bowl.png)
 
+The model has vertical walls and leaves out the real bowl's inward curve near
+the base. This lets the planner approach the dice near the edge, while the
+flexible gripper pads bend against the actual bowl surface during pickup.
+The collision model does not simulate that bending.
+
+The tall extension on the right side of the image is a virtual collision wall
+that helps keep the gripper over the bowl while carrying the dice. It is a
+precaution to prevent the dice from falling outside the bowl if the gripper
+accidentally drops it.
 
 ## ROS 2 - MoveIt
 
@@ -204,23 +217,8 @@ shows this allowed region for the grasp point.
 
 [<img src="docs/images/rviz-piece-obstacles.png" width="50%" alt="RViz scene showing colored piece collision cylinders, the transparent green constraint box, and the dark blue transfer floor">](docs/images/rviz-piece-obstacles.png)
 
-### Handling the Dice Bowl Collisions
-
-The C++ code uses the calibrated rim outline and height to build the bowl's
-collision geometry for MoveIt:
-
-[<img src="docs/images/rviz-bowl.png" width="50%" alt="Dice bowl collision geometry shown in RViz">](docs/images/rviz-bowl.png)
-
-The RViz model in the image above has vertical walls and leaves out the real bowl's inward
-curve near the base. This lets the planner approach the dice near the edge, while
-the flexible gripper pads bend against the actual bowl surface during pickup.
-The collision model does not simulate that bending. More details are in
-[Finding the right Dice Bowl](#finding-the-right-dice-bowl).
-
-The tall extension on the right side of the image is a virtual collision wall
-that helps keep the gripper over the bowl while carrying the dice. It is a
-precaution to prevent the dice from falling outside the bowl if the gripper
-accidentally drops it.
+The bowl's collision geometry is explained in
+[Dice bowl design and collision model](#dice-bowl-design-and-collision-model).
 
 ## Robot Calibration
 Ideally, the physical robot would match its mathematical model and simulation.
