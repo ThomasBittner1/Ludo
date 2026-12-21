@@ -70,10 +70,8 @@ the detections in certain image, you can immediately check the other situations 
 
 ## Classifying the dice
 
-Mapping the dice's position to robot coordinates uses a similar ArUco and
-projection setup as for the pieces, but detecting the dice itself is simpler.
-First, HSV color thresholds identify its yellow body, outlined in light blue.
-Hough circle detection then finds the dark pips inside it, shown in red:
+Detecting the dice is simpler. First, HSV color thresholds identify its yellow body, 
+outlined in light blue. Hough circle detection then finds the dark pips inside it, shown in red:
 
 [<img src="docs/images/dice-classification.png" width="25%" alt="Dice classification detecting four pips, with the dice outline and pip circles overlaid">](docs/images/dice-classification.png)
 
@@ -130,12 +128,6 @@ So there's some logic in the Python code that finds the best common tilt value w
 In the worst case, if the robot cannot find a common tilt for pickup and placement,
 it tries to rearrange the pieces to keep the game going without stopping.
 
-The startup tilt tables also check for self-collisions within 75 mm of the shoulder
-axis, covering field 45 and closer positions. These checks use the open and closed
-piece-gripper poses. Positions between near-base table samples use the overlap of
-both neighboring ranges. MoveIt still checks the full scene when planning each movement.
-
-
 ## ROS 2 - MoveIt
 
 MoveIt Task Constructor divides each task into stages, such as approaching the
@@ -170,10 +162,10 @@ progressively smaller radii when planning fails. This balances keeping clearance
 around the pieces with avoiding planning failures caused by small overlaps in the
 simplified collision model.
 
-Tracking the planned path during fast movements was a particular challenge with
-this roughly $1,500 robot. Early on, in about one out of every 100 larger moves,
-the robot sagged enough to make contact with the board and drop the piece it was
-holding. A higher-end robot might have made this easier. To provide more
+Accurately following the planned path during fast movements was a particular
+challenge with this approximately $1,500 robot. Early on, in about one out of every 100 larger moves,
+the robot sagged enough to make contact with the board and loose the piece it was
+holding it. A higher-end robot might have made this easier. To provide more
 clearance, I added a temporary virtual collision floor beneath the transfer
 route, shown as the dark blue surface in the screenshot. Its position and
 orientation are calculated from the carried piece's
@@ -191,13 +183,8 @@ shows this allowed region for the grasp point.
 
 ### Handling the Dice Bowl Collisions
 
-In [dice_calibrate.py](game/dice_calibrate.py), I define the bowl's rim using four
-control points and a known height. 
-
-[<img src="docs/images/dice-bowl-rim.png" width="50%" alt="Dice bowl rim outlined in the calibration tool">](docs/images/dice-bowl-rim.png)
-
-
-The C++ code uses this outline to build the bowl's collision geometry for MoveIt:
+The C++ code uses the calibrated rim outline and height to build the bowl's
+collision geometry for MoveIt:
 
 [<img src="docs/images/rviz-bowl.png" width="50%" alt="Dice bowl collision geometry shown in RViz">](docs/images/rviz-bowl.png)
 
@@ -291,9 +278,17 @@ reach. I needed a bowl with sides high enough to keep the dice from bouncing out
 but low enough to let the gripper reach it, even near the edge.
 
 With a suitable bowl shape and flexible gripper pads, the robot could pick up the
-dice even when it rested against the bowl's edge. The simplified collision model
-also helps make this approach possible, as described in
-[Handling the Dice Bowl Collisions](#handling-the-dice-bowl-collisions).
+dice even when it rested against the bowl's edge.
+
+To represent the bowl in MoveIt, I define its rim using four control points and a
+known height in [dice_calibrate.py](game/dice_calibrate.py):
+
+[<img src="docs/images/dice-bowl-rim.png" width="50%" alt="Dice bowl rim outlined in the calibration tool">](docs/images/dice-bowl-rim.png)
+
+These measurements form the basis of a simplified collision model that lets the
+planner approach the dice near the bowl's edge. The flexible pads can then bend
+against the real bowl during pickup. See
+[Handling the Dice Bowl Collisions](#handling-the-dice-bowl-collisions) for details.
 
 
 ## Game Flow and Rules
