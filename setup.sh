@@ -1,43 +1,10 @@
 #!/usr/bin/env bash
-# Build the game and its ROS package without starting cameras or robot hardware.
+# Install dependencies and build the game and its ROS package.
 set -euo pipefail
 
 workspace_directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-install_system_packages=false
-check_only=false
-build_jobs=2
-
-usage() {
-    cat <<'HELP'
-Usage: ./setup.sh [--install-system] [--check] [--jobs N]
-
-  --install-system  Install Ubuntu/ROS dependencies using sudo apt and rosdep.
-  --check           Check versions and imports without installing or building.
-  --jobs N          Parallel compiler jobs (default: 2).
-
-Requires Ubuntu 24.04 and ROS 2 Jazzy installed from the official apt repository.
-Source any external ROS overlay before running this script.
-HELP
-}
-
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --install-system) install_system_packages=true; shift ;;
-        --check) check_only=true; shift ;;
-        --jobs)
-            if [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]]; then
-                build_jobs="$2"
-                shift 2
-            else # Compiler parallelism must be a positive integer.
-                echo '--jobs requires a positive integer.' >&2
-                exit 2
-            fi ;;
-        --help|-h) usage; exit 0 ;;
-        *) usage >&2; exit 2 ;;
-    esac
-done
-if $check_only && $install_system_packages; then
-    echo '--check cannot be combined with --install-system.' >&2
+if [[ $# -ne 0 ]]; then
+    echo 'Usage: ./setup.sh' >&2
     exit 2
 fi
 
@@ -64,32 +31,31 @@ if [[ "${ROS_DISTRO:-}" != jazzy ]]; then
     exit 1
 fi
 
-if $install_system_packages; then
-    ros_apt_packages=()
-    while IFS='=' read -r package_name package_version; do
-        if [[ -n "$package_name" && "$package_name" != \#* ]]; then
-            ros_apt_packages+=("ros-jazzy-${package_name//_/-}")
-        fi
-    done < dependencies/ros-jazzy.txt
-    sudo apt-get update
-    sudo apt-get install -y build-essential cmake pkg-config libopencv-dev \
-        libyaml-cpp-dev python3.12-dev python3.12-venv ffmpeg \
-        python3-colcon-common-extensions python3-rosdep "${ros_apt_packages[@]}"
-    if [[ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]]; then
-        sudo rosdep init
+ros_apt_packages=()
+while IFS='=' read -r package_name package_version; do
+    if [[ -n "$package_name" && "$package_name" != \#* ]]; then
+        ros_apt_packages+=("ros-jazzy-${package_name//_/-}")
     fi
-    rosdep update --rosdistro jazzy
-    rosdep install --from-paths src --ignore-src --rosdistro jazzy -r -y
+done < dependencies/ros-jazzy.txt
+sudo apt-get update
+sudo apt-get install -y build-essential cmake pkg-config libopencv-dev \
+    libyaml-cpp-dev python3.12-dev python3.12-venv ffmpeg \
+    gstreamer1.0-libav gstreamer1.0-plugins-good \
+    python3-colcon-common-extensions python3-rosdep "${ros_apt_packages[@]}"
+if [[ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]]; then
+    sudo rosdep init
 fi
+rosdep update --rosdistro jazzy
+rosdep install --from-paths src --ignore-src --rosdistro jazzy -r -y
 
 for tool in /usr/bin/python3.12 cmake c++ pkg-config colcon rosdep ffmpeg; do
     if ! command -v "$tool" >/dev/null; then
-        echo "Missing $tool. Run ./setup.sh --install-system." >&2
+        echo "Missing $tool after installing system dependencies. Check the installation output." >&2
         exit 1
     fi
 done
 if ! pkg-config --exists opencv4 || [[ ! -f /usr/include/python3.12/Python.h ]]; then
-    echo 'OpenCV and Python development headers are required. Run ./setup.sh --install-system.' >&2
+    echo 'OpenCV and Python development headers are missing after installing system dependencies.' >&2
     exit 1
 fi
 
@@ -107,7 +73,7 @@ for line in (workspace_directory / 'dependencies/ros-jazzy.txt').read_text().spl
         try:
             package_directory = pathlib.Path(ament_index_python.packages.get_package_share_directory(package_name))
         except ament_index_python.packages.PackageNotFoundError:
-            raise SystemExit(f'Missing ROS package {package_name}. Run ./setup.sh --install-system, or source its overlay.')
+            raise SystemExit(f'Missing ROS package {package_name} after installation. Check the installation output or source its overlay.')
         installed_version = xml.etree.ElementTree.parse(package_directory / 'package.xml').findtext('version')
         if installed_version == expected_version:
             print(f'{package_name}: {installed_version}')
@@ -137,17 +103,16 @@ else:  # Stop before building with a missing or unexpected base-height correctio
         'then rerun ./setup.sh.')
 PY
 if ! rosdep check --from-paths src --ignore-src --rosdistro jazzy; then
-    echo 'Some ROS dependencies are missing. Run ./setup.sh --install-system.' >&2
+    echo 'Some ROS dependencies are still missing. Check the rosdep installation output.' >&2
     exit 1
 fi
 
-if ! $check_only; then
-    if [[ ! -x game/.venv/bin/python ]]; then
-        /usr/bin/python3.12 -m venv game/.venv
-    fi
-    game/.venv/bin/python -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 12))'
-    PYTHONPATH= game/.venv/bin/python -m pip install -r game/requirements.txt
-    /usr/bin/python3.12 - "$workspace_directory" <<'PY'
+if [[ ! -x game/.venv/bin/python ]]; then
+    /usr/bin/python3.12 -m venv game/.venv
+fi
+game/.venv/bin/python -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 12))'
+PYTHONPATH= game/.venv/bin/python -m pip install -r game/requirements.txt
+/usr/bin/python3.12 - "$workspace_directory" <<'PY'
 import pathlib
 import sys
 
@@ -164,12 +129,11 @@ for build_directory, source_directory in (('build/piece_symmetry', 'game/cpp'), 
         if source_directory == 'game/cpp' and cached_python and pathlib.Path(cached_python).absolute() != workspace_directory / 'game/.venv/bin/python':
             raise SystemExit(f'{build_directory} uses a different Python environment. Move it aside and rerun setup.')
 PY
-    cmake -S game/cpp -B build/piece_symmetry -DCMAKE_BUILD_TYPE=Release \
-        -DPython_EXECUTABLE="$workspace_directory/game/.venv/bin/python"
-    cmake --build build/piece_symmetry --parallel "$build_jobs"
-    CMAKE_BUILD_PARALLEL_LEVEL="$build_jobs" colcon build --symlink-install \
-        --packages-select ludo_player --executor sequential --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo
-fi
+cmake -S game/cpp -B build/piece_symmetry -DCMAKE_BUILD_TYPE=Release \
+    -DPython_EXECUTABLE="$workspace_directory/game/.venv/bin/python"
+cmake --build build/piece_symmetry --parallel 2
+CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --symlink-install \
+    --packages-select ludo_player --executor sequential --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo
 
 if [[ ! -x game/.venv/bin/python || ! -f install/setup.bash ]]; then
     echo 'Build the project first with ./setup.sh.' >&2
@@ -210,7 +174,7 @@ if numpy.shape(rectangle_px) != (4, 2) or not numpy.isfinite(rectangle_px).all()
 print('Python pins, ROS interfaces, ArUco, and native NumPy geometry checks passed.')
 PY
 
-echo 'Setup checks passed. No cameras or robot controllers were started.'
+echo 'Setup complete. No cameras or robot controllers were started.'
 echo 'Next: source install/setup.bash'
 echo 'Mock robot: ros2 launch ludo_player simulation.launch.py'
 echo 'Game (another sourced terminal): game/.venv/bin/python game/game.py'

@@ -4,9 +4,17 @@ A robot that plays a physical game of Ludo (Mensch ärgere dich nicht), using
 cameras to observe the game and an OpenMANIPULATOR-X arm to roll the dice and
 move the pieces.
 
-[mp4 link]
+<img src="docs/images/pickup.gif" width="32%" alt="Robot arm picking up a Ludo piece">
+<img src="docs/images/piece-transfer.gif" width="32%" alt="Robot arm moving a red piece among other Ludo pieces">
+<img src="docs/images/dice-roll-20261221-084641.gif" width="32%" alt="Robot arm rolling the dice in the bowl">
 
-**Contents**
+For a longer look at the robot in action, watch the [full 8 hour recording](https://youtu.be/nlcdPP8uYx0)
+from the [endurance test](#8-hour-endurance-test) further below.
+
+The project combines computer vision, robot motion planning, calibration, and
+custom gripper hardware. Python handles perception and game control; C++ handles
+motion planning and execution through ROS 2 and MoveIt 2.
+
 
 - [Locating the pieces](#locating-the-pieces)
 - [Classifying the dice](#classifying-the-dice)
@@ -20,10 +28,6 @@ move the pieces.
 - [Hardware and software](#hardware-and-software)
 - [Installation](#installation)
 - [License and attribution](#license-and-attribution)
-
-The project combines computer vision, robot motion planning, calibration, and
-custom gripper hardware. Python handles perception and game control; C++ handles
-motion planning and execution through ROS 2 and MoveIt 2.
 
 
 ## Locating the pieces
@@ -58,7 +62,7 @@ lens distortion and converted into a viewing ray in robot coordinates. Intersect
 ray with the board plane at its known height gives the piece's base position in metres 
 relative to the robot.
 
-[<img src="docs/images/board_top.png" width="50%" alt="Top view of the Ludo board">](docs/images/board_top.png)
+[<img src="docs/images/board-top-aruco-arrows.png" width="50%" alt="Top view of the Ludo board with red arrows pointing to the four ArUco markers">](docs/images/board-top-aruco-arrows.png)
 
 #### Handling different lighting situations throughout the day
 There's a lot of parameters involved for all the steps shown above.
@@ -92,27 +96,31 @@ next piece move. Both intervals can be adjusted in the calibration settings.
 
 ## Kinematics
 
-While in most of the code we deal with position of the grasp point of the gripper, the information we pass to ros2 MoveIt is just 
-joint angles.  
-[image of the grasp point]
+In most of the code we deal with position of the grasp point of the gripper, it's that red-green-blue matrix symbol in this image:
+
+<img src="docs/images/grasp-point.png" width="30%" alt="Gripper grasp point marked in green in RViz">  
+
+But the information we pass to ros2 MoveIt is just joint angles.  
 The C++ inverse-kinematics code calculates the robot’s joint angles from the desired grasp position and gripper tilt, 
 using trigonometry such as the law of cosines.  
-Gripper tilt is the angle of how much we want the gripper to be rotated. A value of 0 would make it just rotate downwards.
+Gripper tilt is the angle of how much we want the gripper to be rotated. A value of 0 would make it just rotate downwards.  
+
+<img src="docs/images/gripping_no_tilt.jpg" width="30%" alt="Gripper pointing downwards with no tilt">  
+
 Ideally we would always want to just rotate it downwards, however the robot arm is not long enough to reach the furthest away
-pieces by having the gripper rotated downwards.  
+pieces by having the gripper rotated downwards. It needs to bend forward:   
+
+<img src="docs/images/gripping_bend_forward.jpg" width="30%" alt="Gripper bending forward to reach distant pieces">  
+
 To pickup pieces that are closer to the robot, it cannot be rotated too much otherwise the arm could collide with itself.  
 The next problem is that when he picks up a piece, the tilt has to be as similar as possible to where he places the same piece. 
 If those tilt values are too different, the placing would get so unstable to a point that a piece might fall over right away.  
 So there's some logic in the Python code that finds the best tilt value with the least amount of error.
 
-Moving a piece from the far side of the board to a home field very close to the
-robot can fail because no common tilt is available for pickup and placement.
-If returning a captured Red piece fails for this reason, the game tries home field
-**44**, the one closest to the board's center, instead. If field 44 is occupied,
-it first moves that piece to another free Red home field with a compatible tilt.
-It then returns the captured piece to field 44 and moves the capturing piece.
-The entire sequence is planned before execution. If no tilt-compatible sequence
-can be prepared, the game tries another legal move.
+<img src="docs/images/moving-far.gif" width="30%" alt="Robot arm moving a piece across the board">
+
+In the worst case, if the robot cannot find a common tilt for pickup and placement,
+it tries to rearrange the pieces to keep the game going without stopping.
 
 The startup tilt tables also check for self-collisions within 75 mm of the shoulder
 axis, covering field 45 and closer positions. These checks use the open and closed
@@ -237,7 +245,7 @@ depend on the grasp position calculated from the nominal joint angles.
 
 ## Custom Gripper
 
-[picture of gripper]
+<img src="docs/images/custom-gripper.jpg" width="50%" alt="Custom gripper pads with rubber gripping surfaces">
 
 The default OpenMANIPULATOR-X robot has a few issues for this setup:
 
@@ -253,7 +261,7 @@ So I needed to design an extra part that addresses these issues and can handle b
 
 This is the model I ended up with:
 
-![Rendering of the custom gripper pad's stepped profile and recessed mounting hole](docs/images/gripper-pad.png)
+<img src="docs/images/gripper-pad.png" width="50%" alt="Rendering of the custom gripper pad's stepped profile and recessed mounting hole">
 
 I used AI to create the custom gripper pads because I had no CAD experience at
 the time. Then I sent the STL file to a print shop and asked for the pads to be
@@ -319,7 +327,7 @@ the physical game from taking too long.
 ## 8-hour endurance test
 
 Here's the full recording of the endurance test, lasting 8 hours, 6 minutes, 21 seconds:
-[youtube video]
+https://youtu.be/nlcdPP8uYx0
 
 The robot completed **1 game**, rolled the dice **784 times**, and performed
 **884 piece transfers**. Motor temperatures ranged from **28 to 51 °C**.
@@ -329,12 +337,12 @@ The robot completed **1 game**, rolled the dice **784 times**, and performed
 Visual inspection of the saved dice readings found **no incorrect pip counts**.
 The saved images below show the readings grouped by pip count for visual verification:
 
-[<img src="docs/images/dice-check-1.png" width="120" alt="Dice rolls showing 1 pip">](docs/images/dice-check-1.png)
-[<img src="docs/images/dice-check-2.png" width="120" alt="Dice rolls showing 2 pips">](docs/images/dice-check-2.png)
-[<img src="docs/images/dice-check-3.png" width="120" alt="Dice rolls showing 3 pips">](docs/images/dice-check-3.png)
-[<img src="docs/images/dice-check-4.png" width="120" alt="Dice rolls showing 4 pips">](docs/images/dice-check-4.png)
-[<img src="docs/images/dice-check-5.png" width="120" alt="Dice rolls showing 5 pips">](docs/images/dice-check-5.png)
-[<img src="docs/images/dice-check-6.png" width="120" alt="Dice rolls showing 6 pips">](docs/images/dice-check-6.png)
+[<img src="docs/images/dice-check-1.png" width="80" alt="Dice rolls showing 1 pip">](docs/images/dice-check-1.png)
+[<img src="docs/images/dice-check-2.png" width="80" alt="Dice rolls showing 2 pips">](docs/images/dice-check-2.png)
+[<img src="docs/images/dice-check-3.png" width="80" alt="Dice rolls showing 3 pips">](docs/images/dice-check-3.png)
+[<img src="docs/images/dice-check-4.png" width="80" alt="Dice rolls showing 4 pips">](docs/images/dice-check-4.png)
+[<img src="docs/images/dice-check-5.png" width="80" alt="Dice rolls showing 5 pips">](docs/images/dice-check-5.png)
+[<img src="docs/images/dice-check-6.png" width="80" alt="Dice rolls showing 6 pips">](docs/images/dice-check-6.png)
 
 ## Hardware and software
 
@@ -354,23 +362,20 @@ The saved images below show the readings grouped by pip count for visual verific
 The supported development platform is **Ubuntu 24.04, x86_64, Python 3.12,
 and ROS 2 Jazzy**. Start with the
 [official ROS 2 Jazzy Debian installation](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html),
-including the ROS apt repository. The setup script installs project dependencies;
-it does not configure a new Ubuntu or ROS installation.
-
-
-From the repository root:
+including the ROS apt repository.
+Then run the setup script from this folder to install dependencies and build the project:
 
 ```bash
-./setup.sh --install-system
+./setup.sh
 ```
 
-This command:
+It does:
 
 1. Sources ROS 2 Jazzy and installs the Ubuntu build tools, Python headers/venv,
-   OpenCV development libraries, FFmpeg, colcon, and the listed ROS packages.
+   OpenCV development libraries, FFmpeg, GStreamer playback codecs, colcon, and the listed ROS packages.
    This phase uses `sudo apt-get` and `rosdep`.
-2. Checks the required [robot-definition correction](#robot-definition-17-mm-base-offset).
-   If it is missing, apply the fix below and rerun `./setup.sh`.
+2. Checks the required [robot-definition fix](#robot-definition-fix-17-mm-base-offset).
+   If it is missing, apply the fix below and rerun setup.
 3. Creates `game/.venv` if needed and installs the exact versions in
    [`game/requirements.txt`](game/requirements.txt).
 4. Configures and builds the mandatory C++/pybind11 piece-detection helper with
@@ -379,26 +384,7 @@ This command:
 6. Checks the pip dependencies, imports the ROS messages and vision libraries,
    verifies ArUco support, and calls the native geometry helper with NumPy data.
 
-The script does not launch cameras, upload Arduino firmware, move the robot, or
-replace camera credentials, board/bowl calibration, or detector settings.
-
-If system dependencies are already installed, omit the system installation:
-
-```bash
-./setup.sh
-```
-
-Check an existing installation without downloading, installing, or building:
-
-```bash
-./setup.sh --check
-```
-
-Both builds default to two compiler jobs. Use `./setup.sh --jobs 4` to change this.
-The script resolves paths from its own location, so it can also be called from
-another directory.
-
-### Robot definition: 17 mm base offset
+### Robot definition fix: 17 mm base offset
 
 For this physical setup, `joint1` must connect `link1` to `link2` with the following
 origin, in metres:
@@ -475,14 +461,6 @@ that overlay before running setup:
 ```bash
 source /path/to/dependency/install/setup.bash
 ./setup.sh
-```
-
-After the first successful build, this project's `install/setup.bash` includes
-its recorded dependency prefixes. For a repeat check on such an installation:
-
-```bash
-source install/setup.bash
-./setup.sh --check
 ```
 
 The game venv stays isolated from system site-packages. Sourcing ROS supplies its
