@@ -1,8 +1,6 @@
 # Ludo Robot
 
-A robot that plays a physical game of Ludo (Mensch ärgere dich nicht), using
-cameras to observe the game and an OpenMANIPULATOR-X arm to roll the dice and
-move the pieces.
+A robot that plays a physical game of Ludo (Mensch ärgere dich nicht):
 
 <table>
   <tr>
@@ -22,6 +20,7 @@ motion planning and execution through ROS 2 and MoveIt 2.
 
 - [Locating the pieces](#locating-the-pieces)
 - [Classifying the dice](#classifying-the-dice)
+- [Locating the camera relative to the robot](#locating-the-camera-relative-to-the-robot)
 - [Kinematics](#kinematics)
 - [ROS 2 - MoveIt](#ros-2---moveit)
 - [Robot Calibration](#robot-calibration)
@@ -44,10 +43,10 @@ Piece detection follows these steps:
 
 [<img src="docs/images/piece-detection-stages.png" width="50%" alt="Three stages of piece detection, connected by arrows: contours, mirror axes, and estimated base centers">](docs/images/piece-detection-stages.png)
 
-1. **Contours:** HSV and/or LAB color thresholds isolate the pieces from the
+1. **Contours:** HSV and LAB color thresholds isolate the pieces from the
    background, producing a contour around each piece.
 2. **Mirror axes:** a C++ tool estimates each piece's symmetry line from its contour.
-3. **Base centers:** these lines help estimate where each piece meets the board,
+3. **Base centers:** points are found along the symmetry lines, those are the estimated positions on the board
    providing the position used for pickup.
 
 ### Handling special cases
@@ -58,18 +57,6 @@ contour. When a contour's area exceeds a threshold, additional logic identifies
 the board field centers enclosed by that contour and uses them as piece positions:
 
 [<img src="docs/images/merged-piece-contours.png" width="14%" alt="Red pieces with merged contours and detected field centers">](docs/images/merged-piece-contours.png)
-
-### Finding base points relative to the robot
-
-The red arrows in the image below point to the four ArUco markers, the black-and-white
-square patterns around the board. Their positions relative to the robot are known, so their detected
-image corners and the camera calibration let OpenCV's `solvePnP()` calculate the camera's position 
-and orientation relative to the robot. Each detected base-center pixel is corrected for 
-lens distortion and converted into a viewing ray in robot coordinates. Intersecting that 
-ray with the board plane at its known height gives the piece's base position in metres 
-relative to the robot.
-
-[<img src="docs/images/board-top-aruco-arrows.png" width="50%" alt="Top view of the Ludo board with red arrows pointing to the four ArUco markers">](docs/images/board-top-aruco-arrows.png)
 
 #### Handling different lighting situations throughout the day
 There's a lot of parameters involved for all the steps shown above.
@@ -99,6 +86,17 @@ stable within a configured tolerance for 150 ms before pip detection begins.
 The detected pip count must then remain the same across fresh camera frames for
 100 ms. Only after both checks pass is the result accepted for selecting the
 next piece move. Both intervals can be adjusted in the calibration settings.
+
+
+## Locating the camera relative to the robot
+
+The red arrows in the image below point to the four ArUco markers, the black-and-white
+square patterns around the board. Their positions relative to the robot are known, so we can use
+OpenCV's `solvePnP()` to calculate the camera's position and orientation relative to the robot.
+
+[<img src="docs/images/board-top-aruco-arrows.png" width="50%" alt="Top view of the Ludo board with red arrows pointing to the four ArUco markers">](docs/images/board-top-aruco-arrows.png)
+
+Similar ArUco markers are positioned around the dice bowl.
 
 
 ## Kinematics
