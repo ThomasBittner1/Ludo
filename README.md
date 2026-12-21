@@ -22,10 +22,10 @@ motion planning and execution through ROS 2 and MoveIt 2.
 - [Classifying the dice](#classifying-the-dice)
 - [Locating the camera relative to the robot](#locating-the-camera-relative-to-the-robot)
 - [Kinematics](#kinematics)
+- [Finding the right Dice Bowl](#finding-the-right-dice-bowl)
 - [ROS 2 - MoveIt](#ros-2---moveit)
 - [Robot Calibration](#robot-calibration)
 - [Custom Gripper](#custom-gripper)
-- [Finding the right Dice Bowl](#finding-the-right-dice-bowl)
 - [Game Flow and Rules](#game-flow-and-rules)
 - [8-hour endurance test](#8-hour-endurance-test)
 - [Hardware and software](#hardware-and-software)
@@ -127,6 +127,29 @@ So there's some logic in the Python code that finds the best common tilt value w
 
 In the worst case, if the robot cannot find a common tilt for pickup and placement,
 it tries to rearrange the pieces to keep the game going without stopping.
+
+
+## Finding the right Dice Bowl
+
+A flat surface would make the dice easy to pick up, but it would often roll out of
+reach. I needed a bowl with sides high enough to keep the dice from bouncing out,
+but low enough to let the gripper reach it, even near the edge.
+
+With a suitable bowl shape and flexible gripper pads, the robot could pick up the
+dice even when it rested against the bowl's edge.
+
+To represent the bowl in MoveIt, I define its rim using four control points and a
+known height in [dice_calibrate.py](game/dice_calibrate.py):
+
+[<img src="docs/images/dice-bowl-rim.png" width="50%" alt="Dice bowl rim outlined in the calibration tool">](docs/images/dice-bowl-rim.png)
+
+These measurements form the basis of a simplified collision model that lets the
+planner approach the dice near the bowl's edge. The flexible pads can then bend
+against the real bowl during pickup. See
+[Handling the Dice Bowl Collisions](#handling-the-dice-bowl-collisions) for details.
+
+
+
 
 ## ROS 2 - MoveIt
 
@@ -269,26 +292,6 @@ them onto the gripper pads using a double-sided tape.
 
 This worked surprisingly well - since then, I haven't observed a single case where
 the dice slipped from the gripper after pickup.
-
-
-## Finding the right Dice Bowl
-
-A flat surface would make the dice easy to pick up, but it would often roll out of
-reach. I needed a bowl with sides high enough to keep the dice from bouncing out,
-but low enough to let the gripper reach it, even near the edge.
-
-With a suitable bowl shape and flexible gripper pads, the robot could pick up the
-dice even when it rested against the bowl's edge.
-
-To represent the bowl in MoveIt, I define its rim using four control points and a
-known height in [dice_calibrate.py](game/dice_calibrate.py):
-
-[<img src="docs/images/dice-bowl-rim.png" width="50%" alt="Dice bowl rim outlined in the calibration tool">](docs/images/dice-bowl-rim.png)
-
-These measurements form the basis of a simplified collision model that lets the
-planner approach the dice near the bowl's edge. The flexible pads can then bend
-against the real bowl during pickup. See
-[Handling the Dice Bowl Collisions](#handling-the-dice-bowl-collisions) for details.
 
 
 ## Game Flow and Rules
