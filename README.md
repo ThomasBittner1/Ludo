@@ -140,6 +140,9 @@ but low enough to let the gripper reach it, even near the edge.
 With a suitable bowl shape and flexible gripper pads, the robot could pick up the
 dice even when it rested against the bowl's edge.
 
+<img src="docs/images/dice-pickup-20261221-102843.gif" alt="Robot gripper picking up the dice from the bowl">
+
+
 ### Calibrating the bowl
 
 To represent the bowl in MoveIt, I define its rim using four control points and a
