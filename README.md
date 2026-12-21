@@ -40,6 +40,8 @@ The pieces are located using classical computer vision techniques, without machi
 
 [<img src="docs/images/piece-calibration.png" width="50%" alt="First saved board image with all piece calibration overlays enabled: contours, mirror axes, bounding boxes, base edges, height midpoints, dimensions, and detected and tracked base centers">](docs/images/piece-calibration.png)
 
+Piece detection follows these steps:
+
 [<img src="docs/images/piece-detection-stages.png" width="50%" alt="Three stages of piece detection, connected by arrows: contours, mirror axes, and estimated base centers">](docs/images/piece-detection-stages.png)
 
 1. **Contours:** HSV and/or LAB color thresholds isolate the pieces from the
@@ -105,7 +107,10 @@ In most of the code we deal with position of the grasp point of the gripper, it'
 
 <img src="docs/images/grasp-point.png" width="30%" alt="Gripper grasp point marked in green in RViz">  
 
-But the information we pass to ros2 MoveIt is just joint angles.  
+But the information we pass to ROS 2 MoveIt is just joint angles. (Joints are the
+movable connections between the robot arm's sections, similar to a shoulder,
+elbow, or wrist. Each joint angle describes how far one section is rotated
+relative to the section it connects to.)  
 The C++ inverse-kinematics code calculates the robot’s joint angles from the desired grasp position and gripper tilt, 
 using trigonometry such as the law of cosines.  
 Gripper tilt is the angle of how much we want the gripper to be rotated. A value of 0 would make it just rotate downwards.  
@@ -120,7 +125,7 @@ pieces by having the gripper rotated downwards. It needs to bend forward:
 To pickup pieces that are closer to the robot, it cannot be rotated too much otherwise the arm could collide with itself.  
 The next problem is that when he picks up a piece, the tilt has to be as similar as possible to where he places the same piece. 
 If those tilt values are too different, the placing would get so unstable to a point that a piece might fall over right away.  
-So there's some logic in the Python code that finds the best tilt value with the least amount of error.
+So there's some logic in the Python code that finds the best common tilt value with the least amount of error.
 
 <img src="docs/images/moving-far.gif" alt="Robot arm moving a piece across the board">
 
