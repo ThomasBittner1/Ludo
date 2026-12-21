@@ -4,9 +4,13 @@ A robot that plays a physical game of Ludo (Mensch ärgere dich nicht), using
 cameras to observe the game and an OpenMANIPULATOR-X arm to roll the dice and
 move the pieces.
 
-<img src="docs/images/pickup.gif" alt="Robot arm picking up a Ludo piece">
-<img src="docs/images/piece-transfer.gif" alt="Robot arm moving a red piece among other Ludo pieces">
-<img src="docs/images/dice-roll-20261221-084641.gif" alt="Robot arm rolling the dice in the bowl">
+<table>
+  <tr>
+    <td><img src="docs/images/pickup.gif" alt="Robot arm picking up a Ludo piece"></td>
+    <td><img src="docs/images/piece-transfer.gif" alt="Robot arm moving a red piece among other Ludo pieces"></td>
+    <td><img src="docs/images/dice-roll-20261221-084641.gif" alt="Robot arm rolling the dice in the bowl"></td>
+  </tr>
+</table>
 
 For a longer look at the robot in action, watch the [full 8 hour recording](https://youtu.be/nlcdPP8uYx0)
 from the [endurance test](#8-hour-endurance-test) further below.
