@@ -41,7 +41,7 @@ The pieces are located using classical computer vision techniques, without machi
 
 Piece detection follows these steps:
 
-[<img src="docs/images/piece-detection-stages.png" width="50%" alt="Three stages of piece detection, connected by arrows: contours, mirror axes, and estimated base centers">](docs/images/piece-detection-stages.png)
+[<img src="docs/images/piece-detection-stages.png" width="100%" alt="Three stages of piece detection, connected by arrows: contours, mirror axes, and estimated base centers">](docs/images/piece-detection-stages.png)
 
 1. **Contours:** HSV and LAB color thresholds isolate the pieces from the
    background, producing a contour around each piece.
@@ -56,7 +56,7 @@ pieces themselves. This can cause nearby pieces to merge into a single detected
 contour. When a contour's area exceeds a threshold, additional logic identifies
 the board field centers enclosed by that contour and uses them as piece positions:
 
-[<img src="docs/images/merged-piece-contours.png" width="14%" alt="Red pieces with merged contours and detected field centers">](docs/images/merged-piece-contours.png)
+[<img src="docs/images/merged-piece-contours.png" width="28%" alt="Red pieces with merged contours and detected field centers">](docs/images/merged-piece-contours.png)
 
 #### Handling different lighting situations throughout the day
 There's a lot of parameters involved for all the steps shown above.
@@ -73,7 +73,7 @@ the detections in certain image, you can immediately check the other situations 
 Detecting the dice is simpler. First, HSV color thresholds identify its yellow body, 
 outlined in light blue. Hough circle detection then finds the dark pips inside it, shown in red:
 
-[<img src="docs/images/dice-classification.png" width="25%" alt="Dice classification detecting four pips, with the dice outline and pip circles overlaid">](docs/images/dice-classification.png)
+[<img src="docs/images/dice-classification.png" width="40%" alt="Dice classification detecting four pips, with the dice outline and pip circles overlaid">](docs/images/dice-classification.png)
 
 The dice's center, shown as a blue dot, is estimated from the median X and Y
 coordinates of the detected pip centers.
@@ -92,7 +92,7 @@ The red arrows in the image below point to the four ArUco markers, the black-and
 square patterns around the board. Their positions relative to the robot are known, so we can use
 OpenCV's `solvePnP()` to calculate the camera's position and orientation relative to the robot.
 
-[<img src="docs/images/board-top-aruco-arrows.png" width="50%" alt="Top view of the Ludo board with red arrows pointing to the four ArUco markers">](docs/images/board-top-aruco-arrows.png)
+[<img src="docs/images/board-top-aruco-arrows.png" width="80%" alt="Top view of the Ludo board with red arrows pointing to the four ArUco markers">](docs/images/board-top-aruco-arrows.png)
 
 Similar ArUco markers are positioned around the dice bowl.
 
