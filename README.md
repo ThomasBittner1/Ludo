@@ -61,7 +61,7 @@ There's a lot of parameters involved for all the steps shown above.
 
 [<img src="docs/images/piece-calibration-parameters.png" width="50%" alt="Piece calibration controls for HSV and LAB color ranges, mask groups, and mask visibility">](docs/images/piece-calibration-parameters.png)
 
-To find the best values that work with most lighting situations, the game can store images at it plays throughout the day.
+To find the best values that work with most lighting situations, the game can store images as it plays throughout the day.
 In board_calibrate.py there's a slider that can slide through those images, so when you make some changes to fix 
 the detections in certain image, you can immediately check the other situations if it's still holding up.
 
@@ -117,7 +117,7 @@ pieces by having the gripper rotated downwards. It needs to bend forward:
 <img src="docs/images/gripping_bend_forward.jpg" width="60%" alt="Gripper bending forward to reach distant pieces">  
 
 To pickup pieces that are closer to the robot, it cannot be rotated too much otherwise the arm could collide with itself.  
-The next problem is that when he picks up a piece, the tilt has to be as similar as possible to where he places the same piece. 
+The next problem is that when it picks up a piece, the tilt has to be as similar as possible to where it places the same piece. 
 If those tilt values are too different, the placing would get so unstable to a point that a piece might fall over right away.  
 So there's some logic in the Python code that finds the best common tilt value with the least amount of error.
 
@@ -201,7 +201,7 @@ simplified collision model.
 
 Accurately following the planned path during fast movements was a particular
 challenge with this approximately $1,500 robot. Early on, in about one out of every 100 larger moves,
-the robot sagged enough to make contact with the board and loose the piece it was
+the robot sagged enough to make contact with the board and lose the piece it was
 holding. A higher-end robot might have made this easier. To provide more
 clearance, I added a temporary virtual collision floor beneath the transfer
 route, shown as the dark blue surface in the screenshot. Its position and
@@ -322,8 +322,7 @@ I adjusted two rules to keep games shorter:
   out of home. I changed the rule so that whenever a player has no pieces on the
   path, any roll allows a home piece to enter at that player's start field.
 
-
-  not finished all four pieces.
+  
 - **Finishing:** once a piece has traveled far enough around the main path for
   its roll to reach or pass its own start field, it moves directly into the first
   free field in its finish area. An exact roll is not required, and finished
