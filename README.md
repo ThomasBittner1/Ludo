@@ -101,7 +101,7 @@ Similar ArUco markers are positioned around the dice bowl.
 
 In most of the code we deal with position of the grasp point of the gripper, it's that red-green-blue matrix symbol in this image:
 
-<img src="docs/images/grasp-point.png" width="30%" alt="Gripper grasp point marked in green in RViz">  
+<img src="docs/images/grasp-point.png" width="40%" alt="Gripper grasp point marked in green in RViz">  
 
 But the information we pass to ROS 2 MoveIt is just joint angles. (Joints are the
 movable connections between the robot arm's sections, similar to a shoulder,
@@ -111,12 +111,12 @@ The C++ inverse-kinematics code calculates the robot’s joint angles from the d
 using trigonometry such as the law of cosines.  
 Gripper tilt is the angle of how much we want the gripper to be rotated. A value of 0 would make it just rotate downwards.  
 
-<img src="docs/images/gripping_no_tilt.jpg" width="30%" alt="Gripper pointing downwards with no tilt">  
+<img src="docs/images/gripping_no_tilt.jpg" width="60%" alt="Gripper pointing downwards with no tilt">  
 
 Ideally we would always want to just rotate it downwards, however the robot arm is not long enough to reach the furthest away
 pieces by having the gripper rotated downwards. It needs to bend forward:   
 
-<img src="docs/images/gripping_bend_forward.jpg" width="30%" alt="Gripper bending forward to reach distant pieces">  
+<img src="docs/images/gripping_bend_forward.jpg" width="60%" alt="Gripper bending forward to reach distant pieces">  
 
 To pickup pieces that are closer to the robot, it cannot be rotated too much otherwise the arm could collide with itself.  
 The next problem is that when he picks up a piece, the tilt has to be as similar as possible to where he places the same piece. 
@@ -152,17 +152,17 @@ known height in [dice_calibrate.py](game/dice_calibrate.py):
 
 ### Building the collision model
 
-The C++ code uses the calibrated rim outline and height to build the bowl's
-collision geometry for MoveIt:
+The C++ code uses the calibrated rim outline and height to build the
+**bowl collision model** for MoveIt:
 
-[<img src="docs/images/rviz-bowl.png" width="50%" alt="Dice bowl collision geometry shown in RViz">](docs/images/rviz-bowl.png)
+[<img src="docs/images/rviz-bowl-labeled.png" width="50%" alt="RViz scene with arrows labeling the bowl collision model and virtual collision wall">](docs/images/rviz-bowl-labeled.png)
 
-The model has vertical walls and leaves out the real bowl's inward curve near
+The **bowl collision model** has vertical walls and leaves out the real bowl's inward curve near
 the base. This lets the planner approach the dice near the edge, while the
 flexible gripper pads bend against the actual bowl surface during pickup.
 The collision model does not simulate that bending.
 
-The tall extension on the right side of the image is a virtual collision wall
+The tall extension on the right side of the image is a **virtual collision wall**
 that helps keep the gripper over the bowl while carrying the dice. It is a
 precaution to prevent the dice from falling outside the bowl if the gripper
 accidentally drops it.
@@ -204,7 +204,7 @@ simplified collision model.
 Accurately following the planned path during fast movements was a particular
 challenge with this approximately $1,500 robot. Early on, in about one out of every 100 larger moves,
 the robot sagged enough to make contact with the board and loose the piece it was
-holding it. A higher-end robot might have made this easier. To provide more
+holding. A higher-end robot might have made this easier. To provide more
 clearance, I added a temporary virtual collision floor beneath the transfer
 route, shown as the dark blue surface in the screenshot. Its position and
 orientation are calculated from the carried piece's
@@ -264,7 +264,10 @@ depend on the grasp position calculated from the nominal joint angles.
 
 ## Custom Gripper
 
-<img src="docs/images/custom-gripper.jpg" width="50%" alt="Custom gripper pads with rubber gripping surfaces">
+<p>
+  <img src="docs/images/original-gripper.png" width="50%" alt="Screenshot of the original OpenMANIPULATOR-X gripper with wide parallel fingers"><br>
+  <em>Original gripper design. Screenshot of a <a href="https://emanual.robotis.com/docs/en/platform/openmanipulator_x/overview/">ROBOTIS product illustration</a>.</em>
+</p>
 
 The default OpenMANIPULATOR-X robot has a few issues for this setup:
 
@@ -282,7 +285,7 @@ This is the model I ended up with:
 
 <img src="docs/images/gripper-pad.png" width="50%" alt="Rendering of the custom gripper pad's stepped profile and recessed mounting hole">
 
-I used AI to create the custom gripper pads because I had no CAD experience at
+I used AI to create this CAD model because I had no CAD experience at
 the time. Then I sent the STL file to a print shop and asked for the pads to be
 printed in TPU so they could bend against the bowl while still holding the dice
 securely.
@@ -290,6 +293,8 @@ securely.
 The next issue was that the pads were too slippery. The dice slipped out in almost
 50% of pickup attempts. To solve that, I cut pieces from a rubber glove and stuck
 them onto the gripper pads using a double-sided tape.
+
+<img src="docs/images/custom-gripper-labeled.png" width="50%" alt="Custom gripper with arrows labeling the 3D-printed gripper pad and rubber glove piece">
 
 This worked surprisingly well - since then, I haven't observed a single case where
 the dice slipped from the gripper after pickup.
@@ -311,15 +316,15 @@ Its states are:
 | `game_over` | Prepare to reset the board and start the next game automatically. |
 
 A normal turn proceeds from rolling the dice to checking its value, moving a
-piece, and verifying or correcting the placement. If no legal move is available,
-the turn ends without moving a piece.
+piece, and verifying or correcting the placement. 
 
 I adjusted two rules to keep games shorter:
 
-- **Leaving home:** when a player has no pieces on the main path, any roll allows
-  a home piece to enter at that player's start field. Otherwise, a six is required
-  to bring another piece out, and the start field must not contain one of the
-  player's own pieces. A six also grants another roll, provided the player has
+- **Leaving home:** Under the original rules, you need a six to bring a piece
+  out of home. I changed the rule so that whenever a player has no pieces on the
+  path, any roll allows a home piece to enter at that player's start field.
+
+
   not finished all four pieces.
 - **Finishing:** once a piece has traveled far enough around the main path for
   its roll to reach or pass its own start field, it moves directly into the first
@@ -344,12 +349,12 @@ The robot completed **1 game**, rolled the dice **784 times**, and performed
 Visual inspection of the saved dice readings found **no incorrect pip counts**.
 The saved images below show the readings grouped by pip count for visual verification:
 
-[<img src="docs/images/dice-check-1.png" width="80" alt="Dice rolls showing 1 pip">](docs/images/dice-check-1.png)
-[<img src="docs/images/dice-check-2.png" width="80" alt="Dice rolls showing 2 pips">](docs/images/dice-check-2.png)
-[<img src="docs/images/dice-check-3.png" width="80" alt="Dice rolls showing 3 pips">](docs/images/dice-check-3.png)
-[<img src="docs/images/dice-check-4.png" width="80" alt="Dice rolls showing 4 pips">](docs/images/dice-check-4.png)
-[<img src="docs/images/dice-check-5.png" width="80" alt="Dice rolls showing 5 pips">](docs/images/dice-check-5.png)
-[<img src="docs/images/dice-check-6.png" width="80" alt="Dice rolls showing 6 pips">](docs/images/dice-check-6.png)
+[<img src="docs/images/dice-check-1.png" width="100" alt="Dice rolls showing 1 pip">](docs/images/dice-check-1.png)
+[<img src="docs/images/dice-check-2.png" width="100" alt="Dice rolls showing 2 pips">](docs/images/dice-check-2.png)
+[<img src="docs/images/dice-check-3.png" width="100" alt="Dice rolls showing 3 pips">](docs/images/dice-check-3.png)
+[<img src="docs/images/dice-check-4.png" width="100" alt="Dice rolls showing 4 pips">](docs/images/dice-check-4.png)
+[<img src="docs/images/dice-check-5.png" width="100" alt="Dice rolls showing 5 pips">](docs/images/dice-check-5.png)
+[<img src="docs/images/dice-check-6.png" width="100" alt="Dice rolls showing 6 pips">](docs/images/dice-check-6.png)
 
 ## Hardware and software
 
