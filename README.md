@@ -10,7 +10,7 @@ A robot that plays a physical game of Ludo (Mensch ärgere dich nicht):
   </tr>
 </table>
 
-For a longer look at the robot in action, watch the [full 8 hour recording](https://youtu.be/nlcdPP8uYx0)
+For a longer look at the robot in action, watch the [full 8 hour recording](https://www.youtube.com/watch?v=nlcdPP8uYx0)
 from the [endurance test](#8-hour-endurance-test) further below.
 
 The project combines computer vision, robot motion planning, calibration, and
@@ -339,7 +339,7 @@ the physical game from taking too long.
 ## 8-hour endurance test
 
 Here's the full recording of the endurance test, lasting 8 hours, 6 minutes, 21 seconds:
-https://youtu.be/nlcdPP8uYx0
+https://www.youtube.com/watch?v=nlcdPP8uYx0
 
 The robot completed **1 game**, rolled the dice **784 times**, and performed
 **884 piece transfers**. Motor temperatures ranged from **28 to 51 °C**.
