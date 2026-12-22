@@ -173,9 +173,8 @@ returning home. Each stage can have its own speed and precision settings,
 collision geometry, and motion constraints. Very tight precision tolerances can
 lead to long waits for a movement to be considered complete.
 
-The Python code calls ROS 2 services implemented in C++ to move pieces and roll
-the dice. Each task has separate planning and execution services, allowing the
-next task to be planned while the robot is still moving.
+The Python code calls separate ROS 2 planning and execution services implemented
+in C++ to move pieces and roll the dice.
 
 Planning can take several seconds, so the robot plans the next dice roll while
 moving a piece. During the dice roll, it prepares piece-move plans for each
@@ -217,9 +216,6 @@ shows this allowed region for the grasp point.
 
 
 [<img src="docs/images/rviz-piece-obstacles.png" width="50%" alt="RViz scene showing colored piece collision cylinders, the transparent green constraint box, and the dark blue transfer floor">](docs/images/rviz-piece-obstacles.png)
-
-The bowl's collision geometry is explained in
-[Dice bowl design and collision model](#dice-bowl-design-and-collision-model).
 
 ## Robot Calibration
 Ideally, the physical robot would match its mathematical model and simulation.
