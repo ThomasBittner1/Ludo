@@ -32,7 +32,6 @@ START_ARROW_GAP_MM = 4.0
 START_ARROW_LENGTH_MM = 12.0
 ROBOT_FRONT_MM = 23.25
 ROBOT_LEFT_MM = 14.25
-BOARD_HEIGHT_MM = 0.0
 
 
 class BoardLayout:
@@ -133,7 +132,7 @@ def calculate_robot_coordinates(layout):
         xyz = numpy.column_stack((
             -(points[:, 1] + PAGE_MARGIN_MM - PAGE_SIZE_MM / 2),
             -(points[:, 0] + PAGE_MARGIN_MM + ROBOT_LEFT_MM),
-            numpy.full(len(points), BOARD_HEIGHT_MM),
+            numpy.zeros(len(points)),
         )) / 1000
         return xyz.round(5).tolist()
 
@@ -153,7 +152,6 @@ def calculate_robot_coordinates(layout):
         "robot_origin_page_mm": [-ROBOT_LEFT_MM, PAGE_SIZE_MM / 2, 0.0],
         "robot_front_page_mm": [-ROBOT_LEFT_MM, PAGE_SIZE_MM / 2 - ROBOT_FRONT_MM, 0.0],
         "robot_left_page_mm": [-2 * ROBOT_LEFT_MM, PAGE_SIZE_MM / 2, 0.0],
-        "board_height_mm": BOARD_HEIGHT_MM,
         "field_positions": positions(layout.fields),
         "rectangle_points": positions([[BOARD_SIZE_MM, BOARD_SIZE_MM], [BOARD_SIZE_MM, 0],
                                        [0, 0], [0, BOARD_SIZE_MM]]),
@@ -463,7 +461,7 @@ class DesignWindow(QtWidgets.QMainWindow):
             f"OpenMANIPULATOR-X: origin on page (−{ROBOT_LEFT_MM:g}, {PAGE_SIZE_MM / 2:g}) mm; "
             f"right side touches the left edge at (0, {PAGE_SIZE_MM / 2:g}) mm.\n"
             f"Robot front: ({ROBOT_FRONT_MM:g}, 0, 0) mm. "
-            f"+X ↑ page up; +Y ← page left / away from center; +Z up from the page. Board Z = {BOARD_HEIGHT_MM:g} mm.")
+            "+X ↑ page up; +Y ← page left / away from center; +Z up from the page. Board Z = 0 mm.")
         self.robot_info.setWordWrap(True)
         self.robot_info.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.robot_info.setVisible(False)

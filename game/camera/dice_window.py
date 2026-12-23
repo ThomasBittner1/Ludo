@@ -173,7 +173,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         self.timer.start()
 
     def create_image(self, bowl):
-        return camera.bowl_widget.BowlImageWidget(BOWL_YAML, bowl, editable=False)
+        return camera.bowl_widget.BowlOutlineWidget(BOWL_YAML, bowl, editable=False)
 
     def create_dice_detector(self):
         return camera.dice_detection.DiceDetector()
@@ -337,16 +337,16 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             return None
 
     def can_step_frame(self):
-        return super().can_step_frame() and self.image.dragged_index is None
+        return super().can_step_frame() and self.image.dragged_corner_index is None
 
     def update_dice_detection(self):
         detection_updated = False
         if self.recognition_frame_is_ready():
-            points = self.image.image_points("bowl_tip")
-            circle = self.image.image_circle_points("bowl_tip")
+            points = self.image.image_points()
+            circle = self.image.image_outline_points()
             # World-space edits reset detection; tiny per-frame pose-estimation changes do not.
-            region_key = (tuple(tuple(point) for point in self.image.circles["bowl_tip"]),
-                          self.image.heights["bowl_tip"])
+            region_key = (tuple(tuple(point) for point in self.image.bowl_outline_corners),
+                          self.image.bowl_outline_height_m)
             detection_updated = self.dice_detector.update(self.frame, points, self.image.reference_size,
                                                          mask_points=circle, region_key=region_key,
                                                          observation_timestamp=self.frame_received_timestamp)
@@ -415,7 +415,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
                         self.position_status = "Pose unavailable: invalid camera geometry"
                     else:  # All four bowl markers define a valid camera pose.
                         if self.frame_crop.bounds_px is None and len(visible_ids) == len(self.marker_positions):
-                            bowl_points_px = self.image.image_points("bowl_tip")
+                            bowl_points_px = self.image.image_points()
                             if len(bowl_points_px) == 4:
                                 self.frame_crop.establish(
                                     self.frame, bowl_points_px, list(self.marker_image_corners.values()))
@@ -461,7 +461,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             if self.recognition_frame_is_ready() and not self.preview_dirty and self.update_dice_detection():
                 self.show_offset_preview()
                 self.update_detection_controls()
-            if not self.menu_open and self.image.dragged_index is None:
+            if not self.menu_open and self.image.dragged_corner_index is None:
                 if not self.paused:
                     camera_frame = self.source.latest(after_sequence=self.sequence)
                     if camera_frame is not None:

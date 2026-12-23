@@ -27,13 +27,11 @@ OFFSET_MARKER_HALF_SIZE = 4  # Preview pixels, independent of preview scaling.
 BOARD_Y_OFFSET = -0.012  # Board is 12 mm farther away in -Y after the 180-degree base turn.
 FIELD_COLOR = (0, 255, 0)  # BGR
 BASE_CORNERS = numpy.asarray(BOARD_DATA["robot_coordinates"]["robot_base_corners"], dtype=numpy.float64)
-BOARD_HEIGHT = BOARD_DATA["robot_coordinates"]["board_height_mm"] / 1000
 FIELD_POSITIONS = numpy.asarray(BOARD_DATA["robot_coordinates"]["field_positions"], dtype=float).copy()
 FIELD_POSITIONS[:, 1] += BOARD_Y_OFFSET
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
 LIFT_HEIGHT = 0.025  # Vertical lift in metres.
-TILT_TABLE_HEIGHTS = (BOARD_HEIGHT + PICKUP_HEIGHT,
-                     BOARD_HEIGHT + PICKUP_HEIGHT + LIFT_HEIGHT)
+TILT_TABLE_HEIGHTS = (PICKUP_HEIGHT, PICKUP_HEIGHT + LIFT_HEIGHT)
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
 ARUCOS = {marker["id"]: marker["corners"]
@@ -70,8 +68,8 @@ def estimate_pose(matches, camera_matrix, distortion):
 
 
 def position_on_board(center, pose, camera_matrix, distortion):
-    """Intersect an original-frame pixel ray with the marker plane, in ROS world metres."""
-    return camera.camera_mapping.position_on_plane(center, pose, camera_matrix, distortion, BOARD_HEIGHT)
+    """Intersect an original-frame pixel ray with the Z = 0 board plane, in ROS world metres."""
+    return camera.camera_mapping.position_on_plane(center, pose, camera_matrix, distortion, 0.0)
 
 
 def load_detectors(path=BOARD_YAML):
@@ -289,9 +287,9 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
         preview = camera.camera_mapping.mask_rectangle(preview, rectangle)
     offset_marker_views = []
     if show_joint_offsets:
-        robot.joint_offsets.draw(preview, calibration_positions_m, calibration_edge_indices, projection.preview_at, BOARD_HEIGHT)
+        robot.joint_offsets.draw(preview, calibration_positions_m, calibration_edge_indices, projection.preview_at, 0.0)
         for record in saved_offsets:
-            point = projection.preview_at([*record["position"][:2], BOARD_HEIGHT])
+            point = projection.preview_at([*record["position"][:2], 0.0])
             if point is not None and (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
                 x, y = point.round().astype(int)
                 size = OFFSET_MARKER_HALF_SIZE

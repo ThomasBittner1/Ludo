@@ -32,7 +32,7 @@ IMAGE_BROWSER_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config"
 def draw_tilt_circle(image, projection, shoulder, radius):
     angles = numpy.linspace(0, 2 * numpy.pi, 181)
     points = [projection.preview_at([shoulder.x + radius * numpy.cos(angle),
-                                     shoulder.y + radius * numpy.sin(angle), camera.board_window.BOARD_HEIGHT])
+                                     shoulder.y + radius * numpy.sin(angle), 0.0])
               for angle in angles]
     height, width = image.shape[:2]
     for start, end in zip(points, points[1:]):

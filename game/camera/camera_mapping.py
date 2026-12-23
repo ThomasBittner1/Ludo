@@ -4,11 +4,12 @@ import cv2
 import numpy
 
 import helpers
+from helpers import has_value
 
 
 def project_points(positions, pose, camera_matrix, distortion):
     """Project world XYZ through the shared pose, rejecting points behind the camera."""
-    if pose is not None:
+    if has_value(pose):
         positions = numpy.asarray(positions, dtype=numpy.float64).reshape(-1, 3)
         rotation_vector, translation_vector_m, _error = pose
         rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
@@ -28,7 +29,7 @@ def draw_pose_overlay(image, base_corners, pose, camera_matrix, distortion, axis
                         (0, 0, axis_length)], dtype=numpy.float64)
     world_geometry_m = numpy.vstack((base_corners, axes))
     projected_pixels = project_points(world_geometry_m, pose, camera_matrix, distortion)
-    if projected_pixels is not None and (numpy.abs(projected_pixels).max() <= 10000000.0):
+    if has_value(projected_pixels) and (numpy.abs(projected_pixels).max() <= 10000000.0):
         cv2.polylines(image, [projected_pixels[:4].reshape(4, 2).round().astype(numpy.int32)],
                       True, (0, 255, 0), 3, cv2.LINE_AA)
         height_px, width_px = image.shape[:2]
@@ -43,7 +44,7 @@ def draw_pose_overlay(image, base_corners, pose, camera_matrix, distortion, axis
 
 def position_on_plane(center, pose, camera_matrix, distortion, height):
     """Intersect an original-frame pixel ray with a horizontal plane, in world metres."""
-    if pose is not None:
+    if has_value(pose):
         rotation_vector, translation_vector_m, _error = pose
         rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
         image_pixel = numpy.asarray(center, dtype=numpy.float64).reshape(1, 1, 2)
@@ -72,7 +73,7 @@ class BoardMapping:
         board_configuration = helpers.load_yaml(path)
         self.reference_width = board_configuration["image_size"][0]
         robot_coordinates = board_configuration.get("robot_coordinates")
-        if robot_coordinates is not None:
+        if has_value(robot_coordinates):
             if not isinstance(robot_coordinates, dict) or robot_coordinates.get("units") != "m":
                 raise ValueError("Robot board coordinates must use metres.")
             self.field_points = self._robot_xy(robot_coordinates["field_positions"])
@@ -113,13 +114,13 @@ class BoardMapping:
         reference_marker_points, detected_marker_points = [], []
         for dictionary_name, marker_id, corners in matches:
             saved_marker_corners = self.marker_corners.get((dictionary_name, marker_id))
-            if saved_marker_corners is not None:
+            if has_value(saved_marker_corners):
                 reference_marker_points.append(saved_marker_corners)
                 detected_marker_points.append(corners.reshape(4, 2))
         if reference_marker_points:
             homography_matrix, homography_inliers = cv2.findHomography(
                 numpy.concatenate(reference_marker_points), numpy.concatenate(detected_marker_points), cv2.RANSAC, 3.0)
-            if (homography_matrix is not None and
+            if (has_value(homography_matrix) and
                     numpy.isfinite(homography_matrix).all() and
                     homography_inliers.sum() >= 4):
 
@@ -156,6 +157,6 @@ def create_piece_detection_region(frame_shape, board_rectangle_px, marker_matche
 def mask_rectangle(image, rectangle):
     """Keep only the mapped rectangle, including clipping any overlays at its boundary."""
     mask = numpy.zeros(image.shape[:2], dtype=numpy.uint8)
-    if rectangle is not None:
+    if has_value(rectangle):
         cv2.fillConvexPoly(mask, numpy.asarray(rectangle).round().astype(numpy.int32), 255)
     return cv2.bitwise_and(image, image, mask=mask)

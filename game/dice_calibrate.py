@@ -172,7 +172,7 @@ class DiceDetectionControls(QtCore.QObject):
         grayscale_image = self.dice_detector.grayscale_image
         if grayscale_image is None:
             grayscale_image = numpy.zeros((200, 500), dtype=numpy.uint8)
-            message = "Waiting for camera frame" if self.dice_detector.frame is None else "Draw circle > bowl_tip"
+            message = "Waiting for camera frame" if self.dice_detector.frame is None else "Edit bowl outline > bowl_tip"
             cv2.putText(grayscale_image, message, (15, 100),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 1, cv2.LINE_AA)
         self.windows[self.GRAY_WINDOW].show_image(grayscale_image)
@@ -186,13 +186,13 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
         super().__init__(source, settings_path=settings_path, title=title)
 
     def create_image(self, bowl):
-        return camera.bowl_widget.BowlImageWidget(camera.dice_window.BOWL_YAML, bowl, editable=True)
+        return camera.bowl_widget.BowlOutlineWidget(camera.dice_window.BOWL_YAML, bowl, editable=True)
 
     def create_controls(self):
         self.motion_safety_controls = robot.motion_safety_controls.MotionSafetyControls(self.sender, self)
         self.motion_safety_controls.message.connect(self.show_robot_message)
         self.controls_layout.addWidget(self.motion_safety_controls)
-        self.preview_only = len(self.image.circles["bowl_tip"]) != 4
+        self.preview_only = len(self.image.bowl_outline_corners) != 4
         if self.preview_only:
             self.robot_message = "Bowl-tip preview only: draw all four bowl_tip corners, then restart to enable robot movement."
         self.startup_state = "preview" if self.preview_only else "waiting"
@@ -231,7 +231,7 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
         self.offset_controls.restore_button.clicked.connect(self.restore_settings)
         offset_layout = QtWidgets.QVBoxLayout(self.offset_window)
         offset_layout.addWidget(self.offset_controls)
-        self.image.drawing_mode_changed.connect(self.on_drawing_mode_changed)
+        self.image.outline_editing_changed.connect(self.on_outline_editing_changed)
         self.image.outline_changed.connect(self.on_detection_settings_changed)
 
     def on_detection_settings_changed(self):
@@ -313,17 +313,13 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
         self.pause_action.setShortcut(QtGui.QKeySequence("Space"))
         self.pause_action.setAutoRepeat(False)
         self.pause_action.triggered.connect(self.toggle_pause)
-        drawing_menu = self.menuBar().addMenu("&Draw circle")
-        self.drawing_actions = {}
-        for name in self.image.heights:
-            action = drawing_menu.addAction(name)
-            action.setCheckable(True)
-            action.triggered.connect(lambda checked, name=name:
-                                     self.image.start_drawing(name) if checked else self.image.stop_drawing())
-            self.drawing_actions[name] = action
-        self.finish_drawing_action = drawing_menu.addAction("Finish drawing")
-        self.finish_drawing_action.triggered.connect(self.image.stop_drawing)
-        self.undo_action = drawing_menu.addAction("Undo corner")
+        outline_menu = self.menuBar().addMenu("&Edit bowl outline")
+        self.edit_outline_action = outline_menu.addAction("bowl_tip")
+        self.edit_outline_action.setCheckable(True)
+        self.edit_outline_action.triggered.connect(self.set_outline_editing)
+        self.finish_outline_editing_action = outline_menu.addAction("Finish editing")
+        self.finish_outline_editing_action.triggered.connect(self.image.stop_outline_editing)
+        self.undo_action = outline_menu.addAction("Undo corner")
         self.undo_action.setShortcut(QtGui.QKeySequence("Backspace"))
         self.undo_action.setAutoRepeat(False)
         self.undo_action.triggered.connect(self.image.undo_corner)
@@ -344,21 +340,26 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
 
     def update_menu_state(self):
         self.pause_action.setChecked(self.paused)
-        self.finish_drawing_action.setEnabled(self.image.drawing_mode)
-        self.undo_action.setEnabled(self.image.drawing_mode)
+        self.finish_outline_editing_action.setEnabled(self.image.outline_editing)
+        self.undo_action.setEnabled(self.image.outline_editing)
         center = self.dice_detector.center
         self.roll_action.setEnabled(
             not self.preview_only and self.startup_state == "ready" and self.sender.pending_operation_future is None
-            and not self.image.drawing_mode and center is not None and self.dice_position(center) is not None)
+            and not self.image.outline_editing and center is not None and self.dice_position(center) is not None)
 
-    def on_drawing_mode_changed(self, enabled):
+    def set_outline_editing(self, enabled):
+        if enabled:
+            self.image.start_outline_editing()
+        else:  # Finish editing the bowl outline.
+            self.image.stop_outline_editing()
+
+    def on_outline_editing_changed(self, enabled):
         self.dice_detector.reset_tracking()
         self.preview_dirty = True
-        for name, action in self.drawing_actions.items():
-            action.setChecked(enabled and name == self.image.active_circle)
+        self.edit_outline_action.setChecked(enabled)
         self.update_menu_state()
         if enabled:
-            self.statusBar().showMessage(f"Editing {self.image.active_circle}: select or drag corners.")
+            self.statusBar().showMessage("Editing bowl_tip: select or drag corners.")
 
     def offset_marker_at(self, image_position):
         selected_offset_record = None
@@ -544,8 +545,8 @@ class ImageDiceCalibrationWindow(camera.calibration_images.ImageCalibrationContr
         return StillImageDiceDetector()
 
     def update_dice_detection(self):
-        region_key = (tuple(tuple(point) for point in self.image.circles["bowl_tip"]),
-                      self.image.heights["bowl_tip"])
+        region_key = (tuple(tuple(point) for point in self.image.bowl_outline_corners),
+                      self.image.bowl_outline_height_m)
         region_signature = (region_key, tuple(self.image.reference_size))
         if self.dice_detector.dirty or self.dice_detector.region != region_signature:
             # Re-evaluate the selected still after controls or bowl geometry change.
@@ -564,8 +565,8 @@ class ImageDiceCalibrationWindow(camera.calibration_images.ImageCalibrationContr
         browser = self.image_browser
         current_image_path = browser.current_image_path()
         search_settings = (dict(self.dice_detector.settings),
-                           tuple(tuple(point) for point in self.image.circles["bowl_tip"]),
-                           self.image.heights["bowl_tip"])
+                           tuple(tuple(point) for point in self.image.bowl_outline_corners),
+                           self.image.bowl_outline_height_m)
         image_indices_by_sequence = {}
         for image_index, image_path in enumerate(browser.image_paths):
             image_indices_by_sequence.setdefault(image_path.parent, []).append(image_index)

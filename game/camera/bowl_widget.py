@@ -12,7 +12,7 @@ import camera.camera_mapping
 import camera.preview_dialog
 
 
-CIRCLE_COLORS = {"bowl_tip": "yellow"}
+BOWL_OUTLINE_COLOR = "yellow"
 
 
 def ordered_corners(points):
@@ -41,8 +41,8 @@ def sample_bowl_outline(corners):
     return points
 
 
-class BowlImageWidget(camera.preview_dialog.ImagePreview):
-    drawing_mode_changed = QtCore.pyqtSignal(bool)
+class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
+    outline_editing_changed = QtCore.pyqtSignal(bool)
     outline_changed = QtCore.pyqtSignal()
     context_menu = QtCore.pyqtSignal(object, object)
     message = QtCore.pyqtSignal(str)
@@ -55,47 +55,34 @@ class BowlImageWidget(camera.preview_dialog.ImagePreview):
         circles = config.get("circles", {})
         if not isinstance(circles, dict):
             raise ValueError("Expected named circles in the bowl configuration.")
-        self.circles = {}
-        self.heights = {}
         self.pose = None
         self.camera_matrix = self.distortion = None
         self.reference_size = [1, 1]
-        for name in CIRCLE_COLORS:
-            circle = circles.get(name)
-            if not isinstance(circle, dict) or "z" not in circle or "corners" not in circle:
-                raise ValueError(f"{name} needs a Z height and XY corners.")
-            height = float(circle["z"])
-            points = numpy.asarray(circle["corners"], dtype=float)
-            if not numpy.isfinite(height) or (points.size and (
-                    points.shape != (4, 2) or not numpy.isfinite(points).all())):
-                raise ValueError(f"{name} needs a finite Z height and four finite XY corners.")
-            self.heights[name] = height
-            self.circles[name] = ordered_corners(points.tolist()) if points.size else []
-        self.active_circle = None
-        self.dragged_index = None
+        bowl_outline = circles.get("bowl_tip")
+        if not isinstance(bowl_outline, dict) or "z" not in bowl_outline or "corners" not in bowl_outline:
+            raise ValueError("bowl_tip needs a Z height and XY corners.")
+        self.bowl_outline_height_m = float(bowl_outline["z"])
+        bowl_outline_corners = numpy.asarray(bowl_outline["corners"], dtype=float)
+        if not numpy.isfinite(self.bowl_outline_height_m) or (bowl_outline_corners.size and (
+                bowl_outline_corners.shape != (4, 2) or not numpy.isfinite(bowl_outline_corners).all())):
+            raise ValueError("bowl_tip needs a finite Z height and four finite XY corners.")
+        self.bowl_outline_corners = ordered_corners(bowl_outline_corners.tolist()) if bowl_outline_corners.size else []
+        self.outline_editing = False
+        self.dragged_corner_index = None
         self.setMouseTracking(True)
 
-    @property
-    def drawing_mode(self):
-        return self.active_circle is not None
+    def image_points(self):
+        return self.project(self.bowl_outline_corners)
 
-    @property
-    def points(self):
-        return self.circles[self.active_circle] if self.drawing_mode else []
+    def image_outline_points(self):
+        return self.project(sample_bowl_outline(self.bowl_outline_corners)) if len(self.bowl_outline_corners) == 4 else []
 
-    def image_points(self, name="bowl_tip"):
-        return self.project(self.circles[name], name)
-
-    def image_circle_points(self, name="bowl_tip"):
-        circle = self.circles[name]
-        return self.project(sample_bowl_outline(circle), name) if len(circle) == 4 else []
-
-    def project(self, points, name):
+    def project(self, points):
         if points:
-            world_points_m = [[*point, self.heights[name]] for point in points]
+            world_points_m = [[*point, self.bowl_outline_height_m] for point in points]
             projected_pixels = camera.camera_mapping.project_points(world_points_m, self.pose, self.camera_matrix, self.distortion)
             return [] if projected_pixels is None else projected_pixels.tolist()
-        else:  # There are no circle points to project.
+        else:  # There are no outline points to project.
             return []
 
     def set_pose(self, pose, camera_matrix, distortion, image_size):
@@ -103,12 +90,12 @@ class BowlImageWidget(camera.preview_dialog.ImagePreview):
         self.reference_size = list(image_size)
         self.update()
 
-    def view_points(self, points, name):
+    def view_points(self, points):
         return [self.view_position(QtCore.QPointF(float(pixel[0]), float(pixel[1])))
-                for pixel in self.project(points, name)]
+                for pixel in self.project(points)]
 
-    def view_point(self, point, name=None):
-        points = self.view_points([point], name if name is not None else self.active_circle)
+    def view_point(self, point):
+        points = self.view_points([point])
         return points[0] if points else None
 
     def image_point(self, position):
@@ -117,14 +104,14 @@ class BowlImageWidget(camera.preview_dialog.ImagePreview):
             pixel = [max(0.0, min(source_position.x(), self.reference_size[0] - 1.0)),
                      max(0.0, min(source_position.y(), self.reference_size[1] - 1.0))]
             point = camera.camera_mapping.position_on_plane(pixel, self.pose, self.camera_matrix,
-                                                    self.distortion, self.heights[self.active_circle])
+                                                    self.distortion, self.bowl_outline_height_m)
             return None if point is None else point[:2].tolist()
         else:  # There is no camera pose for editing world coordinates.
             return None
 
     def point_at(self, position):
         selected_corner_index = None
-        for index, point in enumerate(self.points):
+        for index, point in enumerate(self.bowl_outline_corners):
             view_point = self.view_point(point)
             if view_point is not None:
                 delta = view_point - position
@@ -133,50 +120,47 @@ class BowlImageWidget(camera.preview_dialog.ImagePreview):
                     break
         return selected_corner_index
 
-    def start_drawing(self, name):
+    def start_outline_editing(self):
         if self.editable:
-            if name not in CIRCLE_COLORS:
-                raise ValueError(f"Unknown circle: {name}")
             self.finish_drag()
-            self.active_circle = name
+            self.outline_editing = True
             self.setCursor(QtCore.Qt.CrossCursor)
             self.update()
-            self.drawing_mode_changed.emit(True)
+            self.outline_editing_changed.emit(True)
 
-    def stop_drawing(self):
+    def stop_outline_editing(self):
         self.finish_drag()
-        self.active_circle = None
+        self.outline_editing = False
         self.setCursor(QtCore.Qt.ArrowCursor)
         self.update()
-        self.drawing_mode_changed.emit(False)
+        self.outline_editing_changed.emit(False)
 
-    def save_circles(self):
+    def save_outlines(self):
         if self.editable:
             try:
                 bowl_configuration = helpers.load_yaml(self.path)
-                for name, points in self.circles.items():
-                    if len(points) == 4:
-                        self.circles[name] = ordered_corners(points)
+                if len(self.bowl_outline_corners) == 4:
+                    self.bowl_outline_corners = ordered_corners(self.bowl_outline_corners)
                 bowl_configuration["circles"] = {
-                    name: {"z": round(self.heights[name], 5),
-                           "corners": numpy.round(points, 5).tolist() if len(points) == 4 else []}
-                    for name, points in self.circles.items()}
+                    "bowl_tip": {"z": round(self.bowl_outline_height_m, 5),
+                                 "corners": numpy.round(self.bowl_outline_corners, 5).tolist()
+                                 if len(self.bowl_outline_corners) == 4 else []}}
                 helpers.save_yaml(self.path, bowl_configuration)
                 self.outline_changed.emit()
             except (OSError, ValueError) as error:
-                logging.error("Cannot save circle to %s: %s", self.path, error)
-                self.message.emit(f"Cannot save circle: {error}")
+                logging.error("Cannot save bowl outline to %s: %s", self.path, error)
+                self.message.emit(f"Cannot save bowl outline: {error}")
 
     def finish_drag(self):
-        if self.dragged_index is not None:
-            self.dragged_index = None
-            self.save_circles()
+        if self.dragged_corner_index is not None:
+            self.dragged_corner_index = None
+            self.save_outlines()
 
     def undo_corner(self):
-        if self.drawing_mode and self.pose is not None and self.points:
+        if self.outline_editing and self.pose is not None and self.bowl_outline_corners:
             self.finish_drag()
-            self.points.pop()
-            self.save_circles()
+            self.bowl_outline_corners.pop()
+            self.save_outlines()
             self.update()
 
     def paintEvent(self, event):
@@ -184,42 +168,40 @@ class BowlImageWidget(camera.preview_dialog.ImagePreview):
         if self.pixmap() is not None and (not self.pixmap().isNull()):
             painter = QtGui.QPainter(self)
             painter.setRenderHint(QtGui.QPainter.Antialiasing)
-            for name, circle in self.circles.items():
-                if self.show_outlines or name == self.active_circle:
-                    points = self.view_points(circle, name)
-                    if points:
+            if self.show_outlines or self.outline_editing:
+                points = self.view_points(self.bowl_outline_corners)
+                if points:
+                    color = QtGui.QColor(BOWL_OUTLINE_COLOR)
+                    if len(self.bowl_outline_corners) == 4:
                         polygon = QtGui.QPolygonF(points)
-                        color = QtGui.QColor(CIRCLE_COLORS[name])
-                        if len(circle) == 4:
-                            painter.setPen(QtGui.QPen(color, 1, QtCore.Qt.DashLine))
-                            painter.drawPolygon(polygon)
-                            curve = self.view_points(sample_bowl_outline(circle), name)
-                            polygon = QtGui.QPolygonF(curve)
-                            painter.setPen(QtGui.QPen(QtGui.QColor("black"), 4))
-                            painter.drawPolygon(polygon)
-                            painter.setPen(QtGui.QPen(color, 2))
-                            painter.drawPolygon(polygon)
-                        elif name == self.active_circle:
-                            painter.setPen(QtGui.QPen(color, 2, QtCore.Qt.DashLine))
-                            painter.drawPolyline(polygon)
-                        else:  # An incomplete, inactive circle has no outline or label.
-                            continue
+                        painter.setPen(QtGui.QPen(color, 1, QtCore.Qt.DashLine))
+                        painter.drawPolygon(polygon)
+                        curve = self.view_points(sample_bowl_outline(self.bowl_outline_corners))
+                        polygon = QtGui.QPolygonF(curve)
+                        painter.setPen(QtGui.QPen(QtGui.QColor("black"), 4))
+                        painter.drawPolygon(polygon)
+                        painter.setPen(QtGui.QPen(color, 2))
+                        painter.drawPolygon(polygon)
+                    elif self.outline_editing:
+                        painter.setPen(QtGui.QPen(color, 2, QtCore.Qt.DashLine))
+                        painter.drawPolyline(QtGui.QPolygonF(points))
+                    if len(self.bowl_outline_corners) == 4 or self.outline_editing:
                         position = points[0] + QtCore.QPointF(9, -9)
                         path = QtGui.QPainterPath()
-                        path.addText(position, painter.font(), name)
+                        path.addText(position, painter.font(), "bowl_tip")
                         painter.setPen(QtGui.QPen(QtGui.QColor("black"), 3))
                         painter.drawPath(path)
                         painter.setPen(color)
-                        painter.drawText(position, name)
-            if self.drawing_mode:
+                        painter.drawText(position, "bowl_tip")
+            if self.outline_editing:
                 self.draw_handles(painter)
 
     def draw_handles(self, painter):
-        for index, point in enumerate(self.points):
+        for index, point in enumerate(self.bowl_outline_corners):
             position = self.view_point(point)
             if position is not None:
                 painter.setPen(QtGui.QPen(QtGui.QColor("black"), 1))
-                color = QtGui.QColor(CIRCLE_COLORS[self.active_circle])
+                color = QtGui.QColor(BOWL_OUTLINE_COLOR)
                 painter.setBrush(color)
                 painter.drawEllipse(position, 5, 5)
                 painter.setBrush(QtCore.Qt.NoBrush)
@@ -233,55 +215,55 @@ class BowlImageWidget(camera.preview_dialog.ImagePreview):
                 painter.drawText(text_position, text)
 
     def mousePressEvent(self, event):
-        if self.drawing_mode and event.button() == QtCore.Qt.LeftButton and (self.pixmap() is not None):
+        if self.outline_editing and event.button() == QtCore.Qt.LeftButton and (self.pixmap() is not None):
             if self.pose is not None:
-                self.dragged_index = self.point_at(QtCore.QPointF(event.pos()))
-                if self.dragged_index is not None:
+                self.dragged_corner_index = self.point_at(QtCore.QPointF(event.pos()))
+                if self.dragged_corner_index is not None:
                     self.setCursor(QtCore.Qt.ClosedHandCursor)
-                elif len(self.points) < 4:
+                elif len(self.bowl_outline_corners) < 4:
                     point = self.image_point(event.pos())
                     if point is not None:
-                        self.points.append(point)
-                        if len(self.points) == 4:
-                            self.save_circles()
-                    else:  # The clicked pixel cannot be mapped to the circle plane.
-                        height = self.heights[self.active_circle] * 1000
-                        self.message.emit(f"Cannot map this image point onto {self.active_circle} at Z = {height:g} mm.")
+                        self.bowl_outline_corners.append(point)
+                        if len(self.bowl_outline_corners) == 4:
+                            self.save_outlines()
+                    else:  # The clicked pixel cannot be mapped to the bowl outline plane.
+                        bowl_outline_height_mm = self.bowl_outline_height_m * 1000
+                        self.message.emit(f"Cannot map this image point onto bowl_tip at Z = {bowl_outline_height_mm:g} mm.")
                         event.accept()
                         return
                 self.update()
                 event.accept()
             else:  # The bowl pose is unavailable for editing.
-                self.message.emit("Circle editing needs visible bowl ArUco markers.")
+                self.message.emit("Bowl outline editing needs visible bowl ArUco markers.")
                 event.accept()
         else:  # This event belongs to the base image widget.
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self.drawing_mode:
-            if self.dragged_index is not None:
+        if self.outline_editing:
+            if self.dragged_corner_index is not None:
                 point = self.image_point(event.pos())
                 if point is not None:
-                    self.points[self.dragged_index] = point
+                    self.bowl_outline_corners[self.dragged_corner_index] = point
                     self.update()
             else:  # No corner is being dragged; update the hover cursor.
                 hovered_corner_index = self.point_at(QtCore.QPointF(event.pos()))
                 self.setCursor(QtCore.Qt.OpenHandCursor if hovered_corner_index is not None else QtCore.Qt.CrossCursor)
             event.accept()
-        else:  # Circle drawing is inactive; forward the mouse move.
+        else:  # Outline editing is inactive; forward the mouse move.
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if self.drawing_mode and event.button() == QtCore.Qt.LeftButton:
-            if self.dragged_index is not None:
+        if self.outline_editing and event.button() == QtCore.Qt.LeftButton:
+            if self.dragged_corner_index is not None:
                 point = self.image_point(event.pos())
                 if point is not None:
-                    self.points[self.dragged_index] = point
+                    self.bowl_outline_corners[self.dragged_corner_index] = point
                     self.update()
             self.finish_drag()
             self.setCursor(QtCore.Qt.CrossCursor)
             event.accept()
-        else:  # Forward releases outside circle drawing to the base widget.
+        else:  # Forward releases outside outline editing to the base widget.
             super().mouseReleaseEvent(event)
 
     def contextMenuEvent(self, event):
