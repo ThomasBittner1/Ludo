@@ -55,8 +55,6 @@ class RobotClient:
         self.calibration_group = ""
         self.calibration_field_index = -1
         self.calibration_sample_id = ""
-        self.tilt_range_tables = None
-        self.zero_tilt_radius_by_height = {}
         self.tilt_range_tables_future = None
         self.queued_tilt_table_heights = None
         self.tilt_table_status_message = "not requested"
@@ -307,8 +305,7 @@ class RobotClient:
         """Request tilt tables, queuing the heights until ROS discovers the service."""
         if has_value(self.node):
             if has_no_value(self.tilt_range_tables_future) and has_no_value(self.queued_tilt_table_heights):
-                self.tilt_range_tables = None
-                self.zero_tilt_radius_by_height = {}
+                robot.tilt_ranges.set_tilt_range_tables(None)
                 if self.tilt_range_tables_client.service_is_ready():
                     import ludo_player.srv
 
@@ -350,8 +347,7 @@ class RobotClient:
                     response = future.result()
                     if not response.success:
                         raise RuntimeError(response.message)
-                    self.tilt_range_tables = response
-                    self.zero_tilt_radius_by_height = robot.tilt_ranges.calculate_zero_tilt_radius_by_height(response)
+                    robot.tilt_ranges.set_tilt_range_tables(response)
                     message = "Tilt ranges ready."
                 except Exception as error:
                     self.tilt_table_status_message = f"unavailable: {error}"

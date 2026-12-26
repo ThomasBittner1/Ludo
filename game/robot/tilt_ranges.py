@@ -1,4 +1,4 @@
-"""Look up reachable tilt intervals and choose gripper angles from loaded tables."""
+"""Store shared tilt tables, look up reachable intervals, and choose gripper angles."""
 
 import copy
 
@@ -12,12 +12,23 @@ TILT_MARGIN_DEGREES = 0.1
 # Match the startup table cutoff in src/ludo_player/src/robot_services.cpp.
 TILT_SELF_COLLISION_CHECK_MAX_DISTANCE = 0.075
 
+tilt_range_tables = None
+zero_tilt_radius_by_height = {}
+
 
 class NoCommonTiltError(ValueError):
     """The requested positions have no shared reachable gripper tilt."""
 
 
-def horizontal_distance_from_shoulder(tilt_range_tables, position):
+def set_tilt_range_tables(loaded_tilt_range_tables):
+    """Replace or clear the shared tables and rebuild their zero-tilt radius cache."""
+    global tilt_range_tables
+    global zero_tilt_radius_by_height
+    tilt_range_tables = loaded_tilt_range_tables
+    zero_tilt_radius_by_height = calculate_zero_tilt_radius_by_height()
+
+
+def horizontal_distance_from_shoulder(position):
     """Return the target's XY distance from the shoulder, or None without the inputs."""
     distance_from_shoulder = None
     if has_value(position) and has_value(tilt_range_tables):
@@ -39,13 +50,13 @@ def intersect_tilt_intervals(first_tilt_intervals_radians, second_tilt_intervals
     return common_tilt_intervals_radians
 
 
-def tilt_range_row(tilt_range_tables, position, height):
+def tilt_range_row(position, height):
     """Select a height/distance row, intersecting nearby self-collision samples when needed."""
     if has_no_value(position):
         raise ValueError("position unavailable")
     if has_no_value(tilt_range_tables):
         raise ValueError("Tilt ranges unavailable.")
-    distance_from_shoulder = horizontal_distance_from_shoulder(tilt_range_tables, position)
+    distance_from_shoulder = horizontal_distance_from_shoulder(position)
     tilt_rows_at_height = [row for row in tilt_range_tables.tilt_ranges if abs(row.world_height - height) < 1e-9]
     if not tilt_rows_at_height:
         raise ValueError("height unavailable")
@@ -71,7 +82,7 @@ def tilt_range_row(tilt_range_tables, position, height):
     return selected_row
 
 
-def choose_tilt_degrees(tilt_range_tables, positions_and_heights, *, preferred_tilt_degrees=0.0):
+def choose_tilt_degrees(positions_and_heights, *, preferred_tilt_degrees=0.0):
     """Choose the tilt nearest the preference, with a margin inside the shared ranges."""
     if not positions_and_heights:
         raise ValueError("No positions supplied for a common tilt.")
@@ -80,7 +91,7 @@ def choose_tilt_degrees(tilt_range_tables, positions_and_heights, *, preferred_t
     preferred_tilt_radians = numpy.deg2rad(preferred_tilt_degrees)
     tilt_intervals_radians = [(-numpy.inf, numpy.inf)]
     for position, height in positions_and_heights:
-        row = tilt_range_row(tilt_range_tables, position, height)
+        row = tilt_range_row(position, height)
         tilt_intervals_radians = intersect_tilt_intervals(
             tilt_intervals_radians, list(zip(row.min_tilts_radians, row.max_tilts_radians)))
         if not tilt_intervals_radians:
@@ -94,14 +105,14 @@ def choose_tilt_degrees(tilt_range_tables, positions_and_heights, *, preferred_t
                                   key=lambda tilt_radians: abs(tilt_radians - preferred_tilt_radians))))
 
 
-def calculate_zero_tilt_radius_by_height(tilt_range_tables):
+def calculate_zero_tilt_radius_by_height():
     """Return the outermost sampled distance allowing zero tilt at each height."""
-    zero_tilt_radius_by_height = {}
+    calculated_zero_tilt_radius_by_height = {}
     if has_value(tilt_range_tables):
         for row in tilt_range_tables.tilt_ranges:
             if any(low_tilt_radians <= 0 <= high_tilt_radians
                    for low_tilt_radians, high_tilt_radians
                    in zip(row.min_tilts_radians, row.max_tilts_radians)):
-                zero_tilt_radius_by_height[row.world_height] = max(
-                    zero_tilt_radius_by_height.get(row.world_height, 0.0), row.shoulder_distance_xy)
-    return zero_tilt_radius_by_height
+                calculated_zero_tilt_radius_by_height[row.world_height] = max(
+                    calculated_zero_tilt_radius_by_height.get(row.world_height, 0.0), row.shoulder_distance_xy)
+    return calculated_zero_tilt_radius_by_height

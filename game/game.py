@@ -28,6 +28,7 @@ import monitor
 import camera.preview_dialog
 import monitoring.recording_paths
 import robot.robot_client
+import robot.tilt_ranges
 import robot.game_planning
 import camera.piece_detection
 import monitoring.source_video
@@ -503,7 +504,7 @@ class GameWindow(camera.board_window.BoardWindow):
                         if self.update_model_from_observation():
                             if any(field >= 0 for field_indices in self.piece_fields_by_color.values() for field in field_indices):
                                 if has_no_value(self.sender.pending_operation_future):
-                                    if has_value(self.sender.tilt_range_tables) or has_value(self.sender.tilt_range_tables_future):
+                                    if has_value(robot.tilt_ranges.tilt_range_tables) or has_value(self.sender.tilt_range_tables_future):
                                         self.set_current_player(None)
                                         self.dice_value = None
                                         self.use_existing_dice_value = False
@@ -709,7 +710,7 @@ class GameWindow(camera.board_window.BoardWindow):
         elif self.timer.isActive():
             try:
                 if self.state is State.not_initialized:
-                    if (has_value(self.sender.tilt_range_tables)
+                    if (has_value(robot.tilt_ranges.tilt_range_tables)
                             and helpers.is_timestamp_recent(
                                 self.board_observation_received_timestamp, camera.preview_dialog.MAX_FRAME_AGE_SECONDS)):
                         self.initialize()
@@ -1179,7 +1180,7 @@ class GameWindow(camera.board_window.BoardWindow):
             raise RuntimeError(motion_block_reason)
         if self.initial_homing_complete:
             if has_value(self.sender.node):
-                if has_value(self.sender.tilt_range_tables):
+                if has_value(robot.tilt_ranges.tilt_range_tables):
                     if self.awaiting_piece_move_result:
                         self.handle_piece_batch_execution_result()
                     elif (has_value(self.active_piece_batch)
