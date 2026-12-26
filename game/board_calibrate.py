@@ -388,12 +388,11 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
                     tilt_range = robot.tilt_ranges.tilt_range_at(position, height)
                 except ValueError as error:
                     message = str(error)
-                else:  # A table entry is available; describe its reachable tilt ranges.
-                    if tilt_range.min_tilts_radians:
-                        message = " or ".join(
-                            f"{numpy.rad2deg(low_tilt_radians):.1f}° to {numpy.rad2deg(high_tilt_radians):.1f}°"
-                            for low_tilt_radians, high_tilt_radians in zip(tilt_range.min_tilts_radians, tilt_range.max_tilts_radians))
-                    else:  # The table entry has no reachable tilt ranges.
+                else:  # A table entry is available; describe its retained tilt range.
+                    if tilt_range.reachable:
+                        message = (f"{numpy.rad2deg(tilt_range.min_tilt_radians):.1f}° to "
+                                   f"{numpy.rad2deg(tilt_range.max_tilt_radians):.1f}°")
+                    else:  # The table entry has no reachable tilt range.
                         message = "unreachable"
             else:  # The table request or ROS connection has no usable response yet.
                 message = (self.sender.tilt_table_status_message if self.sender.node is not None

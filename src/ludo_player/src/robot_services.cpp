@@ -935,18 +935,18 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
         [&](const char* stage_description, const geometry_msgs::msg::Point& target_position)
     {
         auto tilt_search_robot_state = starting_state;
-        const auto reachable_tilt_intervals = get_tilt_intervals(target_position, angles::from_degrees(-45.0), 0.0,
-                                                                 tilt_search_robot_state);
-        if (reachable_tilt_intervals.max_tilts_radians.empty())
+        const auto selected_tilt_range = get_reachable_tilt_range(
+            target_position, angles::from_degrees(-45.0), 0.0, tilt_search_robot_state, TiltRangePreference::highest);
+        if (!selected_tilt_range.reachable)
             throw std::runtime_error(describe_target(stage_description, target_position) +
                                      ", searched tilt=-45.0..0.0 deg: no reachable gripper tilt.");
         // Prefer vertical. Otherwise stay slightly inside the closest feasible
-        // interval rather than commanding its joint-limit boundary.
-        double gripper_tilt_radians = reachable_tilt_intervals.max_tilts_radians.back();
+        // range rather than commanding its joint-limit boundary.
+        double gripper_tilt_radians = selected_tilt_range.max_tilt_radians;
         if (gripper_tilt_radians < 0.0)
             gripper_tilt_radians -=
                 std::min(angles::from_degrees(0.1),
-                         (gripper_tilt_radians - reachable_tilt_intervals.min_tilts_radians.back()) / 2.0);
+                         (gripper_tilt_radians - selected_tilt_range.min_tilt_radians) / 2.0);
         RCLCPP_INFO(node_->get_logger(), "Dice %s tilt: %.1f degrees.", stage_description,
                     angles::to_degrees(gripper_tilt_radians));
         return gripper_tilt_radians;
@@ -1187,10 +1187,9 @@ RobotMotion::get_tilt_range_tables(const srv::GetTiltRangeTables::Request& reque
             auto sample_position = response.shoulder_position;
             sample_position.x += radial_distance_mm / 1000.0;
             sample_position.z = height;
-            tilt_ranges_at_height.push_back(
-                get_tilt_intervals(sample_position, min_tilt_radians, max_tilt_radians, tilt_search_robot_state,
-                                   radial_distance_mm <= TILT_SELF_COLLISION_CHECK_MAX_DISTANCE_MM
-                                       ? &self_collision_scene : nullptr));
+            tilt_ranges_at_height.push_back(get_reachable_tilt_range(
+                sample_position, min_tilt_radians, max_tilt_radians, tilt_search_robot_state, TiltRangePreference::widest,
+                radial_distance_mm <= TILT_SELF_COLLISION_CHECK_MAX_DISTANCE_MM ? &self_collision_scene : nullptr));
         }
         return tilt_ranges_at_height;
     };

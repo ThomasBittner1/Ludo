@@ -109,18 +109,19 @@ geometry_msgs::msg::Pose RobotMotion::observed_piece_pose(const msg::DetectedPie
     return observed_pose;
 }
 
-msg::TiltRange RobotMotion::get_tilt_intervals(const geometry_msgs::msg::Point& target_position,
-                                               double min_tilt_radians, double max_tilt_radians,
-                                               moveit::core::RobotState& tilt_search_robot_state,
-                                               const planning_scene::PlanningScene* self_collision_scene) const
+msg::TiltRange RobotMotion::get_reachable_tilt_range(
+    const geometry_msgs::msg::Point& target_position, double min_tilt_radians, double max_tilt_radians,
+    moveit::core::RobotState& tilt_search_robot_state, TiltRangePreference tilt_range_preference,
+    const planning_scene::PlanningScene* self_collision_scene) const
 {
-    msg::TiltRange reachable_tilt_ranges;
-    reachable_tilt_ranges.shoulder_distance_xy = std::hypot(target_position.x - arm_geometry_.shoulder_position.x(),
-                                                target_position.y - arm_geometry_.shoulder_position.y());
-    reachable_tilt_ranges.world_height = target_position.z;
+    msg::TiltRange selected_tilt_range;
+    selected_tilt_range.shoulder_distance_xy = std::hypot(target_position.x - arm_geometry_.shoulder_position.x(),
+                                                        target_position.y - arm_geometry_.shoulder_position.y());
+    selected_tilt_range.world_height = target_position.z;
     const int tilt_sample_count =
         static_cast<int>(std::ceil((max_tilt_radians - min_tilt_radians) / (std::acos(-1.0) / 1800)));
     bool previous_tilt_was_reachable = false;
+    double current_min_tilt_radians = 0.0;
     for (int index = 0; index <= tilt_sample_count; ++index)
     {
         const double gripper_tilt_radians =
@@ -148,11 +149,15 @@ msg::TiltRange RobotMotion::get_tilt_intervals(const geometry_msgs::msg::Point& 
             if (tilt_is_collision_free)
             {
                 if (!previous_tilt_was_reachable)
+                    current_min_tilt_radians = gripper_tilt_radians;
+                if (!selected_tilt_range.reachable || tilt_range_preference == TiltRangePreference::highest ||
+                    gripper_tilt_radians - current_min_tilt_radians >
+                        selected_tilt_range.max_tilt_radians - selected_tilt_range.min_tilt_radians)
                 {
-                    reachable_tilt_ranges.min_tilts_radians.push_back(gripper_tilt_radians);
-                    reachable_tilt_ranges.max_tilts_radians.push_back(gripper_tilt_radians);
+                    selected_tilt_range.reachable = true;
+                    selected_tilt_range.min_tilt_radians = current_min_tilt_radians;
+                    selected_tilt_range.max_tilt_radians = gripper_tilt_radians;
                 }
-                reachable_tilt_ranges.max_tilts_radians.back() = gripper_tilt_radians;
             }
             previous_tilt_was_reachable = tilt_is_collision_free;
         }
@@ -161,7 +166,7 @@ msg::TiltRange RobotMotion::get_tilt_intervals(const geometry_msgs::msg::Point& 
             previous_tilt_was_reachable = false;
         }
     }
-    return reachable_tilt_ranges;
+    return selected_tilt_range;
 }
 
 }  // namespace ludo_player
