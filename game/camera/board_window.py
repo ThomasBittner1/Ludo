@@ -636,15 +636,13 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             destination_position[2] += PICKUP_HEIGHT
             lifted_destination_position = destination_position.copy()
             lifted_destination_position[2] += LIFT_HEIGHT
-            shared_grasp_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees([
-                (pickup_position, TILT_TABLE_HEIGHTS[0]),
-                (destination_position, TILT_TABLE_HEIGHTS[0]),
-            ])
+            shared_grasp_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
+                [pickup_position, destination_position], TILT_TABLE_HEIGHTS[0])
             lifted_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
-                [(lifted_position, TILT_TABLE_HEIGHTS[1])],
+                [lifted_position], TILT_TABLE_HEIGHTS[1],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
             lifted_destination_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
-                [(lifted_destination_position, TILT_TABLE_HEIGHTS[1])],
+                [lifted_destination_position], TILT_TABLE_HEIGHTS[1],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
             snapshot = self.piece_snapshot(piece, pieces=pieces)
         except robot.tilt_ranges.NoCommonTiltError as error:

@@ -38,13 +38,13 @@ def horizontal_distance_from_shoulder(position):
     return distance_from_shoulder
 
 
-def intersect_tilt_intervals(first_tilt_intervals_radians, second_tilt_intervals_radians):
-    """Return the inclusive overlaps between two lists of tilt intervals."""
+def intersect_tilt_intervals(first_tilt_interval_pairs_radians, second_tilt_interval_pairs_radians):
+    """Intersect two lists of (minimum, maximum) tilt pairs in radians, including endpoints."""
     common_tilt_intervals_radians = [
         (max(first_low_tilt_radians, second_low_tilt_radians),
          min(first_high_tilt_radians, second_high_tilt_radians))
-        for first_low_tilt_radians, first_high_tilt_radians in first_tilt_intervals_radians
-        for second_low_tilt_radians, second_high_tilt_radians in second_tilt_intervals_radians
+        for first_low_tilt_radians, first_high_tilt_radians in first_tilt_interval_pairs_radians
+        for second_low_tilt_radians, second_high_tilt_radians in second_tilt_interval_pairs_radians
         if max(first_low_tilt_radians, second_low_tilt_radians)
         <= min(first_high_tilt_radians, second_high_tilt_radians)]
     return common_tilt_intervals_radians
@@ -82,15 +82,15 @@ def tilt_range_row(position, height):
     return selected_row
 
 
-def choose_tilt_degrees(positions_and_heights, *, preferred_tilt_degrees=0.0):
-    """Choose the tilt nearest the preference, with a margin inside the shared ranges."""
-    if not positions_and_heights:
+def choose_tilt_degrees(positions, height, *, preferred_tilt_degrees=0.0):
+    """Choose the nearest preferred tilt shared by all positions at one height."""
+    if not positions:
         raise ValueError("No positions supplied for a common tilt.")
     if not numpy.isfinite(preferred_tilt_degrees):
         raise ValueError("Preferred tilt must be a finite angle in degrees.")
     preferred_tilt_radians = numpy.deg2rad(preferred_tilt_degrees)
     tilt_intervals_radians = [(-numpy.inf, numpy.inf)]
-    for position, height in positions_and_heights:
+    for position in positions:
         row = tilt_range_row(position, height)
         tilt_intervals_radians = intersect_tilt_intervals(
             tilt_intervals_radians, list(zip(row.min_tilts_radians, row.max_tilts_radians)))

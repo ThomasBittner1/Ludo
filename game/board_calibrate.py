@@ -261,7 +261,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
     def tilt_degrees_for_position(self, position):
         try:
             return robot.tilt_ranges.choose_tilt_degrees(
-                [(position, camera.board_window.TILT_TABLE_HEIGHTS[0])])
+                [position], camera.board_window.TILT_TABLE_HEIGHTS[0])
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return None
@@ -275,7 +275,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             lifted_position[2] += camera.board_window.LIFT_HEIGHT
             try:
                 lifted_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
-                    [(lifted_position, camera.board_window.TILT_TABLE_HEIGHTS[1])],
+                    [lifted_position], camera.board_window.TILT_TABLE_HEIGHTS[1],
                     preferred_tilt_degrees=gripper_tilt_degrees)
                 pieces = self.piece_snapshot(piece) if piece is not None else ()
             except ValueError as error:
