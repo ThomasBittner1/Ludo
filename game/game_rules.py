@@ -1,5 +1,7 @@
 """Board rules and move selection independent of cameras, ROS, and Qt."""
 
+import dataclasses
+
 from helpers import has_no_value
 
 
@@ -31,6 +33,16 @@ HOME_EXIT_FIELD_INDICES_BY_COLOR = {
 PLAYER_ORDER = tuple(START_FIELDS)
 
 
+@dataclasses.dataclass(frozen=True)
+class GameMove:
+    """One piece move expressed as board field indices."""
+
+    color: str
+    piece_index: int
+    source_field_index: int
+    destination_field_index: int
+
+
 def piece_path_progress(color, field_index):
     """Count progress from this color's start, with home pieces not yet on the path."""
     if field_index in MAIN_PATH_FIELDS:
@@ -40,7 +52,7 @@ def piece_path_progress(color, field_index):
     return progress
 
 
-def turn_move_options(piece_fields_by_color, current_player, dice_value):
+def turn_move_options(piece_fields_by_color, current_player, dice_value) -> list[list[GameMove]]:
     """Order legal move sequences by strategy, trying home exits nearest to the start first."""
     color = current_player
     if color not in piece_fields_by_color or dice_value not in range(1, 7):
@@ -116,13 +128,16 @@ def turn_move_options(piece_fields_by_color, current_player, dice_value):
                     (field for field in HOME_FIELDS[owner] if field not in piece_by_occupied_field), None)
                 if has_no_value(captured_piece_home_field):
                     raise RuntimeError(f"No free home field for the captured {owner} piece.")
-                game_moves.append((owner, occupant_index, destination, captured_piece_home_field))
-            game_moves.append((color, index, source, destination))
+                game_moves.append(GameMove(
+                    color=owner, piece_index=occupant_index, source_field_index=destination,
+                    destination_field_index=captured_piece_home_field))
+            game_moves.append(GameMove(
+                color=color, piece_index=index, source_field_index=source, destination_field_index=destination))
             game_move_options.append(game_moves)
     return game_move_options
 
 
-def choose_turn_moves(piece_fields_by_color, current_player, dice_value):
+def choose_turn_moves(piece_fields_by_color, current_player, dice_value) -> list[GameMove]:
     """Choose the highest-priority legal move sequence for the current turn."""
     game_move_options = turn_move_options(piece_fields_by_color, current_player, dice_value)
     if game_move_options:

@@ -326,6 +326,12 @@ and moving handlers in `GameWindow` select and execute the result.
 `game_rules.choose_turn_moves()` is also where to study the implemented movement
 rules and preferences.
 
+Each move option is a list of immutable `game_rules.GameMove` records with named
+color, piece index, and source/destination field indices. `PiecePlan` holds the
+prepared messages and mutable planning state; identical dice outcomes share the
+same plan object and future. `DiceRollPlan` holds a dice-position snapshot and
+the corresponding planning state.
+
 A piece can leave its home area for its color's start field on a six.
 `MOVE_PIECE_OUT_OF_HOME_WHEN_NO_PIECES_OUT` in `game_rules.py` defaults to `True` and
 also allows this on rolls 1–5 when that player has no pieces on the main path.
