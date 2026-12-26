@@ -259,9 +259,10 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         self.pause_action.setChecked(self.paused)
 
     def tilt_degrees_for_position(self, position):
+        position_xy = position[:2] if position is not None else None
         try:
             return robot.tilt_ranges.choose_tilt_degrees(
-                [position], camera.board_window.TILT_TABLE_HEIGHTS[0])
+                [position_xy], camera.board_window.TILT_TABLE_HEIGHTS[0])
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return None
@@ -275,7 +276,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             lifted_position[2] += camera.board_window.LIFT_HEIGHT
             try:
                 lifted_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
-                    [lifted_position], camera.board_window.TILT_TABLE_HEIGHTS[1],
+                    [lifted_position[:2]], camera.board_window.TILT_TABLE_HEIGHTS[1],
                     preferred_tilt_degrees=gripper_tilt_degrees)
                 pieces = self.piece_snapshot(piece) if piece is not None else ()
             except ValueError as error:
@@ -356,11 +357,12 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
                 add_move_action(f"Move robot to X={x:.1f} Y={y:.1f} Z={z:.1f} mm",
                                 lambda: self.move_robot_to(target), True)
             range_position = piece.board_position if piece is not None else target
-            distance = robot.tilt_ranges.horizontal_distance_from_shoulder(range_position)
+            range_position_xy = range_position[:2] if range_position is not None else None
+            distance = robot.tilt_ranges.distance_from_shoulder_xy(range_position_xy)
             distance_text = "unavailable" if distance is None else f"{distance * 1000:.1f} mm"
             menu.addAction(f"Distance to robot: {distance_text}").setEnabled(False)
             for label, height in zip(("board", "lifted"), camera.board_window.TILT_TABLE_HEIGHTS):
-                tilt_range_text = self.tilt_range_text(range_position, height)
+                tilt_range_text = self.tilt_range_text(range_position_xy, height)
                 menu.addAction(f"Tilt range ({label}, Z={height * 1000:g} mm): {tilt_range_text}").setEnabled(False)
             menu.addSeparator()
             if piece is not None:
@@ -381,11 +383,11 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         self.synchronize_joint_calibration()
         self.offset_controls.update_offsets()
 
-    def tilt_range_text(self, position, height):
-        if position is not None:
+    def tilt_range_text(self, position_xy, height):
+        if position_xy is not None:
             if robot.tilt_ranges.tilt_range_tables is not None:
                 try:
-                    tilt_range = robot.tilt_ranges.tilt_range_at(position, height)
+                    tilt_range = robot.tilt_ranges.tilt_range_at(position_xy, height)
                 except ValueError as error:
                     message = str(error)
                 else:  # A table entry is available; describe its retained tilt range.
