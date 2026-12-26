@@ -38,15 +38,15 @@ def horizontal_distance_from_shoulder(position):
     return distance_from_shoulder
 
 
-def intersect_tilt_intervals(first_tilt_interval_pairs_radians, second_tilt_interval_pairs_radians):
-    """Intersect two lists of (minimum, maximum) tilt pairs in radians, including endpoints."""
-    common_tilt_intervals_radians = [
-        (max(first_low_tilt_radians, second_low_tilt_radians),
-         min(first_high_tilt_radians, second_high_tilt_radians))
-        for first_low_tilt_radians, first_high_tilt_radians in first_tilt_interval_pairs_radians
-        for second_low_tilt_radians, second_high_tilt_radians in second_tilt_interval_pairs_radians
-        if max(first_low_tilt_radians, second_low_tilt_radians)
-        <= min(first_high_tilt_radians, second_high_tilt_radians)]
+def intersect_tilt_intervals(first_tilt_ranges_radians, second_tilt_ranges_radians):
+    """Intersect two lists of (minimum, maximum) tilt ranges in radians, including endpoints."""
+    common_tilt_intervals_radians = []
+    for first_min_tilt_radians, first_max_tilt_radians in first_tilt_ranges_radians:
+        for second_min_tilt_radians, second_max_tilt_radians in second_tilt_ranges_radians:
+            common_min_tilt_radians = max(first_min_tilt_radians, second_min_tilt_radians)
+            common_max_tilt_radians = min(first_max_tilt_radians, second_max_tilt_radians)
+            if common_min_tilt_radians <= common_max_tilt_radians:
+                common_tilt_intervals_radians.append((common_min_tilt_radians, common_max_tilt_radians))
     return common_tilt_intervals_radians
 
 
@@ -76,9 +76,9 @@ def tilt_range_row(position, height):
             list(zip(lower_distance_row.min_tilts_radians, lower_distance_row.max_tilts_radians)))
         selected_row = copy.copy(selected_row)
         selected_row.min_tilts_radians = [
-            low_tilt_radians for low_tilt_radians, high_tilt_radians in common_tilt_intervals_radians]
+            min_tilt_radians for min_tilt_radians, max_tilt_radians in common_tilt_intervals_radians]
         selected_row.max_tilts_radians = [
-            high_tilt_radians for low_tilt_radians, high_tilt_radians in common_tilt_intervals_radians]
+            max_tilt_radians for min_tilt_radians, max_tilt_radians in common_tilt_intervals_radians]
     return selected_row
 
 
@@ -97,10 +97,10 @@ def choose_tilt_degrees(positions, height, *, preferred_tilt_degrees=0.0):
         if not tilt_intervals_radians:
             raise NoCommonTiltError("No common tilt is reachable at these positions.")
     candidate_tilts_radians = []
-    for low_tilt_radians, high_tilt_radians in tilt_intervals_radians:
-        margin_radians = min(numpy.deg2rad(TILT_MARGIN_DEGREES), (high_tilt_radians - low_tilt_radians) / 2)
+    for min_tilt_radians, max_tilt_radians in tilt_intervals_radians:
+        margin_radians = min(numpy.deg2rad(TILT_MARGIN_DEGREES), (max_tilt_radians - min_tilt_radians) / 2)
         candidate_tilts_radians.append(
-            numpy.clip(preferred_tilt_radians, low_tilt_radians + margin_radians, high_tilt_radians - margin_radians))
+            numpy.clip(preferred_tilt_radians, min_tilt_radians + margin_radians, max_tilt_radians - margin_radians))
     return float(numpy.rad2deg(min(candidate_tilts_radians,
                                   key=lambda tilt_radians: abs(tilt_radians - preferred_tilt_radians))))
 
@@ -110,8 +110,8 @@ def calculate_zero_tilt_radius_by_height():
     calculated_zero_tilt_radius_by_height = {}
     if has_value(tilt_range_tables):
         for row in tilt_range_tables.tilt_ranges:
-            if any(low_tilt_radians <= 0 <= high_tilt_radians
-                   for low_tilt_radians, high_tilt_radians
+            if any(min_tilt_radians <= 0 <= max_tilt_radians
+                   for min_tilt_radians, max_tilt_radians
                    in zip(row.min_tilts_radians, row.max_tilts_radians)):
                 calculated_zero_tilt_radius_by_height[row.world_height] = max(
                     calculated_zero_tilt_radius_by_height.get(row.world_height, 0.0), row.shoulder_distance_xy)
