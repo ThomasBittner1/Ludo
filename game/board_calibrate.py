@@ -354,7 +354,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
                 add_move_action(f"Move robot to X={x:.1f} Y={y:.1f} Z={z:.1f} mm",
                                 lambda: self.move_robot_to(target), True)
             range_position = piece.board_position if piece is not None else target
-            distance = self.sender.robot_distance(range_position)
+            distance = self.sender.horizontal_distance_from_shoulder(range_position)
             distance_text = "unavailable" if distance is None else f"{distance * 1000:.1f} mm"
             menu.addAction(f"Distance to robot: {distance_text}").setEnabled(False)
             for label, height in zip(("board", "lifted"), camera.board_window.TILT_TABLE_HEIGHTS):

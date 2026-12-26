@@ -358,14 +358,6 @@ class RobotClient:
                     if not response.success:
                         raise RuntimeError(response.message)
                     self.tilt_range_tables = response
-                    # Illustrative rows (distance/height in metres, tilts in radians):
-                    # tilt_ranges = [
-                    #   TiltRange(shoulder_distance_xy=0.100, world_height=0.020,
-                    #             min_tilts_radians=[-0.2, 0.5], max_tilts_radians=[0.1, 0.8]),
-                    #   TiltRange(shoulder_distance_xy=0.100, world_height=0.045,
-                    #             min_tilts_radians=[-0.3], max_tilts_radians=[0.7]), ...]
-                    # Pair matching indices: the first row allows [-0.2, 0.1] or [0.5, 0.8].
-                    # Empty min/max lists mean unreachable; response.shoulder_position is the world XYZ origin for distances.
                     for row in response.tilt_ranges:
                         if any(low_tilt_radians <= 0 <= high_tilt_radians
                                for low_tilt_radians, high_tilt_radians
@@ -384,7 +376,7 @@ class RobotClient:
                 message = "Tilt range calculation timed out."
         return message
 
-    def robot_distance(self, position):
+    def horizontal_distance_from_shoulder(self, position):
         distance_from_shoulder = None
         if has_value(position) and has_value(self.tilt_range_tables):
             shoulder_position = self.tilt_range_tables.shoulder_position
@@ -397,7 +389,7 @@ class RobotClient:
             raise ValueError("position unavailable")
         if has_no_value(self.tilt_range_tables):
             raise ValueError(self.tilt_table_status_message if has_value(self.node) else self.ros_initialization_error)
-        distance_from_shoulder = self.robot_distance(position)
+        distance_from_shoulder = self.horizontal_distance_from_shoulder(position)
         tilt_rows_at_height = [row for row in self.tilt_range_tables.tilt_ranges if abs(row.world_height - height) < 1e-9]
         if not tilt_rows_at_height:
             raise ValueError("height unavailable")
