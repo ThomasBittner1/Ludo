@@ -38,13 +38,14 @@ ARUCOS = {marker["id"]: marker["corners"]
           for marker in BOARD_DATA["robot_coordinates"]["aruco_markers"]}
 
 
-def estimate_pose(matches, camera_matrix, distortion):
+def estimate_robot_to_camera_pose(matches, camera_matrix, distortion):
+    """Estimate the robot-to-camera pose from known board marker coordinates."""
     # Each ARUCOS entry follows the detector's corner order (0, 1, 2, 3).
     matched_marker_pairs = [(ARUCOS[marker_id], corners) for _name, marker_id, corners in matches
              if marker_id in ARUCOS]
     if matched_marker_pairs:
         marker_world_points_m = numpy.concatenate([numpy.asarray(points, dtype=numpy.float64) for points, _ in matched_marker_pairs])
-        # Express marker coordinates in robot space before solving the pose.
+        # Express marker coordinates in robot space before solving the robot-to-camera pose.
         marker_world_points_m[:, 1] += BOARD_Y_OFFSET
         marker_image_points_px = numpy.concatenate([corners.reshape(4, 2) for _, corners in matched_marker_pairs]).astype(numpy.float64)
         try:
@@ -52,7 +53,7 @@ def estimate_pose(matches, camera_matrix, distortion):
                 marker_world_points_m, marker_image_points_px, camera_matrix, distortion, flags=cv2.SOLVEPNP_ITERATIVE)
         except cv2.error:
             return None
-        else:  # Pose solving completed without an OpenCV exception.
+        else:  # Pose solving completed without an exception.
             if success and numpy.isfinite(rotation_vector).all() and numpy.isfinite(translation_vector_m).all():
                 rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
                 if (not numpy.any((marker_world_points_m @ rotation_matrix.T + translation_vector_m.reshape(1, 3))[:, 2] <= 0)):
@@ -67,9 +68,9 @@ def estimate_pose(matches, camera_matrix, distortion):
         return None
 
 
-def position_on_board(center, pose, camera_matrix, distortion):
+def position_on_board(center, robot_to_camera_pose, camera_matrix, distortion):
     """Intersect an original-frame pixel ray with the Z = 0 board plane, in ROS world metres."""
-    return camera.camera_mapping.position_on_plane(center, pose, camera_matrix, distortion, 0.0)
+    return camera.camera_mapping.position_on_plane(center, robot_to_camera_pose, camera_matrix, distortion, 0.0)
 
 
 def load_detectors(path=BOARD_YAML):
@@ -122,18 +123,18 @@ class OffsetMarker:
 
 @dataclasses.dataclass(frozen=True)
 class BoardProjection:
-    pose: tuple | None
+    robot_to_camera_pose: tuple | None
     camera_matrix: numpy.ndarray
     distortion: numpy.ndarray
 
     def position_at(self, point):
         """Intersect an original-frame pixel with the board plane."""
-        return position_on_board(point, self.pose, self.camera_matrix, self.distortion)
+        return position_on_board(point, self.robot_to_camera_pose, self.camera_matrix, self.distortion)
 
     def preview_at(self, position):
         """Project a world position onto the displayed camera frame."""
-        if self.pose is not None:
-            rotation_vector, translation_vector_m, _error = self.pose
+        if self.robot_to_camera_pose is not None:
+            rotation_vector, translation_vector_m, _error = self.robot_to_camera_pose
             position = numpy.asarray(position, dtype=float).reshape(3)
             rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
             camera_position_m = rotation_matrix @ position + numpy.asarray(translation_vector_m).reshape(3)
@@ -144,7 +145,7 @@ class BoardProjection:
                 return image_point_px if numpy.isfinite(image_point_px).all() else None
             else:  # The world position is nonfinite or behind the camera.
                 return None
-        else:  # There is no camera pose for this projection.
+        else:  # There is no robot-to-camera pose for this projection.
             return None
 
 
@@ -176,7 +177,7 @@ class BoardObservation:
     detection_enabled: bool = True
 
 
-def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose, mapping,
+def detect_board_observation(frame, matches, camera_matrix, distortion, *, robot_to_camera_pose, mapping,
                              piece_settings=None, piece_detection_enabled=True, frame_crop=None):
     """Measure pieces and geometry, retaining the detector's diagnostic image."""
     annotated_frame = frame.copy()
@@ -213,7 +214,7 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose,
                       for color, contour, center in pieces]
     observed_pieces = []
     for color, contour, center in pieces:
-        observed_position_m = position_on_board(center, pose, camera_matrix, distortion)
+        observed_position_m = position_on_board(center, robot_to_camera_pose, camera_matrix, distortion)
         observed_pieces.append(PieceView(
             color, numpy.asarray(contour, dtype=numpy.float32).reshape(-1, 2).copy(),
             numpy.asarray(center, dtype=numpy.float32).reshape(2).copy(), observed_position_m))
@@ -223,7 +224,7 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, pose,
         field_centers_px = list(numpy.asarray(mapping[0], dtype=numpy.float32).reshape(-1, 2).copy())
         board_rectangle_px = numpy.asarray(mapping[1], dtype=numpy.float32).reshape(-1, 2).copy()
     return BoardObservation(
-        detected_pieces=observed_pieces, projection=BoardProjection(pose, camera_matrix, distortion),
+        detected_pieces=observed_pieces, projection=BoardProjection(robot_to_camera_pose, camera_matrix, distortion),
         marker_matches=list(matches), field_centers_px=field_centers_px, board_rectangle_px=board_rectangle_px,
         detection_image=annotated_frame, contour_count=contour_count, axis_count=axis_count,
         detection_enabled=piece_detection_enabled)
@@ -234,7 +235,7 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
                            show_joint_offsets=True, show_pieces=True):
     """Draw one measured observation without detecting or changing its piece data."""
     projection = observation.projection
-    pose = projection.pose
+    robot_to_camera_pose = projection.robot_to_camera_pose
     camera_matrix, distortion = projection.camera_matrix, projection.distortion
     matches = observation.marker_matches
     mapping = ((observation.field_centers_px, observation.board_rectangle_px)
@@ -246,8 +247,8 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
     pieces = observation.detected_pieces
     contour_count, axis_count = observation.contour_count, observation.axis_count
     piece_detection_enabled = observation.detection_enabled
-    if pose is not None:
-        camera.camera_mapping.draw_pose_overlay(annotated_frame, BASE_CORNERS, pose, camera_matrix, distortion)
+    if robot_to_camera_pose is not None:
+        camera.camera_mapping.draw_robot_to_camera_pose_overlay(annotated_frame, BASE_CORNERS, robot_to_camera_pose, camera_matrix, distortion)
     # Keep the camera orientation for both recognition and display.
     preview = annotated_frame
     if show_arucos:
@@ -278,8 +279,8 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
     status = (f" | {contour_count} contours | {axis_count} axes | {len(pieces)} pieces"
               if piece_detection_enabled else "")
     if show_arucos:
-        pose_status = "Pose: unavailable" if pose is None else f"Pose RMS: {pose[2]:.1f} px"
-        status += f" | {len(matches)} markers | {pose_status}"
+        robot_to_camera_pose_status = "Pose: unavailable" if robot_to_camera_pose is None else f"Pose RMS: {robot_to_camera_pose[2]:.1f} px"
+        status += f" | {len(matches)} markers | {robot_to_camera_pose_status}"
     status += " | " + camera_label
     mapping_status = "Board mapped" if mapping is not None else "Board mapping unavailable"
     title = f"Game | Camera: {frame.shape[1]}x{frame.shape[0]} | {mapping_status}{status}"
@@ -430,7 +431,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         self.calibration_file_signature = None
         self.camera_model = None
         self.camera_size = None
-        self.last_four_marker_pose = None
+        self.last_four_marker_robot_to_camera_pose = None
         self.last_four_marker_mapping = None
         self.tracking_status = "Pose: waiting | Board: waiting"
         display_state = self.saved_settings.get("display_state", {})
@@ -507,7 +508,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                 self.recognition_resume_cutoff_timestamp = time.monotonic()
             self.board_observation_received_timestamp = None
             self.piece_tracker.reset()
-            self.last_four_marker_pose = None
+            self.last_four_marker_robot_to_camera_pose = None
             self.last_four_marker_mapping = None
             self.board_observation = BoardObservation()
             self.image.set_targets([])
@@ -571,7 +572,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
 
     def reset_frame_processing(self):
         """Discard frame-dependent detection state while preserving the fixed crop."""
-        self.last_four_marker_pose = None
+        self.last_four_marker_robot_to_camera_pose = None
         self.last_four_marker_mapping = None
         self.piece_tracker.reset()
         self.board_observation = BoardObservation()
@@ -716,7 +717,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         try:
             frame_size = (self.frame.shape[1], self.frame.shape[0])
             if self.camera_size != frame_size:
-                self.last_four_marker_pose = None
+                self.last_four_marker_robot_to_camera_pose = None
                 self.last_four_marker_mapping = None
                 self.piece_tracker.reset()
                 self.camera_model = self.calibration.for_size(frame_size)
@@ -730,14 +731,14 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                            for dictionary_name, marker_id, corners in crop_matches]
                 marker_count = len({marker_id for _name, marker_id, _corners in matches if marker_id in ARUCOS})
                 has_four_markers = marker_count >= 4
-                if not has_four_markers and self.last_four_marker_pose is not None:
-                    pose = self.last_four_marker_pose
-                    pose_source = "stored"
-                else:  # Recalculate the pose from the currently available markers.
-                    pose = estimate_pose(matches, *self.camera_model)
-                    pose_source = "recalculated" if pose is not None else "recalculated (unavailable)"
-                    if has_four_markers and pose is not None:
-                        self.last_four_marker_pose = pose
+                if not has_four_markers and self.last_four_marker_robot_to_camera_pose is not None:
+                    robot_to_camera_pose = self.last_four_marker_robot_to_camera_pose
+                    robot_to_camera_pose_source = "stored"
+                else:  # Recalculate the robot-to-camera pose from the currently available markers.
+                    robot_to_camera_pose = estimate_robot_to_camera_pose(matches, *self.camera_model)
+                    robot_to_camera_pose_source = "recalculated" if robot_to_camera_pose is not None else "recalculated (unavailable)"
+                    if has_four_markers and robot_to_camera_pose is not None:
+                        self.last_four_marker_robot_to_camera_pose = robot_to_camera_pose
                 if not has_four_markers and self.last_four_marker_mapping is not None:
                     mapping = self.last_four_marker_mapping
                     mapping_source = "stored"
@@ -747,15 +748,15 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                     if has_four_markers and mapping is not None:
                         self.last_four_marker_mapping = mapping
                 if (self.frame_crop.bounds_px is None and has_four_markers
-                        and pose is not None and mapping is not None):
+                        and robot_to_camera_pose is not None and mapping is not None):
                     marker_corners_px = [corners for _dictionary_name, marker_id, corners in matches
                                          if marker_id in ARUCOS]
                     self.frame_crop.establish(self.frame, mapping[1], marker_corners_px)
-                self.tracking_status = (f"Pose: {pose_source} | Board: {mapping_source} | "
+                self.tracking_status = (f"Pose: {robot_to_camera_pose_source} | Board: {mapping_source} | "
                                         f"Markers: {marker_count}/4")
                 piece_settings = self.piece_settings()
                 observation = detect_board_observation(
-                    self.frame, matches, *self.camera_model, pose=pose, mapping=mapping,
+                    self.frame, matches, *self.camera_model, robot_to_camera_pose=robot_to_camera_pose, mapping=mapping,
                     piece_settings=piece_settings, frame_crop=self.frame_crop)
                 observation.tracked_pieces = self.track_piece_observations(observation.detected_pieces, piece_settings)
                 self.board_observation = observation

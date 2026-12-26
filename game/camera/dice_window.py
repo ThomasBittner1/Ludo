@@ -35,7 +35,7 @@ DISPLAY_DEFAULTS = {
 }
 
 
-def estimate_pose(matches, camera_matrix, distortion):
+def estimate_robot_to_camera_pose(matches, camera_matrix, distortion):
     """Estimate robot-to-camera pose using all four bowl markers."""
     if len(matches) == 4:
         marker_world_points_m = numpy.concatenate([world for world, _pixels in matches])
@@ -126,7 +126,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             self.yellow_mask_blend_percent = 0
         self.last_frame_timestamp = time.perf_counter()
         self.fps = 0.0
-        self.pose = None
+        self.robot_to_camera_pose = None
         self.camera_model = None
         self.menu_open = False
         self.robot_message = ""
@@ -138,8 +138,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         self.position_status = f"Waiting for 4x4 bowl markers {marker_ids_text}"
         self.marker_image_corners = {}
         self.marker_image_size = None
-        self.marker_height = float(numpy.concatenate(list(self.marker_positions.values()))[:, 2].mean())
-        self.grasp_height = self.marker_height + DICE_GRASP_HEIGHT
+        self.grasp_height = DICE_GRASP_HEIGHT
         self.image.message.connect(self.show_robot_message)
         self.base_corners = camera.board_window.BASE_CORNERS.copy()
         marker_dictionary_names = {marker["dictionary"] for marker in bowl_configuration["aruco_markers"]}
@@ -263,17 +262,17 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             self.show_robot_message(f"Cannot read joint calibration: {error}")
 
     def offset_pixel(self, position):
-        if self.pose is not None:
+        if self.robot_to_camera_pose is not None:
             # Calibration anchors mark contact positions on the ArUco plane.
             pixels = camera.camera_mapping.project_points(
-                [[position[0], position[1], self.marker_height]], self.pose, *self.camera_model)
+                [[position[0], position[1], 0]], self.robot_to_camera_pose, *self.camera_model)
             if pixels is not None:
                 pixel = pixels[0]
                 height, width = self.frame.shape[:2]
                 return pixel if 0 <= pixel[0] < width and 0 <= pixel[1] < height else None
             else:  # The projected marker is outside the camera image.
                 return None
-        else:  # There is no usable camera pose or frame.
+        else:  # There is no usable robot-to-camera pose or frame.
             return None
 
     def show_offset_preview(self):
@@ -318,14 +317,14 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             self.show_frame(preview)
 
     def dice_position(self, image_position):
-        if self.frame is not None and self.pose is not None:
+        if self.frame is not None and self.robot_to_camera_pose is not None:
             if isinstance(image_position, (QtCore.QPoint, QtCore.QPointF)):
                 image_position = (image_position.x(), image_position.y())
             pixel = numpy.asarray(image_position, dtype=numpy.float64)
             if pixel.shape == (2,) and numpy.isfinite(pixel).all():
                 height, width = self.frame.shape[:2]
                 if 0 <= pixel[0] < width and 0 <= pixel[1] < height:
-                    point = camera.camera_mapping.position_on_plane(pixel, self.pose, *self.camera_model, self.marker_height)
+                    point = camera.camera_mapping.position_on_plane(pixel, self.robot_to_camera_pose, *self.camera_model, 0)
                     if point is not None:
                         point[2] = self.grasp_height
                     return point
@@ -333,7 +332,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
                     return None
             else:  # The requested pixel is not a finite XY coordinate.
                 return None
-        else:  # The dice position needs both a camera frame and a pose.
+        else:  # The dice position needs both a camera frame and a robot-to-camera pose.
             return None
 
     def can_step_frame(self):
@@ -344,7 +343,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         if self.recognition_frame_is_ready():
             points = self.image.image_points()
             circle = self.image.image_outline_points()
-            # World-space edits reset detection; tiny per-frame pose-estimation changes do not.
+            # World-space edits reset detection; tiny per-frame robot-to-camera pose changes do not.
             region_key = (tuple(tuple(point) for point in self.image.bowl_outline_corners),
                           self.image.bowl_outline_height_m)
             detection_updated = self.dice_detector.update(self.frame, points, self.image.reference_size,
@@ -356,12 +355,12 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         """Allow calibration windows to process manual robot actions."""
 
     def reset_frame_processing(self):
-        """Discard detector and pose history while keeping the fixed camera crop."""
+        """Discard detector and robot-to-camera pose history while keeping the fixed camera crop."""
         self.dice_detector.reset_tracking()
         self.dice_detector.frame = None
         self.dice_detector.region = None
         self.dice_detector.inverse_transform = None
-        self.pose = None
+        self.robot_to_camera_pose = None
         self.camera_model = None
         self.camera_preview = None
         self.marker_image_corners.clear()
@@ -369,7 +368,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         self.recognition_sequence = -1
         self.recognition_received_timestamp = None
         image_size = self.frame.shape[1::-1] if self.frame is not None else self.image.reference_size
-        self.image.set_pose(None, None, None, image_size)
+        self.image.set_robot_to_camera_pose(None, None, None, image_size)
         self.preview_dirty = True
 
     def update_detection_controls(self):
@@ -407,23 +406,23 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
                                for marker_id, world in self.marker_positions.items()
                                if marker_id in self.marker_image_corners]
                     self.camera_model = self.calibration.for_size(image_size)
-                    self.pose = estimate_pose(matches, *self.camera_model)
-                    self.image.set_pose(self.pose, *self.camera_model, image_size)
+                    self.robot_to_camera_pose = estimate_robot_to_camera_pose(matches, *self.camera_model)
+                    self.image.set_robot_to_camera_pose(self.robot_to_camera_pose, *self.camera_model, image_size)
                     if len(matches) != 4:
                         self.position_status = f"Pose unavailable: {len(matches)}/4 bowl markers seen (need all 4)"
-                    elif self.pose is None:
+                    elif self.robot_to_camera_pose is None:
                         self.position_status = "Pose unavailable: invalid camera geometry"
-                    else:  # All four bowl markers define a valid camera pose.
+                    else:  # All four bowl markers define a valid robot-to-camera pose.
                         if self.frame_crop.bounds_px is None and len(visible_ids) == len(self.marker_positions):
                             bowl_points_px = self.image.image_points()
                             if len(bowl_points_px) == 4:
                                 self.frame_crop.establish(
                                     self.frame, bowl_points_px, list(self.marker_image_corners.values()))
                         self.position_status = (f"Pose: 4/4 markers ({len(visible_ids)} visible, {4 - len(visible_ids)} cached), "
-                                                f"{self.pose[2]:.1f} px error | "
+                                                f"{self.robot_to_camera_pose[2]:.1f} px error | "
                                                 f"{self.calibration.description}")
                         if self.show_robot_base:
-                            camera.camera_mapping.draw_pose_overlay(preview, self.base_corners, self.pose, *self.camera_model)
+                            camera.camera_mapping.draw_robot_to_camera_pose_overlay(preview, self.base_corners, self.robot_to_camera_pose, *self.camera_model)
                         if self.robot_message.startswith("Dice position unavailable:"):
                             self.robot_message = ""
                     self.camera_preview = preview
@@ -445,9 +444,9 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             self.update_menu_state()
 
     def report_frame_processing_error(self, error):
-        self.pose = None
+        self.robot_to_camera_pose = None
         if self.frame is not None:
-            self.image.set_pose(None, None, None, self.frame.shape[1::-1])
+            self.image.set_robot_to_camera_pose(None, None, None, self.frame.shape[1::-1])
         self.position_status = str(error)
         logging.error("%s", error)
         self.timer.stop()

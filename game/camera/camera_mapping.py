@@ -7,11 +7,11 @@ import helpers
 from helpers import has_value
 
 
-def project_points(positions, pose, camera_matrix, distortion):
-    """Project world XYZ through the shared pose, rejecting points behind the camera."""
-    if has_value(pose):
+def project_points(positions, robot_to_camera_pose, camera_matrix, distortion):
+    """Project robot-world XYZ through the robot-to-camera pose, rejecting points behind the camera."""
+    if has_value(robot_to_camera_pose):
         positions = numpy.asarray(positions, dtype=numpy.float64).reshape(-1, 3)
-        rotation_vector, translation_vector_m, _error = pose
+        rotation_vector, translation_vector_m, _error = robot_to_camera_pose
         rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
         if not numpy.any((positions @ rotation_matrix.T + translation_vector_m.reshape(1, 3))[:, 2] <= 0):
             projected_pixels, _ = cv2.projectPoints(positions, rotation_vector, translation_vector_m, camera_matrix, distortion)
@@ -19,16 +19,16 @@ def project_points(positions, pose, camera_matrix, distortion):
             return projected_pixels if numpy.isfinite(projected_pixels).all() and numpy.abs(projected_pixels).max() < 1e8 else None
         else:  # At least one point lies behind the camera.
             return None
-    else:  # There is no camera pose for this projection.
+    else:  # There is no robot-to-camera pose for this projection.
         return None
 
 
-def draw_pose_overlay(image, base_corners, pose, camera_matrix, distortion, axis_length=0.05):
-    """Draw the robot base and RGB axes."""
+def draw_robot_to_camera_pose_overlay(image, base_corners, robot_to_camera_pose, camera_matrix, distortion, axis_length=0.05):
+    """Draw the robot base and RGB axes using the robot-to-camera pose."""
     axes = numpy.array([(0, 0, 0), (axis_length, 0, 0), (0, axis_length, 0),
                         (0, 0, axis_length)], dtype=numpy.float64)
     world_geometry_m = numpy.vstack((base_corners, axes))
-    projected_pixels = project_points(world_geometry_m, pose, camera_matrix, distortion)
+    projected_pixels = project_points(world_geometry_m, robot_to_camera_pose, camera_matrix, distortion)
     if has_value(projected_pixels) and (numpy.abs(projected_pixels).max() <= 10000000.0):
         cv2.polylines(image, [projected_pixels[:4].reshape(4, 2).round().astype(numpy.int32)],
                       True, (0, 255, 0), 3, cv2.LINE_AA)
@@ -42,10 +42,10 @@ def draw_pose_overlay(image, base_corners, pose, camera_matrix, distortion, axis
                 cv2.line(image, clipped_origin_px, clipped_endpoint_px, axis_color, 3, cv2.LINE_AA)
 
 
-def position_on_plane(center, pose, camera_matrix, distortion, height):
-    """Intersect an original-frame pixel ray with a horizontal plane, in world metres."""
-    if has_value(pose):
-        rotation_vector, translation_vector_m, _error = pose
+def position_on_plane(center, robot_to_camera_pose, camera_matrix, distortion, height):
+    """Use the robot-to-camera pose to intersect a pixel ray with a plane in robot-world metres."""
+    if has_value(robot_to_camera_pose):
+        rotation_vector, translation_vector_m, _error = robot_to_camera_pose
         rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
         image_pixel = numpy.asarray(center, dtype=numpy.float64).reshape(1, 1, 2)
         normalized_pixel = cv2.undistortPoints(image_pixel, camera_matrix, distortion).reshape(2)
@@ -64,7 +64,7 @@ def position_on_plane(center, pose, camera_matrix, distortion, height):
                 return None
         else:  # The ray is nonfinite or nearly parallel to the plane.
             return None
-    else:  # There is no camera pose for this intersection.
+    else:  # There is no robot-to-camera pose for this intersection.
         return None
 
 

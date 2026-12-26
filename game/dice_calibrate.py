@@ -619,7 +619,7 @@ class ImageDiceCalibrationWindow(camera.calibration_images.ImageCalibrationContr
                 self.select_sequence_search_cursor(max(self.image_browser.image_slider.value(), image_indices[0]))
             image_index = image_indices[self.sequence_search_frame_index]
             self.select_saved_image(self.image_browser.image_paths[image_index], False)
-            if self.frame is not None and self.pose is not None:
+            if self.frame is not None and self.robot_to_camera_pose is not None:
                 dice_value = self.dice_detector.filtered_dice_value
                 classification = dice_value if dice_value in (1, 2, 3, 4, 5, 6) else None
                 self.sequence_search_counts[classification] += 1

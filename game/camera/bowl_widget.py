@@ -55,7 +55,7 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
         circles = config.get("circles", {})
         if not isinstance(circles, dict):
             raise ValueError("Expected named circles in the bowl configuration.")
-        self.pose = None
+        self.robot_to_camera_pose = None
         self.camera_matrix = self.distortion = None
         self.reference_size = [1, 1]
         bowl_outline = circles.get("bowl_tip")
@@ -80,13 +80,13 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
     def project(self, points):
         if points:
             world_points_m = [[*point, self.bowl_outline_height_m] for point in points]
-            projected_pixels = camera.camera_mapping.project_points(world_points_m, self.pose, self.camera_matrix, self.distortion)
+            projected_pixels = camera.camera_mapping.project_points(world_points_m, self.robot_to_camera_pose, self.camera_matrix, self.distortion)
             return [] if projected_pixels is None else projected_pixels.tolist()
         else:  # There are no outline points to project.
             return []
 
-    def set_pose(self, pose, camera_matrix, distortion, image_size):
-        self.pose, self.camera_matrix, self.distortion = pose, camera_matrix, distortion
+    def set_robot_to_camera_pose(self, robot_to_camera_pose, camera_matrix, distortion, image_size):
+        self.robot_to_camera_pose, self.camera_matrix, self.distortion = robot_to_camera_pose, camera_matrix, distortion
         self.reference_size = list(image_size)
         self.update()
 
@@ -99,14 +99,14 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
         return points[0] if points else None
 
     def image_point(self, position):
-        if self.pose is not None:
+        if self.robot_to_camera_pose is not None:
             source_position = self.source_position(position)
             pixel = [max(0.0, min(source_position.x(), self.reference_size[0] - 1.0)),
                      max(0.0, min(source_position.y(), self.reference_size[1] - 1.0))]
-            point = camera.camera_mapping.position_on_plane(pixel, self.pose, self.camera_matrix,
+            point = camera.camera_mapping.position_on_plane(pixel, self.robot_to_camera_pose, self.camera_matrix,
                                                     self.distortion, self.bowl_outline_height_m)
             return None if point is None else point[:2].tolist()
-        else:  # There is no camera pose for editing world coordinates.
+        else:  # There is no robot-to-camera pose for editing world coordinates.
             return None
 
     def point_at(self, position):
@@ -157,7 +157,7 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
             self.save_outlines()
 
     def undo_corner(self):
-        if self.outline_editing and self.pose is not None and self.bowl_outline_corners:
+        if self.outline_editing and self.robot_to_camera_pose is not None and self.bowl_outline_corners:
             self.finish_drag()
             self.bowl_outline_corners.pop()
             self.save_outlines()
@@ -216,7 +216,7 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
 
     def mousePressEvent(self, event):
         if self.outline_editing and event.button() == QtCore.Qt.LeftButton and (self.pixmap() is not None):
-            if self.pose is not None:
+            if self.robot_to_camera_pose is not None:
                 self.dragged_corner_index = self.point_at(QtCore.QPointF(event.pos()))
                 if self.dragged_corner_index is not None:
                     self.setCursor(QtCore.Qt.ClosedHandCursor)
@@ -233,7 +233,7 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
                         return
                 self.update()
                 event.accept()
-            else:  # The bowl pose is unavailable for editing.
+            else:  # The robot-to-camera pose is unavailable for editing.
                 self.message.emit("Bowl outline editing needs visible bowl ArUco markers.")
                 event.accept()
         else:  # This event belongs to the base image widget.

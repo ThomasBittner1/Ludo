@@ -499,7 +499,7 @@ class GameWindow(camera.board_window.BoardWindow):
             if (self.state not in (State.rolling_dice, State.checking_dice, State.moving_piece)
                     or not self.state_machine_timer.isActive()):
                 if not self.paused:
-                    if has_value(self.board_observation.projection) and has_value(self.board_observation.projection.pose):
+                    if has_value(self.board_observation.projection) and has_value(self.board_observation.projection.robot_to_camera_pose):
                         if self.update_model_from_observation():
                             if any(field >= 0 for field_indices in self.piece_fields_by_color.values() for field in field_indices):
                                 if has_no_value(self.sender.pending_operation_future):
