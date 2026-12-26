@@ -18,7 +18,7 @@ struct CalibrationSample
     std::string calibration_group;
     int field_index = -1;
     std::array<double, 3> position{};
-    std::array<double, 4> joint_offsets_radians{};
+    std::array<double, 4> joint_offsets_r{};
 };
 
 class JointCoordinateConverter;

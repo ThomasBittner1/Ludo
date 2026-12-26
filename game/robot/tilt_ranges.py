@@ -8,7 +8,7 @@ from helpers import has_no_value
 from helpers import has_value
 
 
-TILT_MARGIN_DEGREES = 0.1
+TILT_MARGIN_D = 0.1
 # Match the startup table cutoff in src/ludo_player/src/robot_services.cpp.
 TILT_SELF_COLLISION_CHECK_MAX_DISTANCE = 0.075
 
@@ -42,9 +42,9 @@ def intersect_tilt_ranges(first_tilt_range, second_tilt_range):
     """Copy the first entry with the shared bounds, marking an empty overlap unreachable."""
     common_tilt_range = copy.copy(first_tilt_range)
     if first_tilt_range.reachable and second_tilt_range.reachable:
-        common_tilt_range.min_tilt_radians = max(first_tilt_range.min_tilt_radians, second_tilt_range.min_tilt_radians)
-        common_tilt_range.max_tilt_radians = min(first_tilt_range.max_tilt_radians, second_tilt_range.max_tilt_radians)
-        common_tilt_range.reachable = common_tilt_range.min_tilt_radians <= common_tilt_range.max_tilt_radians
+        common_tilt_range.min_tilt_r = max(first_tilt_range.min_tilt_r, second_tilt_range.min_tilt_r)
+        common_tilt_range.max_tilt_r = min(first_tilt_range.max_tilt_r, second_tilt_range.max_tilt_r)
+        common_tilt_range.reachable = common_tilt_range.min_tilt_r <= common_tilt_range.max_tilt_r
     else:  # Both entries must have a reachable tilt before their bounds can overlap.
         common_tilt_range.reachable = False
     return common_tilt_range
@@ -81,13 +81,13 @@ def tilt_range_at(position_xy, height):
     return selected_tilt_range
 
 
-def choose_tilt_degrees(positions_xy, height, *, preferred_tilt_degrees=0.0):
+def choose_tilt_d(positions_xy, height, *, preferred_tilt_d=0.0):
     """Choose the nearest preferred tilt shared by all XY positions at one height."""
     if not positions_xy:
         raise ValueError("No positions supplied for a common tilt.")
-    if not numpy.isfinite(preferred_tilt_degrees):
+    if not numpy.isfinite(preferred_tilt_d):
         raise ValueError("Preferred tilt must be a finite angle in degrees.")
-    preferred_tilt_radians = numpy.deg2rad(preferred_tilt_degrees)
+    preferred_tilt_r = numpy.deg2rad(preferred_tilt_d)
     common_tilt_range = None
     for position_xy in positions_xy:
         tilt_range = tilt_range_at(position_xy, height)
@@ -97,14 +97,14 @@ def choose_tilt_degrees(positions_xy, height, *, preferred_tilt_degrees=0.0):
             common_tilt_range = tilt_range
         if not common_tilt_range.reachable:
             raise NoCommonTiltError("No common tilt is reachable at these positions.")
-    margin_radians = min(
-        numpy.deg2rad(TILT_MARGIN_DEGREES),
-        (common_tilt_range.max_tilt_radians - common_tilt_range.min_tilt_radians) / 2)
-    selected_tilt_radians = numpy.clip(
-        preferred_tilt_radians,
-        common_tilt_range.min_tilt_radians + margin_radians,
-        common_tilt_range.max_tilt_radians - margin_radians)
-    return float(numpy.rad2deg(selected_tilt_radians))
+    margin_r = min(
+        numpy.deg2rad(TILT_MARGIN_D),
+        (common_tilt_range.max_tilt_r - common_tilt_range.min_tilt_r) / 2)
+    selected_tilt_r = numpy.clip(
+        preferred_tilt_r,
+        common_tilt_range.min_tilt_r + margin_r,
+        common_tilt_range.max_tilt_r - margin_r)
+    return float(numpy.rad2deg(selected_tilt_r))
 
 
 def calculate_zero_tilt_radius_by_height():
@@ -113,7 +113,7 @@ def calculate_zero_tilt_radius_by_height():
     if has_value(tilt_range_tables):
         for tilt_ranges_at_height in (tilt_range_tables.pickup_tilt_ranges, tilt_range_tables.lifted_tilt_ranges):
             for tilt_range in tilt_ranges_at_height:
-                if tilt_range.reachable and tilt_range.min_tilt_radians <= 0 <= tilt_range.max_tilt_radians:
+                if tilt_range.reachable and tilt_range.min_tilt_r <= 0 <= tilt_range.max_tilt_r:
                     calculated_zero_tilt_radius_by_height[tilt_range.world_height] = max(
                         calculated_zero_tilt_radius_by_height.get(tilt_range.world_height, 0.0), tilt_range.shoulder_distance_xy)
     return calculated_zero_tilt_radius_by_height

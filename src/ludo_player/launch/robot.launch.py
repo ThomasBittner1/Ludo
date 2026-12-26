@@ -168,12 +168,12 @@ def launch_robot(context):
         }],
     )
     initial_joint_positions_config = yaml.safe_load((ludo_config_directory / "initial_positions.yaml").read_text())
-    home_joint_radians = initial_joint_positions_config["joint_trajectory_executor"]["ros__parameters"]["home"]
+    home_joint_r = initial_joint_positions_config["joint_trajectory_executor"]["ros__parameters"]["home"]
     game_player_node = launch_ros.actions.Node(
         package="ludo_player", executable="ludo_player_node", output="screen",
         additional_env=game_player_environment(context, ludo_config_directory),
         parameters=[str(ludo_config_directory / "motion_safety.yaml"),
-                    moveit_parameters, {"default_joint_positions": home_joint_radians,
+                    moveit_parameters, {"default_joint_positions": home_joint_r,
                                     "apply_joint_calibration": mock_hardware_setting == "false",
                                     "joint_calibration_yaml": launch_ros.parameter_descriptions.ParameterValue(
                                         launch.substitutions.LaunchConfiguration("joint_calibration_yaml"), value_type=str),

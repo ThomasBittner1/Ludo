@@ -636,14 +636,14 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             destination_position[2] += PICKUP_HEIGHT
             lifted_destination_position = destination_position.copy()
             lifted_destination_position[2] += LIFT_HEIGHT
-            shared_grasp_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
+            shared_grasp_tilt_d = robot.tilt_ranges.choose_tilt_d(
                 [pickup_position[:2], destination_position[:2]], TILT_TABLE_HEIGHTS[0])
-            lifted_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
+            lifted_tilt_d = robot.tilt_ranges.choose_tilt_d(
                 [lifted_position[:2]], TILT_TABLE_HEIGHTS[1],
-                preferred_tilt_degrees=shared_grasp_tilt_degrees)
-            lifted_destination_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
+                preferred_tilt_d=shared_grasp_tilt_d)
+            lifted_destination_tilt_d = robot.tilt_ranges.choose_tilt_d(
                 [lifted_destination_position[:2]], TILT_TABLE_HEIGHTS[1],
-                preferred_tilt_degrees=shared_grasp_tilt_degrees)
+                preferred_tilt_d=shared_grasp_tilt_d)
             snapshot = self.piece_snapshot(piece, pieces=pieces)
         except robot.tilt_ranges.NoCommonTiltError as error:
             raise robot.tilt_ranges.NoCommonTiltError(f"Cannot move piece: {error}") from error
@@ -652,13 +652,13 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         return {
             "pickup_position": pickup_position,
             "lifted_position": lifted_position,
-            "pickup_tilt_degrees": shared_grasp_tilt_degrees,
-            "lifted_tilt_degrees": lifted_tilt_degrees,
+            "pickup_tilt_d": shared_grasp_tilt_d,
+            "lifted_tilt_d": lifted_tilt_d,
             "pieces": snapshot,
             "destination_position": destination_position,
             "lifted_destination_position": lifted_destination_position,
-            "destination_tilt_degrees": shared_grasp_tilt_degrees,
-            "lifted_destination_tilt_degrees": lifted_destination_tilt_degrees,
+            "destination_tilt_d": shared_grasp_tilt_d,
+            "lifted_destination_tilt_d": lifted_destination_tilt_d,
         }
 
     def move_piece(self, piece, *, field_id):

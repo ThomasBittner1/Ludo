@@ -60,8 +60,8 @@ private:
     {
         bool require_precise_completion = false;
         bool require_precise_start = false;
-        double completion_tolerance_degrees = 1.0;
-        double start_tolerance_degrees = 1.0;
+        double completion_tolerance_d = 1.0;
+        double start_tolerance_d = 1.0;
     };
 
     struct MotionTask;
@@ -87,25 +87,25 @@ private:
         double upper_arm_length;
         double forearm_length;
         double wrist_to_grasp_length;
-        double upper_arm_zero_radians;
+        double upper_arm_zero_r;
     };
     void initialize_arm_geometry();
     void initialize_gripper_poses();
     double gripper_joint_target(const std::string& pose_name) const;
     geometry_msgs::msg::Pose observed_piece_pose(const msg::DetectedPiece& piece) const;
     ArmJointRadians nominal_arm_target(const geometry_msgs::msg::Point& target_position,
-                                       double gripper_tilt_radians,
+                                       double gripper_tilt_r,
                                        moveit::core::RobotState& candidate_robot_state) const;
     enum class TiltRangePreference { widest, highest };
     msg::TiltRange get_reachable_tilt_range(
-        const geometry_msgs::msg::Point& target_position, double min_tilt_radians, double max_tilt_radians,
+        const geometry_msgs::msg::Point& target_position, double min_tilt_r, double max_tilt_r,
         moveit::core::RobotState& tilt_search_robot_state, TiltRangePreference tilt_range_preference,
         const planning_scene::PlanningScene* self_collision_scene = nullptr) const;
     // Tilt from vertically down, in radians; negative values tilt forward.
-    ArmJointRadians get_arm_target_radians(const std::string& stage_description,
+    ArmJointRadians get_arm_target_r(const std::string& stage_description,
                                           const geometry_msgs::msg::Point& target_position,
-                                          double gripper_tilt_radians) const;
-    void plan_and_execute_arm_to_joint_target(const ArmJointRadians& target_joint_radians,
+                                          double gripper_tilt_r) const;
+    void plan_and_execute_arm_to_joint_target(const ArmJointRadians& target_joint_r,
                                               const std::string& stage_name, double speed_scaling,
                                               const ArmStagePrecision& arm_stage_precision);
     void move_gripper_to_joint_position(double gripper_joint_position, bool require_reached_goal = true);
@@ -114,8 +114,8 @@ private:
                                 const ArmStagePrecision& arm_stage_precision);
     void move_gripper_gradually(double start_joint_position, double target_joint_position, double speed_scaling);
 
-    ArmJointRadians nominal_home_joint_radians() const;
-    std::optional<ArmJointRadians> motor_home_joint_radians_;
+    ArmJointRadians nominal_home_joint_r() const;
+    std::optional<ArmJointRadians> motor_home_joint_r_;
     std::map<std::string, double> gripper_joint_position_by_pose_name_;
     rclcpp::Node::SharedPtr node_;
     std::map<std::string, std::vector<std::shared_ptr<MotionTask>>> piece_motion_tasks_by_plan_id_;

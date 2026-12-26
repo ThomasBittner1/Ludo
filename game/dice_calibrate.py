@@ -225,7 +225,7 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
         self.offset_window.setWindowTitle("Joint offsets")
         self.offset_window.resize(460, 250)
         self.offset_controls = robot.joint_offsets.JointOffsetControls(
-            self.sender, tilt_degrees_for_position=lambda _position: 0.0,
+            self.sender, tilt_d_for_position=lambda _position: 0.0,
             is_menu_open=lambda: self.menu_open, parent=self.offset_window)
         self.offset_controls.message.connect(self.show_robot_message)
         self.offset_controls.restore_button.clicked.connect(self.restore_settings)

@@ -29,13 +29,13 @@ def draw(image, positions, edge_indices, project, height):
 class JointOffsetControls(QtWidgets.QWidget):
     message = QtCore.pyqtSignal(str)
 
-    def __init__(self, sender, *, tilt_degrees_for_position, is_menu_open, parent=None):
+    def __init__(self, sender, *, tilt_d_for_position, is_menu_open, parent=None):
         super().__init__(parent)
         self.sender = sender
-        self.tilt_degrees_for_position = tilt_degrees_for_position
+        self.tilt_d_for_position = tilt_d_for_position
         self.is_menu_open = is_menu_open
         self.last_calibration_target = None
-        self.last_displayed_offsets_degrees = None
+        self.last_displayed_offsets_d = None
         layout = QtWidgets.QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.position_label = QtWidgets.QLabel("Last move to position: —")
@@ -65,29 +65,29 @@ class JointOffsetControls(QtWidgets.QWidget):
         layout.addWidget(self.restore_button, len(ARM_JOINTS) + 1, 0, 1, 2)
 
     def values(self):
-        if (self.last_calibration_target is not None and self.sender.confirmed_joint_offsets_degrees is not None
+        if (self.last_calibration_target is not None and self.sender.confirmed_joint_offsets_d is not None
                 and all((edit.hasAcceptableInput() for edit in self.offset_edits))):
             try:
-                joint_offsets_degrees = numpy.array([float(edit.text()) for edit in self.offset_edits])
+                joint_offsets_d = numpy.array([float(edit.text()) for edit in self.offset_edits])
             except ValueError:
                 return None
             else:  # All entered offsets were parsed as numbers.
-                return joint_offsets_degrees if numpy.isfinite(joint_offsets_degrees).all() else None
+                return joint_offsets_d if numpy.isfinite(joint_offsets_d).all() else None
         else:  # The target is missing or an offset input is invalid.
             return None
 
     def update_offsets(self):
         if (self.last_calibration_target is not self.sender.last_successful_calibration_target
-                or self.last_displayed_offsets_degrees is not self.sender.confirmed_joint_offsets_degrees):
+                or self.last_displayed_offsets_d is not self.sender.confirmed_joint_offsets_d):
             self.last_calibration_target = self.sender.last_successful_calibration_target
             self.offset_apply_timer.stop()
-            confirmed_offsets_degrees = self.sender.confirmed_joint_offsets_degrees
-            self.last_displayed_offsets_degrees = confirmed_offsets_degrees
+            confirmed_offsets_d = self.sender.confirmed_joint_offsets_d
+            self.last_displayed_offsets_d = confirmed_offsets_d
             for index, edit in enumerate(self.offset_edits):
                 edit.blockSignals(True)
-                edit.setText("0" if confirmed_offsets_degrees is None else f"{confirmed_offsets_degrees[index]:.3f}")
+                edit.setText("0" if confirmed_offsets_d is None else f"{confirmed_offsets_d[index]:.3f}")
                 edit.blockSignals(False)
-                edit.setEnabled(self.last_calibration_target is not None and confirmed_offsets_degrees is not None)
+                edit.setEnabled(self.last_calibration_target is not None and confirmed_offsets_d is not None)
             text = "Last move to position: —"
             if self.last_calibration_target is not None:
                 x, y, z = self.last_calibration_target * 1000.0
@@ -97,16 +97,16 @@ class JointOffsetControls(QtWidgets.QWidget):
             self.sender.joint_calibration_settings.settings_changed and self.sender.pending_operation_future is None)
 
     def apply_offsets(self):
-        requested_offsets_degrees = self.values()
-        if (requested_offsets_degrees is not None and
+        requested_offsets_d = self.values()
+        if (requested_offsets_d is not None and
                 self.last_calibration_target is self.sender.last_successful_calibration_target):
             if self.sender.pending_operation_future is None and (not self.is_menu_open()):
-                if (self.sender.confirmed_joint_offsets_degrees is None or
-                        not numpy.allclose(requested_offsets_degrees, self.sender.confirmed_joint_offsets_degrees, rtol=0, atol=1e-09)):
-                    gripper_tilt_degrees = self.tilt_degrees_for_position(self.last_calibration_target)
-                    if gripper_tilt_degrees is not None:
+                if (self.sender.confirmed_joint_offsets_d is None or
+                        not numpy.allclose(requested_offsets_d, self.sender.confirmed_joint_offsets_d, rtol=0, atol=1e-09)):
+                    gripper_tilt_d = self.tilt_d_for_position(self.last_calibration_target)
+                    if gripper_tilt_d is not None:
                         self.message.emit(self.sender.apply_joint_calibration(
-                            self.last_calibration_target, gripper_tilt_degrees=gripper_tilt_degrees, joint_offsets_degrees=requested_offsets_degrees))
+                            self.last_calibration_target, gripper_tilt_d=gripper_tilt_d, joint_offsets_d=requested_offsets_d))
                         self.update_offsets()
             else:  # A robot request or open menu delays applying the offsets.
                 self.offset_apply_timer.start()

@@ -1,5 +1,5 @@
 float64 shoulder_distance_xy
 float64 world_height
 bool reachable
-float64 min_tilt_radians
-float64 max_tilt_radians
+float64 min_tilt_r
+float64 max_tilt_r

@@ -3,4 +3,4 @@ string plan_id
 ---
 bool success
 string message
-float64[4] joint_offsets_radians
+float64[4] joint_offsets_r

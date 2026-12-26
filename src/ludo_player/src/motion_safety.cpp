@@ -34,7 +34,7 @@ MotionSafety::MotionSafety(const rclcpp::Node::SharedPtr& node) : node_(node)
 {
     feedback_timeout_seconds_ = positive_parameter_value(node_, "motion_safety.feedback_timeout_seconds", 0.25);
     overcurrent_duration_seconds_ = positive_parameter_value(node_, "motion_safety.overcurrent_duration_seconds", 0.15);
-    arm_reset_velocity_radians_per_second_ = positive_parameter_value(node_, "motion_safety.reset_velocity_radians_per_second", 0.02);
+    arm_reset_velocity_r_per_second_ = positive_parameter_value(node_, "motion_safety.reset_velocity_r_per_second", 0.02);
     gripper_reset_velocity_ = positive_parameter_value(node_, "motion_safety.reset_gripper_velocity", 0.001);
     if (!node_->has_parameter("motion_safety.current_limits_ma"))
         node_->declare_parameter("motion_safety.current_limits_ma", std::vector<double>{1000, 1000, 1000, 1000, 530});
@@ -154,10 +154,10 @@ void MotionSafety::require_motion_allowed() const
     require_motion_allowed_locked();
 }
 
-std::optional<std::array<double, 4>> MotionSafety::arm_motor_joint_radians() const
+std::optional<std::array<double, 4>> MotionSafety::arm_motor_joint_r() const
 {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    std::optional<std::array<double, 4>> observed_motor_joint_radians;
+    std::optional<std::array<double, 4>> observed_motor_joint_r;
     const auto observation_timestamp = SteadyClock::now();
     if (std::all_of(joint_feedback_.begin(), joint_feedback_.begin() + 4,
                    [this, observation_timestamp](const JointFeedback& joint_feedback)
@@ -167,11 +167,11 @@ std::optional<std::array<double, 4>> MotionSafety::arm_motor_joint_radians() con
                                       .count() <= feedback_timeout_seconds_;
                    }))
     {
-        observed_motor_joint_radians.emplace();
-        for (std::size_t joint_index = 0; joint_index < observed_motor_joint_radians->size(); ++joint_index)
-            (*observed_motor_joint_radians)[joint_index] = joint_feedback_[joint_index].joint_position;
+        observed_motor_joint_r.emplace();
+        for (std::size_t joint_index = 0; joint_index < observed_motor_joint_r->size(); ++joint_index)
+            (*observed_motor_joint_r)[joint_index] = joint_feedback_[joint_index].joint_position;
     }
-    return observed_motor_joint_radians;
+    return observed_motor_joint_r;
 }
 
 std::uint64_t MotionSafety::stop_generation() const
@@ -259,15 +259,15 @@ void MotionSafety::receive_arm_state(const control_msgs::msg::JointTrajectoryCon
     if (source_timestamp_nanoseconds(message.header.stamp) <= arm_feedback_source_timestamp_ns_)
         return;
     bool is_valid = update_position_feedback(message.joint_names, message.feedback.positions, message.feedback.velocities, 0, 4, message.header.stamp);
-    for (std::size_t index = 0; index < arm_reference_positions_radians_.size(); ++index)
+    for (std::size_t index = 0; index < arm_reference_positions_r_.size(); ++index)
     {
         const auto offset = static_cast<std::size_t>(std::find(message.joint_names.begin(), message.joint_names.end(), joint_names_[index]) - message.joint_names.begin());
         if (offset < message.reference.positions.size() && std::isfinite(message.reference.positions[offset]))
-            arm_reference_positions_radians_[index] = message.reference.positions[offset];
+            arm_reference_positions_r_[index] = message.reference.positions[offset];
         else // Reference feedback is needed to confirm a manual hold, never to trigger stopping.
             is_valid = false;
     }
-    for (std::size_t index = 0; index < arm_reference_positions_radians_.size(); ++index)
+    for (std::size_t index = 0; index < arm_reference_positions_r_.size(); ++index)
         joint_feedback_[index].is_valid = is_valid;
     if (is_valid)
         arm_feedback_source_timestamp_ns_ = source_timestamp_nanoseconds(message.header.stamp);
@@ -467,9 +467,9 @@ void MotionSafety::update_stop()
         if (!torque_off_latched_ && arm_controller_stop_.hold_accepted)
         {
             bool matches_hold = true;
-            for (std::size_t index = 0; index < arm_reference_positions_radians_.size(); ++index)
+            for (std::size_t index = 0; index < arm_reference_positions_r_.size(); ++index)
                 matches_hold = matches_hold && hold_joint_positions_[index] &&
-                    std::abs(arm_reference_positions_radians_[index] - *hold_joint_positions_[index]) <= 0.0001;
+                    std::abs(arm_reference_positions_r_[index] - *hold_joint_positions_[index]) <= 0.0001;
             if (matches_hold && joint_feedback_[0].measurement_timestamp >= arm_controller_stop_.last_hold_request_timestamp)
                 arm_hold_confirmed_ = true;
             else if (arm_hold_confirmed_ || std::chrono::duration<double>(SteadyClock::now() - arm_controller_stop_.last_hold_request_timestamp).count() >= 1.0)
@@ -482,7 +482,7 @@ void MotionSafety::update_stop()
         ArmAction::Goal arm_hold;
         arm_hold.trajectory.joint_names.assign(joint_names_.begin(), joint_names_.begin() + 4);
         trajectory_msgs::msg::JointTrajectoryPoint point;
-        for (std::size_t index = 0; index < arm_reference_positions_radians_.size(); ++index)
+        for (std::size_t index = 0; index < arm_reference_positions_r_.size(); ++index)
             point.positions.push_back(hold_joint_positions_[index].value_or(0.0));
         point.velocities.assign(4, 0.0);
         arm_hold.trajectory.points.push_back(point);
@@ -500,9 +500,9 @@ void MotionSafety::reset_stop(std_srvs::srv::Trigger::Response& response)
     response.success = false;
     bool settled = position_feedback_is_fresh() && configured_currents_are_normal();
     for (std::size_t index = 0; index < joint_feedback_.size(); ++index)
-        settled = settled && std::abs(joint_feedback_[index].joint_velocity) <= (index == 4 ? gripper_reset_velocity_ : arm_reset_velocity_radians_per_second_);
-    for (std::size_t index = 0; index < arm_reference_positions_radians_.size(); ++index)
-        settled = settled && hold_joint_positions_[index] && std::abs(arm_reference_positions_radians_[index] - *hold_joint_positions_[index]) <= 0.0001;
+        settled = settled && std::abs(joint_feedback_[index].joint_velocity) <= (index == 4 ? gripper_reset_velocity_ : arm_reset_velocity_r_per_second_);
+    for (std::size_t index = 0; index < arm_reference_positions_r_.size(); ++index)
+        settled = settled && hold_joint_positions_[index] && std::abs(arm_reference_positions_r_[index] - *hold_joint_positions_[index]) <= 0.0001;
     if (torque_off_latched_)
         response.message = "A torque-off stop is latched. Support and recover the robot manually, then relaunch the robot. This reset cannot re-enable motor torque.";
     else if (!stop_latched_)

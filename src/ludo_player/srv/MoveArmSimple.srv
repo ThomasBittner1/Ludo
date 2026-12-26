@@ -1,8 +1,8 @@
 bool reload_joint_calibration false
 geometry_msgs/Point target_position
-float64 gripper_tilt_radians
+float64 gripper_tilt_r
 uint64 motion_safety_generation
 ---
 bool success
 string message
-float64[4] joint_offsets_radians
+float64[4] joint_offsets_r

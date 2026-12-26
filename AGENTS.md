@@ -7,14 +7,14 @@
 - Shared presence-check exception: import `has_value` and `has_no_value` directly using `from helpers import has_value` and `from helpers import has_no_value`. Call them as `has_value(value)` and `has_no_value(value)`.
 - Qualify PyQt5 members too: use `QtCore.Qt`, `QtGui.QPainter`, and `QtWidgets.QWidget` instead of importing those names directly.
 - Import the other shared checks with `import helpers` and call them as `helpers.is_finite_vector()`, `helpers.is_timestamp_recent()`, and `helpers.has_timed_out()`. Keep board geometry, ROS operations, and UI formatting in their domain modules.
-- Don't change commands.txt
 - Don't create unittests unless specifically told to
 
 # Naming
 
 - Use descriptive `snake_case` names that explain the object's meaning and role. Prefer domain names such as `dice_value`, `selected_piece_plan_id`, and `motor_current_update_timer` over ambiguous names such as `value`, `prepared_plan_id`, and `current_timer` when the context could be confused.
 - Distinguish board field indices from measured coordinates: use `field_indices` for field numbers and names such as `observed_piece_positions` for coordinates. Name mappings by their contents and keys, such as `piece_fields_by_color` and `piece_plans_by_dice_value`.
-- Metres are the default for coordinates and distances, and metres per second for linear velocities. Omit metre unit markers such as `_m` and `_M` from names, including embedded markers. Keep other explicit units such as `_px`, `_mm`, `_degrees`, `_radians`, and `_seconds`. Use an axis suffix such as `_xy` when only those coordinates are stored.
+- Metres are the default for coordinates and distances, and metres per second for linear velocities. Omit metre unit markers such as `_m` and `_M` from names, including embedded markers. Keep other explicit units such as `_px`, `_mm`, `_d` (degrees), `_r` (radians), and `_seconds`. Use an axis suffix such as `_xy` when only those coordinates are stored.
+- Use `_d` for degrees and `_r` for radians throughout names, including embedded unit markers, function names, constants, fields, and configuration keys. Use uppercase `_D` and `_R` in constants.
 - Use `_timestamp` for a point in time and `_cutoff_timestamp` for a boundary used to reject older observations. Make the subject explicit, such as `board_observation_cutoff_timestamp` or `candidate_dice_value_first_seen_timestamp`.
 - Name Boolean flags for the exact condition they represent. For example, `awaiting_piece_move_result` stays true until the result is handled, while `initial_homing_complete` records completed initialization; it does not track the robot's current position. Use names such as `use_existing_dice_value` for Boolean choices.
 - Distinguish observed values, unconfirmed candidates, selected actions, and saved snapshots. Use names such as `candidate_dice_value`, `selected_game_moves`, `piece_positions_at_planning`, and `model_at_planning`.

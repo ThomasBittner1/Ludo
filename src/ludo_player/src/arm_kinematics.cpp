@@ -16,7 +16,7 @@ void RobotMotion::initialize_arm_geometry()
 {
     moveit::core::RobotState zero_joint_robot_state(arm_interface_.getRobotModel());
     zero_joint_robot_state.setToDefaultValues();
-    zero_joint_robot_state.setVariablePositions(to_named_arm_joint_radians(ArmJointRadians{}));
+    zero_joint_robot_state.setVariablePositions(to_named_arm_joint_r(ArmJointRadians{}));
     zero_joint_robot_state.update();
     const Eigen::Vector3d shoulder_position = zero_joint_robot_state.getGlobalLinkTransform("link3").translation();
     const Eigen::Vector3d elbow_position = zero_joint_robot_state.getGlobalLinkTransform("link4").translation();
@@ -30,67 +30,67 @@ void RobotMotion::initialize_arm_geometry()
 }
 
 ArmJointRadians RobotMotion::nominal_arm_target(const geometry_msgs::msg::Point& target_position,
-                                                double gripper_tilt_radians,
+                                                double gripper_tilt_r,
                                                 moveit::core::RobotState& candidate_robot_state) const
 {
     // The vendor's position-only IK does not constrain the grasp-frame orientation.
     const auto& [shoulder_position, upper_arm_length, forearm_length, wrist_to_grasp_length,
-                 upper_arm_zero_angle_radians] = arm_geometry_;
+                 upper_arm_zero_angle_r] = arm_geometry_;
     const double wrist_radial_distance =
         std::hypot(target_position.x - shoulder_position.x(), target_position.y - shoulder_position.y()) +
-        wrist_to_grasp_length * std::sin(gripper_tilt_radians);
+        wrist_to_grasp_length * std::sin(gripper_tilt_r);
     const double wrist_height_above_shoulder =
-        target_position.z + wrist_to_grasp_length * std::cos(gripper_tilt_radians) - shoulder_position.z();
+        target_position.z + wrist_to_grasp_length * std::cos(gripper_tilt_r) - shoulder_position.z();
     const double elbow_angle_cosine = (wrist_radial_distance * wrist_radial_distance +
                                        wrist_height_above_shoulder * wrist_height_above_shoulder -
                                        upper_arm_length * upper_arm_length - forearm_length * forearm_length) /
                                       (2 * upper_arm_length * forearm_length);
     if (std::abs(elbow_angle_cosine) > 1.0 + 1e-9)
         throw std::invalid_argument("That position is outside the robot's reach.");
-    for (const double elbow_angle_radians :
+    for (const double elbow_angle_r :
          {-std::acos(std::clamp(elbow_angle_cosine, -1.0, 1.0)), std::acos(std::clamp(elbow_angle_cosine, -1.0, 1.0))})
     {
-        const double shoulder_angle_radians =
+        const double shoulder_angle_r =
             std::atan2(wrist_height_above_shoulder, wrist_radial_distance) -
-            std::atan2(forearm_length * std::sin(elbow_angle_radians),
-                       upper_arm_length + forearm_length * std::cos(elbow_angle_radians));
-        const double joint2_position_radians = upper_arm_zero_angle_radians - shoulder_angle_radians;
-        const double joint3_position_radians = -elbow_angle_radians - upper_arm_zero_angle_radians;
-        const ArmJointRadians target_joint_positions_radians{
+            std::atan2(forearm_length * std::sin(elbow_angle_r),
+                       upper_arm_length + forearm_length * std::cos(elbow_angle_r));
+        const double joint2_position_r = upper_arm_zero_angle_r - shoulder_angle_r;
+        const double joint3_position_r = -elbow_angle_r - upper_arm_zero_angle_r;
+        const ArmJointRadians target_joint_positions_r{
             std::atan2(target_position.y - shoulder_position.y(), target_position.x - shoulder_position.x()),
-            joint2_position_radians,
-            joint3_position_radians,
-            std::acos(-1.0) / 2 + gripper_tilt_radians - joint2_position_radians - joint3_position_radians};
-        candidate_robot_state.setVariablePositions(to_named_arm_joint_radians(target_joint_positions_radians));
+            joint2_position_r,
+            joint3_position_r,
+            std::acos(-1.0) / 2 + gripper_tilt_r - joint2_position_r - joint3_position_r};
+        candidate_robot_state.setVariablePositions(to_named_arm_joint_r(target_joint_positions_r));
         candidate_robot_state.update();
         const Eigen::Vector3d expected_grasp_position(target_position.x, target_position.y, target_position.z);
         if (candidate_robot_state.satisfiesBounds(candidate_robot_state.getJointModelGroup("arm")) &&
             (candidate_robot_state.getGlobalLinkTransform("piece_grasp_frame").translation() -
              expected_grasp_position)
                     .norm() < 1e-6)
-            return target_joint_positions_radians;
+            return target_joint_positions_r;
     }
     throw std::invalid_argument("The robot cannot reach that position with the requested gripper tilt.");
 }
 
-ArmJointRadians RobotMotion::get_arm_target_radians(const std::string& stage_description,
+ArmJointRadians RobotMotion::get_arm_target_r(const std::string& stage_description,
                                                    const geometry_msgs::msg::Point& target_position,
-                                                   double gripper_tilt_radians) const
+                                                   double gripper_tilt_r) const
 {
     try
     {
-        if (!std::isfinite(gripper_tilt_radians))
+        if (!std::isfinite(gripper_tilt_r))
             throw std::invalid_argument("Gripper tilt must be a finite angle in radians.");
         moveit::core::RobotState nominal_robot_state(arm_interface_.getRobotModel());
         nominal_robot_state.setToDefaultValues();
-        return nominal_arm_target(target_position, gripper_tilt_radians, nominal_robot_state);
+        return nominal_arm_target(target_position, gripper_tilt_r, nominal_robot_state);
     }
     catch (const std::exception& error)
     {
         std::ostringstream error_description;
         error_description << stage_description << " at world (x=" << std::fixed << std::setprecision(4)
                           << target_position.x << ", y=" << target_position.y << ", z=" << target_position.z
-                          << ") m, tilt=" << std::setprecision(1) << angles::to_degrees(gripper_tilt_radians)
+                          << ") m, tilt=" << std::setprecision(1) << angles::to_degrees(gripper_tilt_r)
                           << " deg: " << error.what();
         throw std::runtime_error(error_description.str());
     }
@@ -110,7 +110,7 @@ geometry_msgs::msg::Pose RobotMotion::observed_piece_pose(const msg::DetectedPie
 }
 
 msg::TiltRange RobotMotion::get_reachable_tilt_range(
-    const geometry_msgs::msg::Point& target_position, double min_tilt_radians, double max_tilt_radians,
+    const geometry_msgs::msg::Point& target_position, double min_tilt_r, double max_tilt_r,
     moveit::core::RobotState& tilt_search_robot_state, TiltRangePreference tilt_range_preference,
     const planning_scene::PlanningScene* self_collision_scene) const
 {
@@ -119,16 +119,16 @@ msg::TiltRange RobotMotion::get_reachable_tilt_range(
                                                         target_position.y - arm_geometry_.shoulder_position.y());
     selected_tilt_range.world_height = target_position.z;
     const int tilt_sample_count =
-        static_cast<int>(std::ceil((max_tilt_radians - min_tilt_radians) / (std::acos(-1.0) / 1800)));
+        static_cast<int>(std::ceil((max_tilt_r - min_tilt_r) / (std::acos(-1.0) / 1800)));
     bool previous_tilt_was_reachable = false;
-    double current_min_tilt_radians = 0.0;
+    double current_min_tilt_r = 0.0;
     for (int index = 0; index <= tilt_sample_count; ++index)
     {
-        const double gripper_tilt_radians =
-            min_tilt_radians + (max_tilt_radians - min_tilt_radians) * index / tilt_sample_count;
+        const double gripper_tilt_r =
+            min_tilt_r + (max_tilt_r - min_tilt_r) * index / tilt_sample_count;
         try
         {
-            nominal_arm_target(target_position, gripper_tilt_radians, tilt_search_robot_state);
+            nominal_arm_target(target_position, gripper_tilt_r, tilt_search_robot_state);
             bool tilt_is_collision_free = true;
             if (self_collision_scene)
             {
@@ -149,14 +149,14 @@ msg::TiltRange RobotMotion::get_reachable_tilt_range(
             if (tilt_is_collision_free)
             {
                 if (!previous_tilt_was_reachable)
-                    current_min_tilt_radians = gripper_tilt_radians;
+                    current_min_tilt_r = gripper_tilt_r;
                 if (!selected_tilt_range.reachable || tilt_range_preference == TiltRangePreference::highest ||
-                    gripper_tilt_radians - current_min_tilt_radians >
-                        selected_tilt_range.max_tilt_radians - selected_tilt_range.min_tilt_radians)
+                    gripper_tilt_r - current_min_tilt_r >
+                        selected_tilt_range.max_tilt_r - selected_tilt_range.min_tilt_r)
                 {
                     selected_tilt_range.reachable = true;
-                    selected_tilt_range.min_tilt_radians = current_min_tilt_radians;
-                    selected_tilt_range.max_tilt_radians = gripper_tilt_radians;
+                    selected_tilt_range.min_tilt_r = current_min_tilt_r;
+                    selected_tilt_range.max_tilt_r = gripper_tilt_r;
                 }
             }
             previous_tilt_was_reachable = tilt_is_collision_free;

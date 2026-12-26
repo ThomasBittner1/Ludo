@@ -464,7 +464,7 @@ start-state and motor-limit checks still apply. Camera overlays read sample
 positions and triangle or segment edges directly from the local YAML and update
 when the file changes. Successful pickup-only `MovePieceExecute` and `RollDiceExecute`
 responses, and successful `MoveArmSimple` responses, return
-`joint_offsets_radians` interpolated by C++ at the requested nominal target.
+`joint_offsets_r` interpolated by C++ at the requested nominal target.
 Calibration controls display these offsets as soon as the movement succeeds.
 Calibration has no custom state or feedback topics.
 
@@ -584,7 +584,7 @@ the calibrated arm converter's motor velocity and acceleration limits.
 This object passes intact through planning and execution. Its fields, in order,
 default to
 `require_precise_completion=false`, `require_precise_start=false`,
-`completion_tolerance_degrees=1.0`, and `start_tolerance_degrees=1.0`.
+`completion_tolerance_d=1.0`, and `start_tolerance_d=1.0`.
 The flags are independent: `ArmStagePrecision{true}` enables precise completion
 only, while `ArmStagePrecision{false, true}` enables precise start only.
 Piece pickup lowering uses `ArmStagePrecision{true, true, 0.5, 0.5}`; dice pickup

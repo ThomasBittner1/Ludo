@@ -24,13 +24,13 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
 {
     if (node->has_parameter("default_joint_positions"))
     {
-        const auto home_joint_radians = node->get_parameter("default_joint_positions").as_double_array();
-        if (home_joint_radians.size() != ARM_JOINT_COUNT ||
-            !std::all_of(home_joint_radians.begin(), home_joint_radians.end(),
-                         [](double joint_radians) { return std::isfinite(joint_radians); }))
+        const auto home_joint_r = node->get_parameter("default_joint_positions").as_double_array();
+        if (home_joint_r.size() != ARM_JOINT_COUNT ||
+            !std::all_of(home_joint_r.begin(), home_joint_r.end(),
+                         [](double joint_r) { return std::isfinite(joint_r); }))
             throw std::invalid_argument("The startup pose must contain four finite joint angles in radians.");
-        auto& motor_home_joint_radians = motor_home_joint_radians_.emplace();
-        std::copy(home_joint_radians.begin(), home_joint_radians.end(), motor_home_joint_radians.begin());
+        auto& motor_home_joint_r = motor_home_joint_r_.emplace();
+        std::copy(home_joint_r.begin(), home_joint_r.end(), motor_home_joint_r.begin());
     }
     joint_coordinate_converter_ = std::make_shared<JointCoordinateConverter>(
         node_, arm_interface_.getRobotModel(), joint_calibration_map_,
@@ -50,12 +50,12 @@ RobotMotion::RobotMotion(const rclcpp::Node::SharedPtr& node, Scene& scene, Moti
     initialize_gripper_poses();
 }
 
-ArmJointRadians RobotMotion::nominal_home_joint_radians() const
+ArmJointRadians RobotMotion::nominal_home_joint_r() const
 {
-    return joint_coordinate_converter_->nominal_home(motor_home_joint_radians_.value());
+    return joint_coordinate_converter_->nominal_home(motor_home_joint_r_.value());
 }
 
-void RobotMotion::plan_and_execute_arm_to_joint_target(const ArmJointRadians& target_joint_radians,
+void RobotMotion::plan_and_execute_arm_to_joint_target(const ArmJointRadians& target_joint_r,
                                                       const std::string& stage_name, double speed_scaling,
                                                       const ArmStagePrecision& arm_stage_precision)
 {
@@ -64,7 +64,7 @@ void RobotMotion::plan_and_execute_arm_to_joint_target(const ArmJointRadians& ta
     arm_interface_.setMaxVelocityScalingFactor(speed_scaling);
     arm_interface_.setMaxAccelerationScalingFactor(speed_scaling);
     arm_interface_.setStartStateToCurrentState();
-    if (!arm_interface_.setJointValueTarget(to_named_arm_joint_radians(target_joint_radians)))
+    if (!arm_interface_.setJointValueTarget(to_named_arm_joint_r(target_joint_r)))
         throw std::runtime_error(stage_name + ": invalid joint target.");
     moveit::planning_interface::MoveGroupInterface::Plan arm_motion_plan;
     const auto planning_result = arm_interface_.plan(arm_motion_plan);
@@ -89,11 +89,11 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
 {
     motion_safety_.require_motion_allowed();
     if (arm_stage_precision.require_precise_completion &&
-        (!std::isfinite(arm_stage_precision.completion_tolerance_degrees) ||
-         arm_stage_precision.completion_tolerance_degrees <= 0.0))
+        (!std::isfinite(arm_stage_precision.completion_tolerance_d) ||
+         arm_stage_precision.completion_tolerance_d <= 0.0))
         throw std::invalid_argument(stage_name + ": precise completion tolerance must be positive and finite.");
     if (arm_stage_precision.require_precise_start &&
-        (!std::isfinite(arm_stage_precision.start_tolerance_degrees) || arm_stage_precision.start_tolerance_degrees <= 0.0))
+        (!std::isfinite(arm_stage_precision.start_tolerance_d) || arm_stage_precision.start_tolerance_d <= 0.0))
         throw std::invalid_argument(stage_name + ": precise start tolerance must be positive and finite.");
     if (arm_trajectory.joint_names.empty() || arm_trajectory.points.empty() ||
         arm_trajectory.points.front().positions.size() != arm_trajectory.joint_names.size())
@@ -108,34 +108,34 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
             throw std::invalid_argument(stage_name + ": unsupported arm trajectory joint " + joint_name);
         motor_joint_indices_by_trajectory_joint[joint_index] = motor_joint_entry - ARM_JOINT_NAMES.begin();
     }
-    const auto motor_target_is_reached = [&](const ArmJointRadians& measured_motor_joint_radians,
-                                            const std::vector<double>& target_motor_joint_radians,
-                                            double tolerance_radians)
+    const auto motor_target_is_reached = [&](const ArmJointRadians& measured_motor_joint_r,
+                                            const std::vector<double>& target_motor_joint_r,
+                                            double tolerance_r)
     {
         bool target_is_reached = true;
         for (std::size_t joint_index = 0; joint_index < arm_trajectory.joint_names.size(); ++joint_index)
             target_is_reached = target_is_reached &&
-                std::abs(measured_motor_joint_radians[motor_joint_indices_by_trajectory_joint[joint_index]] -
-                         target_motor_joint_radians[joint_index]) <= tolerance_radians;
+                std::abs(measured_motor_joint_r[motor_joint_indices_by_trajectory_joint[joint_index]] -
+                         target_motor_joint_r[joint_index]) <= tolerance_r;
         return target_is_reached;
     };
     if (arm_stage_precision.require_precise_start)
     {
-        const double precise_start_tolerance_radians = angles::from_degrees(arm_stage_precision.start_tolerance_degrees);
+        const double precise_start_tolerance_r = angles::from_degrees(arm_stage_precision.start_tolerance_d);
         const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (true)
         {
             motion_safety_.require_motion_allowed();
-            const auto measured_motor_joint_radians = motion_safety_.arm_motor_joint_radians();
-            if (measured_motor_joint_radians && motor_target_is_reached(
-                    *measured_motor_joint_radians, arm_trajectory.points.front().positions,
-                    precise_start_tolerance_radians))
+            const auto measured_motor_joint_r = motion_safety_.arm_motor_joint_r();
+            if (measured_motor_joint_r && motor_target_is_reached(
+                    *measured_motor_joint_r, arm_trajectory.points.front().positions,
+                    precise_start_tolerance_r))
                 break;
             if (std::chrono::steady_clock::now() >= settling_deadline_timestamp)
             {
                 std::ostringstream settling_error_message;
                 settling_error_message << stage_name << ": arm did not settle within "
-                                       << arm_stage_precision.start_tolerance_degrees
+                                       << arm_stage_precision.start_tolerance_d
                                        << " degrees of the trajectory start target within 10 seconds.";
                 throw std::runtime_error(settling_error_message.str());
             }
@@ -143,13 +143,13 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
                 throw std::runtime_error(stage_name + ": interrupted while waiting for the arm to settle.");
         }
     }
-    const auto motor_joint_radians_before_execution = motion_safety_.arm_motor_joint_radians();
-    if (!motor_joint_radians_before_execution)
+    const auto motor_joint_r_before_execution = motion_safety_.arm_motor_joint_r();
+    if (!motor_joint_r_before_execution)
         throw std::runtime_error(stage_name + ": fresh arm motor position feedback is unavailable.");
-    const double start_tolerance_radians =
+    const double start_tolerance_r =
         node_->get_parameter_or<double>("trajectory_execution.allowed_start_tolerance", angles::from_degrees(5.0));
-    if (!motor_target_is_reached(*motor_joint_radians_before_execution, arm_trajectory.points.front().positions,
-                                 start_tolerance_radians))
+    if (!motor_target_is_reached(*motor_joint_r_before_execution, arm_trajectory.points.front().positions,
+                                 start_tolerance_r))
         throw std::runtime_error(stage_name + ": arm motors are outside the trajectory start tolerance.");
     control_msgs::action::FollowJointTrajectory::Goal arm_goal;
     arm_goal.trajectory = arm_trajectory;
@@ -159,7 +159,7 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
         {
             control_msgs::msg::JointTolerance goal_tolerance;
             goal_tolerance.name = joint_name;
-            goal_tolerance.position = angles::from_degrees(arm_stage_precision.completion_tolerance_degrees);
+            goal_tolerance.position = angles::from_degrees(arm_stage_precision.completion_tolerance_d);
             arm_goal.goal_tolerance.push_back(goal_tolerance);
         }
     }
@@ -194,15 +194,15 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
     }
     if (arm_stage_precision.require_precise_completion)
     {
-        const double motor_goal_tolerance_radians = angles::from_degrees(arm_stage_precision.completion_tolerance_degrees);
+        const double motor_goal_tolerance_r = angles::from_degrees(arm_stage_precision.completion_tolerance_d);
         const auto settling_deadline_timestamp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         bool motor_goal_reached = false;
         while (!motor_goal_reached)
         {
             motion_safety_.require_motion_allowed();
-            const auto measured_motor_joint_radians = motion_safety_.arm_motor_joint_radians();
-            motor_goal_reached = measured_motor_joint_radians && motor_target_is_reached(
-                *measured_motor_joint_radians, arm_trajectory.points.back().positions, motor_goal_tolerance_radians);
+            const auto measured_motor_joint_r = motion_safety_.arm_motor_joint_r();
+            motor_goal_reached = measured_motor_joint_r && motor_target_is_reached(
+                *measured_motor_joint_r, arm_trajectory.points.back().positions, motor_goal_tolerance_r);
             if (!motor_goal_reached)
             {
                 if (std::chrono::steady_clock::now() >= settling_deadline_timestamp)

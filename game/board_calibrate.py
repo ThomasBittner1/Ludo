@@ -83,7 +83,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         self.offset_window.setWindowTitle("Joint offsets")
         self.offset_window.resize(460, 250)
         self.offset_controls = robot.joint_offsets.JointOffsetControls(
-            self.sender, tilt_degrees_for_position=self.tilt_degrees_for_position,
+            self.sender, tilt_d_for_position=self.tilt_d_for_position,
             is_menu_open=lambda: self.menu_open, parent=self.offset_window)
         self.offset_controls.message.connect(self.statusBar().showMessage)
         self.offset_controls.restore_button.clicked.connect(self.restore_settings)
@@ -258,26 +258,26 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
     def update_menu_state(self):
         self.pause_action.setChecked(self.paused)
 
-    def tilt_degrees_for_position(self, position):
+    def tilt_d_for_position(self, position):
         position_xy = position[:2] if position is not None else None
         try:
-            return robot.tilt_ranges.choose_tilt_degrees(
+            return robot.tilt_ranges.choose_tilt_d(
                 [position_xy], camera.board_window.TILT_TABLE_HEIGHTS[0])
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return None
 
     def move_robot_to(self, position, *, piece=None):
-        gripper_tilt_degrees = self.tilt_degrees_for_position(position)
-        if gripper_tilt_degrees is not None:
+        gripper_tilt_d = self.tilt_d_for_position(position)
+        if gripper_tilt_d is not None:
             pickup_position = numpy.asarray(position, dtype=float).copy()
             pickup_position[2] += camera.board_window.PICKUP_HEIGHT
             lifted_position = pickup_position.copy()
             lifted_position[2] += camera.board_window.LIFT_HEIGHT
             try:
-                lifted_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
+                lifted_tilt_d = robot.tilt_ranges.choose_tilt_d(
                     [lifted_position[:2]], camera.board_window.TILT_TABLE_HEIGHTS[1],
-                    preferred_tilt_degrees=gripper_tilt_degrees)
+                    preferred_tilt_d=gripper_tilt_d)
                 pieces = self.piece_snapshot(piece) if piece is not None else ()
             except ValueError as error:
                 self.statusBar().showMessage(f"Cannot move robot: {error}.")
@@ -301,8 +301,8 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
                             numpy.asarray(record["position"][:2]) - pickup_position[:2]))[
                                 "sample_id"] if nearby_samples else ""
                 message = self.sender.plan(
-                    pickup_position, lifted_position, pickup_tilt_degrees=gripper_tilt_degrees,
-                    lifted_tilt_degrees=lifted_tilt_degrees, move_to_pickup_only=True, pieces=pieces)
+                    pickup_position, lifted_position, pickup_tilt_d=gripper_tilt_d,
+                    lifted_tilt_d=lifted_tilt_d, move_to_pickup_only=True, pieces=pieces)
                 self.statusBar().showMessage(message)
                 self.offset_controls.update_offsets()
 
@@ -392,8 +392,8 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
                     message = str(error)
                 else:  # A table entry is available; describe its retained tilt range.
                     if tilt_range.reachable:
-                        message = (f"{numpy.rad2deg(tilt_range.min_tilt_radians):.1f}° to "
-                                   f"{numpy.rad2deg(tilt_range.max_tilt_radians):.1f}°")
+                        message = (f"{numpy.rad2deg(tilt_range.min_tilt_r):.1f}° to "
+                                   f"{numpy.rad2deg(tilt_range.max_tilt_r):.1f}°")
                     else:  # The table entry has no reachable tilt range.
                         message = "unreachable"
             else:  # The table request or ROS connection has no usable response yet.

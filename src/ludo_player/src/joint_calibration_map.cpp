@@ -42,11 +42,11 @@ void validate_sample(const CalibrationSample& sample)
     if (!std::all_of(sample.position.begin(), sample.position.end(),
                      [](double coordinate) { return std::isfinite(coordinate); }))
         throw std::invalid_argument("Calibration position must contain three finite world coordinates in metres.");
-    if (!std::all_of(sample.joint_offsets_radians.begin(), sample.joint_offsets_radians.end(),
-                     [](double joint_offset_radians)
+    if (!std::all_of(sample.joint_offsets_r.begin(), sample.joint_offsets_r.end(),
+                     [](double joint_offset_r)
                      {
-                         return std::isfinite(joint_offset_radians) &&
-                                std::abs(joint_offset_radians) <= angles::from_degrees(5.0) + 1e-12;
+                         return std::isfinite(joint_offset_r) &&
+                                std::abs(joint_offset_r) <= angles::from_degrees(5.0) + 1e-12;
                      }))
         throw std::invalid_argument("Calibration offsets must contain four finite angles within +/-5 degrees.");
 }
@@ -64,14 +64,14 @@ std::vector<CalibrationSample> read_samples(const YAML::Node& configuration)
         sample.calibration_group = saved_sample["calibration_group"].as<std::string>();
         sample.field_index = saved_sample["field_index"].as<int>(-1);
         const auto position = saved_sample["position"];
-        const auto offsets_degrees = saved_sample["joint_offsets_degrees"];
-        if (!position.IsSequence() || position.size() != 3 || !offsets_degrees.IsSequence() ||
-            offsets_degrees.size() != 4)
-            throw std::invalid_argument("Calibration samples need position[3] and joint_offsets_degrees[4].");
+        const auto offsets_d = saved_sample["joint_offsets_d"];
+        if (!position.IsSequence() || position.size() != 3 || !offsets_d.IsSequence() ||
+            offsets_d.size() != 4)
+            throw std::invalid_argument("Calibration samples need position[3] and joint_offsets_d[4].");
         for (std::size_t axis_index = 0; axis_index < sample.position.size(); ++axis_index)
             sample.position[axis_index] = position[axis_index].as<double>();
-        for (std::size_t joint_index = 0; joint_index < sample.joint_offsets_radians.size(); ++joint_index)
-            sample.joint_offsets_radians[joint_index] = angles::from_degrees(offsets_degrees[joint_index].as<double>());
+        for (std::size_t joint_index = 0; joint_index < sample.joint_offsets_r.size(); ++joint_index)
+            sample.joint_offsets_r[joint_index] = angles::from_degrees(offsets_d[joint_index].as<double>());
         samples.push_back(std::move(sample));
     }
     return samples;
@@ -120,9 +120,9 @@ std::array<double, 4> JointCalibrationMap::interpolate_unlocked(const std::array
 {
     if (!std::isfinite(position_xy[0]) || !std::isfinite(position_xy[1]))
         throw std::invalid_argument("Calibration interpolation requires finite world XY coordinates.");
-    std::array<double, 4> offsets_radians{};
+    std::array<double, 4> offsets_r{};
     if (samples_.size() == 1)
-        offsets_radians = samples_.front().joint_offsets_radians;
+        offsets_r = samples_.front().joint_offsets_r;
     else if (samples_.size() >= 2)
     {
         std::optional<std::size_t> exact_sample_index;
@@ -134,7 +134,7 @@ std::array<double, 4> JointCalibrationMap::interpolate_unlocked(const std::array
                 exact_sample_index = sample_index;
         }
         if (exact_sample_index)
-            offsets_radians = samples_[*exact_sample_index].joint_offsets_radians;
+            offsets_r = samples_[*exact_sample_index].joint_offsets_r;
         else // Use barycentric weights inside the mesh, or its nearest boundary outside it.
         {
             bool inside_triangle = false;
@@ -153,10 +153,10 @@ std::array<double, 4> JointCalibrationMap::interpolate_unlocked(const std::array
                         weight = std::clamp(weight, 0.0, 1.0);
                         weight_sum += weight;
                     }
-                    for (std::size_t joint_index = 0; joint_index < offsets_radians.size(); ++joint_index)
+                    for (std::size_t joint_index = 0; joint_index < offsets_r.size(); ++joint_index)
                         for (std::size_t vertex_index = 0; vertex_index < triangle.size(); ++vertex_index)
-                            offsets_radians[joint_index] += weights[vertex_index] / weight_sum *
-                                                           samples_[triangle[vertex_index]].joint_offsets_radians[joint_index];
+                            offsets_r[joint_index] += weights[vertex_index] / weight_sum *
+                                                           samples_[triangle[vertex_index]].joint_offsets_r[joint_index];
                     inside_triangle = true;
                 }
             }
@@ -178,16 +178,16 @@ std::array<double, 4> JointCalibrationMap::interpolate_unlocked(const std::array
                     if (squared_distance < nearest_squared_distance)
                     {
                         nearest_squared_distance = squared_distance;
-                        for (std::size_t joint_index = 0; joint_index < offsets_radians.size(); ++joint_index)
-                            offsets_radians[joint_index] =
-                                (1.0 - edge_fraction) * samples_[edge[0]].joint_offsets_radians[joint_index] +
-                                edge_fraction * samples_[edge[1]].joint_offsets_radians[joint_index];
+                        for (std::size_t joint_index = 0; joint_index < offsets_r.size(); ++joint_index)
+                            offsets_r[joint_index] =
+                                (1.0 - edge_fraction) * samples_[edge[0]].joint_offsets_r[joint_index] +
+                                edge_fraction * samples_[edge[1]].joint_offsets_r[joint_index];
                     }
                 }
             }
         }
     }
-    return offsets_radians;
+    return offsets_r;
 }
 
 void JointCalibrationMap::reload_from_file()
@@ -273,7 +273,7 @@ void JointCalibrationMap::reload_from_file()
                                   first_sample.calibration_group == second_sample.calibration_group &&
                                   first_sample.field_index == second_sample.field_index &&
                                   first_sample.position == second_sample.position &&
-                                  first_sample.joint_offsets_radians == second_sample.joint_offsets_radians;
+                                  first_sample.joint_offsets_r == second_sample.joint_offsets_r;
                        });
         if (!configuration_unchanged)
         {

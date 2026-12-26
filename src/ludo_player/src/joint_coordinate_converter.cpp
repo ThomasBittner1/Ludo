@@ -14,13 +14,13 @@ namespace ludo_player
 {
 namespace
 {
-constexpr double INVERSE_TOLERANCE_RADIANS = 1e-8;
-constexpr double DERIVATIVE_STEP_RADIANS = 1e-5;
+constexpr double INVERSE_TOLERANCE_R = 1e-8;
+constexpr double DERIVATIVE_STEP_R = 1e-5;
 using Polynomial = std::vector<double>;
 
-void require_finite_joints(const ArmJointRadians& joint_radians)
+void require_finite_joints(const ArmJointRadians& joint_r)
 {
-    if (!std::all_of(joint_radians.begin(), joint_radians.end(), [](double angle) { return std::isfinite(angle); }))
+    if (!std::all_of(joint_r.begin(), joint_r.end(), [](double angle) { return std::isfinite(angle); }))
         throw std::invalid_argument("Arm calibration requires four finite joint angles.");
 }
 
@@ -143,54 +143,54 @@ JointCoordinateConverter::JointCoordinateConverter(const rclcpp::Node::SharedPtr
         [this](const sensor_msgs::msg::JointState& message) { convert_and_publish_nominal_joint_state(message); }, options);
 }
 
-std::array<double, 3> JointCoordinateConverter::nominal_grasp_position(const ArmJointRadians& nominal_joint_radians) const
+std::array<double, 3> JointCoordinateConverter::nominal_grasp_position(const ArmJointRadians& nominal_joint_r) const
 {
-    require_finite_joints(nominal_joint_radians);
+    require_finite_joints(nominal_joint_r);
     moveit::core::RobotState nominal_state(robot_model_);
     nominal_state.setToDefaultValues();
     for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
-        nominal_state.setVariablePosition(ARM_JOINT_NAMES[joint_index], nominal_joint_radians[joint_index]);
+        nominal_state.setVariablePosition(ARM_JOINT_NAMES[joint_index], nominal_joint_r[joint_index]);
     nominal_state.update();
     const auto& nominal_position = nominal_state.getGlobalLinkTransform("piece_grasp_frame").translation();
     return {nominal_position.x(), nominal_position.y(), nominal_position.z()};
 }
 
-ArmJointRadians JointCoordinateConverter::apply_calibration_offsets(const ArmJointRadians& nominal_joint_radians) const
+ArmJointRadians JointCoordinateConverter::apply_calibration_offsets(const ArmJointRadians& nominal_joint_r) const
 {
     const std::shared_lock<std::shared_mutex> calibration_read_lock(joint_calibration_map_.mutex_);
-    return apply_calibration_offsets_unlocked(nominal_joint_radians);
+    return apply_calibration_offsets_unlocked(nominal_joint_r);
 }
 
-ArmJointRadians JointCoordinateConverter::apply_calibration_offsets_unlocked(const ArmJointRadians& nominal_joint_radians) const
+ArmJointRadians JointCoordinateConverter::apply_calibration_offsets_unlocked(const ArmJointRadians& nominal_joint_r) const
 {
-    require_finite_joints(nominal_joint_radians);
-    ArmJointRadians motor_joint_radians = nominal_joint_radians;
+    require_finite_joints(nominal_joint_r);
+    ArmJointRadians motor_joint_r = nominal_joint_r;
     if (enabled_)
     {
-        const auto nominal_position = nominal_grasp_position(nominal_joint_radians);
-        const auto offsets_radians = joint_calibration_map_.interpolate_unlocked({nominal_position[0], nominal_position[1]});
+        const auto nominal_position = nominal_grasp_position(nominal_joint_r);
+        const auto offsets_r = joint_calibration_map_.interpolate_unlocked({nominal_position[0], nominal_position[1]});
         for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
-            motor_joint_radians[joint_index] += offsets_radians[joint_index];
-        require_finite_joints(motor_joint_radians);
+            motor_joint_r[joint_index] += offsets_r[joint_index];
+        require_finite_joints(motor_joint_r);
     }
-    return motor_joint_radians;
+    return motor_joint_r;
 }
 
 Eigen::Matrix<double, ARM_JOINT_COUNT, ARM_JOINT_COUNT>
-JointCoordinateConverter::mapping_jacobian(const ArmJointRadians& nominal_joint_radians) const
+JointCoordinateConverter::mapping_jacobian(const ArmJointRadians& nominal_joint_r) const
 {
     Eigen::Matrix<double, ARM_JOINT_COUNT, ARM_JOINT_COUNT> jacobian;
     for (std::size_t column = 0; column < ARM_JOINT_COUNT; ++column)
     {
-        auto lower_joints = nominal_joint_radians;
-        auto upper_joints = nominal_joint_radians;
-        lower_joints[column] -= DERIVATIVE_STEP_RADIANS;
-        upper_joints[column] += DERIVATIVE_STEP_RADIANS;
+        auto lower_joints = nominal_joint_r;
+        auto upper_joints = nominal_joint_r;
+        lower_joints[column] -= DERIVATIVE_STEP_R;
+        upper_joints[column] += DERIVATIVE_STEP_R;
         const auto lower_motor_joints = apply_calibration_offsets_unlocked(lower_joints);
         const auto upper_motor_joints = apply_calibration_offsets_unlocked(upper_joints);
         for (std::size_t row = 0; row < ARM_JOINT_COUNT; ++row)
             jacobian(row, column) =
-                (upper_motor_joints[row] - lower_motor_joints[row]) / (2.0 * DERIVATIVE_STEP_RADIANS);
+                (upper_motor_joints[row] - lower_motor_joints[row]) / (2.0 * DERIVATIVE_STEP_R);
     }
     return jacobian;
     // Illustrative values, not actual output:
@@ -203,43 +203,43 @@ JointCoordinateConverter::mapping_jacobian(const ArmJointRadians& nominal_joint_
     // change contributes 1% of that change to motor joint1.
 }
 
-ArmJointRadians JointCoordinateConverter::motor_to_nominal(const ArmJointRadians& motor_joint_radians,
+ArmJointRadians JointCoordinateConverter::motor_to_nominal(const ArmJointRadians& motor_joint_r,
                                                     const std::optional<ArmJointRadians>& nominal_seed) const
 {
-    require_finite_joints(motor_joint_radians);
-    ArmJointRadians nominal_joint_radians = motor_joint_radians;
+    require_finite_joints(motor_joint_r);
+    ArmJointRadians nominal_joint_r = motor_joint_r;
     if (enabled_)
-        nominal_joint_radians = nominal_seed.value_or(motor_joint_radians);
-    require_finite_joints(nominal_joint_radians);
+        nominal_joint_r = nominal_seed.value_or(motor_joint_r);
+    require_finite_joints(nominal_joint_r);
     bool inversion_converged = !enabled_;
     for (int iteration = 0; iteration < 40 && !inversion_converged; ++iteration)
     {
         // Use the current nominal guess to find offsets, then subtract them from the measured motor angles.
-        const auto nominal_position = nominal_grasp_position(nominal_joint_radians);
-        const auto joint_offsets_radians = joint_calibration_map_.interpolate_unlocked(
+        const auto nominal_position = nominal_grasp_position(nominal_joint_r);
+        const auto joint_offsets_r = joint_calibration_map_.interpolate_unlocked(
             {nominal_position[0], nominal_position[1]});
-        double maximum_joint_change_radians = 0.0;
+        double maximum_joint_change_r = 0.0;
         for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
         {
-            const double updated_joint_angle_radians = motor_joint_radians[joint_index] - joint_offsets_radians[joint_index];
-            maximum_joint_change_radians = std::max(maximum_joint_change_radians,
-                std::abs(updated_joint_angle_radians - nominal_joint_radians[joint_index]));
-            nominal_joint_radians[joint_index] = updated_joint_angle_radians;
+            const double updated_joint_angle_r = motor_joint_r[joint_index] - joint_offsets_r[joint_index];
+            maximum_joint_change_r = std::max(maximum_joint_change_r,
+                std::abs(updated_joint_angle_r - nominal_joint_r[joint_index]));
+            nominal_joint_r[joint_index] = updated_joint_angle_r;
         }
-        require_finite_joints(nominal_joint_radians);
-        inversion_converged = maximum_joint_change_radians <= INVERSE_TOLERANCE_RADIANS;
+        require_finite_joints(nominal_joint_r);
+        inversion_converged = maximum_joint_change_r <= INVERSE_TOLERANCE_R;
     }
-    const auto reconstructed_motor_joints = apply_calibration_offsets_unlocked(nominal_joint_radians);
+    const auto reconstructed_motor_joints = apply_calibration_offsets_unlocked(nominal_joint_r);
     for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
-        if (std::abs(reconstructed_motor_joints[joint_index] - motor_joint_radians[joint_index]) > INVERSE_TOLERANCE_RADIANS)
+        if (std::abs(reconstructed_motor_joints[joint_index] - motor_joint_r[joint_index]) > INVERSE_TOLERANCE_R)
             throw std::runtime_error("Joint-calibration inversion did not converge; nominal feedback was rejected.");
-    return nominal_joint_radians;
+    return nominal_joint_r;
 }
 
-ArmJointRadians JointCoordinateConverter::nominal_home(const ArmJointRadians& motor_home_joint_radians) const
+ArmJointRadians JointCoordinateConverter::nominal_home(const ArmJointRadians& motor_home_joint_r) const
 {
     const std::shared_lock<std::shared_mutex> calibration_read_lock(joint_calibration_map_.mutex_);
-    return motor_to_nominal(motor_home_joint_radians);
+    return motor_to_nominal(motor_home_joint_r);
 }
 
 void JointCoordinateConverter::convert_and_publish_nominal_joint_state(const sensor_msgs::msg::JointState& motor_joint_state)
@@ -253,7 +253,7 @@ void JointCoordinateConverter::convert_and_publish_nominal_joint_state(const sen
         const auto calibration_revision = joint_calibration_map_.revision_;
         if (!previous_feedback_revision_ || *previous_feedback_revision_ != calibration_revision)
         {
-            previous_nominal_joint_radians_.reset();
+            previous_nominal_joint_r_.reset();
             previous_feedback_revision_ = calibration_revision;
         }
         if (enabled_)
@@ -269,7 +269,7 @@ void JointCoordinateConverter::convert_and_publish_nominal_joint_state(const sen
             arm_indices[index] = static_cast<std::size_t>(joint_entry - motor_joint_state.name.begin());
             motor_joints[index] = motor_joint_state.position[arm_indices[index]];
         }
-        const auto nominal_joints = motor_to_nominal(motor_joints, previous_nominal_joint_radians_);
+        const auto nominal_joints = motor_to_nominal(motor_joints, previous_nominal_joint_r_);
         for (std::size_t index = 0; index < ARM_JOINT_COUNT; ++index)
             nominal_joint_state.position[arm_indices[index]] = nominal_joints[index];
         if (!motor_joint_state.velocity.empty())
@@ -291,7 +291,7 @@ void JointCoordinateConverter::convert_and_publish_nominal_joint_state(const sen
                 nominal_joint_state.velocity[arm_indices[index]] = nominal_velocity[index];
         }
         nominal_joint_state_publisher_->publish(nominal_joint_state);
-        previous_nominal_joint_radians_ = nominal_joints;
+        previous_nominal_joint_r_ = nominal_joints;
         {
             std::lock_guard<std::mutex> lock(feedback_mutex_);
             published_calibration_revision_ = calibration_revision;
@@ -356,12 +356,12 @@ trajectory_msgs::msg::JointTrajectory JointCoordinateConverter::convert_trajecto
         // Keep the planner's derivatives as motor spline boundary conditions.
         for (auto& motor_point : motor_trajectory.points)
         {
-            ArmJointRadians nominal_joint_radians;
+            ArmJointRadians nominal_joint_r;
             for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
-                nominal_joint_radians[joint_index] = motor_point.positions[joint_indices[joint_index]];
-            const auto motor_joint_radians = apply_calibration_offsets_unlocked(nominal_joint_radians);
+                nominal_joint_r[joint_index] = motor_point.positions[joint_indices[joint_index]];
+            const auto motor_joint_r = apply_calibration_offsets_unlocked(nominal_joint_r);
             for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
-                motor_point.positions[joint_indices[joint_index]] = motor_joint_radians[joint_index];
+                motor_point.positions[joint_indices[joint_index]] = motor_joint_r[joint_index];
         }
     }
 

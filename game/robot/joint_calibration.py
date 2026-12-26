@@ -32,8 +32,8 @@ def validate_samples(samples):
                 or type(sample.get("field_index")) is not int or sample["field_index"] < -1
                 or (sample["calibration_group"] == "bowl" and sample["field_index"] != -1)
                 or not helpers.is_finite_vector(sample.get("position"), 3)
-                or not helpers.is_finite_vector(sample.get("joint_offsets_degrees"), 4)
-                or numpy.max(numpy.abs(sample["joint_offsets_degrees"])) > 5.0 + numpy.rad2deg(1e-12)):
+                or not helpers.is_finite_vector(sample.get("joint_offsets_d"), 4)
+                or numpy.max(numpy.abs(sample["joint_offsets_d"])) > 5.0 + numpy.rad2deg(1e-12)):
             raise ValueError("Every calibration sample needs a unique ID, board/bowl group, field index, XYZ and four offsets within ±5°.")
         position_xy = numpy.asarray(sample["position"][:2], dtype=float)
         if any(numpy.sum(numpy.square(position_xy - earlier_position_xy)) <= DUPLICATE_POSITION_DISTANCE ** 2
@@ -152,9 +152,9 @@ class JointCalibrationSettings:
         self.write_text_atomically(settings_text)
         self.settings_changed = True
 
-    def upsert(self, *, sample_id, calibration_group, field_index, position, joint_offsets_degrees):
+    def upsert(self, *, sample_id, calibration_group, field_index, position, joint_offsets_d):
         if (not helpers.is_finite_vector(position, 3)
-                or not helpers.is_finite_vector(joint_offsets_degrees, 4)):
+                or not helpers.is_finite_vector(joint_offsets_d, 4)):
             raise ValueError("Calibration needs three finite coordinates and four finite offsets.")
         configuration = self.read()
         existing_sample_index = next(
@@ -168,7 +168,7 @@ class JointCalibrationSettings:
                  if sample["sample_id"] == sample_id), None)
         sample = {"sample_id": sample_id, "calibration_group": calibration_group, "field_index": int(field_index),
                   "position": [float(coordinate) for coordinate in position],
-                  "joint_offsets_degrees": [float(offset_degrees) for offset_degrees in joint_offsets_degrees]}
+                  "joint_offsets_d": [float(offset_d) for offset_d in joint_offsets_d]}
         if existing_sample_index is not None:
             configuration["samples"][existing_sample_index] = sample
         else:  # This coordinate has no saved calibration sample yet.
@@ -197,7 +197,7 @@ class JointCalibrationSettings:
                 records.append({"sample_id": sample["sample_id"], "field_index": sample["field_index"],
                                 "position": sample["position"],
                                 "joint_offsets_deg": dict(zip(
-                                    ("joint1", "joint2", "joint3", "joint4"), sample["joint_offsets_degrees"]))})
+                                    ("joint1", "joint2", "joint3", "joint4"), sample["joint_offsets_d"]))})
         return records
 
     def get_mesh(self, configuration):

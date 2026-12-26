@@ -46,7 +46,7 @@ class RobotClient:
         self.plan_id_by_pending_future = {}
         self.plan_discard_error = None
         self.last_successful_calibration_target = None
-        self.confirmed_joint_offsets_degrees = None
+        self.confirmed_joint_offsets_d = None
         self.reload_joint_calibration = False
         self.joint_calibration_settings = robot.joint_calibration.JointCalibrationSettings()
         self.joint_calibration_path_confirmed = not connect_to_ros
@@ -128,7 +128,7 @@ class RobotClient:
         """Invalidate old requests when the robot advances its safety generation."""
         if has_value(self.motion_safety_generation) and message.data != self.motion_safety_generation:
             self.motion_stop_counter += 1
-            self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
+            self.last_successful_calibration_target = self.confirmed_joint_offsets_d = None
         self.motion_safety_generation = message.data
 
     def receive_motion_safety_status(self, message):
@@ -145,7 +145,7 @@ class RobotClient:
                 self.motion_stop_reason = stop_reason
                 if stop_reason:
                     self.motion_stop_counter += 1
-                    self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
+                    self.last_successful_calibration_target = self.confirmed_joint_offsets_d = None
                     self.motion_safety_message = self.motion_safety_block_reason()
                 else:  # Reset permits new requests without resuming any previous operation.
                     self.motion_safety_message = "Motion stop reset. Choose Initialize or a new manual movement to continue."
@@ -179,7 +179,7 @@ class RobotClient:
                     self.motion_stop_requested_locally = True
                     self.motion_stop_reason = "Stop requested; waiting for robot confirmation."
                     self.motion_stop_counter += 1
-                    self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
+                    self.last_successful_calibration_target = self.confirmed_joint_offsets_d = None
                 if service_client.service_is_ready():
                     import std_srvs.srv
 
@@ -283,7 +283,7 @@ class RobotClient:
         self.pending_operation_description = operation_description
         self.pending_operation_motion_stop_counter = self.motion_stop_counter
         if not is_direct_arm_request and not is_gripper_request:
-            self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
+            self.last_successful_calibration_target = self.confirmed_joint_offsets_d = None
         try:
             self.pending_operation_future = service_client.call_async(request)
             if service_client in (self.piece_plan_client, self.dice_plan_client):
@@ -374,9 +374,9 @@ class RobotClient:
         return message
 
     def build_piece_move(
-            self, pickup_position, lifted_position, *, pickup_tilt_degrees, lifted_tilt_degrees,
+            self, pickup_position, lifted_position, *, pickup_tilt_d, lifted_tilt_d,
             pieces, move_to_pickup_only=False, destination_position=None, lifted_destination_position=None,
-            destination_tilt_degrees=None, lifted_destination_tilt_degrees=None):
+            destination_tilt_d=None, lifted_destination_tilt_d=None):
         """Build a nominal PieceMove using world metres and ROS radians."""
         import ludo_player.msg
 
@@ -384,7 +384,7 @@ class RobotClient:
         lifted_position = numpy.asarray(lifted_position, dtype=float)
         if any(not helpers.is_finite_vector(position, 3) for position in (pickup_position, lifted_position)):
             raise ValueError("Pickup and lifted positions must contain three finite world coordinates.")
-        if not numpy.isfinite([pickup_tilt_degrees, lifted_tilt_degrees]).all():
+        if not numpy.isfinite([pickup_tilt_d, lifted_tilt_d]).all():
             raise ValueError("Supply finite pickup and lifted tilt angles in degrees.")
         move_message = ludo_player.msg.PieceMove()
         if not move_to_pickup_only and not pieces:
@@ -400,8 +400,8 @@ class RobotClient:
              piece_message.board_contact_position.point.z) = map(float, observed_piece_position)
             move_message.observed_pieces.append(piece_message)
         move_message.move_to_pickup_only = move_to_pickup_only
-        move_message.pickup_tilt_radians = float(numpy.deg2rad(pickup_tilt_degrees))
-        move_message.lifted_pickup_tilt_radians = float(numpy.deg2rad(lifted_tilt_degrees))
+        move_message.pickup_tilt_r = float(numpy.deg2rad(pickup_tilt_d))
+        move_message.lifted_pickup_tilt_r = float(numpy.deg2rad(lifted_tilt_d))
         (move_message.pickup_position.x, move_message.pickup_position.y,
          move_message.pickup_position.z) = map(float, pickup_position)
         (move_message.lifted_pickup_position.x, move_message.lifted_pickup_position.y,
@@ -412,15 +412,15 @@ class RobotClient:
             if any(not helpers.is_finite_vector(position, 3)
                    for position in (destination_position, lifted_destination_position)):
                 raise ValueError("Destination and lifted destination must contain three finite world coordinates.")
-            if (has_no_value(destination_tilt_degrees) or has_no_value(lifted_destination_tilt_degrees)
-                    or not numpy.isfinite([destination_tilt_degrees, lifted_destination_tilt_degrees]).all()):
+            if (has_no_value(destination_tilt_d) or has_no_value(lifted_destination_tilt_d)
+                    or not numpy.isfinite([destination_tilt_d, lifted_destination_tilt_d]).all()):
                 raise ValueError("Supply finite destination tilt angles in degrees.")
             (move_message.destination_position.x, move_message.destination_position.y,
              move_message.destination_position.z) = map(float, destination_position)
             (move_message.lifted_destination_position.x, move_message.lifted_destination_position.y,
              move_message.lifted_destination_position.z) = map(float, lifted_destination_position)
-            move_message.destination_tilt_radians = float(numpy.deg2rad(destination_tilt_degrees))
-            move_message.lifted_destination_tilt_radians = float(numpy.deg2rad(lifted_destination_tilt_degrees))
+            move_message.destination_tilt_r = float(numpy.deg2rad(destination_tilt_d))
+            move_message.lifted_destination_tilt_r = float(numpy.deg2rad(lifted_destination_tilt_d))
         return move_message
 
     def plan(self, pickup_position, lifted_position, *, operation_description="", **move_arguments):
@@ -694,28 +694,28 @@ class RobotClient:
             message = self.joint_calibration_path_error or "Waiting for the robot's calibration settings path."
         return message
 
-    def apply_joint_calibration(self, target, *, gripper_tilt_degrees, joint_offsets_degrees):
+    def apply_joint_calibration(self, target, *, gripper_tilt_d, joint_offsets_d):
         message = self.ros_initialization_error
         if has_value(self.node):
             request_error_message = self.request_error(self.move_arm_simple_client) or self.calibration_settings_error()
             if not request_error_message:
                 try:
                     position = numpy.asarray(target, dtype=float)
-                    offsets_degrees = numpy.asarray(joint_offsets_degrees, dtype=float)
-                    if not numpy.isfinite(gripper_tilt_degrees):
+                    offsets_d = numpy.asarray(joint_offsets_d, dtype=float)
+                    if not numpy.isfinite(gripper_tilt_d):
                         raise ValueError("Supply a finite gripper tilt in degrees.")
                     self.calibration_sample_id = self.joint_calibration_settings.upsert(
                         sample_id=self.calibration_sample_id, calibration_group=self.calibration_group,
                         field_index=self.calibration_field_index, position=position,
-                        joint_offsets_degrees=offsets_degrees)
+                        joint_offsets_d=offsets_d)
                     import ludo_player.srv
 
                     request = ludo_player.srv.MoveArmSimple.Request()
                     request.reload_joint_calibration = self.reload_joint_calibration
                     request.target_position.x, request.target_position.y, request.target_position.z = map(float, position)
-                    request.gripper_tilt_radians = float(numpy.deg2rad(gripper_tilt_degrees))
+                    request.gripper_tilt_r = float(numpy.deg2rad(gripper_tilt_d))
                     self.pending_calibration_target = position.copy()
-                    self.confirmed_joint_offsets_degrees = None
+                    self.confirmed_joint_offsets_d = None
                     request_error_message = self.submit_move(request, "Offset", service_client=self.move_arm_simple_client)
                     message = request_error_message or "Offsets saved; moving with the updated calibration…"
                 except (OSError, ValueError) as error:
@@ -732,7 +732,7 @@ class RobotClient:
             try:
                 self.joint_calibration_settings.delete(sample_id)
                 if sample_id == self.calibration_sample_id:
-                    self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
+                    self.last_successful_calibration_target = self.confirmed_joint_offsets_d = None
                     self.calibration_sample_id = ""
                 message = "Deleted calibration sample. The next calibration request reloads the settings."
             except (OSError, ValueError) as error:
@@ -748,7 +748,7 @@ class RobotClient:
         elif has_no_value(self.pending_operation_future):
             try:
                 self.joint_calibration_settings.restore()
-                self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
+                self.last_successful_calibration_target = self.confirmed_joint_offsets_d = None
                 message = "Restored original settings. The next calibration request reloads them."
             except OSError as error:
                 message = f"Could not restore calibration settings: {error}"
@@ -877,12 +877,12 @@ class RobotClient:
                 message = self.plan_finished(operation_response)
             else:  # Execution finished, or planning failed; publish the terminal operation result.
                 if operation_response.success and self.pending_operation_type in ("Move robot", "Offset"):
-                    if not helpers.is_finite_vector(operation_response.joint_offsets_radians, 4):
+                    if not helpers.is_finite_vector(operation_response.joint_offsets_r, 4):
                         raise ValueError("The robot returned invalid joint calibration offsets.")
                     self.last_successful_calibration_target = self.pending_calibration_target.copy()
-                    self.confirmed_joint_offsets_degrees = numpy.rad2deg(operation_response.joint_offsets_radians)
+                    self.confirmed_joint_offsets_d = numpy.rad2deg(operation_response.joint_offsets_r)
                 elif operation_response.success and self.pending_operation_type == "Home":
-                    self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
+                    self.last_successful_calibration_target = self.confirmed_joint_offsets_d = None
                 message = (operation_response.message if operation_response.success else
                            self.pending_operation_type + " failed: " + operation_response.message)
                 self.finish_request(operation_response.success, message, getattr(operation_response, "completed_move_count", 0))

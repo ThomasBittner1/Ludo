@@ -75,7 +75,7 @@ public:
     void end_goal_submission();
     void require_motion_allowed() const;
     // Fresh raw controller positions in joint1..joint4 order, or no value if unavailable.
-    std::optional<std::array<double, 4>> arm_motor_joint_radians() const;
+    std::optional<std::array<double, 4>> arm_motor_joint_r() const;
     std::uint64_t stop_generation() const;
     void trigger_stop(const std::string& reason);
 
@@ -154,12 +154,12 @@ private:
     std::array<JointFeedback, 5> joint_feedback_{};
     std::array<MotorCurrent, 5> motor_currents_{};
     std::array<std::optional<double>, 5> hold_joint_positions_{};
-    std::array<double, 4> arm_reference_positions_radians_{};
+    std::array<double, 4> arm_reference_positions_r_{};
     std::int64_t arm_feedback_source_timestamp_ns_ = 0;
     std::int64_t gripper_feedback_source_timestamp_ns_ = 0;
     double feedback_timeout_seconds_;
     double overcurrent_duration_seconds_;
-    double arm_reset_velocity_radians_per_second_;
+    double arm_reset_velocity_r_per_second_;
     double gripper_reset_velocity_;
     unsigned int active_motion_counter_ = 0;
     unsigned int pending_goal_submission_counter_ = 0;
