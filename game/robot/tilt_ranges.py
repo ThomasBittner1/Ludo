@@ -13,7 +13,7 @@ TILT_MARGIN_D = 0.1
 TILT_SELF_COLLISION_CHECK_MAX_DISTANCE = 0.075
 
 tilt_range_tables = None
-pickup_zero_tilt_radius = None
+pickup_zero_tilt_outer_radius = None
 
 
 class NoCommonTiltError(ValueError):
@@ -23,9 +23,9 @@ class NoCommonTiltError(ValueError):
 def set_tilt_range_tables(loaded_tilt_range_tables):
     """Replace or clear the shared tables and rebuild their zero-tilt radius cache."""
     global tilt_range_tables
-    global pickup_zero_tilt_radius
+    global pickup_zero_tilt_outer_radius
     tilt_range_tables = loaded_tilt_range_tables
-    pickup_zero_tilt_radius = calculate_pickup_zero_tilt_radius()
+    pickup_zero_tilt_outer_radius = calculate_pickup_zero_tilt_outer_radius()
 
 
 def distance_from_shoulder_xy(position_xy):
@@ -107,13 +107,13 @@ def choose_tilt_d(positions_xy, height, *, preferred_tilt_d=0.0):
     return float(numpy.rad2deg(selected_tilt_r))
 
 
-def calculate_pickup_zero_tilt_radius():
-    """Return the outermost pickup distance allowing zero tilt, or None if unavailable."""
-    calculated_pickup_zero_tilt_radius = None
+def calculate_pickup_zero_tilt_outer_radius():
+    """Return the outer zero-tilt radius for drawing in the calibration preview, or None."""
+    calculated_pickup_zero_tilt_outer_radius = None
     if has_value(tilt_range_tables):
         for tilt_range in tilt_range_tables.pickup_tilt_ranges:
             if tilt_range.reachable and tilt_range.min_tilt_r <= 0 <= tilt_range.max_tilt_r:
-                if (has_no_value(calculated_pickup_zero_tilt_radius)
-                        or tilt_range.shoulder_distance_xy > calculated_pickup_zero_tilt_radius):
-                    calculated_pickup_zero_tilt_radius = tilt_range.shoulder_distance_xy
-    return calculated_pickup_zero_tilt_radius
+                if (has_no_value(calculated_pickup_zero_tilt_outer_radius)
+                        or tilt_range.shoulder_distance_xy > calculated_pickup_zero_tilt_outer_radius):
+                    calculated_pickup_zero_tilt_outer_radius = tilt_range.shoulder_distance_xy
+    return calculated_pickup_zero_tilt_outer_radius

@@ -404,10 +404,10 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         return message
 
     def draw_robot_overlay(self, preview, projection):
-        pickup_zero_tilt_radius = robot.tilt_ranges.pickup_zero_tilt_radius
-        if pickup_zero_tilt_radius is not None:
+        pickup_zero_tilt_outer_radius = robot.tilt_ranges.pickup_zero_tilt_outer_radius
+        if pickup_zero_tilt_outer_radius is not None:
             draw_tilt_circle(preview, projection, robot.tilt_ranges.tilt_range_tables.shoulder_position,
-                             pickup_zero_tilt_radius)
+                             pickup_zero_tilt_outer_radius)
 
     def closeEvent(self, event):
         self.finish_color_pick()
