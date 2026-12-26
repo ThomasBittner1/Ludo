@@ -1,10 +1,8 @@
 bool reload_joint_calibration false
-bool use_home_start_state true # Calibration tools set false to use the measured state.
+bool use_home_start_state true
 string plan_id
-# Starting pickup collision-radius multiplier; C++ tries ten equal reductions to zero.
-# Transfer separately tries full-radius lifted/direct routes, then direct at 0.9 down to 0.0.
-float64 piece_transfer_radius_multiplier 0.5
-ludo_player/PieceMove[<=4] moves
+float64 initial_pickup_piece_radius_multiplier 0.5
+ludo_player/PieceMove[<=4] piece_moves
 ---
 bool success
 string message

@@ -160,7 +160,7 @@ private:
     double feedback_timeout_seconds_;
     double overcurrent_duration_seconds_;
     double arm_reset_velocity_radians_per_second_;
-    double gripper_reset_velocity_m_per_second_;
+    double gripper_reset_velocity_;
     unsigned int active_motion_counter_ = 0;
     unsigned int pending_goal_submission_counter_ = 0;
     std::uint64_t stop_generation_ = 0;

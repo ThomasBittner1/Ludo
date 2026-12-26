@@ -14,7 +14,7 @@
 
 - Use descriptive `snake_case` names that explain the object's meaning and role. Prefer domain names such as `dice_value`, `selected_piece_plan_id`, and `motor_current_update_timer` over ambiguous names such as `value`, `prepared_plan_id`, and `current_timer` when the context could be confused.
 - Distinguish board field indices from measured coordinates: use `field_indices` for field numbers and names such as `observed_piece_positions` for coordinates. Name mappings by their contents and keys, such as `piece_fields_by_color` and `piece_plans_by_dice_value`.
-- Include units in coordinate, angle, distance, and duration names where relevant: `_px`, `_m`, `_mm`, `_degrees`, `_radians`, and `_seconds`. Use an axis suffix such as `_xy` when only those coordinates are stored.
+- Metres are the default for coordinates and distances, and metres per second for linear velocities. Omit metre unit markers such as `_m` and `_M` from names, including embedded markers. Keep other explicit units such as `_px`, `_mm`, `_degrees`, `_radians`, and `_seconds`. Use an axis suffix such as `_xy` when only those coordinates are stored.
 - Use `_timestamp` for a point in time and `_cutoff_timestamp` for a boundary used to reject older observations. Make the subject explicit, such as `board_observation_cutoff_timestamp` or `candidate_dice_value_first_seen_timestamp`.
 - Name Boolean flags for the exact condition they represent. For example, `awaiting_piece_move_result` stays true until the result is handled, while `initial_homing_complete` records completed initialization; it does not track the robot's current position. Use names such as `use_existing_dice_value` for Boolean choices.
 - Distinguish observed values, unconfirmed candidates, selected actions, and saved snapshots. Use names such as `candidate_dice_value`, `selected_game_moves`, `piece_positions_at_planning`, and `model_at_planning`.
@@ -31,6 +31,10 @@
 - Return computed results at the end of a function or its explicit alternative branches. Keep exceptions for invalid inputs and failed operations; they do not need extra nesting just to avoid raising early. Extract a small, clearly named helper when a measurement loop or operation phase would otherwise make the main flow difficult to follow.
 - Put a short inline comment on every `else:` line, including `try`/`except`/`else`, describing the condition or action represented by that branch.
 - In `game/game.py`, use `show_status_message()` for the bottom status bar and `append_service_message()` for log-only messages. Let the shared formatter add the current state; do not write state prefixes at call sites. Preserve the single status-to-log signal path, duplicate suppression, timestamps, and player labels so a status update produces one log entry with one state prefix.
+
+# ROS interfaces
+
+- Do not add comments to `.msg` or `.srv` files. Use descriptive field names that explain their purpose and include units where relevant.
 
 # Board design scripts
 

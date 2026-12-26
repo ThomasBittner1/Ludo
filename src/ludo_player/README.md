@@ -341,7 +341,7 @@ containers for pickup and transfer. It plans these alternatives against the same
 observation snapshot; Python does not submit repeated requests with new camera
 measurements after a planning failure.
 
-Pickup alternatives start at `MovePiecePlan.piece_transfer_radius_multiplier`
+Pickup alternatives start at `MovePiecePlan.initial_pickup_piece_radius_multiplier`
 (default 0.5), then reduce it in ten equal steps to 0.0. With the default this is
 50%, 45%, 40%, and so on through 0% of the full piece collision radius. Approach
 and gripper opening are common stages before the alternatives. Each pickup
@@ -604,7 +604,7 @@ uses the precise-start wait to check the calibrated approach target and stops
 if the arm does not settle. Lowering completes within
 0.5 degrees for pieces or 1 degree for dice.
 
-`MovePiecePlan.moves` contains one to four `PieceMove` entries. A capture puts
+`MovePiecePlan.piece_moves` contains one to four `PieceMove` entries. A capture puts
 the opponent's return move first and the player's move second; game resets can
 group up to four pieces. Each move starts
 from the preceding move's end state; only the last complete move returns the

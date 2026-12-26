@@ -41,13 +41,13 @@ def calibrate_views(views, image_size, pattern_size, square_mm):
     if len(views) < MIN_VIEWS:
         raise ValueError(f"Record at least {MIN_VIEWS} different views first.")
     views = [numpy.asarray(view, dtype=numpy.float32).reshape(-1, 1, 2) for view in views]
-    chessboard_points_m = numpy.zeros((pattern_size[0] * pattern_size[1], 3), dtype=numpy.float32)
-    chessboard_points_m[:, :2] = numpy.mgrid[:pattern_size[0], :pattern_size[1]].T.reshape(-1, 2) * (square_mm / 1000)
-    rms_reprojection_error_px, camera_matrix, distortion, rotation_vectors, translation_vectors_m = cv2.calibrateCamera(
-        [chessboard_points_m.copy() for _ in views], views, image_size, None, None)
+    chessboard_points = numpy.zeros((pattern_size[0] * pattern_size[1], 3), dtype=numpy.float32)
+    chessboard_points[:, :2] = numpy.mgrid[:pattern_size[0], :pattern_size[1]].T.reshape(-1, 2) * (square_mm / 1000)
+    rms_reprojection_error_px, camera_matrix, distortion, rotation_vectors, translation_vectors = cv2.calibrateCamera(
+        [chessboard_points.copy() for _ in views], views, image_size, None, None)
     view_reprojection_errors_px = []
-    for corners, rotation_vector, translation_vector_m in zip(views, rotation_vectors, translation_vectors_m):
-        projected_corners_px, _ = cv2.projectPoints(chessboard_points_m, rotation_vector, translation_vector_m, camera_matrix, distortion)
+    for corners, rotation_vector, translation_vector in zip(views, rotation_vectors, translation_vectors):
+        projected_corners_px, _ = cv2.projectPoints(chessboard_points, rotation_vector, translation_vector, camera_matrix, distortion)
         view_reprojection_errors_px.append(float(numpy.sqrt(numpy.mean(numpy.sum(
             (projected_corners_px.reshape(-1, 2) - corners.reshape(-1, 2)) ** 2, axis=1)))))
     if (not numpy.isfinite(rms_reprojection_error_px) or not numpy.isfinite(camera_matrix).all()

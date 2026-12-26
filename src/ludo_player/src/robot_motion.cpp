@@ -214,14 +214,14 @@ void RobotMotion::execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory a
     }
 }
 
-void RobotMotion::move_gripper_gradually(double start_joint_position_m, double target_joint_position_m,
+void RobotMotion::move_gripper_gradually(double start_joint_position, double target_joint_position,
                                          double speed_scaling)
 {
     motion_safety_.require_motion_allowed();
     // GripperCommand ignores trajectory timing. Limit finger speed by sending small
     // position steps every 50 ms; full scaling corresponds to 20 mm/s per finger.
     const double motion_duration_seconds =
-        std::abs(target_joint_position_m - start_joint_position_m) / (0.02 * speed_scaling);
+        std::abs(target_joint_position - start_joint_position) / (0.02 * speed_scaling);
     const int position_step_count = std::max(1, static_cast<int>(std::ceil(motion_duration_seconds / 0.05)));
     RCLCPP_INFO(rclcpp::get_logger("ludo_player"), "Gradual gripper motion: %.2f seconds.", motion_duration_seconds);
     rclcpp_action::ClientGoalHandle<control_msgs::action::GripperCommand>::SharedPtr last_gripper_goal_handle;
@@ -234,8 +234,8 @@ void RobotMotion::move_gripper_gradually(double start_joint_position_m, double t
                 throw std::runtime_error("Gradual gripper motion interrupted.");
             control_msgs::action::GripperCommand::Goal gripper_goal;
             gripper_goal.command.position =
-                start_joint_position_m +
-                (target_joint_position_m - start_joint_position_m) * position_step_index / position_step_count;
+                start_joint_position +
+                (target_joint_position - start_joint_position) * position_step_index / position_step_count;
             last_gripper_goal_handle = motion_safety_.send_goal_and_wait_for_acceptance(
                 gripper_controller_, gripper_goal,
                 "Gripper controller did not acknowledge the position step within 2 seconds.");

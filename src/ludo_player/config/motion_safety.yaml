@@ -3,7 +3,7 @@
     motion_safety:
       feedback_timeout_seconds: 0.25
       reset_velocity_radians_per_second: 0.02
-      reset_gripper_velocity_m_per_second: 0.001
+      reset_gripper_velocity: 0.001
       # Absolute current limits for joint1, joint2, joint3, joint4, and gripper.
       current_limits_ma: [1000.0, 1000.0, 1000.0, 1000.0, 800.0]
       overcurrent_duration_seconds: 0.15

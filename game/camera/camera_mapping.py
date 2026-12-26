@@ -11,10 +11,10 @@ def project_points(positions, robot_to_camera_pose, camera_matrix, distortion):
     """Project robot-world XYZ through the robot-to-camera pose, rejecting points behind the camera."""
     if has_value(robot_to_camera_pose):
         positions = numpy.asarray(positions, dtype=numpy.float64).reshape(-1, 3)
-        rotation_vector, translation_vector_m, _error = robot_to_camera_pose
+        rotation_vector, translation_vector, _error = robot_to_camera_pose
         rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
-        if not numpy.any((positions @ rotation_matrix.T + translation_vector_m.reshape(1, 3))[:, 2] <= 0):
-            projected_pixels, _ = cv2.projectPoints(positions, rotation_vector, translation_vector_m, camera_matrix, distortion)
+        if not numpy.any((positions @ rotation_matrix.T + translation_vector.reshape(1, 3))[:, 2] <= 0):
+            projected_pixels, _ = cv2.projectPoints(positions, rotation_vector, translation_vector, camera_matrix, distortion)
             projected_pixels = projected_pixels.reshape(-1, 2)
             return projected_pixels if numpy.isfinite(projected_pixels).all() and numpy.abs(projected_pixels).max() < 1e8 else None
         else:  # At least one point lies behind the camera.
@@ -27,8 +27,8 @@ def draw_robot_to_camera_pose_overlay(image, base_corners, robot_to_camera_pose,
     """Draw the robot base and RGB axes using the robot-to-camera pose."""
     axes = numpy.array([(0, 0, 0), (axis_length, 0, 0), (0, axis_length, 0),
                         (0, 0, axis_length)], dtype=numpy.float64)
-    world_geometry_m = numpy.vstack((base_corners, axes))
-    projected_pixels = project_points(world_geometry_m, robot_to_camera_pose, camera_matrix, distortion)
+    world_geometry = numpy.vstack((base_corners, axes))
+    projected_pixels = project_points(world_geometry, robot_to_camera_pose, camera_matrix, distortion)
     if has_value(projected_pixels) and (numpy.abs(projected_pixels).max() <= 10000000.0):
         cv2.polylines(image, [projected_pixels[:4].reshape(4, 2).round().astype(numpy.int32)],
                       True, (0, 255, 0), 3, cv2.LINE_AA)
@@ -45,19 +45,19 @@ def draw_robot_to_camera_pose_overlay(image, base_corners, robot_to_camera_pose,
 def position_on_plane(center, robot_to_camera_pose, camera_matrix, distortion, height):
     """Use the robot-to-camera pose to intersect a pixel ray with a plane in robot-world metres."""
     if has_value(robot_to_camera_pose):
-        rotation_vector, translation_vector_m, _error = robot_to_camera_pose
+        rotation_vector, translation_vector, _error = robot_to_camera_pose
         rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
         image_pixel = numpy.asarray(center, dtype=numpy.float64).reshape(1, 1, 2)
         normalized_pixel = cv2.undistortPoints(image_pixel, camera_matrix, distortion).reshape(2)
-        camera_origin_m = -rotation_matrix.T @ numpy.asarray(translation_vector_m).reshape(3)
+        camera_origin = -rotation_matrix.T @ numpy.asarray(translation_vector).reshape(3)
         ray_direction = rotation_matrix.T @ numpy.array([*normalized_pixel, 1.0])
         if numpy.isfinite(ray_direction).all() and (abs(ray_direction[2]) >= 1e-09):
-            ray_distance_m = (height - camera_origin_m[2]) / ray_direction[2]
-            if numpy.isfinite(ray_distance_m) and (ray_distance_m > 0):
-                world_position_m = camera_origin_m + ray_distance_m * ray_direction
-                if numpy.isfinite(world_position_m).all():
-                    world_position_m[2] = height
-                    return world_position_m
+            ray_distance = (height - camera_origin[2]) / ray_direction[2]
+            if numpy.isfinite(ray_distance) and (ray_distance > 0):
+                world_position = camera_origin + ray_distance * ray_direction
+                if numpy.isfinite(world_position).all():
+                    world_position[2] = height
+                    return world_position
                 else:  # The intersection produced nonfinite world coordinates.
                     return None
             else:  # The plane intersection is nonfinite or behind the camera.

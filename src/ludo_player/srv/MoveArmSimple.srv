@@ -1,5 +1,5 @@
 bool reload_joint_calibration false
-geometry_msgs/Point target
+geometry_msgs/Point target_position
 float64 gripper_tilt_radians
 uint64 motion_safety_generation
 ---

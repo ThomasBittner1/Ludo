@@ -38,22 +38,22 @@ DISPLAY_DEFAULTS = {
 def estimate_robot_to_camera_pose(matches, camera_matrix, distortion):
     """Estimate robot-to-camera pose using all four bowl markers."""
     if len(matches) == 4:
-        marker_world_points_m = numpy.concatenate([world for world, _pixels in matches])
+        marker_world_points = numpy.concatenate([world for world, _pixels in matches])
         marker_image_points_px = numpy.concatenate([pixels.reshape(4, 2) for _world, pixels in matches]).astype(numpy.float64)
         try:
-            success, rotation_vector, translation_vector_m = cv2.solvePnP(
-                marker_world_points_m, marker_image_points_px, camera_matrix, distortion, flags=cv2.SOLVEPNP_ITERATIVE)
+            success, rotation_vector, translation_vector = cv2.solvePnP(
+                marker_world_points, marker_image_points_px, camera_matrix, distortion, flags=cv2.SOLVEPNP_ITERATIVE)
         except cv2.error:
             return None
         else:  # Pose solving completed without an OpenCV exception.
-            if success and numpy.isfinite(rotation_vector).all() and numpy.isfinite(translation_vector_m).all():
+            if success and numpy.isfinite(rotation_vector).all() and numpy.isfinite(translation_vector).all():
                 rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
-                if (not numpy.any((marker_world_points_m @ rotation_matrix.T + translation_vector_m.reshape(1, 3))[:, 2] <= 0) and
-                        (-rotation_matrix.T @ translation_vector_m)[2, 0] > marker_world_points_m[:, 2].max()):
-                    projected_marker_points_px, _ = cv2.projectPoints(marker_world_points_m, rotation_vector, translation_vector_m, camera_matrix, distortion)
+                if (not numpy.any((marker_world_points @ rotation_matrix.T + translation_vector.reshape(1, 3))[:, 2] <= 0) and
+                        (-rotation_matrix.T @ translation_vector)[2, 0] > marker_world_points[:, 2].max()):
+                    projected_marker_points_px, _ = cv2.projectPoints(marker_world_points, rotation_vector, translation_vector, camera_matrix, distortion)
                     reprojection_error_px = numpy.sqrt(numpy.mean(numpy.sum((projected_marker_points_px.reshape(-1, 2) - marker_image_points_px) ** 2, axis=1)))
                     if numpy.isfinite(reprojection_error_px):
-                        return rotation_vector, translation_vector_m, float(reprojection_error_px)
+                        return rotation_vector, translation_vector, float(reprojection_error_px)
                     else:  # The pose places markers behind the camera.
                         return None
                 else:  # The camera is not above the marker plane.
@@ -155,7 +155,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
         self.preview_dirty = False
         self.camera_preview = None
         self.saved_offsets = []
-        self.calibration_positions_m = []
+        self.calibration_positions = []
         self.calibration_edge_indices = []
         self.calibration_file_signature = None
         camera.preview_dialog._configure_preview_fonts()
@@ -255,7 +255,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             if self.calibration_file_signature != calibration_file_signature:
                 configuration = settings.read()
                 self.saved_offsets = settings.records("bowl", configuration)
-                self.calibration_positions_m, self.calibration_edge_indices = settings.get_mesh(configuration)
+                self.calibration_positions, self.calibration_edge_indices = settings.get_mesh(configuration)
                 self.calibration_file_signature = calibration_file_signature
                 self.preview_dirty = True
         except (OSError, ValueError) as error:
@@ -282,7 +282,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             self.dice_detector.draw_yellow_mask(preview, self.yellow_mask_blend_percent)
             if self.show_joint_offsets:
                 robot.joint_offsets.draw(
-                    preview, self.calibration_positions_m, self.calibration_edge_indices, self.offset_pixel, self.grasp_height)
+                    preview, self.calibration_positions, self.calibration_edge_indices, self.offset_pixel, self.grasp_height)
                 for record in self.saved_offsets:
                     pixel = self.offset_pixel(record["position"])
                     if pixel is not None:
@@ -345,7 +345,7 @@ class DiceWindow(camera.preview_dialog.PreviewWindow):
             circle = self.image.image_outline_points()
             # World-space edits reset detection; tiny per-frame robot-to-camera pose changes do not.
             region_key = (tuple(tuple(point) for point in self.image.bowl_outline_corners),
-                          self.image.bowl_outline_height_m)
+                          self.image.bowl_outline_height)
             detection_updated = self.dice_detector.update(self.frame, points, self.image.reference_size,
                                                          mask_points=circle, region_key=region_key,
                                                          observation_timestamp=self.frame_received_timestamp)

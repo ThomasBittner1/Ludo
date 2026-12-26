@@ -74,47 +74,47 @@ private:
     std::shared_ptr<MotionTask>
     prepare_piece_task(const msg::PieceMove& request,
                        const planning_scene::PlanningSceneConstPtr& planning_scene_before_move,
-                       double piece_transfer_radius_multiplier);
+                       double initial_pickup_piece_radius_multiplier);
     std::shared_ptr<MotionTask>
     prepare_dice_task(const srv::RollDicePlan::Request& request,
                       const planning_scene::PlanningSceneConstPtr& planning_scene_before_move,
-                      const geometry_msgs::msg::Point& release_position_m, const std::string& plan_id);
+                      const geometry_msgs::msg::Point& release_position, const std::string& plan_id);
     void preflight_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& motion) const;
     void execute_steps(const moveit::task_constructor::SolutionBase& solution, const MotionTask& motion);
     struct ArmGeometry
     {
-        Eigen::Vector3d shoulder_position_m;
-        double upper_arm_length_m;
-        double forearm_length_m;
-        double wrist_to_grasp_length_m;
+        Eigen::Vector3d shoulder_position;
+        double upper_arm_length;
+        double forearm_length;
+        double wrist_to_grasp_length;
         double upper_arm_zero_radians;
     };
     void initialize_arm_geometry();
     void initialize_gripper_poses();
     double gripper_joint_target(const std::string& pose_name) const;
     geometry_msgs::msg::Pose observed_piece_pose(const msg::DetectedPiece& piece) const;
-    ArmJointRadians nominal_arm_target(const geometry_msgs::msg::Point& target_position_m,
+    ArmJointRadians nominal_arm_target(const geometry_msgs::msg::Point& target_position,
                                        double gripper_tilt_radians,
                                        moveit::core::RobotState& candidate_robot_state) const;
-    msg::TiltRange get_tilt_intervals(const geometry_msgs::msg::Point& target_position_m, double min_tilt_radians,
+    msg::TiltRange get_tilt_intervals(const geometry_msgs::msg::Point& target_position, double min_tilt_radians,
                                       double max_tilt_radians, moveit::core::RobotState& tilt_search_robot_state,
                                       const planning_scene::PlanningScene* self_collision_scene = nullptr) const;
     // Tilt from vertically down, in radians; negative values tilt forward.
     ArmJointRadians get_arm_target_radians(const std::string& stage_description,
-                                          const geometry_msgs::msg::Point& target_position_m,
+                                          const geometry_msgs::msg::Point& target_position,
                                           double gripper_tilt_radians) const;
     void plan_and_execute_arm_to_joint_target(const ArmJointRadians& target_joint_radians,
                                               const std::string& stage_name, double speed_scaling,
                                               const ArmStagePrecision& arm_stage_precision);
-    void move_gripper_to_joint_position(double gripper_joint_position_m, bool require_reached_goal = true);
+    void move_gripper_to_joint_position(double gripper_joint_position, bool require_reached_goal = true);
     void execute_arm_trajectory(trajectory_msgs::msg::JointTrajectory arm_trajectory,
                                 const std::string& stage_name, double speed_scaling,
                                 const ArmStagePrecision& arm_stage_precision);
-    void move_gripper_gradually(double start_joint_position_m, double target_joint_position_m, double speed_scaling);
+    void move_gripper_gradually(double start_joint_position, double target_joint_position, double speed_scaling);
 
     ArmJointRadians nominal_home_joint_radians() const;
     std::optional<ArmJointRadians> motor_home_joint_radians_;
-    std::map<std::string, double> gripper_joint_position_m_by_pose_name_;
+    std::map<std::string, double> gripper_joint_position_by_pose_name_;
     rclcpp::Node::SharedPtr node_;
     std::map<std::string, std::vector<std::shared_ptr<MotionTask>>> piece_motion_tasks_by_plan_id_;
     std::map<std::string, std::vector<std::shared_ptr<MotionTask>>> dice_motion_tasks_by_plan_id_;

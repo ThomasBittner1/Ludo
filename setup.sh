@@ -88,17 +88,17 @@ joint_origin = robot_definition.find(".//joint[@name='${prefix}joint1']/origin")
 if joint_origin is None:
     raise SystemExit(f'Missing joint1 origin in {robot_definition_path}. See README.md: Robot definition: 17 mm base offset.')
 try:
-    joint1_origin_m = tuple(float(component) for component in joint_origin.get('xyz', '').split())
+    joint1_origin = tuple(float(component) for component in joint_origin.get('xyz', '').split())
 except ValueError:
     raise SystemExit(f'Expected a numeric joint1 origin in {robot_definition_path}. Inspect the robot definition before changing it.')
-expected_joint1_origin_m = (0.012, 0.0, 0.017)
-if len(joint1_origin_m) == 3 and all(
+expected_joint1_origin = (0.012, 0.0, 0.017)
+if len(joint1_origin) == 3 and all(
         math.isclose(actual, expected, rel_tol=0.0, abs_tol=1e-9)
-        for actual, expected in zip(joint1_origin_m, expected_joint1_origin_m)):
+        for actual, expected in zip(joint1_origin, expected_joint1_origin)):
     print('Robot definition: joint1 17 mm base offset verified.')
 else:  # Stop before building with a missing or unexpected base-height correction.
     raise SystemExit(
-        f'Incorrect joint1 origin {joint1_origin_m} in {robot_definition_path}. '
+        f'Incorrect joint1 origin {joint1_origin} in {robot_definition_path}. '
         'Expected (0.012, 0.0, 0.017) metres. See README.md: Robot definition: 17 mm base offset, '
         'then rerun ./setup.sh.')
 PY

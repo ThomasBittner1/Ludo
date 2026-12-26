@@ -18,10 +18,10 @@
 
 namespace ludo_player
 {
-inline constexpr double PIECE_HEIGHT_M = 0.024;
+inline constexpr double PIECE_HEIGHT = 0.024;
 // Collision footprint only; grasp positions and gripper openings are configured separately.
-inline constexpr double PIECE_COLLISION_RADIUS_M = 0.0065; // 13 mm diameter.
-inline constexpr double PIECE_CENTER_HEIGHT_M = PIECE_HEIGHT_M / 2;
+inline constexpr double PIECE_COLLISION_RADIUS = 0.0065; // 13 mm diameter.
+inline constexpr double PIECE_CENTER_HEIGHT = PIECE_HEIGHT / 2;
 // Zero-based bowl corner labels shared by the release position and the tall guide.
 inline constexpr std::array<std::size_t, 2> DICE_RELEASE_CORNERS = {1, 2};
 // Scale bowl_tip about its centre for the release curve: 1.0 is the rim, smaller is inward.
@@ -34,11 +34,11 @@ static_assert(DICE_RELEASE_CORNERS[0] < 4 && DICE_RELEASE_CORNERS[1] < 4 &&
               "Dice release corners must form a bowl edge.");
 
 // Set cylinder radii for world and attached pieces, preserving attachments, poses and heights.
-void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, double radius_m);
+void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, double radius);
 
 // Bound the grasp-frame origin during transfer without containing the complete gripper.
-moveit_msgs::msg::Constraints make_piece_transfer_constraints(const Eigen::Vector3d& pickup_grasp_position_m,
-                                                             const Eigen::Vector3d& destination_grasp_position_m);
+moveit_msgs::msg::Constraints make_piece_transfer_constraints(const Eigen::Vector3d& pickup_grasp_position,
+                                                             const Eigen::Vector3d& destination_grasp_position);
 
 class Scene
 {
@@ -51,7 +51,7 @@ public:
     // Private planning worlds never read another task's mutable execution scene.
     planning_scene::PlanningScenePtr environment_scene(const moveit::core::RobotModelConstPtr& robot_model) const;
     planning_scene::PlanningScenePtr dice_scene(const moveit::core::RobotModelConstPtr& robot_model,
-                                                geometry_msgs::msg::Point& release_position_m) const;
+                                                geometry_msgs::msg::Point& release_position) const;
     void require_dice_geometry(const planning_scene::PlanningScene& planned_scene) const;
     // Build detected-piece geometry with collisions allowed; piece tasks enable their checks.
     planning_scene::PlanningScenePtr

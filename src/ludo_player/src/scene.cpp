@@ -22,13 +22,13 @@ namespace ludo_player
 {
 namespace
 {
-constexpr double CEILING_HEIGHT_M = 0.4255;
-constexpr double CEILING_SIZE_M = 1.0;
-constexpr double CEILING_THICKNESS_M = 0.2;
+constexpr double CEILING_HEIGHT = 0.4255;
+constexpr double CEILING_SIZE = 1.0;
+constexpr double CEILING_THICKNESS = 0.2;
 // The board is on -Y after rotating the mounted robot base by 180 degrees.
-constexpr double CEILING_MAX_Y_M = -0.01425;
-constexpr double PIECE_TRANSFER_XY_PADDING_M = 0.05;
-constexpr double PIECE_COLLISION_EXTRA_HEIGHT_M = 0.005;
+constexpr double CEILING_MAX_Y = -0.01425;
+constexpr double PIECE_TRANSFER_XY_PADDING = 0.05;
+constexpr double PIECE_COLLISION_EXTRA_HEIGHT = 0.005;
 
 void configure_environment_collisions(collision_detection::AllowedCollisionMatrix& collision_matrix)
 {
@@ -52,12 +52,12 @@ moveit_msgs::msg::CollisionObject ceiling_object()
     ceiling.id = "ludo_ceiling";
     ceiling.header.frame_id = "world";
     ceiling.operation = ceiling.ADD;
-    ceiling.pose.position.y = CEILING_MAX_Y_M - CEILING_SIZE_M / 2;
-    ceiling.pose.position.z = CEILING_HEIGHT_M + CEILING_THICKNESS_M / 2;
+    ceiling.pose.position.y = CEILING_MAX_Y - CEILING_SIZE / 2;
+    ceiling.pose.position.z = CEILING_HEIGHT + CEILING_THICKNESS / 2;
     ceiling.pose.orientation.w = 1.0;
     ceiling.primitives.resize(1);
     ceiling.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
-    ceiling.primitives[0].dimensions = {CEILING_SIZE_M, CEILING_SIZE_M, CEILING_THICKNESS_M};
+    ceiling.primitives[0].dimensions = {CEILING_SIZE, CEILING_SIZE, CEILING_THICKNESS};
     return ceiling;
 }
 
@@ -66,9 +66,9 @@ bool is_piece(const std::string& collision_object_id)
     return collision_object_id.compare(0, 11, "ludo_piece_") == 0;
 }
 
-bool set_piece_radius(moveit_msgs::msg::CollisionObject& piece, double radius_m)
+bool set_piece_radius(moveit_msgs::msg::CollisionObject& piece, double radius)
 {
-    if (!std::isfinite(radius_m) || radius_m < 0.0)
+    if (!std::isfinite(radius) || radius < 0.0)
         throw std::invalid_argument("Piece collision radius must be nonnegative and finite.");
     bool radius_changed = false;
     if (is_piece(piece.id))
@@ -80,9 +80,9 @@ bool set_piece_radius(moveit_msgs::msg::CollisionObject& piece, double radius_m)
                 const auto radius_index = shape_msgs::msg::SolidPrimitive::CYLINDER_RADIUS;
                 if (primitive.dimensions.size() <= radius_index)
                     throw std::invalid_argument("Piece collision cylinder has no radius.");
-                if (primitive.dimensions[radius_index] != radius_m)
+                if (primitive.dimensions[radius_index] != radius)
                 {
-                    primitive.dimensions[radius_index] = radius_m;
+                    primitive.dimensions[radius_index] = radius;
                     radius_changed = true;
                 }
             }
@@ -109,12 +109,12 @@ std_msgs::msg::ColorRGBA piece_color(const std::string& piece_color_name)
 
 void validate_piece_pose(const geometry_msgs::msg::Pose& pose)
 {
-    const auto& piece_position_m = pose.position;
+    const auto& piece_position = pose.position;
     const auto& piece_orientation = pose.orientation;
     const Eigen::Quaterniond piece_rotation(piece_orientation.w, piece_orientation.x, piece_orientation.y,
                                             piece_orientation.z);
-    if (!std::isfinite(piece_position_m.x) || !std::isfinite(piece_position_m.y) ||
-        !std::isfinite(piece_position_m.z) || !piece_rotation.coeffs().allFinite() ||
+    if (!std::isfinite(piece_position.x) || !std::isfinite(piece_position.y) ||
+        !std::isfinite(piece_position.z) || !piece_rotation.coeffs().allFinite() ||
         std::abs(piece_rotation.norm() - 1.0) > 1e-6)
         throw std::invalid_argument("Piece pose needs a finite position and a unit quaternion.");
 }
@@ -128,11 +128,11 @@ moveit_msgs::msg::CollisionObject piece_object(std::size_t piece_index, const ge
     piece_collision_object.pose = piece_pose;
     piece_collision_object.primitives.resize(1);
     piece_collision_object.primitives[0].type = shape_msgs::msg::SolidPrimitive::CYLINDER;
-    piece_collision_object.primitives[0].dimensions = {PIECE_HEIGHT_M + PIECE_COLLISION_EXTRA_HEIGHT_M, 0.0};
-    set_piece_radius(piece_collision_object, PIECE_COLLISION_RADIUS_M);
+    piece_collision_object.primitives[0].dimensions = {PIECE_HEIGHT + PIECE_COLLISION_EXTRA_HEIGHT, 0.0};
+    set_piece_radius(piece_collision_object, PIECE_COLLISION_RADIUS);
     // Extend only the top, retaining the physical piece frame and base for grasping.
     piece_collision_object.primitive_poses.resize(1);
-    piece_collision_object.primitive_poses[0].position.z = PIECE_COLLISION_EXTRA_HEIGHT_M / 2;
+    piece_collision_object.primitive_poses[0].position.z = PIECE_COLLISION_EXTRA_HEIGHT / 2;
     piece_collision_object.primitive_poses[0].orientation.w = 1.0;
     return piece_collision_object;
 }
@@ -160,9 +160,9 @@ detected_piece_update(const std::vector<msg::DetectedPiece>& piece_snapshots,
     for (std::size_t index = 0; index < piece_snapshots.size(); ++index)
     {
         const auto& detection = piece_snapshots[index];
-        const auto& piece_base_position_m = detection.base.point;
-        if (detection.base.header.frame_id != "world" || !std::isfinite(piece_base_position_m.x) ||
-            !std::isfinite(piece_base_position_m.y) || !std::isfinite(piece_base_position_m.z))
+        const auto& piece_base_position = detection.board_contact_position.point;
+        if (detection.board_contact_position.header.frame_id != "world" || !std::isfinite(piece_base_position.x) ||
+            !std::isfinite(piece_base_position.y) || !std::isfinite(piece_base_position.z))
             throw std::invalid_argument("Detected pieces need finite world base positions.");
         validate_piece_pose(observed_piece_poses[index]);
         auto piece_collision_object = piece_object(index, observed_piece_poses[index]);
@@ -179,30 +179,30 @@ std::array<geometry_msgs::msg::Point, 4> circle_corners(const YAML::Node& circle
                                                         const std::string& circle_name)
 {
     const auto corner_coordinates = circle_configuration["corners"];
-    const double circle_height_m = circle_configuration["z"].as<double>();
-    if (!std::isfinite(circle_height_m))
+    const double circle_height = circle_configuration["z"].as<double>();
+    if (!std::isfinite(circle_height))
         throw std::invalid_argument(circle_name + " needs a finite Z height in metres.");
     if (!corner_coordinates.IsSequence() || corner_coordinates.size() != 4)
         throw std::invalid_argument("Draw all four " + circle_name + " corners in bowl.yaml before moving the robot.");
-    std::array<geometry_msgs::msg::Point, 4> corner_positions_m;
-    for (std::size_t index = 0; index < corner_positions_m.size(); ++index)
+    std::array<geometry_msgs::msg::Point, 4> corner_positions;
+    for (std::size_t index = 0; index < corner_positions.size(); ++index)
     {
         const auto corner_coordinate_pair = corner_coordinates[index];
         if (!corner_coordinate_pair.IsSequence() || corner_coordinate_pair.size() != 2)
             throw std::invalid_argument(circle_name + " needs robot XY corners in metres.");
-        auto& corner_position_m = corner_positions_m[index];
-        corner_position_m.x = corner_coordinate_pair[0].as<double>();
-        corner_position_m.y = corner_coordinate_pair[1].as<double>();
-        corner_position_m.z = circle_height_m;
-        if (!std::isfinite(corner_position_m.x) || !std::isfinite(corner_position_m.y))
+        auto& corner_position = corner_positions[index];
+        corner_position.x = corner_coordinate_pair[0].as<double>();
+        corner_position.y = corner_coordinate_pair[1].as<double>();
+        corner_position.z = circle_height;
+        if (!std::isfinite(corner_position.x) || !std::isfinite(corner_position.y))
             throw std::invalid_argument(circle_name + " corners must contain finite XY coordinates.");
     }
-    return corner_positions_m;
+    return corner_positions;
 }
 }  // namespace
 
-moveit_msgs::msg::Constraints make_piece_transfer_constraints(const Eigen::Vector3d& pickup_grasp_position_m,
-                                                             const Eigen::Vector3d& destination_grasp_position_m)
+moveit_msgs::msg::Constraints make_piece_transfer_constraints(const Eigen::Vector3d& pickup_grasp_position,
+                                                             const Eigen::Vector3d& destination_grasp_position)
 {
     moveit_msgs::msg::Constraints transfer_constraints;
     transfer_constraints.name = "piece_transfer_workspace";
@@ -220,32 +220,32 @@ moveit_msgs::msg::Constraints make_piece_transfer_constraints(const Eigen::Vecto
     workspace_region.primitives.resize(1);
     workspace_region.primitives.front().type = shape_msgs::msg::SolidPrimitive::BOX;
     workspace_region.primitives.front().dimensions = {
-        std::abs(destination_grasp_position_m.x() - pickup_grasp_position_m.x()) + 2 * PIECE_TRANSFER_XY_PADDING_M,
-        std::abs(destination_grasp_position_m.y() - pickup_grasp_position_m.y()) + 2 * PIECE_TRANSFER_XY_PADDING_M,
-        CEILING_HEIGHT_M};
+        std::abs(destination_grasp_position.x() - pickup_grasp_position.x()) + 2 * PIECE_TRANSFER_XY_PADDING,
+        std::abs(destination_grasp_position.y() - pickup_grasp_position.y()) + 2 * PIECE_TRANSFER_XY_PADDING,
+        CEILING_HEIGHT};
     workspace_region.primitive_poses.resize(1);
     auto& workspace_pose = workspace_region.primitive_poses.front();
-    workspace_pose.position.x = (pickup_grasp_position_m.x() + destination_grasp_position_m.x()) / 2;
-    workspace_pose.position.y = (pickup_grasp_position_m.y() + destination_grasp_position_m.y()) / 2;
-    workspace_pose.position.z = CEILING_HEIGHT_M / 2;
+    workspace_pose.position.x = (pickup_grasp_position.x() + destination_grasp_position.x()) / 2;
+    workspace_pose.position.y = (pickup_grasp_position.y() + destination_grasp_position.y()) / 2;
+    workspace_pose.position.z = CEILING_HEIGHT / 2;
     workspace_pose.orientation.w = 1.0;
     return transfer_constraints;
 }
 
-void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, double radius_m)
+void set_piece_collision_radius(planning_scene::PlanningScene& planning_scene, double radius)
 {
     std::vector<moveit_msgs::msg::CollisionObject> world_pieces;
     planning_scene.getCollisionObjectMsgs(world_pieces);
     for (auto& piece : world_pieces)
     {
-        if (set_piece_radius(piece, radius_m) && !planning_scene.processCollisionObjectMsg(piece))
+        if (set_piece_radius(piece, radius) && !planning_scene.processCollisionObjectMsg(piece))
             throw std::runtime_error("Could not resize world piece collision geometry: " + piece.id);
     }
     std::vector<moveit_msgs::msg::AttachedCollisionObject> attached_pieces;
     planning_scene.getAttachedCollisionObjectMsgs(attached_pieces);
     for (auto& attached_piece : attached_pieces)
     {
-        if (set_piece_radius(attached_piece.object, radius_m) &&
+        if (set_piece_radius(attached_piece.object, radius) &&
             !planning_scene.processAttachedCollisionObjectMsg(attached_piece))
             throw std::runtime_error("Could not resize attached piece collision geometry: " + attached_piece.object.id);
     }
@@ -332,14 +332,14 @@ void Scene::update_bowl()
     try
     {
         const auto circle_configuration = YAML::LoadFile(bowl_yaml_path_)["circles"];
-        const auto rim_corner_positions_m = circle_corners(circle_configuration["bowl_tip"], "bowl_tip");
+        const auto rim_corner_positions = circle_corners(circle_configuration["bowl_tip"], "bowl_tip");
         const auto bowl_geometry_yaml = YAML::Dump(circle_configuration["bowl_tip"]);
         const auto existing_bowl_objects = planning_scene_interface_.getObjects({"ludo_bowl", TALL_BOWL_EXTENSION_ID});
         if (bowl_geometry_yaml == cached_bowl_geometry_yaml_ && existing_bowl_objects.size() == 2)
             return;
-        const auto bowl_collision_object = make_bowl_collision(rim_corner_positions_m);
+        const auto bowl_collision_object = make_bowl_collision(rim_corner_positions);
         const auto tall_extension_collision_object =
-            make_tall_bowl_extension_collision(rim_corner_positions_m, DICE_RELEASE_CORNERS);
+            make_tall_bowl_extension_collision(rim_corner_positions, DICE_RELEASE_CORNERS);
         moveit_msgs::msg::ObjectColor tall_extension_color;
         tall_extension_color.id = TALL_BOWL_EXTENSION_ID;
         tall_extension_color.color.r = 1.0;
@@ -353,7 +353,7 @@ void Scene::update_bowl()
         publish_transfer_constraint_marker();
         RCLCPP_INFO(node_->get_logger(),
                     "Loaded vertical bowl walls from bowl_tip in %s: %.1f mm outward, %.1f mm inward.",
-                    bowl_yaml_path_.c_str(), BOWL_OUTWARD_THICKNESS_M * 1000, BOWL_INWARD_THICKNESS_M * 1000);
+                    bowl_yaml_path_.c_str(), BOWL_OUTWARD_THICKNESS * 1000, BOWL_INWARD_THICKNESS * 1000);
     }
     catch (const YAML::Exception& error)
     {
@@ -411,34 +411,34 @@ planning_scene::PlanningScenePtr Scene::environment_scene(const moveit::core::Ro
 }
 
 planning_scene::PlanningScenePtr Scene::dice_scene(const moveit::core::RobotModelConstPtr& robot_model,
-                                                   geometry_msgs::msg::Point& release_position_m) const
+                                                   geometry_msgs::msg::Point& release_position) const
 {
     auto dice_planning_scene = environment_scene(robot_model);
     try
     {
         const auto circle_configuration = YAML::LoadFile(bowl_yaml_path_)["circles"];
-        const auto rim_corner_positions_m = circle_corners(circle_configuration["bowl_tip"], "bowl_tip");
-        if (!dice_planning_scene->processCollisionObjectMsg(make_bowl_collision(rim_corner_positions_m)) ||
+        const auto rim_corner_positions = circle_corners(circle_configuration["bowl_tip"], "bowl_tip");
+        if (!dice_planning_scene->processCollisionObjectMsg(make_bowl_collision(rim_corner_positions)) ||
             !dice_planning_scene->processCollisionObjectMsg(
-                make_tall_bowl_extension_collision(rim_corner_positions_m, DICE_RELEASE_CORNERS)))
+                make_tall_bowl_extension_collision(rim_corner_positions, DICE_RELEASE_CORNERS)))
             throw std::runtime_error("Could not construct the dice planning scene.");
-        geometry_msgs::msg::Point rim_center_m;
-        for (const auto& point : rim_corner_positions_m)
+        geometry_msgs::msg::Point rim_center;
+        for (const auto& point : rim_corner_positions)
         {
-            rim_center_m.x += point.x / rim_corner_positions_m.size();
-            rim_center_m.y += point.y / rim_corner_positions_m.size();
+            rim_center.x += point.x / rim_corner_positions.size();
+            rim_center.y += point.y / rim_corner_positions.size();
         }
-        const auto& first_release_corner_m = rim_corner_positions_m[DICE_RELEASE_CORNERS[0]];
-        const auto& second_release_corner_m = rim_corner_positions_m[DICE_RELEASE_CORNERS[1]];
-        auto dice_release_position_m = first_release_corner_m;
+        const auto& first_release_corner = rim_corner_positions[DICE_RELEASE_CORNERS[0]];
+        const auto& second_release_corner = rim_corner_positions[DICE_RELEASE_CORNERS[1]];
+        auto dice_release_position = first_release_corner;
         // Every edge midpoint is on the inscribed curve; scale it toward the centre.
-        dice_release_position_m.x =
-            rim_center_m.x +
-            DICE_RELEASE_CURVE_SCALE * ((first_release_corner_m.x + second_release_corner_m.x) / 2 - rim_center_m.x);
-        dice_release_position_m.y =
-            rim_center_m.y +
-            DICE_RELEASE_CURVE_SCALE * ((first_release_corner_m.y + second_release_corner_m.y) / 2 - rim_center_m.y);
-        release_position_m = dice_release_position_m;
+        dice_release_position.x =
+            rim_center.x +
+            DICE_RELEASE_CURVE_SCALE * ((first_release_corner.x + second_release_corner.x) / 2 - rim_center.x);
+        dice_release_position.y =
+            rim_center.y +
+            DICE_RELEASE_CURVE_SCALE * ((first_release_corner.y + second_release_corner.y) / 2 - rim_center.y);
+        release_position = dice_release_position;
     }
     catch (const YAML::Exception& error)
     {
@@ -449,8 +449,8 @@ planning_scene::PlanningScenePtr Scene::dice_scene(const moveit::core::RobotMode
 
 void Scene::require_dice_geometry(const planning_scene::PlanningScene& planned_scene) const
 {
-    geometry_msgs::msg::Point current_release_position_m;
-    const auto current_dice_scene = dice_scene(planned_scene.getRobotModel(), current_release_position_m);
+    geometry_msgs::msg::Point current_release_position;
+    const auto current_dice_scene = dice_scene(planned_scene.getRobotModel(), current_release_position);
     std::vector<moveit_msgs::msg::CollisionObject> current_collision_objects, planned_collision_objects;
     current_dice_scene->getCollisionObjectMsgs(current_collision_objects);
     planned_scene.getCollisionObjectMsgs(planned_collision_objects);
@@ -601,12 +601,12 @@ void Scene::restore_collisions()
                 piece.operation = piece.REMOVE;
                 collision_restore_scene_diff.world.collision_objects.push_back(std::move(piece));
             }
-            else if (set_piece_radius(piece, PIECE_COLLISION_RADIUS_M))
+            else if (set_piece_radius(piece, PIECE_COLLISION_RADIUS))
                 collision_restore_scene_diff.world.collision_objects.push_back(std::move(piece));
         }
         for (auto& [object_id, attached_piece] : planning_scene_interface_.getAttachedObjects())
         {
-            if (set_piece_radius(attached_piece.object, PIECE_COLLISION_RADIUS_M))
+            if (set_piece_radius(attached_piece.object, PIECE_COLLISION_RADIUS))
                 collision_restore_scene_diff.robot_state.attached_collision_objects.push_back(std::move(attached_piece));
         }
         if (!planning_scene_interface_.applyPlanningScene(collision_restore_scene_diff))

@@ -267,38 +267,38 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
     def move_robot_to(self, position, *, piece=None):
         gripper_tilt_degrees = self.tilt_degrees_for_position(position)
         if gripper_tilt_degrees is not None:
-            pickup_position_m = numpy.asarray(position, dtype=float).copy()
-            pickup_position_m[2] += camera.board_window.PICKUP_HEIGHT
-            lifted_position_m = pickup_position_m.copy()
-            lifted_position_m[2] += camera.board_window.LIFT_HEIGHT
+            pickup_position = numpy.asarray(position, dtype=float).copy()
+            pickup_position[2] += camera.board_window.PICKUP_HEIGHT
+            lifted_position = pickup_position.copy()
+            lifted_position[2] += camera.board_window.LIFT_HEIGHT
             try:
                 lifted_tilt_degrees = self.sender.choose_tilt_degrees(
-                    [(lifted_position_m, camera.board_window.TILT_TABLE_HEIGHTS[1])],
+                    [(lifted_position, camera.board_window.TILT_TABLE_HEIGHTS[1])],
                     preferred_tilt_degrees=gripper_tilt_degrees)
                 pieces = self.piece_snapshot(piece) if piece is not None else ()
             except ValueError as error:
                 self.statusBar().showMessage(f"Cannot move robot: {error}.")
             else:  # Nominal coordinates are ready; C++ will apply execution calibration.
-                field_distances_m = numpy.linalg.norm(
-                    camera.board_window.FIELD_POSITIONS[:, :2] - pickup_position_m[:2], axis=1)
-                nearest_field_index = int(numpy.argmin(field_distances_m))
+                field_distances = numpy.linalg.norm(
+                    camera.board_window.FIELD_POSITIONS[:, :2] - pickup_position[:2], axis=1)
+                nearest_field_index = int(numpy.argmin(field_distances))
                 self.sender.calibration_group = "board"
                 self.sender.calibration_field_index = (
-                    nearest_field_index if field_distances_m[nearest_field_index] <= OFFSET_MATCH_DISTANCE else -1)
+                    nearest_field_index if field_distances[nearest_field_index] <= OFFSET_MATCH_DISTANCE else -1)
                 if self.sender.calibration_field_index >= 0:
                     self.sender.calibration_sample_id = next(
                         (record["sample_id"] for record in self.saved_offsets
                          if record["field_index"] == self.sender.calibration_field_index), "")
                 else:  # Arbitrary coordinates only reuse an anchor within the matching distance.
                     nearby_samples = [record for record in self.saved_offsets
-                                      if numpy.linalg.norm(numpy.asarray(record["position"][:2]) - pickup_position_m[:2])
+                                      if numpy.linalg.norm(numpy.asarray(record["position"][:2]) - pickup_position[:2])
                                       <= OFFSET_MATCH_DISTANCE]
                     self.sender.calibration_sample_id = min(
                         nearby_samples, key=lambda record: numpy.linalg.norm(
-                            numpy.asarray(record["position"][:2]) - pickup_position_m[:2]))[
+                            numpy.asarray(record["position"][:2]) - pickup_position[:2]))[
                                 "sample_id"] if nearby_samples else ""
                 message = self.sender.plan(
-                    pickup_position_m, lifted_position_m, pickup_tilt_degrees=gripper_tilt_degrees,
+                    pickup_position, lifted_position, pickup_tilt_degrees=gripper_tilt_degrees,
                     lifted_tilt_degrees=lifted_tilt_degrees, move_to_pickup_only=True, pieces=pieces)
                 self.statusBar().showMessage(message)
                 self.offset_controls.update_offsets()
@@ -333,9 +333,9 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             marker = self.image.marker_at(image_position)
             delete = menu.addAction("delete marker") if marker is not None else None
             if delete is not None:
-                marker_contact_position_m = numpy.asarray(marker.record["position"], dtype=float).copy()
-                marker_contact_position_m[2] -= camera.board_window.PICKUP_HEIGHT
-                add_move_action("move to marker", lambda: self.move_robot_to(marker_contact_position_m), True)
+                marker_contact_position = numpy.asarray(marker.record["position"], dtype=float).copy()
+                marker_contact_position[2] -= camera.board_window.PICKUP_HEIGHT
+                add_move_action("move to marker", lambda: self.move_robot_to(marker_contact_position), True)
                 menu.addSeparator()
             projection = self.board_observation.projection
             field = self.image.field_at(image_position)
@@ -380,9 +380,9 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         self.offset_controls.update_offsets()
 
     def draw_robot_overlay(self, preview, projection):
-        radius = self.sender.zero_tilt_radius_m_by_height.get(camera.board_window.TILT_TABLE_HEIGHTS[0])
+        radius = self.sender.zero_tilt_radius_by_height.get(camera.board_window.TILT_TABLE_HEIGHTS[0])
         if radius is not None:
-            draw_tilt_circle(preview, projection, self.sender.tilt_range_tables.shoulder, radius)
+            draw_tilt_circle(preview, projection, self.sender.tilt_range_tables.shoulder_position, radius)
 
     def closeEvent(self, event):
         self.finish_color_pick()

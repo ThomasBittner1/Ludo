@@ -8,15 +8,15 @@ namespace ludo_player
 {
 namespace
 {
-constexpr double FLOOR_CLEARANCE_M = 0.0001; // 0.1 mm numerical clearance.
-constexpr double FLOOR_DEPTH_M = 0.05;
-constexpr double FLOOR_SIDE_EXTENSION_M = 0.30; // Extra metres beyond each footprint edge.
+constexpr double FLOOR_CLEARANCE = 0.0001; // 0.1 mm numerical clearance.
+constexpr double FLOOR_DEPTH = 0.05;
+constexpr double FLOOR_SIDE_EXTENSION = 0.30; // Extra metres beyond each footprint edge.
 
 double cylinder_extent(const Eigen::Isometry3d& piece_transform, const Eigen::Vector3d& projection_direction)
 {
     const double axis_alignment_cosine = projection_direction.dot(piece_transform.linear().col(2));
-    return PIECE_CENTER_HEIGHT_M * std::abs(axis_alignment_cosine) +
-           PIECE_COLLISION_RADIUS_M * std::sqrt(std::max(0.0, 1.0 - axis_alignment_cosine * axis_alignment_cosine));
+    return PIECE_CENTER_HEIGHT * std::abs(axis_alignment_cosine) +
+           PIECE_COLLISION_RADIUS * std::sqrt(std::max(0.0, 1.0 - axis_alignment_cosine * axis_alignment_cosine));
 }
 }  // namespace
 
@@ -24,42 +24,42 @@ moveit_msgs::msg::CollisionObject make_transfer_floor(const Eigen::Isometry3d& s
                                                       const Eigen::Isometry3d& destination_piece_transform)
 {
     // Aim directly between the calibrated base centers.
-    const Eigen::Vector3d start_base_position_m =
-        start_piece_transform * Eigen::Vector3d(0.0, 0.0, -PIECE_CENTER_HEIGHT_M);
-    const Eigen::Vector3d destination_base_position_m =
-        destination_piece_transform * Eigen::Vector3d(0.0, 0.0, -PIECE_CENTER_HEIGHT_M);
+    const Eigen::Vector3d start_base_position =
+        start_piece_transform * Eigen::Vector3d(0.0, 0.0, -PIECE_CENTER_HEIGHT);
+    const Eigen::Vector3d destination_base_position =
+        destination_piece_transform * Eigen::Vector3d(0.0, 0.0, -PIECE_CENTER_HEIGHT);
 
-    Eigen::Vector3d forward_direction = destination_base_position_m - start_base_position_m;
+    Eigen::Vector3d forward_direction = destination_base_position - start_base_position;
     // Coincident or vertically aligned bases have no preferred horizontal heading.
     if (forward_direction.head<2>().norm() < 1e-6)
         forward_direction = Eigen::Vector3d::UnitX();
     forward_direction.normalize();
     const Eigen::Vector3d lateral_direction = Eigen::Vector3d::UnitZ().cross(forward_direction).normalized();
     const Eigen::Vector3d up_direction = forward_direction.cross(lateral_direction);
-    const Eigen::Vector3d base_midpoint_m = (start_base_position_m + destination_base_position_m) / 2;
+    const Eigen::Vector3d base_midpoint = (start_base_position + destination_base_position) / 2;
 
-    double floor_side_length_m = 1.5 * (destination_base_position_m - start_base_position_m).norm();
-    double floor_lowering_m = 0.0;
+    double floor_side_length = 1.5 * (destination_base_position - start_base_position).norm();
+    double floor_lowering = 0.0;
     for (const auto* endpoint_piece_transform : {&start_piece_transform, &destination_piece_transform})
     {
         // Keep the slab clear of both complete endpoint cylinders, including tilt.
-        floor_lowering_m =
-            std::max(floor_lowering_m, up_direction.dot(base_midpoint_m - endpoint_piece_transform->translation()) +
+        floor_lowering =
+            std::max(floor_lowering, up_direction.dot(base_midpoint - endpoint_piece_transform->translation()) +
                                           cylinder_extent(*endpoint_piece_transform, up_direction));
         for (const auto& direction : {forward_direction, lateral_direction})
-            floor_side_length_m =
-                std::max(floor_side_length_m,
-                         2 * (std::abs(direction.dot(endpoint_piece_transform->translation() - base_midpoint_m)) +
-                              cylinder_extent(*endpoint_piece_transform, direction) + FLOOR_CLEARANCE_M));
+            floor_side_length =
+                std::max(floor_side_length,
+                         2 * (std::abs(direction.dot(endpoint_piece_transform->translation() - base_midpoint)) +
+                              cylinder_extent(*endpoint_piece_transform, direction) + FLOOR_CLEARANCE));
     }
-    floor_side_length_m += 2 * FLOOR_SIDE_EXTENSION_M;
+    floor_side_length += 2 * FLOOR_SIDE_EXTENSION;
 
     Eigen::Isometry3d floor_transform = Eigen::Isometry3d::Identity();
     floor_transform.linear().col(0) = forward_direction;
     floor_transform.linear().col(1) = lateral_direction;
     floor_transform.linear().col(2) = up_direction;
     floor_transform.translation() =
-        base_midpoint_m - up_direction * (floor_lowering_m + FLOOR_CLEARANCE_M + FLOOR_DEPTH_M / 2);
+        base_midpoint - up_direction * (floor_lowering + FLOOR_CLEARANCE + FLOOR_DEPTH / 2);
     const Eigen::Quaterniond floor_orientation(floor_transform.rotation());
 
     moveit_msgs::msg::CollisionObject floor_collision_object;
@@ -75,7 +75,7 @@ moveit_msgs::msg::CollisionObject make_transfer_floor(const Eigen::Isometry3d& s
     floor_collision_object.pose.orientation.w = floor_orientation.w();
     floor_collision_object.primitives.resize(1);
     floor_collision_object.primitives[0].type = shape_msgs::msg::SolidPrimitive::BOX;
-    floor_collision_object.primitives[0].dimensions = {floor_side_length_m, floor_side_length_m, FLOOR_DEPTH_M};
+    floor_collision_object.primitives[0].dimensions = {floor_side_length, floor_side_length, FLOOR_DEPTH};
     return floor_collision_object;
 }
 }  // namespace ludo_player

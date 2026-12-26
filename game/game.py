@@ -478,9 +478,9 @@ class GameWindow(camera.board_window.BoardWindow):
                     observed_fields_by_color = {color: [] for color in self.piece_fields_by_color}
                     if pieces:
                         observed_piece_positions_xy = numpy.asarray([piece.board_position[:2] for piece in pieces])
-                        field_distances_m = numpy.linalg.norm(
+                        field_distances = numpy.linalg.norm(
                             observed_piece_positions_xy[:, None, :] - camera.board_window.FIELD_POSITIONS[None, :, :2], axis=2)
-                        piece_indices, assigned_field_indices = scipy.optimize.linear_sum_assignment(field_distances_m)
+                        piece_indices, assigned_field_indices = scipy.optimize.linear_sum_assignment(field_distances)
                         for piece_index, field_index in zip(piece_indices, assigned_field_indices):
                             observed_fields_by_color[pieces[piece_index].color].append(int(field_index))
                     for color, field_indices in observed_fields_by_color.items():
@@ -578,9 +578,9 @@ class GameWindow(camera.board_window.BoardWindow):
                     observed_positions_xy = numpy.asarray(
                         [observed_pieces[color, index].board_position[:2] for index in piece_indices])
                     target_positions_xy = camera.board_window.FIELD_POSITIONS[free_home_fields, :2]
-                    distances_m = numpy.linalg.norm(
+                    distances = numpy.linalg.norm(
                         observed_positions_xy[:, None, :] - target_positions_xy[None, :, :], axis=2)
-                    assigned_piece_indices, assigned_target_indices = scipy.optimize.linear_sum_assignment(distances_m)
+                    assigned_piece_indices, assigned_target_indices = scipy.optimize.linear_sum_assignment(distances)
                     for piece_index, target_index in zip(assigned_piece_indices, assigned_target_indices):
                         target = (color, piece_indices[piece_index], free_home_fields[target_index])
                         home_targets.append(target)
@@ -751,9 +751,9 @@ class GameWindow(camera.board_window.BoardWindow):
                 if self.fresh_dice_frame():
                     dice_window = self.dice_window
                     dice_center_px = dice_window.dice_detector.center
-                    dice_position_m = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
-                    if has_value(dice_position_m):
-                        self.game_planning.request_dice_plan(dice_position_m, planned_in_advance=True, player=player)
+                    dice_position = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
+                    if has_value(dice_position):
+                        self.game_planning.request_dice_plan(dice_position, planned_in_advance=True, player=player)
                         dice_plan_requested = True
             except Exception as error:
                 self.game_planning.dice_roll_plan = {
@@ -794,9 +794,9 @@ class GameWindow(camera.board_window.BoardWindow):
                 if self.fresh_dice_frame():
                     dice_window = self.dice_window
                     dice_center_px = dice_window.dice_detector.center
-                    dice_position_m = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
-                    if has_value(dice_position_m):
-                        plan_response = self.game_planning.get_dice_roll_plan(dice_position_m, player=self.current_player)
+                    dice_position = None if has_no_value(dice_center_px) else dice_window.dice_position(dice_center_px)
+                    if has_value(dice_position):
+                        plan_response = self.game_planning.get_dice_roll_plan(dice_position, player=self.current_player)
                         if has_value(plan_response):
                             operation_result_counter = self.sender.operation_result_counter
                             message = self.sender.execute_dice_plan(plan_response.plan_id)
@@ -1046,7 +1046,7 @@ class GameWindow(camera.board_window.BoardWindow):
                 result = self.sender.last_operation_result
                 if has_no_value(result):
                     raise RuntimeError("No piece-move result received.")
-                completed_move_count = result.completed_moves
+                completed_move_count = result.completed_move_count
                 if not 0 <= completed_move_count <= len(self.selected_game_moves):
                     raise RuntimeError("The robot returned an invalid completed-move count.")
                 # These are board-field tuples, not ROS messages or world positions.
@@ -1346,21 +1346,21 @@ class GameWindow(camera.board_window.BoardWindow):
             result = self.sender.last_operation_result
             if has_no_value(result) or has_no_value(result.success):
                 raise RuntimeError(result.message if has_value(result) else "No piece execution result; check the robot.")
-            if not 0 <= result.completed_moves <= len(piece_batch.piece_targets):
+            if not 0 <= result.completed_move_count <= len(piece_batch.piece_targets):
                 raise RuntimeError("The robot returned an invalid completed-move count.")
-            for color, index, destination in piece_batch.piece_targets[:result.completed_moves]:
+            for color, index, destination in piece_batch.piece_targets[:result.completed_move_count]:
                 self.piece_fields_by_color[color][index] = destination
                 completed_target = self.pending_piece_targets.pop(0)
                 # The fresh observation removes completed repairs and retains ineffective ones.
                 self.pending_piece_targets.append(completed_target)
             operation_description = "Reset" if self.state is State.resetting_game else "Piece correction"
-            if result.completed_moves:
+            if result.completed_move_count:
                 self.record_completion_event(
-                    "piece_move_completed", result, piece_count=result.completed_moves,
+                    "piece_move_completed", result, piece_count=result.completed_move_count,
                     description=operation_description + ": " + "; ".join(
                         f"{color.capitalize()} #{index + 1} to field {destination}"
-                        for color, index, destination in piece_batch.piece_targets[:result.completed_moves]))
-            if result.success is not True or result.completed_moves != len(piece_batch.piece_targets):
+                        for color, index, destination in piece_batch.piece_targets[:result.completed_move_count]))
+            if result.success is not True or result.completed_move_count != len(piece_batch.piece_targets):
                 raise RuntimeError(f"{operation_description} execution stopped; check the robot. " + result.message)
             piece_batch.execution_result = result
             self.awaiting_piece_move_result = False

@@ -35,7 +35,7 @@ MotionSafety::MotionSafety(const rclcpp::Node::SharedPtr& node) : node_(node)
     feedback_timeout_seconds_ = positive_parameter_value(node_, "motion_safety.feedback_timeout_seconds", 0.25);
     overcurrent_duration_seconds_ = positive_parameter_value(node_, "motion_safety.overcurrent_duration_seconds", 0.15);
     arm_reset_velocity_radians_per_second_ = positive_parameter_value(node_, "motion_safety.reset_velocity_radians_per_second", 0.02);
-    gripper_reset_velocity_m_per_second_ = positive_parameter_value(node_, "motion_safety.reset_gripper_velocity_m_per_second", 0.001);
+    gripper_reset_velocity_ = positive_parameter_value(node_, "motion_safety.reset_gripper_velocity", 0.001);
     if (!node_->has_parameter("motion_safety.current_limits_ma"))
         node_->declare_parameter("motion_safety.current_limits_ma", std::vector<double>{1000, 1000, 1000, 1000, 530});
     const auto limits = node_->get_parameter("motion_safety.current_limits_ma").as_double_array();
@@ -500,7 +500,7 @@ void MotionSafety::reset_stop(std_srvs::srv::Trigger::Response& response)
     response.success = false;
     bool settled = position_feedback_is_fresh() && configured_currents_are_normal();
     for (std::size_t index = 0; index < joint_feedback_.size(); ++index)
-        settled = settled && std::abs(joint_feedback_[index].joint_velocity) <= (index == 4 ? gripper_reset_velocity_m_per_second_ : arm_reset_velocity_radians_per_second_);
+        settled = settled && std::abs(joint_feedback_[index].joint_velocity) <= (index == 4 ? gripper_reset_velocity_ : arm_reset_velocity_radians_per_second_);
     for (std::size_t index = 0; index < arm_reference_positions_radians_.size(); ++index)
         settled = settled && hold_joint_positions_[index] && std::abs(arm_reference_positions_radians_[index] - *hold_joint_positions_[index]) <= 0.0001;
     if (torque_off_latched_)

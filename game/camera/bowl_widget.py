@@ -61,9 +61,9 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
         bowl_outline = circles.get("bowl_tip")
         if not isinstance(bowl_outline, dict) or "z" not in bowl_outline or "corners" not in bowl_outline:
             raise ValueError("bowl_tip needs a Z height and XY corners.")
-        self.bowl_outline_height_m = float(bowl_outline["z"])
+        self.bowl_outline_height = float(bowl_outline["z"])
         bowl_outline_corners = numpy.asarray(bowl_outline["corners"], dtype=float)
-        if not numpy.isfinite(self.bowl_outline_height_m) or (bowl_outline_corners.size and (
+        if not numpy.isfinite(self.bowl_outline_height) or (bowl_outline_corners.size and (
                 bowl_outline_corners.shape != (4, 2) or not numpy.isfinite(bowl_outline_corners).all())):
             raise ValueError("bowl_tip needs a finite Z height and four finite XY corners.")
         self.bowl_outline_corners = ordered_corners(bowl_outline_corners.tolist()) if bowl_outline_corners.size else []
@@ -79,8 +79,8 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
 
     def project(self, points):
         if points:
-            world_points_m = [[*point, self.bowl_outline_height_m] for point in points]
-            projected_pixels = camera.camera_mapping.project_points(world_points_m, self.robot_to_camera_pose, self.camera_matrix, self.distortion)
+            world_points = [[*point, self.bowl_outline_height] for point in points]
+            projected_pixels = camera.camera_mapping.project_points(world_points, self.robot_to_camera_pose, self.camera_matrix, self.distortion)
             return [] if projected_pixels is None else projected_pixels.tolist()
         else:  # There are no outline points to project.
             return []
@@ -104,7 +104,7 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
             pixel = [max(0.0, min(source_position.x(), self.reference_size[0] - 1.0)),
                      max(0.0, min(source_position.y(), self.reference_size[1] - 1.0))]
             point = camera.camera_mapping.position_on_plane(pixel, self.robot_to_camera_pose, self.camera_matrix,
-                                                    self.distortion, self.bowl_outline_height_m)
+                                                    self.distortion, self.bowl_outline_height)
             return None if point is None else point[:2].tolist()
         else:  # There is no robot-to-camera pose for editing world coordinates.
             return None
@@ -142,7 +142,7 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
                 if len(self.bowl_outline_corners) == 4:
                     self.bowl_outline_corners = ordered_corners(self.bowl_outline_corners)
                 bowl_configuration["circles"] = {
-                    "bowl_tip": {"z": round(self.bowl_outline_height_m, 5),
+                    "bowl_tip": {"z": round(self.bowl_outline_height, 5),
                                  "corners": numpy.round(self.bowl_outline_corners, 5).tolist()
                                  if len(self.bowl_outline_corners) == 4 else []}}
                 helpers.save_yaml(self.path, bowl_configuration)
@@ -227,7 +227,7 @@ class BowlOutlineWidget(camera.preview_dialog.ImagePreview):
                         if len(self.bowl_outline_corners) == 4:
                             self.save_outlines()
                     else:  # The clicked pixel cannot be mapped to the bowl outline plane.
-                        bowl_outline_height_mm = self.bowl_outline_height_m * 1000
+                        bowl_outline_height_mm = self.bowl_outline_height * 1000
                         self.message.emit(f"Cannot map this image point onto bowl_tip at Z = {bowl_outline_height_mm:g} mm.")
                         event.accept()
                         return

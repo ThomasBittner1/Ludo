@@ -39,7 +39,7 @@ constexpr std::array<std::pair<const char*, double>, 5> GRIPPER_POSE_GAPS_MM{{
     {"release_piece", 14.0},
 }};
 
-constexpr double DICE_RELEASE_HEIGHT_OFFSET_M = 0.15;
+constexpr double DICE_RELEASE_HEIGHT_OFFSET = 0.15;
 constexpr double TRANSFER_LIFT_FRACTION = 0.45;
 constexpr int PICKUP_RADIUS_REDUCTION_STEPS = 10;
 constexpr int DIRECT_TRANSFER_RADIUS_REDUCTION_STEPS = 10;
@@ -66,7 +66,7 @@ struct RobotMotion::MotionTask
     std::set<const mtc::Stage*> transfer_workspace_stages;
     moveit_msgs::msg::AllowedCollisionMatrix collision_matrix_to_restore;
     bool move_to_pickup_only = false;
-    std::optional<geometry_msgs::msg::Point> calibration_target_position_m;
+    std::optional<geometry_msgs::msg::Point> calibration_target_position;
     std::string piece_move_description;
     std::vector<const mtc::ContainerBase*> attempted_piece_routes;
 
@@ -105,7 +105,7 @@ struct RobotMotion::MotionTask
     }
 
     void add_gripper_propagator(mtc::ContainerBase& container, const std::string& stage_name,
-                                double gripper_joint_position_m, double speed_scaling)
+                                double gripper_joint_position, double speed_scaling)
     {
         auto planner = std::make_shared<mtc::solvers::JointInterpolationPlanner>();
         planner->setMaxVelocityScalingFactor(speed_scaling);
@@ -113,7 +113,7 @@ struct RobotMotion::MotionTask
         auto gripper_move_propagator = std::make_unique<mtc::stages::MoveTo>(stage_name, planner);
         gripper_move_propagator->setGroup("gripper");
         gripper_move_propagator->setGoal(
-            std::map<std::string, double>{{"gripper_left_joint", gripper_joint_position_m}});
+            std::map<std::string, double>{{"gripper_left_joint", gripper_joint_position}});
         gripper_move_propagator->setTimeout(5.0);
         gripper_move_propagator->restrictDirection(mtc::stages::MoveTo::FORWARD);
         gripper_speed_scaling_by_stage[gripper_move_propagator.get()] = speed_scaling;
@@ -135,20 +135,20 @@ struct RobotMotion::MotionTask
         task.add(std::move(collision_update_stage));
     }
 
-    void add_piece_radius_propagator(mtc::ContainerBase& container, const std::string& stage_name, double radius_m,
+    void add_piece_radius_propagator(mtc::ContainerBase& container, const std::string& stage_name, double radius,
                                      bool report_planning_attempt = false)
     {
         auto radius_update_stage = std::make_unique<mtc::stages::ModifyPlanningScene>(stage_name);
         radius_update_stage->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
         const auto* route = &container;
-        radius_update_stage->setCallback([this, radius_m, report_planning_attempt, route](const auto& scene, const auto&)
+        radius_update_stage->setCallback([this, radius, report_planning_attempt, route](const auto& scene, const auto&)
         {
             if (report_planning_attempt)
             {
                 attempted_piece_routes.push_back(route);
                 RCLCPP_INFO(node->get_logger(), "Planning alternative: %s", route->name().c_str());
             }
-            set_piece_collision_radius(*scene, radius_m);
+            set_piece_collision_radius(*scene, radius);
         });
         container.insert(std::move(radius_update_stage));
     }
@@ -249,21 +249,21 @@ void RobotMotion::initialize_gripper_poses()
     {
         if (!std::isfinite(gap_mm) || gap_mm < 0.0)
             throw std::invalid_argument(std::string(pose_name) + ": gripper gap must be finite and nonnegative.");
-        const double gripper_joint_position_m = (gap_mm - GRIPPER_ZERO_GAP_MM) * GRIPPER_JOINT_METRES_PER_GAP_MM;
-        if (!std::isfinite(gripper_joint_position_m) || gripper_joint_position_m < gripper_joint_bounds.min_position_ ||
-            gripper_joint_position_m > gripper_joint_bounds.max_position_)
+        const double gripper_joint_position = (gap_mm - GRIPPER_ZERO_GAP_MM) * GRIPPER_JOINT_METRES_PER_GAP_MM;
+        if (!std::isfinite(gripper_joint_position) || gripper_joint_position < gripper_joint_bounds.min_position_ ||
+            gripper_joint_position > gripper_joint_bounds.max_position_)
             throw std::invalid_argument(std::string(pose_name) + ": " + std::to_string(gap_mm) +
                                         " mm gap exceeds gripper travel limits.");
-        gripper_joint_position_m_by_pose_name_[pose_name] = gripper_joint_position_m;
+        gripper_joint_position_by_pose_name_[pose_name] = gripper_joint_position;
         RCLCPP_INFO(node_->get_logger(), "Gripper pose %s: %.3f mm gap, joint position %.6f m.", pose_name, gap_mm,
-                    gripper_joint_position_m);
+                    gripper_joint_position);
     }
 }
 
 double RobotMotion::gripper_joint_target(const std::string& pose_name) const
 {
-    const auto gripper_pose_entry = gripper_joint_position_m_by_pose_name_.find(pose_name);
-    if (gripper_pose_entry == gripper_joint_position_m_by_pose_name_.end())
+    const auto gripper_pose_entry = gripper_joint_position_by_pose_name_.find(pose_name);
+    if (gripper_pose_entry == gripper_joint_position_by_pose_name_.end())
         throw std::invalid_argument("Unknown gripper pose: " + pose_name);
     return gripper_pose_entry->second;
 }
@@ -271,18 +271,18 @@ double RobotMotion::gripper_joint_target(const std::string& pose_name) const
 srv::MoveGripper::Response RobotMotion::move_gripper(const srv::MoveGripper::Request& request)
 {
     MotionSafety::MotionScope monitored_motion(motion_safety_, request.motion_safety_generation);
-    move_gripper_to_joint_position(gripper_joint_target(request.pose));
+    move_gripper_to_joint_position(gripper_joint_target(request.gripper_pose_name));
     srv::MoveGripper::Response response;
     response.success = true;
-    response.message = "Gripper reached pose: " + request.pose;
+    response.message = "Gripper reached pose: " + request.gripper_pose_name;
     return response;
 }
 
-void RobotMotion::move_gripper_to_joint_position(double gripper_joint_position_m, bool require_reached_goal)
+void RobotMotion::move_gripper_to_joint_position(double gripper_joint_position, bool require_reached_goal)
 {
     motion_safety_.require_motion_allowed();
     control_msgs::action::GripperCommand::Goal gripper_goal;
-    gripper_goal.command.position = gripper_joint_position_m;
+    gripper_goal.command.position = gripper_joint_position;
     if (!gripper_controller_->action_server_is_ready())
         throw std::runtime_error("Gripper controller is unavailable.");
 
@@ -409,13 +409,13 @@ srv::DiscardPlans::Response RobotMotion::discard_plans(const srv::DiscardPlans::
 
 srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePlan::Request& request)
 {
-    if (request.moves.empty() || request.moves.size() > 4)
+    if (request.piece_moves.empty() || request.piece_moves.size() > 4)
         throw std::invalid_argument("A piece plan must contain one to four moves.");
-    if (request.moves.size() > 1 && std::any_of(request.moves.begin(), request.moves.end(),
+    if (request.piece_moves.size() > 1 && std::any_of(request.piece_moves.begin(), request.piece_moves.end(),
             [](const auto& move) { return move.move_to_pickup_only; }))
         throw std::invalid_argument("A pickup-only calibration move must be requested on its own.");
-    if (!std::isfinite(request.piece_transfer_radius_multiplier) ||
-        request.piece_transfer_radius_multiplier < 0.0 || request.piece_transfer_radius_multiplier > 1.0)
+    if (!std::isfinite(request.initial_pickup_piece_radius_multiplier) ||
+        request.initial_pickup_piece_radius_multiplier < 0.0 || request.initial_pickup_piece_radius_multiplier > 1.0)
         throw std::invalid_argument("The piece collision radius multiplier must be finite and between 0 and 1.");
     const auto& plan_id = request.plan_id;
     if (plan_id.empty())
@@ -428,17 +428,17 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     auto initial_planning_scene = scene_.environment_scene(arm_interface_.getRobotModel());
     set_planning_start(*initial_planning_scene, request.use_home_start_state, "open_dice");
     planning_scene::PlanningSceneConstPtr planning_scene_before_move = initial_planning_scene;
-    for (const auto& move : request.moves)
+    for (const auto& move : request.piece_moves)
     {
         const auto move_label = "move " + std::to_string(motion_tasks.size() + 1) + " of " +
-                                std::to_string(request.moves.size()) +
-                                (move.pieces.empty() ? std::string() : " (" + move.pieces.front().color + " piece)");
+                                std::to_string(request.piece_moves.size()) +
+                                (move.observed_pieces.empty() ? std::string() : " (" + move.observed_pieces.front().color + " piece)");
         std::shared_ptr<MotionTask> piece_motion_task;
         try
         {
             piece_motion_task = prepare_piece_task(move, planning_scene_before_move,
-                                                   request.piece_transfer_radius_multiplier);
-            if (motion_tasks.size() + 1 == request.moves.size() && !move.move_to_pickup_only)
+                                                   request.initial_pickup_piece_radius_multiplier);
+            if (motion_tasks.size() + 1 == request.piece_moves.size() && !move.move_to_pickup_only)
                 piece_motion_task->add_home(nominal_home_joint_radians());
             RCLCPP_INFO(node_->get_logger(), "Planning %s before execution.", move_label.c_str());
             plan_task(piece_motion_task, plan_id);
@@ -471,40 +471,40 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
 std::shared_ptr<RobotMotion::MotionTask>
 RobotMotion::prepare_piece_task(const msg::PieceMove& request,
                                 const planning_scene::PlanningSceneConstPtr& planning_scene_before_move,
-                                double piece_transfer_radius_multiplier)
+                                double initial_pickup_piece_radius_multiplier)
 {
-    if (!request.move_to_pickup_only && request.pieces.empty())
+    if (!request.move_to_pickup_only && request.observed_pieces.empty())
         throw std::invalid_argument("Pickup requires a camera snapshot with the selected piece first.");
     if (!request.move_to_pickup_only && !motor_home_joint_radians_)
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
-    const auto& pickup_position_m = request.pickup_position;
-    const auto& lifted_pickup_position_m = request.lifted_position;
-    const auto& destination_position_m = request.destination_position;
-    const auto& lifted_destination_position_m = request.lifted_destination_position;
-    for (const auto& point : {pickup_position_m, lifted_pickup_position_m})
+    const auto& pickup_position = request.pickup_position;
+    const auto& lifted_pickup_position = request.lifted_pickup_position;
+    const auto& destination_position = request.destination_position;
+    const auto& lifted_destination_position = request.lifted_destination_position;
+    for (const auto& point : {pickup_position, lifted_pickup_position})
         if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
             throw std::invalid_argument("Pickup and lifted positions must contain finite world coordinates.");
-    if (std::hypot(pickup_position_m.x - lifted_pickup_position_m.x, pickup_position_m.y - lifted_pickup_position_m.y) >
+    if (std::hypot(pickup_position.x - lifted_pickup_position.x, pickup_position.y - lifted_pickup_position.y) >
             1e-9 ||
-        lifted_pickup_position_m.z <= pickup_position_m.z)
+        lifted_pickup_position.z <= pickup_position.z)
         throw std::invalid_argument("The lifted position must be vertically above the pickup position.");
     if (!request.move_to_pickup_only)
     {
-        for (const auto& point : {destination_position_m, lifted_destination_position_m})
+        for (const auto& point : {destination_position, lifted_destination_position})
             if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
                 throw std::invalid_argument(
                     "Destination and lifted destination must contain finite world coordinates.");
-        if (std::hypot(destination_position_m.x - lifted_destination_position_m.x,
-                       destination_position_m.y - lifted_destination_position_m.y) > 1e-9 ||
-            lifted_destination_position_m.z <= destination_position_m.z)
+        if (std::hypot(destination_position.x - lifted_destination_position.x,
+                       destination_position.y - lifted_destination_position.y) > 1e-9 ||
+            lifted_destination_position.z <= destination_position.z)
             throw std::invalid_argument("The lifted destination must be vertically above the destination.");
     }
     const auto& planned_start_state = planning_scene_before_move->getCurrentState();
 
     const auto pickup_joint_radians =
-        get_arm_target_radians("Piece pickup", pickup_position_m, request.pickup_tilt_radians);
-    const auto lifted_joint_radians = get_arm_target_radians("Piece above pickup", lifted_pickup_position_m,
-                                                            request.lifted_tilt_radians);
+        get_arm_target_radians("Piece pickup", pickup_position, request.pickup_tilt_radians);
+    const auto lifted_joint_radians = get_arm_target_radians("Piece above pickup", lifted_pickup_position,
+                                                            request.lifted_pickup_tilt_radians);
     auto pickup_transfer_lift_joint_radians = pickup_joint_radians;
     for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
         pickup_transfer_lift_joint_radians[joint_index] +=
@@ -514,10 +514,10 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     ArmJointRadians destination_transfer_lift_joint_radians{};
     if (!request.move_to_pickup_only)
     {
-        release_joint_radians = get_arm_target_radians("Piece placement", destination_position_m,
+        release_joint_radians = get_arm_target_radians("Piece placement", destination_position,
                                                       request.destination_tilt_radians);
         destination_lift_joint_radians =
-            get_arm_target_radians("Piece above placement", lifted_destination_position_m,
+            get_arm_target_radians("Piece above placement", lifted_destination_position,
                                    request.lifted_destination_tilt_radians);
         destination_transfer_lift_joint_radians = release_joint_radians;
         for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
@@ -535,15 +535,15 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     motion->task.setRobotModel(robot_model);
     motion->move_to_pickup_only = request.move_to_pickup_only;
     if (request.move_to_pickup_only)
-        motion->calibration_target_position_m = pickup_position_m;
-    if (request.pieces.empty())
+        motion->calibration_target_position = pickup_position;
+    if (request.observed_pieces.empty())
         motion->initial_planning_scene = planning_scene_before_move->diff();
     else
     {
-        auto piece_snapshots = request.pieces;
+        auto piece_snapshots = request.observed_pieces;
         auto& selected_piece_snapshot = piece_snapshots.front();
-        if (std::hypot(pickup_position_m.x - selected_piece_snapshot.base.point.x,
-                       pickup_position_m.y - selected_piece_snapshot.base.point.y) > 1e-9)
+        if (std::hypot(pickup_position.x - selected_piece_snapshot.board_contact_position.point.x,
+                       pickup_position.y - selected_piece_snapshot.board_contact_position.point.y) > 1e-9)
             throw std::invalid_argument("The first snapshot piece must match the pickup position.");
         std::vector<geometry_msgs::msg::Pose> observed_piece_poses;
         for (const auto& piece_snapshot : piece_snapshots)
@@ -602,7 +602,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     piece_move_collisions.setEntry(TRANSFER_FLOOR_ID, gripper_links, false);
     // Gripper contact is enabled separately by the stage below.
     motion->initial_planning_scene->getAllowedCollisionMatrixNonConst() = piece_move_collisions;
-    if (!request.pieces.empty())
+    if (!request.observed_pieces.empty())
     {
         piece_move_collisions.setEntry("ludo_piece_0", gripper_links, true);
     }
@@ -623,22 +623,22 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     motion->task.add(std::move(starting_scene_generator));
 
     auto& task_container = *motion->task.stages();
-    if (!request.pieces.empty())
+    if (!request.observed_pieces.empty())
         motion->add_collision_propagator("Allow gripper contact", piece_move_collisions);
     motion->add_arm_propagator(task_container, "Approach pickup", lifted_joint_radians, 0.5);
     motion->add_gripper_propagator(task_container, "Open gripper", gripper_joint_target("open_piece"), 0.2);
     auto pickup_fallbacks = std::make_unique<mtc::Fallbacks>("Pick up piece");
-    const int pickup_radius_step_count = piece_transfer_radius_multiplier > 0.0 ? PICKUP_RADIUS_REDUCTION_STEPS : 0;
+    const int pickup_radius_step_count = initial_pickup_piece_radius_multiplier > 0.0 ? PICKUP_RADIUS_REDUCTION_STEPS : 0;
     for (int pickup_radius_step = 0; pickup_radius_step <= pickup_radius_step_count; ++pickup_radius_step)
     {
-        const double pickup_radius_multiplier = piece_transfer_radius_multiplier *
+        const double pickup_radius_multiplier = initial_pickup_piece_radius_multiplier *
             (PICKUP_RADIUS_REDUCTION_STEPS - pickup_radius_step) / PICKUP_RADIUS_REDUCTION_STEPS;
         std::ostringstream pickup_route_name;
         pickup_route_name << "Pickup at " << std::fixed << std::setprecision(1)
                           << 100.0 * pickup_radius_multiplier << "% piece radius";
         auto pickup_route = std::make_unique<mtc::SerialContainer>(pickup_route_name.str());
         motion->add_piece_radius_propagator(*pickup_route, "Set pickup piece radii",
-                                           PIECE_COLLISION_RADIUS_M * pickup_radius_multiplier, true);
+                                           PIECE_COLLISION_RADIUS * pickup_radius_multiplier, true);
         motion->add_arm_propagator(*pickup_route, "Lower to pickup", pickup_joint_radians, 0.025,
                                    ArmStagePrecision{true, true, 0.5, 0.5});
         if (!request.move_to_pickup_only)
@@ -655,7 +655,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
     motion->task.add(std::move(pickup_fallbacks));
     if (request.move_to_pickup_only)
         motion->add_piece_radius_propagator(task_container, "Restore full piece radii after pickup",
-                                           PIECE_COLLISION_RADIUS_M);
+                                           PIECE_COLLISION_RADIUS);
     else
     {
         auto transfer_fallbacks = std::make_unique<mtc::Fallbacks>("Transfer to destination");
@@ -667,7 +667,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
                                 << 100.0 * transfer_radius_multiplier << "% piece radius";
             auto transfer_route = std::make_unique<mtc::SerialContainer>(transfer_route_name.str());
             motion->add_piece_radius_propagator(*transfer_route, "Set transfer piece radii",
-                                               PIECE_COLLISION_RADIUS_M * transfer_radius_multiplier, true);
+                                               PIECE_COLLISION_RADIUS * transfer_radius_multiplier, true);
             const auto& destination_piece_transform =
                 use_lifted_destination ? lifted_destination_piece_transform : release_piece_transform;
             auto transfer_floor_propagator =
@@ -720,7 +720,7 @@ RobotMotion::prepare_piece_task(const msg::PieceMove& request,
         motion->add_collision_propagator("Ignore collisions for release lift", release_lift_collisions);
         // Restore geometry only after allowing the modeled contact at the release pose.
         motion->add_piece_radius_propagator(task_container, "Restore full piece radii before release",
-                                           PIECE_COLLISION_RADIUS_M);
+                                           PIECE_COLLISION_RADIUS);
         motion->add_gripper_propagator(task_container, "Release piece slowly", gripper_joint_target("release_piece"), 0.05);
         auto detach_propagator = std::make_unique<mtc::stages::ModifyPlanningScene>("Place piece");
         detach_propagator->restrictDirection(mtc::stages::ModifyPlanningScene::FORWARD);
@@ -789,7 +789,7 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
             motion.gripper_speed_scaling_by_stage.find(subtrajectory_solution->creator());
         if (gripper_speed_scaling_entry != motion.gripper_speed_scaling_by_stage.end())
         {
-            const double target_joint_position_m =
+            const double target_joint_position =
                 subtrajectory_solution->end()->scene()->getCurrentState().getVariablePosition("gripper_left_joint");
             if (gripper_speed_scaling_entry->second < 0.3)
             {
@@ -797,10 +797,10 @@ void RobotMotion::execute_steps(const mtc::SolutionBase& solution, const MotionT
                 if (!actual_state)
                     throw std::runtime_error("Current robot state is unavailable.");
                 move_gripper_gradually(actual_state->getVariablePosition("gripper_left_joint"),
-                                       target_joint_position_m, gripper_speed_scaling_entry->second);
+                                       target_joint_position, gripper_speed_scaling_entry->second);
             }
             else // Match MoveIt's action-result handling, including successful contact stops.
-                move_gripper_to_joint_position(target_joint_position_m, false);
+                move_gripper_to_joint_position(target_joint_position, false);
         }
         else if (trajectory && !trajectory->empty())
         {
@@ -881,7 +881,7 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
                 motion->initial_planning_scene->getPlanningSceneMsg(initial_scene_message);
                 scene_.apply_task_scene(initial_scene_message, motion->collision_matrix_to_restore);
                 execute_steps(*motion->task.solutions().front(), *motion);
-                ++response.completed_moves;
+                ++response.completed_move_count;
                 scene_.restore_collisions();
             }
             catch (const std::exception& error)
@@ -889,9 +889,9 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
                 throw std::runtime_error("Executing " + motion->piece_move_description + " failed: " + error.what());
             }
         }
-        if (const auto& calibration_target_position_m = motion_tasks.front()->calibration_target_position_m)
+        if (const auto& calibration_target_position = motion_tasks.front()->calibration_target_position)
             response.joint_offsets_radians = joint_calibration_map_.interpolate(
-                {calibration_target_position_m->x, calibration_target_position_m->y});
+                {calibration_target_position->x, calibration_target_position->y});
         response.success = true;
         response.message = motion_tasks.front()->move_to_pickup_only ? "Robot moved to pickup position."
                                                                      : "Piece move sequence completed.";
@@ -915,30 +915,30 @@ srv::MovePieceExecute::Response RobotMotion::move_piece_execute(const srv::MoveP
 std::shared_ptr<RobotMotion::MotionTask>
 RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
                                const planning_scene::PlanningSceneConstPtr& planning_scene_before_move,
-                               const geometry_msgs::msg::Point& release_position_m, const std::string& plan_id)
+                               const geometry_msgs::msg::Point& release_position, const std::string& plan_id)
 {
     const auto& starting_state = planning_scene_before_move->getCurrentState();
-    const auto& pickup_position_m = request.pickup_position;
-    if (!std::isfinite(pickup_position_m.x) || !std::isfinite(pickup_position_m.y) ||
-        !std::isfinite(pickup_position_m.z))
+    const auto& pickup_position = request.pickup_position;
+    if (!std::isfinite(pickup_position.x) || !std::isfinite(pickup_position.y) ||
+        !std::isfinite(pickup_position.z))
         throw std::invalid_argument("Dice pickup must contain finite world coordinates in metres.");
     if (!motor_home_joint_radians_)
         throw std::runtime_error("The startup joint positions are not configured. Restart the robot launch.");
-    const auto describe_target = [](const char* stage_description, const geometry_msgs::msg::Point& target_position_m)
+    const auto describe_target = [](const char* stage_description, const geometry_msgs::msg::Point& target_position)
     {
         std::ostringstream description;
         description << "Dice " << stage_description << " at world (x=" << std::fixed << std::setprecision(4)
-                    << target_position_m.x << ", y=" << target_position_m.y << ", z=" << target_position_m.z << ") m";
+                    << target_position.x << ", y=" << target_position.y << ", z=" << target_position.z << ") m";
         return description.str();
     };
     const auto reachable_dice_tilt =
-        [&](const char* stage_description, const geometry_msgs::msg::Point& target_position_m)
+        [&](const char* stage_description, const geometry_msgs::msg::Point& target_position)
     {
         auto tilt_search_robot_state = starting_state;
-        const auto reachable_tilt_intervals = get_tilt_intervals(target_position_m, angles::from_degrees(-45.0), 0.0,
+        const auto reachable_tilt_intervals = get_tilt_intervals(target_position, angles::from_degrees(-45.0), 0.0,
                                                                  tilt_search_robot_state);
         if (reachable_tilt_intervals.max_tilts_radians.empty())
-            throw std::runtime_error(describe_target(stage_description, target_position_m) +
+            throw std::runtime_error(describe_target(stage_description, target_position) +
                                      ", searched tilt=-45.0..0.0 deg: no reachable gripper tilt.");
         // Prefer vertical. Otherwise stay slightly inside the closest feasible
         // interval rather than commanding its joint-limit boundary.
@@ -952,22 +952,22 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
         return gripper_tilt_radians;
     };
 
-    auto approach_position_m = pickup_position_m;
-    approach_position_m.z += 0.03;
+    auto approach_position = pickup_position;
+    approach_position.z += 0.03;
     const double release_tilt_radians = angles::from_degrees(-45.0);  // Outward from vertically down.
     // Validate the requested poses before the first gripper or arm motion.
-    const double pickup_tilt_radians = reachable_dice_tilt("pickup", pickup_position_m);
-    const auto pickup_joint_radians = get_arm_target_radians("Dice pickup", pickup_position_m, pickup_tilt_radians);
-    const double approach_tilt_radians = reachable_dice_tilt("approach", approach_position_m);
+    const double pickup_tilt_radians = reachable_dice_tilt("pickup", pickup_position);
+    const auto pickup_joint_radians = get_arm_target_radians("Dice pickup", pickup_position, pickup_tilt_radians);
+    const double approach_tilt_radians = reachable_dice_tilt("approach", approach_position);
     const auto approach_joint_radians =
-        get_arm_target_radians("Dice approach", approach_position_m, approach_tilt_radians);
+        get_arm_target_radians("Dice approach", approach_position, approach_tilt_radians);
     auto dice_motion_task = std::make_shared<MotionTask>(node_, "dice_roll", motion_safety_.stop_generation());
     auto& motion = *dice_motion_task;
     const auto robot_model = arm_interface_.getRobotModel();
     motion.task.setRobotModel(robot_model);
     motion.move_to_pickup_only = request.move_to_pickup_only;
     if (request.move_to_pickup_only)
-        motion.calibration_target_position_m = pickup_position_m;
+        motion.calibration_target_position = pickup_position;
     motion.initial_planning_scene = planning_scene_before_move->diff();
 
     const auto collision_matrix_before_motion = motion.initial_planning_scene->getAllowedCollisionMatrix();
@@ -999,10 +999,10 @@ RobotMotion::prepare_dice_task(const srv::RollDicePlan::Request& request,
     mtc::stages::MoveTo* transfer_propagator = nullptr;
     if (!request.move_to_pickup_only)
     {
-        auto dice_release_position_m = release_position_m;
-        dice_release_position_m.z = pickup_position_m.z + DICE_RELEASE_HEIGHT_OFFSET_M;
+        auto dice_release_position = release_position;
+        dice_release_position.z = pickup_position.z + DICE_RELEASE_HEIGHT_OFFSET;
         const auto release_joint_radians =
-            get_arm_target_radians("Dice release", dice_release_position_m, release_tilt_radians);
+            get_arm_target_radians("Dice release", dice_release_position, release_tilt_radians);
         if (std::abs(release_joint_radians[0] - pickup_joint_radians[0]) > std::acos(-1.0))
             throw std::runtime_error("Dice release would cross joint1's angle limit; refusing to start.");
         motion.add_gripper_propagator(task_container, "Close gripper", gripper_joint_target("close_dice"), 0.3);
@@ -1035,11 +1035,11 @@ srv::RollDicePlan::Response RobotMotion::roll_dice_plan(const srv::RollDicePlan:
         std::lock_guard<std::mutex> lock(plan_state_mutex_);
         require_plan_active(plan_id);
     }
-    geometry_msgs::msg::Point release_position_m;
-    auto initial_planning_scene = scene_.dice_scene(arm_interface_.getRobotModel(), release_position_m);
+    geometry_msgs::msg::Point release_position;
+    auto initial_planning_scene = scene_.dice_scene(arm_interface_.getRobotModel(), release_position);
     set_planning_start(*initial_planning_scene, request.use_home_start_state, "release_piece");
     std::vector<std::shared_ptr<MotionTask>> motion_tasks;
-    motion_tasks.push_back(prepare_dice_task(request, initial_planning_scene, release_position_m, plan_id));
+    motion_tasks.push_back(prepare_dice_task(request, initial_planning_scene, release_position, plan_id));
     std::lock_guard<std::mutex> lock(plan_state_mutex_);
     require_plan_active(plan_id);
     srv::RollDicePlan::Response response;
@@ -1091,9 +1091,9 @@ srv::RollDiceExecute::Response RobotMotion::roll_dice_execute(const srv::RollDic
         throw;
     }
     srv::RollDiceExecute::Response response;
-    if (const auto& calibration_target_position_m = dice_motion_task.calibration_target_position_m)
+    if (const auto& calibration_target_position = dice_motion_task.calibration_target_position)
         response.joint_offsets_radians = joint_calibration_map_.interpolate(
-            {calibration_target_position_m->x, calibration_target_position_m->y});
+            {calibration_target_position->x, calibration_target_position->y});
     response.success = true;
     response.message = dice_motion_task.move_to_pickup_only ? "Robot moved to dice position." :
         "Dice roll completed; arm returned home.";
@@ -1111,14 +1111,14 @@ srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimp
 {
     MotionSafety::MotionScope monitored_motion(motion_safety_, request.motion_safety_generation);
     scene_.update_bowl();
-    const auto& target_position_m = request.target;
-    if (!std::isfinite(target_position_m.x) || !std::isfinite(target_position_m.y) ||
-        !std::isfinite(target_position_m.z))
+    const auto& target_position = request.target_position;
+    if (!std::isfinite(target_position.x) || !std::isfinite(target_position.y) ||
+        !std::isfinite(target_position.z))
         throw std::invalid_argument("Grasp target must contain finite world coordinates.");
     if (!arm_interface_.getCurrentState(2.0))
         throw std::runtime_error("Current robot state is unavailable.");
     const auto target_joint_radians =
-        get_arm_target_radians("Move arm to position", target_position_m, request.gripper_tilt_radians);
+        get_arm_target_radians("Move arm to position", target_position, request.gripper_tilt_radians);
     scene_.allow_calibration_contact();
     try
     {
@@ -1132,7 +1132,7 @@ srv::MoveArmSimple::Response RobotMotion::move_arm_simple(const srv::MoveArmSimp
     scene_.restore_collisions();
     srv::MoveArmSimple::Response response;
     response.joint_offsets_radians = joint_calibration_map_.interpolate(
-        {target_position_m.x, target_position_m.y});
+        {target_position.x, target_position.y});
     response.success = true;
     response.message = "Grasp position adjusted.";
     return response;
@@ -1175,18 +1175,18 @@ RobotMotion::get_tilt_range_tables(const srv::GetTiltRangeTables::Request& reque
     // Match the normal scene's fixed-base exemption and retain the SRDF allowances.
     self_collision_scene.getAllowedCollisionMatrixNonConst().setEntry("link1", true);
     srv::GetTiltRangeTables::Response response;
-    response.shoulder.x = arm_geometry_.shoulder_position_m.x();
-    response.shoulder.y = arm_geometry_.shoulder_position_m.y();
-    response.shoulder.z = arm_geometry_.shoulder_position_m.z();
-    response.ranges.reserve(2 * 381);
-    for (const double height_m : {request.pickup_height, request.lifted_height})
+    response.shoulder_position.x = arm_geometry_.shoulder_position.x();
+    response.shoulder_position.y = arm_geometry_.shoulder_position.y();
+    response.shoulder_position.z = arm_geometry_.shoulder_position.z();
+    response.tilt_ranges.reserve(2 * 381);
+    for (const double height : {request.pickup_height, request.lifted_height})
         for (int radial_distance_mm = 20; radial_distance_mm <= 400; ++radial_distance_mm)
         {
-            auto sample_position_m = response.shoulder;
-            sample_position_m.x += radial_distance_mm / 1000.0;
-            sample_position_m.z = height_m;
-            response.ranges.push_back(
-                get_tilt_intervals(sample_position_m, min_tilt_radians, max_tilt_radians, tilt_search_robot_state,
+            auto sample_position = response.shoulder_position;
+            sample_position.x += radial_distance_mm / 1000.0;
+            sample_position.z = height;
+            response.tilt_ranges.push_back(
+                get_tilt_intervals(sample_position, min_tilt_radians, max_tilt_radians, tilt_search_robot_state,
                                    radial_distance_mm <= TILT_SELF_COLLISION_CHECK_MAX_DISTANCE_MM
                                        ? &self_collision_scene : nullptr));
         }

@@ -3,5 +3,5 @@ string plan_id
 ---
 bool success
 string message
-uint32 completed_moves
+uint32 completed_move_count
 float64[4] joint_offsets_radians

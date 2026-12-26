@@ -435,20 +435,20 @@ class DiceCalibrationWindow(camera.dice_window.DiceWindow):
     def roll_dice(self, image_position, *, move_to_pickup_only=False):
         """Roll or move to dice at an original-camera image position."""
         if self.startup_state == 'ready':
-            pickup_position_m = self.dice_position(image_position)
-            if pickup_position_m is None:
+            pickup_position = self.dice_position(image_position)
+            if pickup_position is None:
                 self.robot_message = "Dice position unavailable: " + self.position_status
             else:  # The dice position is valid; request the roll.
                 self.sender.calibration_group = "bowl"
                 self.sender.calibration_field_index = -1
                 nearby_samples = [record for record in self.saved_offsets
-                                  if numpy.linalg.norm(numpy.asarray(record["position"][:2]) - pickup_position_m[:2])
+                                  if numpy.linalg.norm(numpy.asarray(record["position"][:2]) - pickup_position[:2])
                                   <= OFFSET_MATCH_DISTANCE]
                 self.sender.calibration_sample_id = min(
                     nearby_samples,
-                    key=lambda record: numpy.linalg.norm(numpy.asarray(record["position"][:2]) - pickup_position_m[:2]))[
+                    key=lambda record: numpy.linalg.norm(numpy.asarray(record["position"][:2]) - pickup_position[:2]))[
                         "sample_id"] if nearby_samples else ""
-                self.robot_message = self.sender.roll_dice(pickup_position_m, move_to_pickup_only=move_to_pickup_only)
+                self.robot_message = self.sender.roll_dice(pickup_position, move_to_pickup_only=move_to_pickup_only)
                 self.dice_detector.reset_tracking()
                 self.offset_controls.update_offsets()
             self.statusBar().showMessage(self.robot_message)
@@ -546,7 +546,7 @@ class ImageDiceCalibrationWindow(camera.calibration_images.ImageCalibrationContr
 
     def update_dice_detection(self):
         region_key = (tuple(tuple(point) for point in self.image.bowl_outline_corners),
-                      self.image.bowl_outline_height_m)
+                      self.image.bowl_outline_height)
         region_signature = (region_key, tuple(self.image.reference_size))
         if self.dice_detector.dirty or self.dice_detector.region != region_signature:
             # Re-evaluate the selected still after controls or bowl geometry change.
@@ -566,7 +566,7 @@ class ImageDiceCalibrationWindow(camera.calibration_images.ImageCalibrationContr
         current_image_path = browser.current_image_path()
         search_settings = (dict(self.dice_detector.settings),
                            tuple(tuple(point) for point in self.image.bowl_outline_corners),
-                           self.image.bowl_outline_height_m)
+                           self.image.bowl_outline_height)
         image_indices_by_sequence = {}
         for image_index, image_path in enumerate(browser.image_paths):
             image_indices_by_sequence.setdefault(image_path.parent, []).append(image_index)

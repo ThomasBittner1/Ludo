@@ -19,14 +19,14 @@ namespace ludo_player
 {
 namespace
 {
-constexpr double DUPLICATE_POSITION_DISTANCE_M = 1e-12;
+constexpr double DUPLICATE_POSITION_DISTANCE = 1e-12;
 
-double squared_xy_distance(const std::array<double, 3>& first_position_m,
-                           const std::array<double, 3>& second_position_m)
+double squared_xy_distance(const std::array<double, 3>& first_position,
+                           const std::array<double, 3>& second_position)
 {
-    const double distance_x_m = first_position_m[0] - second_position_m[0];
-    const double distance_y_m = first_position_m[1] - second_position_m[1];
-    return distance_x_m * distance_x_m + distance_y_m * distance_y_m;
+    const double distance_x = first_position[0] - second_position[0];
+    const double distance_y = first_position[1] - second_position[1];
+    return distance_x * distance_x + distance_y * distance_y;
 }
 
 void validate_sample(const CalibrationSample& sample)
@@ -39,8 +39,8 @@ void validate_sample(const CalibrationSample& sample)
         throw std::invalid_argument("Calibration group must be 'board' or 'bowl'.");
     if (sample.field_index < -1 || (sample.calibration_group == "bowl" && sample.field_index != -1))
         throw std::invalid_argument("Calibration field index must be -1 or a board field index.");
-    if (!std::all_of(sample.position_m.begin(), sample.position_m.end(),
-                     [](double coordinate_m) { return std::isfinite(coordinate_m); }))
+    if (!std::all_of(sample.position.begin(), sample.position.end(),
+                     [](double coordinate) { return std::isfinite(coordinate); }))
         throw std::invalid_argument("Calibration position must contain three finite world coordinates in metres.");
     if (!std::all_of(sample.joint_offsets_radians.begin(), sample.joint_offsets_radians.end(),
                      [](double joint_offset_radians)
@@ -63,13 +63,13 @@ std::vector<CalibrationSample> read_samples(const YAML::Node& configuration)
         sample.sample_id = saved_sample["sample_id"].as<std::string>();
         sample.calibration_group = saved_sample["calibration_group"].as<std::string>();
         sample.field_index = saved_sample["field_index"].as<int>(-1);
-        const auto position_m = saved_sample["position_m"];
+        const auto position = saved_sample["position"];
         const auto offsets_degrees = saved_sample["joint_offsets_degrees"];
-        if (!position_m.IsSequence() || position_m.size() != 3 || !offsets_degrees.IsSequence() ||
+        if (!position.IsSequence() || position.size() != 3 || !offsets_degrees.IsSequence() ||
             offsets_degrees.size() != 4)
-            throw std::invalid_argument("Calibration samples need position_m[3] and joint_offsets_degrees[4].");
-        for (std::size_t axis_index = 0; axis_index < sample.position_m.size(); ++axis_index)
-            sample.position_m[axis_index] = position_m[axis_index].as<double>();
+            throw std::invalid_argument("Calibration samples need position[3] and joint_offsets_degrees[4].");
+        for (std::size_t axis_index = 0; axis_index < sample.position.size(); ++axis_index)
+            sample.position[axis_index] = position[axis_index].as<double>();
         for (std::size_t joint_index = 0; joint_index < sample.joint_offsets_radians.size(); ++joint_index)
             sample.joint_offsets_radians[joint_index] = angles::from_degrees(offsets_degrees[joint_index].as<double>());
         samples.push_back(std::move(sample));
@@ -104,10 +104,10 @@ JointCalibrationMap::JointCalibrationMap(const rclcpp::Node::SharedPtr& node)
     reload_from_file();
 }
 
-std::array<double, 4> JointCalibrationMap::interpolate(const std::array<double, 2>& position_xy_m) const
+std::array<double, 4> JointCalibrationMap::interpolate(const std::array<double, 2>& position_xy) const
 {
     std::shared_lock<std::shared_mutex> lock(mutex_);
-    return interpolate_unlocked(position_xy_m);
+    return interpolate_unlocked(position_xy);
 }
 
 std::uint64_t JointCalibrationMap::revision() const
@@ -116,9 +116,9 @@ std::uint64_t JointCalibrationMap::revision() const
     return revision_;
 }
 
-std::array<double, 4> JointCalibrationMap::interpolate_unlocked(const std::array<double, 2>& position_xy_m) const
+std::array<double, 4> JointCalibrationMap::interpolate_unlocked(const std::array<double, 2>& position_xy) const
 {
-    if (!std::isfinite(position_xy_m[0]) || !std::isfinite(position_xy_m[1]))
+    if (!std::isfinite(position_xy[0]) || !std::isfinite(position_xy[1]))
         throw std::invalid_argument("Calibration interpolation requires finite world XY coordinates.");
     std::array<double, 4> offsets_radians{};
     if (samples_.size() == 1)
@@ -128,9 +128,9 @@ std::array<double, 4> JointCalibrationMap::interpolate_unlocked(const std::array
         std::optional<std::size_t> exact_sample_index;
         for (std::size_t sample_index = 0; sample_index < samples_.size(); ++sample_index)
         {
-            const double distance_x_m = position_xy_m[0] - samples_[sample_index].position_m[0];
-            const double distance_y_m = position_xy_m[1] - samples_[sample_index].position_m[1];
-            if (distance_x_m * distance_x_m + distance_y_m * distance_y_m <= 1e-24)
+            const double distance_x = position_xy[0] - samples_[sample_index].position[0];
+            const double distance_y = position_xy[1] - samples_[sample_index].position[1];
+            if (distance_x * distance_x + distance_y * distance_y <= 1e-24)
                 exact_sample_index = sample_index;
         }
         if (exact_sample_index)
@@ -141,9 +141,9 @@ std::array<double, 4> JointCalibrationMap::interpolate_unlocked(const std::array
             for (std::size_t triangle_index = 0; triangle_index < triangles_.size() && !inside_triangle; ++triangle_index)
             {
                 const auto& triangle = triangles_[triangle_index];
-                const Eigen::Vector2d displacement_m(position_xy_m[0] - samples_[triangle[0]].position_m[0],
-                                                       position_xy_m[1] - samples_[triangle[0]].position_m[1]);
-                const Eigen::Vector2d barycentric_tail = inverse_triangles_[triangle_index] * displacement_m;
+                const Eigen::Vector2d displacement(position_xy[0] - samples_[triangle[0]].position[0],
+                                                       position_xy[1] - samples_[triangle[0]].position[1]);
+                const Eigen::Vector2d barycentric_tail = inverse_triangles_[triangle_index] * displacement;
                 std::array<double, 3> weights{1.0 - barycentric_tail.sum(), barycentric_tail[0], barycentric_tail[1]};
                 if (std::all_of(weights.begin(), weights.end(), [](double weight) { return weight >= -1e-10; }))
                 {
@@ -162,22 +162,22 @@ std::array<double, 4> JointCalibrationMap::interpolate_unlocked(const std::array
             }
             if (!inside_triangle)
             {
-                double nearest_squared_distance_m = std::numeric_limits<double>::infinity();
+                double nearest_squared_distance = std::numeric_limits<double>::infinity();
                 for (const auto& edge : boundary_edges_)
                 {
-                    const auto& first_position_m = samples_[edge[0]].position_m;
-                    const auto& second_position_m = samples_[edge[1]].position_m;
-                    const double edge_x_m = second_position_m[0] - first_position_m[0];
-                    const double edge_y_m = second_position_m[1] - first_position_m[1];
-                    const double edge_fraction = std::clamp(((position_xy_m[0] - first_position_m[0]) * edge_x_m +
-                                                              (position_xy_m[1] - first_position_m[1]) * edge_y_m) /
-                                                                 (edge_x_m * edge_x_m + edge_y_m * edge_y_m), 0.0, 1.0);
-                    const double distance_x_m = position_xy_m[0] - first_position_m[0] - edge_fraction * edge_x_m;
-                    const double distance_y_m = position_xy_m[1] - first_position_m[1] - edge_fraction * edge_y_m;
-                    const double squared_distance_m = distance_x_m * distance_x_m + distance_y_m * distance_y_m;
-                    if (squared_distance_m < nearest_squared_distance_m)
+                    const auto& first_position = samples_[edge[0]].position;
+                    const auto& second_position = samples_[edge[1]].position;
+                    const double edge_x = second_position[0] - first_position[0];
+                    const double edge_y = second_position[1] - first_position[1];
+                    const double edge_fraction = std::clamp(((position_xy[0] - first_position[0]) * edge_x +
+                                                              (position_xy[1] - first_position[1]) * edge_y) /
+                                                                 (edge_x * edge_x + edge_y * edge_y), 0.0, 1.0);
+                    const double distance_x = position_xy[0] - first_position[0] - edge_fraction * edge_x;
+                    const double distance_y = position_xy[1] - first_position[1] - edge_fraction * edge_y;
+                    const double squared_distance = distance_x * distance_x + distance_y * distance_y;
+                    if (squared_distance < nearest_squared_distance)
                     {
-                        nearest_squared_distance_m = squared_distance_m;
+                        nearest_squared_distance = squared_distance;
                         for (std::size_t joint_index = 0; joint_index < offsets_radians.size(); ++joint_index)
                             offsets_radians[joint_index] =
                                 (1.0 - edge_fraction) * samples_[edge[0]].joint_offsets_radians[joint_index] +
@@ -208,8 +208,8 @@ void JointCalibrationMap::reload_from_file()
             if (!sample_ids.insert(sample.sample_id).second)
                 throw std::invalid_argument("Duplicate calibration sample ID: " + sample.sample_id);
             for (std::size_t earlier_index = 0; earlier_index < sample_index; ++earlier_index)
-                if (squared_xy_distance(sample.position_m, candidate_samples[earlier_index].position_m) <=
-                    DUPLICATE_POSITION_DISTANCE_M * DUPLICATE_POSITION_DISTANCE_M)
+                if (squared_xy_distance(sample.position, candidate_samples[earlier_index].position) <=
+                    DUPLICATE_POSITION_DISTANCE * DUPLICATE_POSITION_DISTANCE)
                     throw std::invalid_argument("Calibration samples cannot share the same world XY position; update the existing sample.");
         }
         const auto validate_elements = [sample_count](auto& elements)
@@ -237,18 +237,18 @@ void JointCalibrationMap::reload_from_file()
         std::map<std::array<std::uint32_t, 2>, std::size_t> edge_counts;
         for (const auto& triangle : candidate_triangles)
         {
-            Eigen::Matrix2d triangle_axes_m;
+            Eigen::Matrix2d triangle_axes;
             for (std::size_t axis_index = 0; axis_index < 2; ++axis_index)
             {
-                triangle_axes_m(axis_index, 0) = candidate_samples[triangle[1]].position_m[axis_index] -
-                                                 candidate_samples[triangle[0]].position_m[axis_index];
-                triangle_axes_m(axis_index, 1) = candidate_samples[triangle[2]].position_m[axis_index] -
-                                                 candidate_samples[triangle[0]].position_m[axis_index];
+                triangle_axes(axis_index, 0) = candidate_samples[triangle[1]].position[axis_index] -
+                                                 candidate_samples[triangle[0]].position[axis_index];
+                triangle_axes(axis_index, 1) = candidate_samples[triangle[2]].position[axis_index] -
+                                                 candidate_samples[triangle[0]].position[axis_index];
             }
-            const double determinant_m2 = triangle_axes_m.determinant();
-            if (!triangle_axes_m.allFinite() || !std::isfinite(determinant_m2) || determinant_m2 == 0.0)
+            const double determinant_m2 = triangle_axes.determinant();
+            if (!triangle_axes.allFinite() || !std::isfinite(determinant_m2) || determinant_m2 == 0.0)
                 throw std::invalid_argument("Calibration topology contains a degenerate triangle.");
-            const Eigen::Matrix2d inverse_triangle = triangle_axes_m.inverse();
+            const Eigen::Matrix2d inverse_triangle = triangle_axes.inverse();
             if (!inverse_triangle.allFinite())
                 throw std::invalid_argument("Calibration triangle cannot be inverted.");
             candidate_inverse_triangles.push_back(inverse_triangle);
@@ -272,7 +272,7 @@ void JointCalibrationMap::reload_from_file()
                            return first_sample.sample_id == second_sample.sample_id &&
                                   first_sample.calibration_group == second_sample.calibration_group &&
                                   first_sample.field_index == second_sample.field_index &&
-                                  first_sample.position_m == second_sample.position_m &&
+                                  first_sample.position == second_sample.position &&
                                   first_sample.joint_offsets_radians == second_sample.joint_offsets_radians;
                        });
         if (!configuration_unchanged)

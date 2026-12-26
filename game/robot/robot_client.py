@@ -15,7 +15,7 @@ from helpers import has_value
 
 TILT_MARGIN_DEGREES = 0.1
 # Match the startup table cutoff in src/ludo_player/src/robot_services.cpp.
-TILT_SELF_COLLISION_CHECK_MAX_DISTANCE_M = 0.075
+TILT_SELF_COLLISION_CHECK_MAX_DISTANCE = 0.075
 GRIPPER_POSE_NAMES = ("open_piece", "open_dice", "close_piece", "close_dice", "release_piece")
 MOTOR_LABELS = (("joint1", "Joint 1"), ("joint2", "Joint 2"),
                 ("joint3", "Joint 3"), ("joint4", "Joint 4"),
@@ -52,7 +52,7 @@ class RobotClient:
         self.client_owned_plan_ids = set()
         self.plan_id_by_pending_future = {}
         self.plan_discard_error = None
-        self.last_successful_calibration_target_m = None
+        self.last_successful_calibration_target = None
         self.confirmed_joint_offsets_degrees = None
         self.reload_joint_calibration = False
         self.joint_calibration_settings = robot.joint_calibration.JointCalibrationSettings()
@@ -63,9 +63,9 @@ class RobotClient:
         self.calibration_field_index = -1
         self.calibration_sample_id = ""
         self.tilt_range_tables = None
-        self.zero_tilt_radius_m_by_height = {}
+        self.zero_tilt_radius_by_height = {}
         self.tilt_range_tables_future = None
-        self.queued_tilt_table_heights_m = None
+        self.queued_tilt_table_heights = None
         self.tilt_table_status_message = "not requested"
         self.ros_initialization_error = ""
         self.motor_currents_ma = {}
@@ -137,7 +137,7 @@ class RobotClient:
         """Invalidate old requests when the robot advances its safety generation."""
         if has_value(self.motion_safety_generation) and message.data != self.motion_safety_generation:
             self.motion_stop_counter += 1
-            self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
+            self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
         self.motion_safety_generation = message.data
 
     def receive_motion_safety_status(self, message):
@@ -154,7 +154,7 @@ class RobotClient:
                 self.motion_stop_reason = stop_reason
                 if stop_reason:
                     self.motion_stop_counter += 1
-                    self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
+                    self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
                     self.motion_safety_message = self.motion_safety_block_reason()
                 else:  # Reset permits new requests without resuming any previous operation.
                     self.motion_safety_message = "Motion stop reset. Choose Initialize or a new manual movement to continue."
@@ -188,7 +188,7 @@ class RobotClient:
                     self.motion_stop_requested_locally = True
                     self.motion_stop_reason = "Stop requested; waiting for robot confirmation."
                     self.motion_stop_counter += 1
-                    self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
+                    self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
                 if service_client.service_is_ready():
                     import std_srvs.srv
 
@@ -272,7 +272,7 @@ class RobotClient:
         if self.pending_operation_description:
             message = f"{self.pending_operation_description}: {message}"
         self.last_operation_result = types.SimpleNamespace(
-            success=success, message=message, completed_moves=completed_move_count,
+            success=success, message=message, completed_move_count=completed_move_count,
             operation_completed_timestamp=time.monotonic(),
             operation_completed_timestamp_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"))
 
@@ -292,7 +292,7 @@ class RobotClient:
         self.pending_operation_description = operation_description
         self.pending_operation_motion_stop_counter = self.motion_stop_counter
         if not is_direct_arm_request and not is_gripper_request:
-            self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
+            self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
         try:
             self.pending_operation_future = service_client.call_async(request)
             if service_client in (self.piece_plan_client, self.dice_plan_client):
@@ -310,18 +310,18 @@ class RobotClient:
             self.operation_deadline_timestamp = time.monotonic() + operation_timeout_seconds
             return None
 
-    def request_tilt_ranges(self, table_heights_m):
+    def request_tilt_ranges(self, table_heights):
         """Request tilt tables, queuing the heights until ROS discovers the service."""
         if has_value(self.node):
-            if has_no_value(self.tilt_range_tables_future) and has_no_value(self.queued_tilt_table_heights_m):
+            if has_no_value(self.tilt_range_tables_future) and has_no_value(self.queued_tilt_table_heights):
                 self.tilt_range_tables = None
-                self.zero_tilt_radius_m_by_height = {}
+                self.zero_tilt_radius_by_height = {}
                 if self.tilt_range_tables_client.service_is_ready():
                     import ludo_player.srv
 
                     request = ludo_player.srv.GetTiltRangeTables.Request()
                     request.reload_joint_calibration = self.reload_joint_calibration
-                    request.pickup_height, request.lifted_height = table_heights_m
+                    request.pickup_height, request.lifted_height = table_heights
                     print(f"sending service /get_tilt_range_tables: pickup_height={request.pickup_height}, "
                           f"lifted_height={request.lifted_height} (world m)", flush=True)
                     try:
@@ -334,7 +334,7 @@ class RobotClient:
                         self.tilt_table_status_message = "calculating…"
                         message = None
                 else:  # Queue the heights until the tilt-table service is ready.
-                    self.queued_tilt_table_heights_m = tuple(table_heights_m)
+                    self.queued_tilt_table_heights = tuple(table_heights)
                     self.tilt_table_status_message = "Waiting for tilt range service /get_tilt_range_tables… Retrying automatically."
                     message = self.tilt_table_status_message
             else:  # A tilt-table request is already active or queued.
@@ -346,10 +346,10 @@ class RobotClient:
     def refresh_tilt_ranges(self):
         """Send a queued request after discovery, then collect its result or timeout."""
         message = None
-        if has_value(self.queued_tilt_table_heights_m):
+        if has_value(self.queued_tilt_table_heights):
             if self.tilt_range_tables_client.service_is_ready():
-                table_heights_m, self.queued_tilt_table_heights_m = self.queued_tilt_table_heights_m, None
-                message = self.request_tilt_ranges(table_heights_m) or "Calculating tilt ranges…"
+                table_heights, self.queued_tilt_table_heights = self.queued_tilt_table_heights, None
+                message = self.request_tilt_ranges(table_heights) or "Calculating tilt ranges…"
         elif has_value(self.tilt_range_tables_future):
             if self.tilt_range_tables_future.done():
                 future, self.tilt_range_tables_future = self.tilt_range_tables_future, None
@@ -358,12 +358,20 @@ class RobotClient:
                     if not response.success:
                         raise RuntimeError(response.message)
                     self.tilt_range_tables = response
-                    for row in response.ranges:
+                    # Illustrative rows (distance/height in metres, tilts in radians):
+                    # tilt_ranges = [
+                    #   TiltRange(shoulder_distance_xy=0.100, world_height=0.020,
+                    #             min_tilts_radians=[-0.2, 0.5], max_tilts_radians=[0.1, 0.8]),
+                    #   TiltRange(shoulder_distance_xy=0.100, world_height=0.045,
+                    #             min_tilts_radians=[-0.3], max_tilts_radians=[0.7]), ...]
+                    # Pair matching indices: the first row allows [-0.2, 0.1] or [0.5, 0.8].
+                    # Empty min/max lists mean unreachable; response.shoulder_position is the world XYZ origin for distances.
+                    for row in response.tilt_ranges:
                         if any(low_tilt_radians <= 0 <= high_tilt_radians
                                for low_tilt_radians, high_tilt_radians
                                in zip(row.min_tilts_radians, row.max_tilts_radians)):
-                            self.zero_tilt_radius_m_by_height[row.height] = max(
-                                self.zero_tilt_radius_m_by_height.get(row.height, 0.0), row.distance)
+                            self.zero_tilt_radius_by_height[row.world_height] = max(
+                                self.zero_tilt_radius_by_height.get(row.world_height, 0.0), row.shoulder_distance_xy)
                     message = "Tilt ranges ready."
                 except Exception as error:
                     self.tilt_table_status_message = f"unavailable: {error}"
@@ -377,31 +385,31 @@ class RobotClient:
         return message
 
     def robot_distance(self, position):
-        distance_from_shoulder_m = None
+        distance_from_shoulder = None
         if has_value(position) and has_value(self.tilt_range_tables):
-            shoulder_position_m = self.tilt_range_tables.shoulder
-            distance_from_shoulder_m = float(numpy.hypot(
-                position[0] - shoulder_position_m.x, position[1] - shoulder_position_m.y))
-        return distance_from_shoulder_m
+            shoulder_position = self.tilt_range_tables.shoulder_position
+            distance_from_shoulder = float(numpy.hypot(
+                position[0] - shoulder_position.x, position[1] - shoulder_position.y))
+        return distance_from_shoulder
 
-    def tilt_range_row(self, position, height_m):
+    def tilt_range_row(self, position, height):
         if has_no_value(position):
             raise ValueError("position unavailable")
         if has_no_value(self.tilt_range_tables):
             raise ValueError(self.tilt_table_status_message if has_value(self.node) else self.ros_initialization_error)
-        distance_from_shoulder_m = self.robot_distance(position)
-        tilt_rows_at_height = [row for row in self.tilt_range_tables.ranges if abs(row.height - height_m) < 1e-9]
+        distance_from_shoulder = self.robot_distance(position)
+        tilt_rows_at_height = [row for row in self.tilt_range_tables.tilt_ranges if abs(row.world_height - height) < 1e-9]
         if not tilt_rows_at_height:
             raise ValueError("height unavailable")
-        if (distance_from_shoulder_m < tilt_rows_at_height[0].distance - 1e-9
-                or distance_from_shoulder_m > tilt_rows_at_height[-1].distance + 1e-9):
+        if (distance_from_shoulder < tilt_rows_at_height[0].shoulder_distance_xy - 1e-9
+                or distance_from_shoulder > tilt_rows_at_height[-1].shoulder_distance_xy + 1e-9):
             raise ValueError("outside the 20–400 mm table")
         # Round up to the next sampled distance, tolerating floating-point noise at grid points.
         selected_row_index = next(index for index, row in enumerate(tilt_rows_at_height)
-                                  if row.distance >= distance_from_shoulder_m - 1e-9)
+                                  if row.shoulder_distance_xy >= distance_from_shoulder - 1e-9)
         selected_row = tilt_rows_at_height[selected_row_index]
-        if (selected_row.distance <= TILT_SELF_COLLISION_CHECK_MAX_DISTANCE_M + 1e-9
-                and selected_row_index > 0 and selected_row.distance > distance_from_shoulder_m + 1e-9):
+        if (selected_row.shoulder_distance_xy <= TILT_SELF_COLLISION_CHECK_MAX_DISTANCE + 1e-9
+                and selected_row_index > 0 and selected_row.shoulder_distance_xy > distance_from_shoulder + 1e-9):
             # A pose between samples must satisfy both neighboring self-collision-filtered rows.
             lower_distance_row = tilt_rows_at_height[selected_row_index - 1]
             common_tilt_intervals_radians = [
@@ -417,16 +425,16 @@ class RobotClient:
                 high_tilt_radians for low_tilt_radians, high_tilt_radians in common_tilt_intervals_radians]
         return selected_row
 
-    def choose_tilt_degrees(self, positions_and_heights_m, *, preferred_tilt_degrees=0.0):
+    def choose_tilt_degrees(self, positions_and_heights, *, preferred_tilt_degrees=0.0):
         """Choose the tilt nearest the preference, with a margin inside the shared ranges."""
-        if not positions_and_heights_m:
+        if not positions_and_heights:
             raise ValueError("No positions supplied for a common tilt.")
         if not numpy.isfinite(preferred_tilt_degrees):
             raise ValueError("Preferred tilt must be a finite angle in degrees.")
         preferred_tilt_radians = numpy.deg2rad(preferred_tilt_degrees)
         tilt_intervals_radians = [(-numpy.inf, numpy.inf)]
-        for position, height_m in positions_and_heights_m:
-            row = self.tilt_range_row(position, height_m)
+        for position, height in positions_and_heights:
+            row = self.tilt_range_row(position, height)
             tilt_intervals_radians = [
                 (max(low_tilt_radians, other_low_tilt_radians), min(high_tilt_radians, other_high_tilt_radians))
                 for low_tilt_radians, high_tilt_radians in tilt_intervals_radians
@@ -442,9 +450,9 @@ class RobotClient:
         return float(numpy.rad2deg(min(candidate_tilts_radians,
                                       key=lambda tilt_radians: abs(tilt_radians - preferred_tilt_radians))))
 
-    def tilt_range_text(self, position, height_m):
+    def tilt_range_text(self, position, height):
         try:
-            row = self.tilt_range_row(position, height_m)
+            row = self.tilt_range_row(position, height)
         except ValueError as error:
             message = str(error)
         else:  # A table row is available; describe its reachable tilt intervals.
@@ -470,15 +478,15 @@ class RobotClient:
         return message
 
     def build_piece_move(
-            self, pickup_position_m, lifted_position_m, *, pickup_tilt_degrees, lifted_tilt_degrees,
-            pieces, move_to_pickup_only=False, destination_position_m=None, lifted_destination_position_m=None,
+            self, pickup_position, lifted_position, *, pickup_tilt_degrees, lifted_tilt_degrees,
+            pieces, move_to_pickup_only=False, destination_position=None, lifted_destination_position=None,
             destination_tilt_degrees=None, lifted_destination_tilt_degrees=None):
         """Build a nominal PieceMove using world metres and ROS radians."""
         import ludo_player.msg
 
-        pickup_position_m = numpy.asarray(pickup_position_m, dtype=float)
-        lifted_position_m = numpy.asarray(lifted_position_m, dtype=float)
-        if any(not helpers.is_finite_vector(position_m, 3) for position_m in (pickup_position_m, lifted_position_m)):
+        pickup_position = numpy.asarray(pickup_position, dtype=float)
+        lifted_position = numpy.asarray(lifted_position, dtype=float)
+        if any(not helpers.is_finite_vector(position, 3) for position in (pickup_position, lifted_position)):
             raise ValueError("Pickup and lifted positions must contain three finite world coordinates.")
         if not numpy.isfinite([pickup_tilt_degrees, lifted_tilt_degrees]).all():
             raise ValueError("Supply finite pickup and lifted tilt angles in degrees.")
@@ -486,46 +494,46 @@ class RobotClient:
         if not move_to_pickup_only and not pieces:
             raise ValueError("Pickup requires a camera snapshot with the selected piece first.")
         for piece in pieces:
-            observed_piece_position_m = numpy.asarray(piece.board_position, dtype=float)
-            if not helpers.is_finite_vector(observed_piece_position_m, 3):
+            observed_piece_position = numpy.asarray(piece.board_position, dtype=float)
+            if not helpers.is_finite_vector(observed_piece_position, 3):
                 raise ValueError("Every piece needs three finite measured world coordinates.")
             piece_message = ludo_player.msg.DetectedPiece()
             piece_message.color = piece.color
-            piece_message.base.header.frame_id = "world"
-            (piece_message.base.point.x, piece_message.base.point.y,
-             piece_message.base.point.z) = map(float, observed_piece_position_m)
-            move_message.pieces.append(piece_message)
+            piece_message.board_contact_position.header.frame_id = "world"
+            (piece_message.board_contact_position.point.x, piece_message.board_contact_position.point.y,
+             piece_message.board_contact_position.point.z) = map(float, observed_piece_position)
+            move_message.observed_pieces.append(piece_message)
         move_message.move_to_pickup_only = move_to_pickup_only
         move_message.pickup_tilt_radians = float(numpy.deg2rad(pickup_tilt_degrees))
-        move_message.lifted_tilt_radians = float(numpy.deg2rad(lifted_tilt_degrees))
+        move_message.lifted_pickup_tilt_radians = float(numpy.deg2rad(lifted_tilt_degrees))
         (move_message.pickup_position.x, move_message.pickup_position.y,
-         move_message.pickup_position.z) = map(float, pickup_position_m)
-        (move_message.lifted_position.x, move_message.lifted_position.y,
-         move_message.lifted_position.z) = map(float, lifted_position_m)
+         move_message.pickup_position.z) = map(float, pickup_position)
+        (move_message.lifted_pickup_position.x, move_message.lifted_pickup_position.y,
+         move_message.lifted_pickup_position.z) = map(float, lifted_position)
         if not move_to_pickup_only:
-            destination_position_m = numpy.asarray(destination_position_m, dtype=float)
-            lifted_destination_position_m = numpy.asarray(lifted_destination_position_m, dtype=float)
-            if any(not helpers.is_finite_vector(position_m, 3)
-                   for position_m in (destination_position_m, lifted_destination_position_m)):
+            destination_position = numpy.asarray(destination_position, dtype=float)
+            lifted_destination_position = numpy.asarray(lifted_destination_position, dtype=float)
+            if any(not helpers.is_finite_vector(position, 3)
+                   for position in (destination_position, lifted_destination_position)):
                 raise ValueError("Destination and lifted destination must contain three finite world coordinates.")
             if (has_no_value(destination_tilt_degrees) or has_no_value(lifted_destination_tilt_degrees)
                     or not numpy.isfinite([destination_tilt_degrees, lifted_destination_tilt_degrees]).all()):
                 raise ValueError("Supply finite destination tilt angles in degrees.")
             (move_message.destination_position.x, move_message.destination_position.y,
-             move_message.destination_position.z) = map(float, destination_position_m)
+             move_message.destination_position.z) = map(float, destination_position)
             (move_message.lifted_destination_position.x, move_message.lifted_destination_position.y,
-             move_message.lifted_destination_position.z) = map(float, lifted_destination_position_m)
+             move_message.lifted_destination_position.z) = map(float, lifted_destination_position)
             move_message.destination_tilt_radians = float(numpy.deg2rad(destination_tilt_degrees))
             move_message.lifted_destination_tilt_radians = float(numpy.deg2rad(lifted_destination_tilt_degrees))
         return move_message
 
-    def plan(self, pickup_position_m, lifted_position_m, *, operation_description="", **move_arguments):
+    def plan(self, pickup_position, lifted_position, *, operation_description="", **move_arguments):
         """Manual control: build one move, plan it, then execute on success."""
         if has_value(self.node):
             request_error_message = self.request_error(self.piece_plan_client)
             if not request_error_message:
                 try:
-                    move_message = self.build_piece_move(pickup_position_m, lifted_position_m, **move_arguments)
+                    move_message = self.build_piece_move(pickup_position, lifted_position, **move_arguments)
                 except ValueError as error:
                     message = f"{operation_description}: {error}" if operation_description else str(error)
                 else:  # The move is valid; submit its planning request.
@@ -535,13 +543,13 @@ class RobotClient:
                     plan_request.reload_joint_calibration = self.reload_joint_calibration
                     plan_request.plan_id = uuid.uuid4().hex
                     plan_request.use_home_start_state = False  # Manual calibration starts at the live robot position.
-                    plan_request.piece_transfer_radius_multiplier = 0.5
-                    plan_request.moves = [move_message]
+                    plan_request.initial_pickup_piece_radius_multiplier = 0.5
+                    plan_request.piece_moves = [move_message]
                     if move_message.move_to_pickup_only:
-                        self.pending_calibration_target_m = numpy.asarray(pickup_position_m, dtype=float).copy()
-                    print(f"sending service /move_piece_plan: pickup={pickup_position_m}, "
-                          f"destination={move_arguments.get('destination_position_m')}, "
-                          f"pieces={len(move_message.pieces)}", flush=True)
+                        self.pending_calibration_target = numpy.asarray(pickup_position, dtype=float).copy()
+                    print(f"sending service /move_piece_plan: pickup={pickup_position}, "
+                          f"destination={move_arguments.get('destination_position')}, "
+                          f"pieces={len(move_message.observed_pieces)}", flush=True)
                     request_error_message = self.submit_move(
                         plan_request, "Move robot" if move_message.move_to_pickup_only else "Move piece",
                         service_client=self.piece_plan_client, operation_description=operation_description)
@@ -554,13 +562,13 @@ class RobotClient:
                        if operation_description else self.ros_initialization_error)
         return message
 
-    def submit_piece_plan(self, move_messages, *, use_home_start_state=True, piece_transfer_radius_multiplier=0.5):
+    def submit_piece_plan(self, move_messages, *, use_home_start_state=True, initial_pickup_piece_radius_multiplier=0.5):
         """Send one to four already-built PieceMove messages; return the planning future."""
         try:
-            piece_transfer_radius_multiplier = float(piece_transfer_radius_multiplier)
+            initial_pickup_piece_radius_multiplier = float(initial_pickup_piece_radius_multiplier)
         except (TypeError, ValueError) as error:
             raise ValueError("The piece collision radius multiplier must be finite and between 0 and 1.") from error
-        if not numpy.isfinite(piece_transfer_radius_multiplier) or not 0 <= piece_transfer_radius_multiplier <= 1:
+        if not numpy.isfinite(initial_pickup_piece_radius_multiplier) or not 0 <= initial_pickup_piece_radius_multiplier <= 1:
             raise ValueError("The piece collision radius multiplier must be finite and between 0 and 1.")
         motion_block_reason = self.motion_safety_block_reason()
         if motion_block_reason:
@@ -579,9 +587,9 @@ class RobotClient:
         plan_request.reload_joint_calibration = self.reload_joint_calibration
         plan_request.plan_id = uuid.uuid4().hex
         plan_request.use_home_start_state = use_home_start_state
-        plan_request.piece_transfer_radius_multiplier = piece_transfer_radius_multiplier
+        plan_request.initial_pickup_piece_radius_multiplier = initial_pickup_piece_radius_multiplier
         # Messages already contain ROS units. Submit them without rebuilding or converting.
-        plan_request.moves = move_messages
+        plan_request.piece_moves = move_messages
         plan_future = self.piece_plan_client.call_async(plan_request)
         plan_future = self.track_plan_future(plan_future, plan_request.plan_id)
         self.piece_plan_futures.append(plan_future)
@@ -659,10 +667,10 @@ class RobotClient:
         self.discard_plan(plan_future)
         self.piece_plan_futures = [pending for pending in self.piece_plan_futures if pending is not plan_future]
 
-    def build_dice_plan_request(self, pickup_position_m, *, move_to_pickup_only=False, use_home_start_state=False):
+    def build_dice_plan_request(self, pickup_position, *, move_to_pickup_only=False, use_home_start_state=False):
         import ludo_player.srv
 
-        position = numpy.asarray(pickup_position_m, dtype=float)
+        position = numpy.asarray(pickup_position, dtype=float)
         if not helpers.is_finite_vector(position, 3):
             raise ValueError("Dice pickup must contain three finite world coordinates.")
         plan_request = ludo_player.srv.RollDicePlan.Request()
@@ -673,7 +681,7 @@ class RobotClient:
         plan_request.pickup_position.x, plan_request.pickup_position.y, plan_request.pickup_position.z = map(float, position)
         return plan_request
 
-    def submit_dice_plan(self, pickup_position_m, *, use_home_start_state=True):
+    def submit_dice_plan(self, pickup_position, *, use_home_start_state=True):
         """Plan a dice motion from home or the live state without executing it."""
         motion_block_reason = self.motion_safety_block_reason()
         if motion_block_reason:
@@ -682,9 +690,9 @@ class RobotClient:
             raise RuntimeError(self.ros_initialization_error)
         if not self.dice_plan_client.service_is_ready():
             raise RuntimeError("The dice planning service is unavailable.")
-        plan_request = self.build_dice_plan_request(pickup_position_m, use_home_start_state=use_home_start_state)
+        plan_request = self.build_dice_plan_request(pickup_position, use_home_start_state=use_home_start_state)
         print(f"sending service /roll_dice_plan: plan_id={plan_request.plan_id}, "
-              f"pickup={list(pickup_position_m)} (world m)", flush=True)
+              f"pickup={list(pickup_position)} (world m)", flush=True)
         plan_future = self.dice_plan_client.call_async(plan_request)
         plan_future = self.track_plan_future(plan_future, plan_request.plan_id)
         self.dice_plan_futures.append(plan_future)
@@ -694,19 +702,19 @@ class RobotClient:
         self.discard_plan(plan_future)
         self.dice_plan_futures = [pending for pending in self.dice_plan_futures if pending is not plan_future]
 
-    def roll_dice(self, pickup_position_m, *, move_to_pickup_only):
+    def roll_dice(self, pickup_position, *, move_to_pickup_only):
         """Manual calibration convenience: plan this motion, then execute it."""
         if has_value(self.node):
             request_error_message = self.request_error(self.dice_plan_client)
             if not request_error_message:
                 try:
                     plan_request = self.build_dice_plan_request(
-                        pickup_position_m, move_to_pickup_only=move_to_pickup_only)
+                        pickup_position, move_to_pickup_only=move_to_pickup_only)
                 except ValueError as error:
                     message = str(error)
                 else:  # The request is valid; submit it for planning.
                     if move_to_pickup_only:
-                        self.pending_calibration_target_m = numpy.asarray(pickup_position_m, dtype=float).copy()
+                        self.pending_calibration_target = numpy.asarray(pickup_position, dtype=float).copy()
                     request_error_message = self.submit_move(plan_request, "Move robot" if move_to_pickup_only else "Roll dice",
                                              service_client=self.dice_plan_client)
                     message = request_error_message or "Planning dice movement…"
@@ -796,21 +804,21 @@ class RobotClient:
             request_error_message = self.request_error(self.move_arm_simple_client) or self.calibration_settings_error()
             if not request_error_message:
                 try:
-                    position_m = numpy.asarray(target, dtype=float)
+                    position = numpy.asarray(target, dtype=float)
                     offsets_degrees = numpy.asarray(joint_offsets_degrees, dtype=float)
                     if not numpy.isfinite(gripper_tilt_degrees):
                         raise ValueError("Supply a finite gripper tilt in degrees.")
                     self.calibration_sample_id = self.joint_calibration_settings.upsert(
                         sample_id=self.calibration_sample_id, calibration_group=self.calibration_group,
-                        field_index=self.calibration_field_index, position_m=position_m,
+                        field_index=self.calibration_field_index, position=position,
                         joint_offsets_degrees=offsets_degrees)
                     import ludo_player.srv
 
                     request = ludo_player.srv.MoveArmSimple.Request()
                     request.reload_joint_calibration = self.reload_joint_calibration
-                    request.target.x, request.target.y, request.target.z = map(float, position_m)
+                    request.target_position.x, request.target_position.y, request.target_position.z = map(float, position)
                     request.gripper_tilt_radians = float(numpy.deg2rad(gripper_tilt_degrees))
-                    self.pending_calibration_target_m = position_m.copy()
+                    self.pending_calibration_target = position.copy()
                     self.confirmed_joint_offsets_degrees = None
                     request_error_message = self.submit_move(request, "Offset", service_client=self.move_arm_simple_client)
                     message = request_error_message or "Offsets saved; moving with the updated calibration…"
@@ -828,7 +836,7 @@ class RobotClient:
             try:
                 self.joint_calibration_settings.delete(sample_id)
                 if sample_id == self.calibration_sample_id:
-                    self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
+                    self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
                     self.calibration_sample_id = ""
                 message = "Deleted calibration sample. The next calibration request reloads the settings."
             except (OSError, ValueError) as error:
@@ -844,7 +852,7 @@ class RobotClient:
         elif has_no_value(self.pending_operation_future):
             try:
                 self.joint_calibration_settings.restore()
-                self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
+                self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
                 message = "Restored original settings. The next calibration request reloads them."
             except OSError as error:
                 message = f"Could not restore calibration settings: {error}"
@@ -877,7 +885,7 @@ class RobotClient:
 
                 request = ludo_player.srv.MoveGripper.Request()
                 request.reload_joint_calibration = self.reload_joint_calibration
-                request.pose = pose_name
+                request.gripper_pose_name = pose_name
                 print(f"sending service /move_gripper: pose={pose_name}", flush=True)
                 request_error_message = self.submit_move(request, "Gripper", service_client=self.move_gripper_client)
                 message = request_error_message or f"Moving gripper to {pose_name}…"
@@ -975,13 +983,13 @@ class RobotClient:
                 if operation_response.success and self.pending_operation_type in ("Move robot", "Offset"):
                     if not helpers.is_finite_vector(operation_response.joint_offsets_radians, 4):
                         raise ValueError("The robot returned invalid joint calibration offsets.")
-                    self.last_successful_calibration_target_m = self.pending_calibration_target_m.copy()
+                    self.last_successful_calibration_target = self.pending_calibration_target.copy()
                     self.confirmed_joint_offsets_degrees = numpy.rad2deg(operation_response.joint_offsets_radians)
                 elif operation_response.success and self.pending_operation_type == "Home":
-                    self.last_successful_calibration_target_m = self.confirmed_joint_offsets_degrees = None
+                    self.last_successful_calibration_target = self.confirmed_joint_offsets_degrees = None
                 message = (operation_response.message if operation_response.success else
                            self.pending_operation_type + " failed: " + operation_response.message)
-                self.finish_request(operation_response.success, message, getattr(operation_response, "completed_moves", 0))
+                self.finish_request(operation_response.success, message, getattr(operation_response, "completed_move_count", 0))
                 message = self.last_operation_result.message
         except Exception as error:
             message = f"{self.pending_operation_type} failed: {error}"

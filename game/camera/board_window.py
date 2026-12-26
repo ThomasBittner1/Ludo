@@ -44,22 +44,22 @@ def estimate_robot_to_camera_pose(matches, camera_matrix, distortion):
     matched_marker_pairs = [(ARUCOS[marker_id], corners) for _name, marker_id, corners in matches
              if marker_id in ARUCOS]
     if matched_marker_pairs:
-        marker_world_points_m = numpy.concatenate([numpy.asarray(points, dtype=numpy.float64) for points, _ in matched_marker_pairs])
+        marker_world_points = numpy.concatenate([numpy.asarray(points, dtype=numpy.float64) for points, _ in matched_marker_pairs])
         # Express marker coordinates in robot space before solving the robot-to-camera pose.
-        marker_world_points_m[:, 1] += BOARD_Y_OFFSET
+        marker_world_points[:, 1] += BOARD_Y_OFFSET
         marker_image_points_px = numpy.concatenate([corners.reshape(4, 2) for _, corners in matched_marker_pairs]).astype(numpy.float64)
         try:
-            success, rotation_vector, translation_vector_m = cv2.solvePnP(
-                marker_world_points_m, marker_image_points_px, camera_matrix, distortion, flags=cv2.SOLVEPNP_ITERATIVE)
+            success, rotation_vector, translation_vector = cv2.solvePnP(
+                marker_world_points, marker_image_points_px, camera_matrix, distortion, flags=cv2.SOLVEPNP_ITERATIVE)
         except cv2.error:
             return None
         else:  # Pose solving completed without an exception.
-            if success and numpy.isfinite(rotation_vector).all() and numpy.isfinite(translation_vector_m).all():
+            if success and numpy.isfinite(rotation_vector).all() and numpy.isfinite(translation_vector).all():
                 rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
-                if (not numpy.any((marker_world_points_m @ rotation_matrix.T + translation_vector_m.reshape(1, 3))[:, 2] <= 0)):
-                    projected_marker_points_px, _ = cv2.projectPoints(marker_world_points_m, rotation_vector, translation_vector_m, camera_matrix, distortion)
+                if (not numpy.any((marker_world_points @ rotation_matrix.T + translation_vector.reshape(1, 3))[:, 2] <= 0)):
+                    projected_marker_points_px, _ = cv2.projectPoints(marker_world_points, rotation_vector, translation_vector, camera_matrix, distortion)
                     reprojection_error_px = numpy.sqrt(numpy.mean(numpy.sum((projected_marker_points_px.reshape(-1, 2) - marker_image_points_px) ** 2, axis=1)))
-                    return rotation_vector, translation_vector_m, float(reprojection_error_px)
+                    return rotation_vector, translation_vector, float(reprojection_error_px)
                 else:  # At least one marker lies behind the camera.
                     return None
             else:  # Pose solving failed or produced nonfinite coordinates.
@@ -134,12 +134,12 @@ class BoardProjection:
     def preview_at(self, position):
         """Project a world position onto the displayed camera frame."""
         if self.robot_to_camera_pose is not None:
-            rotation_vector, translation_vector_m, _error = self.robot_to_camera_pose
+            rotation_vector, translation_vector, _error = self.robot_to_camera_pose
             position = numpy.asarray(position, dtype=float).reshape(3)
             rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
-            camera_position_m = rotation_matrix @ position + numpy.asarray(translation_vector_m).reshape(3)
-            if numpy.isfinite(camera_position_m).all() and (camera_position_m[2] > 0):
-                projected_pixel, _ = cv2.projectPoints(position.reshape(1, 3), rotation_vector, translation_vector_m,
+            camera_position = rotation_matrix @ position + numpy.asarray(translation_vector).reshape(3)
+            if numpy.isfinite(camera_position).all() and (camera_position[2] > 0):
+                projected_pixel, _ = cv2.projectPoints(position.reshape(1, 3), rotation_vector, translation_vector,
                                              self.camera_matrix, self.distortion)
                 image_point_px = projected_pixel.reshape(2)
                 return image_point_px if numpy.isfinite(image_point_px).all() else None
@@ -214,10 +214,10 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, robot
                       for color, contour, center in pieces]
     observed_pieces = []
     for color, contour, center in pieces:
-        observed_position_m = position_on_board(center, robot_to_camera_pose, camera_matrix, distortion)
+        observed_position = position_on_board(center, robot_to_camera_pose, camera_matrix, distortion)
         observed_pieces.append(PieceView(
             color, numpy.asarray(contour, dtype=numpy.float32).reshape(-1, 2).copy(),
-            numpy.asarray(center, dtype=numpy.float32).reshape(2).copy(), observed_position_m))
+            numpy.asarray(center, dtype=numpy.float32).reshape(2).copy(), observed_position))
     field_centers_px = []
     board_rectangle_px = None
     if mapping is not None:
@@ -231,7 +231,7 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, robot
 
 
 def draw_board_observation(frame, observation, *, mask_enabled=False, show_fields=True, show_arucos=True,
-                           saved_offsets=(), calibration_positions_m=(), calibration_edge_indices=(), camera_label="Approximate camera",
+                           saved_offsets=(), calibration_positions=(), calibration_edge_indices=(), camera_label="Approximate camera",
                            show_joint_offsets=True, show_pieces=True):
     """Draw one measured observation without detecting or changing its piece data."""
     projection = observation.projection
@@ -288,7 +288,7 @@ def draw_board_observation(frame, observation, *, mask_enabled=False, show_field
         preview = camera.camera_mapping.mask_rectangle(preview, rectangle)
     offset_marker_views = []
     if show_joint_offsets:
-        robot.joint_offsets.draw(preview, calibration_positions_m, calibration_edge_indices, projection.preview_at, 0.0)
+        robot.joint_offsets.draw(preview, calibration_positions, calibration_edge_indices, projection.preview_at, 0.0)
         for record in saved_offsets:
             point = projection.preview_at([*record["position"][:2], 0.0])
             if point is not None and (0 <= point[0] < preview.shape[1] and 0 <= point[1] < preview.shape[0]):
@@ -426,7 +426,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         self.detectors = load_detectors()
         self.mapper = camera.camera_mapping.BoardMapping(BOARD_YAML)
         self.saved_offsets = []
-        self.calibration_positions_m = []
+        self.calibration_positions = []
         self.calibration_edge_indices = []
         self.calibration_file_signature = None
         self.camera_model = None
@@ -593,7 +593,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             if self.calibration_file_signature != calibration_file_signature:
                 configuration = settings.read()
                 self.saved_offsets = settings.records("board", configuration)
-                self.calibration_positions_m, self.calibration_edge_indices = settings.get_mesh(configuration)
+                self.calibration_positions, self.calibration_edge_indices = settings.get_mesh(configuration)
                 self.calibration_file_signature = calibration_file_signature
                 self.preview_dirty = True
         except (OSError, ValueError) as error:
@@ -625,26 +625,26 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         """Build a complete piece-plan request without starting a robot request."""
         if piece.board_position is None:
             raise ValueError("Piece position unavailable. Keep the ArUco markers visible.")
-        pickup_position_m = numpy.asarray(piece.board_position, dtype=float).copy()
-        if pickup_position_m.shape != (3,) or not numpy.isfinite(pickup_position_m).all():
+        pickup_position = numpy.asarray(piece.board_position, dtype=float).copy()
+        if pickup_position.shape != (3,) or not numpy.isfinite(pickup_position).all():
             raise ValueError("Cannot move piece: expected three finite world coordinates.")
-        pickup_position_m[2] += PICKUP_HEIGHT
-        lifted_position_m = pickup_position_m.copy()
-        lifted_position_m[2] += LIFT_HEIGHT
+        pickup_position[2] += PICKUP_HEIGHT
+        lifted_position = pickup_position.copy()
+        lifted_position[2] += LIFT_HEIGHT
         try:
-            destination_position_m = FIELD_POSITIONS[field_id].copy()
-            destination_position_m[2] += PICKUP_HEIGHT
-            lifted_destination_position_m = destination_position_m.copy()
-            lifted_destination_position_m[2] += LIFT_HEIGHT
+            destination_position = FIELD_POSITIONS[field_id].copy()
+            destination_position[2] += PICKUP_HEIGHT
+            lifted_destination_position = destination_position.copy()
+            lifted_destination_position[2] += LIFT_HEIGHT
             shared_grasp_tilt_degrees = self.sender.choose_tilt_degrees([
-                (pickup_position_m, TILT_TABLE_HEIGHTS[0]),
-                (destination_position_m, TILT_TABLE_HEIGHTS[0]),
+                (pickup_position, TILT_TABLE_HEIGHTS[0]),
+                (destination_position, TILT_TABLE_HEIGHTS[0]),
             ])
             lifted_tilt_degrees = self.sender.choose_tilt_degrees(
-                [(lifted_position_m, TILT_TABLE_HEIGHTS[1])],
+                [(lifted_position, TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
             lifted_destination_tilt_degrees = self.sender.choose_tilt_degrees(
-                [(lifted_destination_position_m, TILT_TABLE_HEIGHTS[1])],
+                [(lifted_destination_position, TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
             snapshot = self.piece_snapshot(piece, pieces=pieces)
         except robot.robot_client.NoCommonTiltError as error:
@@ -652,13 +652,13 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         except ValueError as error:
             raise ValueError(f"Cannot move piece: {error}.") from error
         return {
-            "pickup_position_m": pickup_position_m,
-            "lifted_position_m": lifted_position_m,
+            "pickup_position": pickup_position,
+            "lifted_position": lifted_position,
             "pickup_tilt_degrees": shared_grasp_tilt_degrees,
             "lifted_tilt_degrees": lifted_tilt_degrees,
             "pieces": snapshot,
-            "destination_position_m": destination_position_m,
-            "lifted_destination_position_m": lifted_destination_position_m,
+            "destination_position": destination_position,
+            "lifted_destination_position": lifted_destination_position,
             "destination_tilt_degrees": shared_grasp_tilt_degrees,
             "lifted_destination_tilt_degrees": lifted_destination_tilt_degrees,
         }
@@ -764,7 +764,7 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                 preview, title, markers = draw_board_observation(
                     self.frame, observation, mask_enabled=self.mask_enabled, show_fields=self.show_fields,
                     show_arucos=self.show_arucos, saved_offsets=self.saved_offsets,
-                    calibration_positions_m=self.calibration_positions_m,
+                    calibration_positions=self.calibration_positions,
                     calibration_edge_indices=self.calibration_edge_indices,
                     camera_label=self.calibration.description, show_joint_offsets=self.show_joint_offsets,
                     show_pieces=self.show_pieces)

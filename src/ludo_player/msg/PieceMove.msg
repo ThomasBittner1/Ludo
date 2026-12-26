@@ -1,10 +1,10 @@
 geometry_msgs/Point pickup_position
-geometry_msgs/Point lifted_position
+geometry_msgs/Point lifted_pickup_position
 float64 pickup_tilt_radians
-float64 lifted_tilt_radians
+float64 lifted_pickup_tilt_radians
 bool move_to_pickup_only
 geometry_msgs/Point destination_position
 geometry_msgs/Point lifted_destination_position
 float64 destination_tilt_radians
 float64 lifted_destination_tilt_radians
-ludo_player/DetectedPiece[] pieces
+ludo_player/DetectedPiece[] observed_pieces

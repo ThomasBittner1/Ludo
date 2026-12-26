@@ -26,11 +26,11 @@ class PieceMovePreparationError(ValueError):
 class GamePlanCoordinator:
     """Own prepared plans while the caller controls observations and state transitions."""
 
-    def __init__(self, sender, piece_move_parameters, field_positions_m,
+    def __init__(self, sender, piece_move_parameters, field_positions,
                  report_service_message, report_status_message):
         self.sender = sender
         self.piece_move_parameters = piece_move_parameters
-        self.field_positions_m = field_positions_m
+        self.field_positions = field_positions
         self.report_service_message = report_service_message
         self.report_status_message = report_status_message
         self.piece_plans_by_dice_value = {}
@@ -78,13 +78,13 @@ class GamePlanCoordinator:
                 self.report_service_message("Next dice roll: " + reason + "; planning again when rolling.",
                                             player=dice_plan.get("player"))
 
-    def request_dice_plan(self, dice_position_m, *, planned_in_advance=False, player=None):
+    def request_dice_plan(self, dice_position, *, planned_in_advance=False, player=None):
         plan_future = self.sender.submit_dice_plan(
-            dice_position_m, use_home_start_state=planned_in_advance)
+            dice_position, use_home_start_state=planned_in_advance)
         self.dice_roll_plan = {
             "plan_future": plan_future,
             "planned_in_advance": planned_in_advance,
-            "dice_position_m": numpy.asarray(dice_position_m, dtype=float).copy(),
+            "dice_position": numpy.asarray(dice_position, dtype=float).copy(),
             "planning_deadline_timestamp": time.monotonic() + DICE_PLAN_TIMEOUT_SECONDS,
             "planning_result_processed": False,
             "player": player,
@@ -115,12 +115,12 @@ class GamePlanCoordinator:
                     self.report_service_message(
                         f"Planning dice roll: {dice_plan['plan_response'].message}", player=dice_plan.get("player"))
 
-    def get_dice_roll_plan(self, dice_position_m, *, player):
+    def get_dice_roll_plan(self, dice_position, *, player):
         """Return a validated planning response, or None while planning."""
         self.update_dice_plan_status()
         dice_plan = self.dice_roll_plan
-        if has_value(dice_plan) and "dice_position_m" in dice_plan and (
-                numpy.linalg.norm(numpy.asarray(dice_position_m) - dice_plan["dice_position_m"]) * 1000
+        if has_value(dice_plan) and "dice_position" in dice_plan and (
+                numpy.linalg.norm(numpy.asarray(dice_position) - dice_plan["dice_position"]) * 1000
                 > PREPLAN_POSITION_TOLERANCE_MM):
             self.discard_next_dice_plan("dice position changed after planning")
             dice_plan = None
@@ -136,7 +136,7 @@ class GamePlanCoordinator:
                 self.report_status_message("Waiting for the prepared dice plan.")
                 plan_response = None
         else:  # No cached dice plan exists; request one.
-            self.request_dice_plan(dice_position_m, player=player)
+            self.request_dice_plan(dice_position, player=player)
             plan_response = None
         return plan_response
 
@@ -162,7 +162,7 @@ class GamePlanCoordinator:
             move_descriptions.append(description)
             # The next move observes the predicted placement, without changing camera data.
             predicted_pieces[color, index] = dataclasses.replace(
-                piece, board_position=self.field_positions_m[destination].copy())
+                piece, board_position=self.field_positions[destination].copy())
         # Board tuples update the model; message objects go unchanged to the service.
         return {"game_moves": game_moves, "move_messages": move_messages,
                 "description": "; then ".join(move_descriptions) or "No legal move"}

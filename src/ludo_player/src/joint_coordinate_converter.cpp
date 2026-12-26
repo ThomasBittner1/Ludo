@@ -151,8 +151,8 @@ std::array<double, 3> JointCoordinateConverter::nominal_grasp_position(const Arm
     for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
         nominal_state.setVariablePosition(ARM_JOINT_NAMES[joint_index], nominal_joint_radians[joint_index]);
     nominal_state.update();
-    const auto& nominal_position_m = nominal_state.getGlobalLinkTransform("piece_grasp_frame").translation();
-    return {nominal_position_m.x(), nominal_position_m.y(), nominal_position_m.z()};
+    const auto& nominal_position = nominal_state.getGlobalLinkTransform("piece_grasp_frame").translation();
+    return {nominal_position.x(), nominal_position.y(), nominal_position.z()};
 }
 
 ArmJointRadians JointCoordinateConverter::apply_calibration_offsets(const ArmJointRadians& nominal_joint_radians) const
@@ -167,8 +167,8 @@ ArmJointRadians JointCoordinateConverter::apply_calibration_offsets_unlocked(con
     ArmJointRadians motor_joint_radians = nominal_joint_radians;
     if (enabled_)
     {
-        const auto nominal_position_m = nominal_grasp_position(nominal_joint_radians);
-        const auto offsets_radians = joint_calibration_map_.interpolate_unlocked({nominal_position_m[0], nominal_position_m[1]});
+        const auto nominal_position = nominal_grasp_position(nominal_joint_radians);
+        const auto offsets_radians = joint_calibration_map_.interpolate_unlocked({nominal_position[0], nominal_position[1]});
         for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
             motor_joint_radians[joint_index] += offsets_radians[joint_index];
         require_finite_joints(motor_joint_radians);
@@ -215,9 +215,9 @@ ArmJointRadians JointCoordinateConverter::motor_to_nominal(const ArmJointRadians
     for (int iteration = 0; iteration < 40 && !inversion_converged; ++iteration)
     {
         // Use the current nominal guess to find offsets, then subtract them from the measured motor angles.
-        const auto nominal_position_m = nominal_grasp_position(nominal_joint_radians);
+        const auto nominal_position = nominal_grasp_position(nominal_joint_radians);
         const auto joint_offsets_radians = joint_calibration_map_.interpolate_unlocked(
-            {nominal_position_m[0], nominal_position_m[1]});
+            {nominal_position[0], nominal_position[1]});
         double maximum_joint_change_radians = 0.0;
         for (std::size_t joint_index = 0; joint_index < ARM_JOINT_COUNT; ++joint_index)
         {
