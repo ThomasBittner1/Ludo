@@ -1,13 +1,6 @@
 
 
-understand: tilt table
-
 understand: build_turn_piece_plan_option
 
 fix architecture of game, game window??
-
-
-
-
-
 
