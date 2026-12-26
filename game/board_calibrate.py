@@ -385,15 +385,15 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         if position is not None:
             if robot.tilt_ranges.tilt_range_tables is not None:
                 try:
-                    row = robot.tilt_ranges.tilt_range_row(position, height)
+                    tilt_range = robot.tilt_ranges.tilt_range_at(position, height)
                 except ValueError as error:
                     message = str(error)
-                else:  # A table row is available; describe its reachable tilt intervals.
-                    if row.min_tilts_radians:
+                else:  # A table entry is available; describe its reachable tilt ranges.
+                    if tilt_range.min_tilts_radians:
                         message = " or ".join(
                             f"{numpy.rad2deg(low_tilt_radians):.1f}° to {numpy.rad2deg(high_tilt_radians):.1f}°"
-                            for low_tilt_radians, high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians))
-                    else:  # The table row has no reachable tilt intervals.
+                            for low_tilt_radians, high_tilt_radians in zip(tilt_range.min_tilts_radians, tilt_range.max_tilts_radians))
+                    else:  # The table entry has no reachable tilt ranges.
                         message = "unreachable"
             else:  # The table request or ROS connection has no usable response yet.
                 message = (self.sender.tilt_table_status_message if self.sender.node is not None

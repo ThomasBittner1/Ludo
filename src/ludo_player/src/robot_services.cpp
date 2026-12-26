@@ -1178,18 +1178,24 @@ RobotMotion::get_tilt_range_tables(const srv::GetTiltRangeTables::Request& reque
     response.shoulder_position.x = arm_geometry_.shoulder_position.x();
     response.shoulder_position.y = arm_geometry_.shoulder_position.y();
     response.shoulder_position.z = arm_geometry_.shoulder_position.z();
-    response.tilt_ranges.reserve(2 * 381);
-    for (const double height : {request.pickup_height, request.lifted_height})
+    const auto calculate_tilt_ranges_at_height = [&](double height)
+    {
+        std::vector<msg::TiltRange> tilt_ranges_at_height;
+        tilt_ranges_at_height.reserve(381);
         for (int radial_distance_mm = 20; radial_distance_mm <= 400; ++radial_distance_mm)
         {
             auto sample_position = response.shoulder_position;
             sample_position.x += radial_distance_mm / 1000.0;
             sample_position.z = height;
-            response.tilt_ranges.push_back(
+            tilt_ranges_at_height.push_back(
                 get_tilt_intervals(sample_position, min_tilt_radians, max_tilt_radians, tilt_search_robot_state,
                                    radial_distance_mm <= TILT_SELF_COLLISION_CHECK_MAX_DISTANCE_MM
                                        ? &self_collision_scene : nullptr));
         }
+        return tilt_ranges_at_height;
+    };
+    response.pickup_tilt_ranges = calculate_tilt_ranges_at_height(request.pickup_height);
+    response.lifted_tilt_ranges = calculate_tilt_ranges_at_height(request.lifted_height);
     response.success = true;
     return response;
 }

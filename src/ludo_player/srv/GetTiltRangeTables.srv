@@ -5,4 +5,5 @@ float64 lifted_height
 bool success
 string message
 geometry_msgs/Point shoulder_position
-ludo_player/TiltRange[] tilt_ranges
+ludo_player/TiltRange[] pickup_tilt_ranges
+ludo_player/TiltRange[] lifted_tilt_ranges
