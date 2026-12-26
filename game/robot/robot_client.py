@@ -1,6 +1,5 @@
 """Request robot motion over ROS, track results and safety, and receive motor feedback."""
 
-import copy
 import datetime
 import time
 import types
@@ -10,12 +9,10 @@ import numpy
 
 import helpers
 import robot.joint_calibration
+import robot.tilt_ranges
 from helpers import has_no_value
 from helpers import has_value
 
-TILT_MARGIN_DEGREES = 0.1
-# Match the startup table cutoff in src/ludo_player/src/robot_services.cpp.
-TILT_SELF_COLLISION_CHECK_MAX_DISTANCE = 0.075
 GRIPPER_POSE_NAMES = ("open_piece", "open_dice", "close_piece", "close_dice", "release_piece")
 MOTOR_LABELS = (("joint1", "Joint 1"), ("joint2", "Joint 2"),
                 ("joint3", "Joint 3"), ("joint4", "Joint 4"),
@@ -27,10 +24,6 @@ JOINT_NAME_BY_MOTOR_NAME = {f"dxl{index}": joint
 MOTOR_CURRENT_MA_PER_COUNT = 2.69
 MOTOR_CURRENT_MAX_AGE_SECONDS = 1.0
 MOTOR_TEMPERATURE_MAX_AGE_SECONDS = 1.0
-
-
-class NoCommonTiltError(ValueError):
-    """The requested positions have no shared reachable gripper tilt."""
 
 
 class RobotClient:
@@ -358,12 +351,7 @@ class RobotClient:
                     if not response.success:
                         raise RuntimeError(response.message)
                     self.tilt_range_tables = response
-                    for row in response.tilt_ranges:
-                        if any(low_tilt_radians <= 0 <= high_tilt_radians
-                               for low_tilt_radians, high_tilt_radians
-                               in zip(row.min_tilts_radians, row.max_tilts_radians)):
-                            self.zero_tilt_radius_by_height[row.world_height] = max(
-                                self.zero_tilt_radius_by_height.get(row.world_height, 0.0), row.shoulder_distance_xy)
+                    self.zero_tilt_radius_by_height = robot.tilt_ranges.calculate_zero_tilt_radius_by_height(response)
                     message = "Tilt ranges ready."
                 except Exception as error:
                     self.tilt_table_status_message = f"unavailable: {error}"
@@ -374,86 +362,6 @@ class RobotClient:
                 self.tilt_range_tables_future = None
                 self.tilt_table_status_message = "calculation timed out"
                 message = "Tilt range calculation timed out."
-        return message
-
-    def horizontal_distance_from_shoulder(self, position):
-        distance_from_shoulder = None
-        if has_value(position) and has_value(self.tilt_range_tables):
-            shoulder_position = self.tilt_range_tables.shoulder_position
-            distance_from_shoulder = float(numpy.hypot(
-                position[0] - shoulder_position.x, position[1] - shoulder_position.y))
-        return distance_from_shoulder
-
-    def tilt_range_row(self, position, height):
-        if has_no_value(position):
-            raise ValueError("position unavailable")
-        if has_no_value(self.tilt_range_tables):
-            raise ValueError(self.tilt_table_status_message if has_value(self.node) else self.ros_initialization_error)
-        distance_from_shoulder = self.horizontal_distance_from_shoulder(position)
-        tilt_rows_at_height = [row for row in self.tilt_range_tables.tilt_ranges if abs(row.world_height - height) < 1e-9]
-        if not tilt_rows_at_height:
-            raise ValueError("height unavailable")
-        if (distance_from_shoulder < tilt_rows_at_height[0].shoulder_distance_xy - 1e-9
-                or distance_from_shoulder > tilt_rows_at_height[-1].shoulder_distance_xy + 1e-9):
-            raise ValueError("outside the 20–400 mm table")
-        # Round up to the next sampled distance, tolerating floating-point noise at grid points.
-        selected_row_index = next(index for index, row in enumerate(tilt_rows_at_height)
-                                  if row.shoulder_distance_xy >= distance_from_shoulder - 1e-9)
-        selected_row = tilt_rows_at_height[selected_row_index]
-        if (selected_row.shoulder_distance_xy <= TILT_SELF_COLLISION_CHECK_MAX_DISTANCE + 1e-9
-                and selected_row_index > 0 and selected_row.shoulder_distance_xy > distance_from_shoulder + 1e-9):
-            # A pose between samples must satisfy both neighboring self-collision-filtered rows.
-            lower_distance_row = tilt_rows_at_height[selected_row_index - 1]
-            common_tilt_intervals_radians = [
-                (max(low_tilt_radians, other_low_tilt_radians), min(high_tilt_radians, other_high_tilt_radians))
-                for low_tilt_radians, high_tilt_radians in zip(selected_row.min_tilts_radians, selected_row.max_tilts_radians)
-                for other_low_tilt_radians, other_high_tilt_radians in zip(
-                    lower_distance_row.min_tilts_radians, lower_distance_row.max_tilts_radians)
-                if max(low_tilt_radians, other_low_tilt_radians) <= min(high_tilt_radians, other_high_tilt_radians)]
-            selected_row = copy.copy(selected_row)
-            selected_row.min_tilts_radians = [
-                low_tilt_radians for low_tilt_radians, high_tilt_radians in common_tilt_intervals_radians]
-            selected_row.max_tilts_radians = [
-                high_tilt_radians for low_tilt_radians, high_tilt_radians in common_tilt_intervals_radians]
-        return selected_row
-
-    def choose_tilt_degrees(self, positions_and_heights, *, preferred_tilt_degrees=0.0):
-        """Choose the tilt nearest the preference, with a margin inside the shared ranges."""
-        if not positions_and_heights:
-            raise ValueError("No positions supplied for a common tilt.")
-        if not numpy.isfinite(preferred_tilt_degrees):
-            raise ValueError("Preferred tilt must be a finite angle in degrees.")
-        preferred_tilt_radians = numpy.deg2rad(preferred_tilt_degrees)
-        tilt_intervals_radians = [(-numpy.inf, numpy.inf)]
-        for position, height in positions_and_heights:
-            row = self.tilt_range_row(position, height)
-            tilt_intervals_radians = [
-                (max(low_tilt_radians, other_low_tilt_radians), min(high_tilt_radians, other_high_tilt_radians))
-                for low_tilt_radians, high_tilt_radians in tilt_intervals_radians
-                for other_low_tilt_radians, other_high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians)
-                if max(low_tilt_radians, other_low_tilt_radians) <= min(high_tilt_radians, other_high_tilt_radians)]
-            if not tilt_intervals_radians:
-                raise NoCommonTiltError("No common tilt is reachable at these positions.")
-        candidate_tilts_radians = []
-        for low_tilt_radians, high_tilt_radians in tilt_intervals_radians:
-            margin_radians = min(numpy.deg2rad(TILT_MARGIN_DEGREES), (high_tilt_radians - low_tilt_radians) / 2)
-            candidate_tilts_radians.append(
-                numpy.clip(preferred_tilt_radians, low_tilt_radians + margin_radians, high_tilt_radians - margin_radians))
-        return float(numpy.rad2deg(min(candidate_tilts_radians,
-                                      key=lambda tilt_radians: abs(tilt_radians - preferred_tilt_radians))))
-
-    def tilt_range_text(self, position, height):
-        try:
-            row = self.tilt_range_row(position, height)
-        except ValueError as error:
-            message = str(error)
-        else:  # A table row is available; describe its reachable tilt intervals.
-            if row.min_tilts_radians:
-                message = " or ".join(
-                    f"{numpy.rad2deg(low_tilt_radians):.1f}° to {numpy.rad2deg(high_tilt_radians):.1f}°"
-                    for low_tilt_radians, high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians))
-            else:  # The table row has no reachable tilt intervals.
-                message = "unreachable"
         return message
 
     def request_error(self, service_client):

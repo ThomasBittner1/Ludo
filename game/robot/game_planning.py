@@ -7,7 +7,7 @@ import numpy
 
 import game_rules
 import helpers
-import robot.robot_client
+import robot.tilt_ranges
 from helpers import has_no_value
 from helpers import has_value
 
@@ -179,7 +179,7 @@ class GamePlanCoordinator:
                 and game_moves[1][0] != "red" and game_moves[1][3] == game_moves[0][2])
             fallback_home_field = game_rules.RED_CAPTURE_FALLBACK_HOME_FIELD
             if (is_red_capture_return and error.failed_move_index == 0
-                    and isinstance(error.__cause__, robot.robot_client.NoCommonTiltError)
+                    and isinstance(error.__cause__, robot.tilt_ranges.NoCommonTiltError)
                     and game_moves[0][3] != fallback_home_field):
                 captured_color, captured_piece_index, captured_source, _destination = game_moves[0]
                 captured_piece_return = (captured_color, captured_piece_index, captured_source, fallback_home_field)

@@ -15,7 +15,7 @@ import camera.camera_mapping
 import helpers
 import robot.joint_offsets
 import robot.motion_safety_controls
-import robot.robot_client
+import robot.tilt_ranges
 import camera.preview_dialog
 import camera.piece_detection
 
@@ -636,19 +636,21 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             destination_position[2] += PICKUP_HEIGHT
             lifted_destination_position = destination_position.copy()
             lifted_destination_position[2] += LIFT_HEIGHT
-            shared_grasp_tilt_degrees = self.sender.choose_tilt_degrees([
+            shared_grasp_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(self.sender.tilt_range_tables, [
                 (pickup_position, TILT_TABLE_HEIGHTS[0]),
                 (destination_position, TILT_TABLE_HEIGHTS[0]),
             ])
-            lifted_tilt_degrees = self.sender.choose_tilt_degrees(
+            lifted_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
+                self.sender.tilt_range_tables,
                 [(lifted_position, TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
-            lifted_destination_tilt_degrees = self.sender.choose_tilt_degrees(
+            lifted_destination_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
+                self.sender.tilt_range_tables,
                 [(lifted_destination_position, TILT_TABLE_HEIGHTS[1])],
                 preferred_tilt_degrees=shared_grasp_tilt_degrees)
             snapshot = self.piece_snapshot(piece, pieces=pieces)
-        except robot.robot_client.NoCommonTiltError as error:
-            raise robot.robot_client.NoCommonTiltError(f"Cannot move piece: {error}") from error
+        except robot.tilt_ranges.NoCommonTiltError as error:
+            raise robot.tilt_ranges.NoCommonTiltError(f"Cannot move piece: {error}") from error
         except ValueError as error:
             raise ValueError(f"Cannot move piece: {error}.") from error
         return {

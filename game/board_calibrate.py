@@ -21,6 +21,7 @@ import robot.joint_offsets
 import camera.preview_dialog
 import monitoring.recording_paths
 import robot.robot_client
+import robot.tilt_ranges
 import camera.piece_detection
 
 
@@ -259,7 +260,8 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
 
     def tilt_degrees_for_position(self, position):
         try:
-            return self.sender.choose_tilt_degrees([(position, camera.board_window.TILT_TABLE_HEIGHTS[0])])
+            return robot.tilt_ranges.choose_tilt_degrees(
+                self.sender.tilt_range_tables, [(position, camera.board_window.TILT_TABLE_HEIGHTS[0])])
         except ValueError as error:
             self.statusBar().showMessage(f"Cannot move robot: {error}.")
             return None
@@ -272,7 +274,8 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             lifted_position = pickup_position.copy()
             lifted_position[2] += camera.board_window.LIFT_HEIGHT
             try:
-                lifted_tilt_degrees = self.sender.choose_tilt_degrees(
+                lifted_tilt_degrees = robot.tilt_ranges.choose_tilt_degrees(
+                    self.sender.tilt_range_tables,
                     [(lifted_position, camera.board_window.TILT_TABLE_HEIGHTS[1])],
                     preferred_tilt_degrees=gripper_tilt_degrees)
                 pieces = self.piece_snapshot(piece) if piece is not None else ()
@@ -354,11 +357,11 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
                 add_move_action(f"Move robot to X={x:.1f} Y={y:.1f} Z={z:.1f} mm",
                                 lambda: self.move_robot_to(target), True)
             range_position = piece.board_position if piece is not None else target
-            distance = self.sender.horizontal_distance_from_shoulder(range_position)
+            distance = robot.tilt_ranges.horizontal_distance_from_shoulder(self.sender.tilt_range_tables, range_position)
             distance_text = "unavailable" if distance is None else f"{distance * 1000:.1f} mm"
             menu.addAction(f"Distance to robot: {distance_text}").setEnabled(False)
             for label, height in zip(("board", "lifted"), camera.board_window.TILT_TABLE_HEIGHTS):
-                tilt_range_text = self.sender.tilt_range_text(range_position, height)
+                tilt_range_text = self.tilt_range_text(range_position, height)
                 menu.addAction(f"Tilt range ({label}, Z={height * 1000:g} mm): {tilt_range_text}").setEnabled(False)
             menu.addSeparator()
             if piece is not None:
@@ -378,6 +381,27 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
     def update_robot_controls(self):
         self.synchronize_joint_calibration()
         self.offset_controls.update_offsets()
+
+    def tilt_range_text(self, position, height):
+        if position is not None:
+            if self.sender.tilt_range_tables is not None:
+                try:
+                    row = robot.tilt_ranges.tilt_range_row(self.sender.tilt_range_tables, position, height)
+                except ValueError as error:
+                    message = str(error)
+                else:  # A table row is available; describe its reachable tilt intervals.
+                    if row.min_tilts_radians:
+                        message = " or ".join(
+                            f"{numpy.rad2deg(low_tilt_radians):.1f}° to {numpy.rad2deg(high_tilt_radians):.1f}°"
+                            for low_tilt_radians, high_tilt_radians in zip(row.min_tilts_radians, row.max_tilts_radians))
+                    else:  # The table row has no reachable tilt intervals.
+                        message = "unreachable"
+            else:  # The table request or ROS connection has no usable response yet.
+                message = (self.sender.tilt_table_status_message if self.sender.node is not None
+                           else self.sender.ros_initialization_error)
+        else:  # The requested board position is unavailable.
+            message = "position unavailable"
+        return message
 
     def draw_robot_overlay(self, preview, projection):
         radius = self.sender.zero_tilt_radius_by_height.get(camera.board_window.TILT_TABLE_HEIGHTS[0])
