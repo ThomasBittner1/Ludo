@@ -1,27 +1,36 @@
-# Understanding `game/game.py`
+# Understanding the game controller and window
 
-## 1. What the file does
+## 1. What the modules do
 
-`game.py` coordinates a game played with cameras and a robot. Its `GameWindow`
-remembers whose turn it is, reads the dice, advances the state machine, and
-waits for the robot to finish. Move selection and planning coordination live
-outside the window:
+`game/game.py` creates the camera windows and runs the Qt application.
+`GameWindow` displays the board, asks questions, updates the LCD, and records
+the session. Its `controller`, a `game/game_controller.py` `GameController`,
+owns the board model, current player, dice value, turn sequencing, setup/reset,
+piece correction, and robot-result handling.
 
+The responsibilities are split across these modules:
+
+- `game/game_controller.py` contains `State`, `PieceMoveBatch`, and
+  `GameController`. The controller receives camera observations and uses explicit
+  window methods for dialogs and presentation; it does not inherit from a window.
 - `game/game_rules.py` defines board fields and chooses moves from the board
   model, current player, and dice value. It has no camera, Qt, or ROS dependencies.
 - `game/robot/game_planning.py` contains `GamePlanCoordinator`. It builds move
   messages, shares identical outcome plans, submits and cancels requests, tracks
-  deadlines, and reports completed plans. It receives observation
-  snapshots and callbacks for move parameters and messages from the window.
+  deadlines, and reports completed plans. The controller owns this coordinator
+  and supplies observation snapshots, a move-parameter callback, and message
+  callbacks.
 
-The window keeps camera freshness checks, board verification, state transitions,
-and UI updates. The coordinator reports through the existing status and service-log
-methods, preserving their state prefixes and player labels.
+The window checks camera readiness and supplies `BoardCameraObservation` and
+`DiceCameraObservation` snapshots. The controller checks their ages, sequence
+numbers, and movement cutoffs before making decisions. Status and service-log
+formatting stay in the window, preserving state prefixes and player labels.
 
 `GameWindow` inherits camera and board-preview functionality from
-`camera.board_window.BoardWindow`. It uses `dice_window` for dice observations and
-`sender`, a `robot.robot_client.RobotClient`, to communicate with the robot services.
-`main()` creates these objects and starts the Qt application event loop.
+`camera.board_window.BoardWindow`. It uses `dice_window` for dice observations.
+A shared `sender`, a `robot.robot_client.RobotClient`, supplies robot communication to
+the controller and board preview. `main()` creates these objects and starts
+the Qt application event loop.
 
 Piece detection produces raw **Detected base centers**. The shared board
 preview matches them across frames with same-color Hungarian matching and
@@ -79,8 +88,11 @@ and goes directly from setup to `checking_dice`.
 
 ## 2. A tick is one small step
 
-The `state_machine_timer` requests a call to `tick_state_machine()` every 100 ms.
-That function checks `self.state` and calls the corresponding handler.
+The window's `game_update_timer` calls `tick_game()` every 100 ms. The window
+supplies current observations, then calls the controller's
+`tick_state_machine()` while `sequencing_active` is true. That function checks
+the controller's `state` and calls the corresponding handler. The inherited
+board-preview timer continues camera processing every 30 ms.
 
 A handler usually checks whether something is ready, does whatever work is
 currently possible, and returns. If the robot is still moving or a camera
@@ -89,12 +101,12 @@ same handler again. This lets the UI keep processing events while the game
 waits for cameras and services.
 
 **Returning from a handler does not finish the state.** The state remains
-active until something changes `self.state`.
+active until something changes the controller's `state`.
 
-`set_state(State.checking_dice)`, for example, stores the new state and updates
-the state labels in the board window and the dice window through
-direct method calls. It does not call `handle_checking_dice()` itself. The next
-tick dispatches to that handler.
+The controller's `set_state(State.checking_dice)`, for example, stores the new
+state and asks the window to update its presentation, including both camera
+windows' state labels. It does not call `handle_checking_dice()` itself. The
+next tick dispatches to that handler.
 
 Within one state, variables remember which smaller step has been reached.
 For example, `moving_piece` covers both submitting a movement and waiting for
@@ -119,6 +131,9 @@ and timeout checks use the monotonic clock, matching the timestamps and
 deadlines recorded by the camera and request code.
 
 ## 3. What the important variables mean
+
+These fields belong to `GameController`, accessed from the window through
+`self.controller`.
 
 `state` identifies the current phase of the game. `current_player` holds a
 color name. `dice_value` is `None` until a roll has been accepted, then an
@@ -149,7 +164,7 @@ move the current player's piece onto the vacated field.
 robot planning information for each possible dice result.
 `game_planning.selected_piece_plan_id` identifies the selected robot plan once
 planning has succeeded. These and the cached `dice_roll_plan` belong to the
-window's `GamePlanCoordinator` instance.
+controller's `GamePlanCoordinator` instance.
 
 ## 4. Setup: establish a board the robot can use
 
@@ -158,7 +173,7 @@ board observation, then attempts `initialize()`. Initialization also needs
 a board pose and detected pieces. It assigns observed pieces to board fields,
 clears previous turn data, and enters `fixing_pieces`.
 
-`handle_fixing_pieces()` first sends the arm home and waits for
+The controller's correction queue first sends the arm home and waits for
 success. It then compares measured piece positions with their assigned field
 centers. If a piece is more than 8 mm away, it corrects the most displaced
 piece, waits for completion, and asks for a fresh observation. It repeats
@@ -296,14 +311,15 @@ the game must distinguish a new image from one it already checked, and avoid
 using an image captured before a movement finished.
 
 Waiting lets the handler reach its end. Certain errors instead raise
-an exception caught by `tick_state_machine()`, which stops the state timer,
+an exception caught by `tick_state_machine()`, which clears `sequencing_active`,
 cleans up plans, and restores the controls with an explanatory status message.
 There is no separate error state, so the state name alone does not tell you
 whether the machine is still running.
 
 ## 7. A useful order for reading the code
 
-Start with `set_state()` and `tick_state_machine()`. Then read the successful
+Start in `game/game_controller.py` with `set_state()` and
+`tick_state_machine()`. Then read the successful
 completion branch of `handle_moving_piece()`: it shows how one turn ends and
 the next begins. Continue with the rest of that handler, followed by
 `handle_checking_dice()` and `handle_rolling_dice()`. Read setup after the
@@ -315,14 +331,14 @@ branches first, then the branches that handle the operation's result.
 
 `verify_piece_fields_before_move()` checks field assignments without restarting
 planning for movement within the same field. During setup, `measure_piece_corrections()` matches
-observed pieces to their assigned fields, and `finish_setup_or_correct_piece()`
-either finishes setup or requests the largest correction. These helpers keep
+observed pieces to their assigned fields, and the correction queue either
+finishes setup or requests the next batch. These helpers keep
 the measurement loops separate from the handlers' phase decisions.
 
 After that, follow the helper chain: `game_rules.choose_turn_moves()` chooses
 board moves. In `GamePlanCoordinator`, `build_piece_plan_option()` converts them
 into robot messages and `request_piece_move_plan()` submits planning. The checking
-and moving handlers in `GameWindow` select and execute the result.
+and moving handlers in `GameController` select and execute the result.
 `game_rules.choose_turn_moves()` is also where to study the implemented movement
 rules and preferences.
 
@@ -683,7 +699,7 @@ validation or execution fails. Discarding
 a plan does not stop an executing motion. Cancellation markers cover requests
 still queued in ROS; they expire after 30 minutes.
 
-`game/game.py` owns turn scheduling: initial homing, overlapping outcome
+`game/game_controller.py` owns turn scheduling: initial homing, overlapping outcome
 planning with dice execution, selecting a candidate, preparing the next dice roll
 during piece execution, and waiting for successful completion before executing it.
 `game/robot/game_planning.py` owns the prepared plans, reuse, cancellation, and
