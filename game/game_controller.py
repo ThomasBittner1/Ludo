@@ -33,14 +33,13 @@ class State(enum.Enum):
 
 @dataclasses.dataclass
 class PieceMoveBatch:
-    """Keep one batch's planning snapshot and result until fresh observations verify it."""
+    """Keep one batch's plan and result until fresh observations verify it."""
 
     piece_targets: list
     description: str = ""
     plan_future: object = None
     plan_id: str | None = None
     planning_deadline_timestamp: float | None = None
-    piece_positions_at_planning: dict = dataclasses.field(default_factory=dict)
     execution_result: object = None
 
 
@@ -153,24 +152,23 @@ class GameController:
                 board_recognition_needed = True
             elif self.state is State.rolling_dice:
                 if has_no_value(self.operation_result_counter_before_roll):
-                    dice_recognition_needed = True
+                    dice_recognition_needed = has_no_value(self.game_planning.dice_roll_plan)
                 else:  # Prepare all piece-move outcomes once while the dice task executes.
                     board_recognition_needed = not self.game_planning.piece_plans_by_dice_value
             elif self.state is State.checking_dice:
                 if has_no_value(self.dice_value):
                     dice_recognition_needed = True
-                else:  # Field verification needs the board after the dice value is confirmed.
-                    board_recognition_needed = True
+                else:  # Observe the board only if piece moves still need to be prepared.
+                    board_recognition_needed = not self.game_planning.piece_plans_by_dice_value
             elif self.state is State.moving_piece:
                 if self.awaiting_piece_move_result:
                     dice_recognition_needed = bool(self.game_planning.selected_piece_plan_id) and has_no_value(self.game_planning.dice_roll_plan)
-                else:  # Verify fields immediately before submitting the prepared movement.
-                    board_recognition_needed = True
             elif self.state in (State.fixing_pieces, State.resetting_game) and self.piece_correction_active:
                 board_recognition_needed = (
                     self.initial_homing_complete and not self.awaiting_piece_move_result
                     and (has_no_value(self.active_piece_batch)
-                         or has_no_value(self.active_piece_batch.plan_future)))
+                         or (has_no_value(self.active_piece_batch.plan_future)
+                             and has_no_value(self.active_piece_batch.plan_id))))
         self.view.set_recognition_activity(
             board_recognition_needed and not self.board_paused,
             dice_recognition_needed and not self.board_paused and not self.dice_paused)
@@ -538,10 +536,9 @@ class GameController:
                             dice_value, use_home_start_state=self.state is State.rolling_dice)
         else:  # Prepare and request the dice roll.
             if has_no_value(self.sender.pending_operation_future):
-                if self.has_fresh_dice_observation():
-                    dice_position = self.view.observed_dice_position()
-                    if has_value(dice_position):
-                        plan_response = self.game_planning.get_dice_roll_plan(dice_position, player=self.current_player)
+                if not self.board_paused and not self.dice_paused:
+                    if has_value(self.game_planning.dice_roll_plan):
+                        plan_response = self.game_planning.get_dice_roll_plan()
                         if has_value(plan_response):
                             operation_result_counter = self.sender.operation_result_counter
                             message = self.sender.execute_dice_plan(plan_response.plan_id)
@@ -551,10 +548,17 @@ class GameController:
                             self.operation_result_counter_before_roll = operation_result_counter
                             self.view.reset_dice_tracking()
                             self.view.show_status_message(message)
-                    else:  # The dice position cannot be measured yet.
-                        self.view.show_status_message("Waiting to locate the dice inside the bowl.")
-                else:  # Wait for a live, unpaused dice view.
-                    self.view.show_status_message("Waiting for a live, unpaused dice view.")
+                    else:  # Measure the dice only when creating a new plan.
+                        if self.has_fresh_dice_observation():
+                            dice_position = self.view.observed_dice_position()
+                            if has_value(dice_position):
+                                self.game_planning.request_dice_plan(dice_position, player=self.current_player)
+                            else:  # The dice position cannot be measured yet.
+                                self.view.show_status_message("Waiting to locate the dice inside the bowl.")
+                        else:  # Wait for a fresh observation to prepare the dice roll.
+                            self.view.show_status_message("Waiting for a fresh dice observation to plan the roll.")
+                else:  # Resume both previews before starting the dice roll.
+                    self.view.show_status_message("Resume the board and dice previews to roll.")
             else:  # Another robot operation is still pending.
                 self.view.show_status_message("Waiting for the current robot request.")
 
@@ -573,10 +577,8 @@ class GameController:
             else:  # Wait for a dice observation newer than the cutoff.
                 self.view.show_status_message("Waiting for a fresh dice observation.")
 
-        if has_value(self.dice_value):
+        if has_value(self.dice_value):  # Select the prepared plan for the confirmed dice value.
             self.game_planning.retain_piece_plan_for_dice_value(self.dice_value)
-
-        if has_value(self.dice_value) and self.verify_piece_fields_before_move():  # Verify fields, then select the plan.
             if self.game_planning.piece_plans_by_dice_value:
                 piece_moves_prepared = True
             else:  # Prepare the selected move if no plans were ready during rolling.
@@ -606,8 +608,6 @@ class GameController:
                             self.use_existing_dice_value = False
                             self.selected_game_moves = list(piece_plan.game_moves)
                             self.game_planning.selected_piece_plan_id = plan_response.plan_id
-                            self.board_observation_cutoff_timestamp = time.monotonic()
-                            self.last_checked_observation_sequence = self.observation_sequence
                             self.set_state(State.moving_piece)
                             message = f"{self.current_player.capitalize()} rolled {self.dice_value}."
                             self.view.show_status_message(message)
@@ -714,7 +714,7 @@ class GameController:
                     break
             if all_pieces_observed:
                 observed_pieces = observed_pieces_by_identity
-        else:  # During rolling, defer changed-field recovery until the dice value is confirmed.
+        else:  # Planning needs a complete observation matching the modeled fields.
             self.view.show_status_message("Waiting for a fresh board observation matching the modeled fields to prepare moves.")
         return observed_pieces
 
@@ -773,99 +773,23 @@ class GameController:
                 if completed_move_count != len(self.selected_game_moves):
                     raise RuntimeError("The robot did not complete all prepared moves.")
                 self.start_piece_correction(completed_turn=True)
-        else:  # Verify the board and request the selected move.
+        else:  # Execute the selected plan using the positions measured for planning.
             if not self.board_paused:
-                board_observation_received_timestamp = self.board_observation_received_timestamp
-                if (has_value(board_observation_received_timestamp)
-                        and board_observation_received_timestamp > self.board_observation_cutoff_timestamp
-                        and helpers.is_timestamp_recent(board_observation_received_timestamp, self.max_observation_age_seconds)
-                        and self.observation_sequence > self.last_checked_observation_sequence
-                        and has_no_value(self.sender.pending_operation_future)):
-                    self.last_checked_observation_sequence = self.observation_sequence
-                    if self.verify_piece_fields_before_move():
-                        if not self.game_planning.selected_piece_plan_id or not self.selected_game_moves:
-                            raise RuntimeError("No prepared move is available for this dice value.")
-                        self.operation_result_counter_before_move = self.sender.operation_result_counter
-                        message = self.sender.execute_piece_plan(
-                            self.game_planning.selected_piece_plan_id,
-                            operation_description=self.game_planning.piece_plans_by_dice_value[self.dice_value].description)
-                        if has_no_value(self.sender.pending_operation_future):
-                            raise RuntimeError(message)
-                        self.awaiting_piece_move_result = True
-                        self.game_planning.discard_next_dice_plan()
-                        self.prepare_next_dice_roll()
-                        self.view.show_status_message(message)
+                if has_no_value(self.sender.pending_operation_future):
+                    if not self.game_planning.selected_piece_plan_id or not self.selected_game_moves:
+                        raise RuntimeError("No prepared move is available for this dice value.")
+                    self.operation_result_counter_before_move = self.sender.operation_result_counter
+                    message = self.sender.execute_piece_plan(
+                        self.game_planning.selected_piece_plan_id,
+                        operation_description=self.game_planning.piece_plans_by_dice_value[self.dice_value].description)
+                    if has_no_value(self.sender.pending_operation_future):
+                        raise RuntimeError(message)
+                    self.awaiting_piece_move_result = True
+                    self.game_planning.discard_next_dice_plan()
+                    self.prepare_next_dice_roll()
+                    self.view.show_status_message(message)
             else:  # Resume the preview before moving.
                 self.view.show_status_message("Resume the board preview to move.")
-
-    def verify_piece_fields_before_move(self):
-        """Verify field assignments without restarting plans for coordinate changes."""
-        fields_verified = False
-        if (not self.board_paused
-                and helpers.is_timestamp_recent(
-                    self.board_observation_received_timestamp, self.max_observation_age_seconds)
-                and has_no_value(self.sender.pending_operation_future)):
-            observed_fields_by_color = self.assign_observed_pieces_to_fields()
-            if has_value(observed_fields_by_color):
-                piece_count_mismatch_messages = []
-                participating_player_colors = self.participating_player_colors()
-                for color in self.piece_fields_by_color:
-                    observed_piece_count = sum(field >= 0 for field in observed_fields_by_color[color])
-                    expected_piece_count = game_rules.PIECES_PER_COLOR if color in participating_player_colors else 0
-                    if observed_piece_count != expected_piece_count:
-                        piece_count_mismatch_messages.append(
-                            f"{color.capitalize()}: detected {observed_piece_count}, expected {expected_piece_count}")
-                if not piece_count_mismatch_messages:
-                    field_changes = []
-                    model_updated_for_own_zones = False
-                    for color, field_indices in self.piece_fields_by_color.items():
-                        previous_fields = {field for field in field_indices if field >= 0}
-                        observed_fields = {field for field in observed_fields_by_color[color] if field >= 0}
-                        for own_zone_field_indices in (game_rules.HOME_FIELDS[color], game_rules.FINISH_FIELDS[color]):
-                            previous_zone_field_indices = previous_fields.intersection(own_zone_field_indices)
-                            observed_zone_field_indices = observed_fields.intersection(own_zone_field_indices)
-                            if len(previous_zone_field_indices) == len(observed_zone_field_indices):
-                                removed_field_indices = previous_zone_field_indices - observed_zone_field_indices
-                                added_field_indices = sorted(observed_zone_field_indices - previous_zone_field_indices)
-                                changed_piece_indices = [index for index, field in enumerate(field_indices)
-                                                         if field in removed_field_indices]
-                                for piece_index, field_index in zip(changed_piece_indices, added_field_indices):
-                                    field_indices[piece_index] = field_index
-                                    model_updated_for_own_zones = True
-                        previous_fields = {field for field in field_indices if field >= 0}
-                        if previous_fields != observed_fields:
-                            previous_field_text = ", ".join(str(field) for field in sorted(previous_fields - observed_fields))
-                            observed_field_text = ", ".join(str(field) for field in sorted(observed_fields - previous_fields))
-                            field_changes.append(f"{color.capitalize()}: fields {previous_field_text} → {observed_field_text}.")
-                    if model_updated_for_own_zones:
-                        self.game_planning.discard_piece_plans()
-                        self.selected_game_moves = None
-                        self.view.refresh_model()
-                    if field_changes:
-                        message = "\n".join(field_changes)
-                        self.sequencing_active = False
-                        self.restore_idle_controls(f"Board fields changed: {message}")
-                        board_choice = self.view.ask_changed_board_fields(message)
-                        if board_choice == "fix":
-                            self.start_piece_correction()
-                        elif board_choice == "current":
-                            self.piece_fields_by_color = observed_fields_by_color
-                            self.view.refresh_model()
-                            winner = self.winning_player()
-                            if has_value(winner):
-                                self.declare_winner(winner)
-                            else:  # Continue the current turn using the newly observed fields.
-                                self.resume_current_turn()
-                    elif model_updated_for_own_zones and self.state is State.moving_piece:
-                        self.set_state(State.checking_dice)
-                    else:  # The fields match; prepare a new plan if an own-zone relocation invalidated it.
-                        fields_verified = True
-                else:  # A missing or extra detection cannot establish a changed board assignment.
-                    self.view.show_status_message(
-                        "Waiting for matching piece counts. " + "; ".join(piece_count_mismatch_messages) + ".")
-        else:  # Wait for a live board observation and an idle robot before checking assignments.
-            self.view.show_status_message("Waiting for a fresh board observation and an idle robot to verify fields.")
-        return fields_verified
 
     def handle_queued_piece_moves(self):
         motion_block_reason = self.sender.motion_safety_block_reason()
@@ -879,13 +803,13 @@ class GameController:
                     elif (has_value(self.active_piece_batch)
                           and has_value(self.active_piece_batch.plan_future)):
                         self.handle_piece_batch_planning_result()
-                    else:  # Prepare or execute only from a new, complete board observation.
+                    elif has_value(self.active_piece_batch) and has_value(self.active_piece_batch.plan_id):
+                        if not self.board_paused and has_no_value(self.sender.pending_operation_future):
+                            self.execute_piece_batch()
+                    else:  # Verify completed movement and prepare the next batch from a fresh observation.
                         observed_pieces = self.fresh_observed_pieces_for_piece_moves()
                         if has_value(observed_pieces):
-                            if has_value(self.active_piece_batch) and has_value(self.active_piece_batch.plan_id):
-                                self.execute_piece_batch(observed_pieces)
-                            else:  # Refresh targets and verify the previous batch before selecting another.
-                                self.refresh_queued_piece_targets(observed_pieces)
+                            self.refresh_queued_piece_targets(observed_pieces)
                 elif has_value(self.sender.tilt_range_tables_future):
                     self.view.show_status_message("Waiting for robot tilt ranges before moving pieces.")
                 else:  # Tilt ranges cannot be obtained; stop without attempting movement.
@@ -971,12 +895,8 @@ class GameController:
             piece_plan = self.game_planning.build_piece_plan_option(game_moves, observed_pieces)
         except robot.game_planning.PieceMovePreparationError as error:
             self.defer_failed_piece_moves(error.failed_move_index, str(error))
-        else:  # Every move has a complete snapshot; submit one all-or-nothing batch.
+        else:  # Every move is prepared; submit one all-or-nothing batch.
             piece_batch.description = piece_plan.description
-            piece_batch.piece_positions_at_planning = {
-                identity: numpy.asarray(piece.board_position, dtype=float).copy()
-                for identity, piece in observed_pieces.items()
-            }
             try:
                 piece_batch.plan_future = self.sender.submit_piece_plan(
                     piece_plan.move_messages, use_home_start_state=False)
@@ -984,7 +904,6 @@ class GameController:
                 self.defer_failed_piece_moves(-1, str(error))
             else:  # Wait for the complete batch before starting any physical movement.
                 piece_batch.planning_deadline_timestamp = time.monotonic() + robot.game_planning.PREPLAN_TIMEOUT_SECONDS
-                self.require_new_piece_move_observation()
                 operation_description = "Reset" if self.state is State.resetting_game else "Piece correction"
                 self.view.show_status_message(
                     f"Planning {operation_description.lower()} of {len(piece_batch.piece_targets)} piece(s): "
@@ -1012,28 +931,17 @@ class GameController:
             self.cancel_piece_batch_plan()
             self.defer_failed_piece_moves(-1, f"{operation_description} planning timed out.")
 
-    def execute_piece_batch(self, observed_pieces):
+    def execute_piece_batch(self):
         piece_batch = self.active_piece_batch
-        positions_unchanged = observed_pieces.keys() == piece_batch.piece_positions_at_planning.keys() and all(
-            numpy.linalg.norm(piece.board_position - piece_batch.piece_positions_at_planning[identity]) * 1000
-            <= robot.game_planning.PREPLAN_POSITION_TOLERANCE_MM for identity, piece in observed_pieces.items())
-        if positions_unchanged:
-            self.operation_result_counter_before_move = self.sender.operation_result_counter
-            message = self.sender.execute_piece_plan(piece_batch.plan_id, operation_description=piece_batch.description)
-            if has_no_value(self.sender.pending_operation_future):
-                raise RuntimeError(message)
-            piece_batch.plan_id = None
-            self.awaiting_piece_move_result = True
-            if self.state is State.fixing_pieces:
-                self.show_piece_correction_motion(len(piece_batch.piece_targets))
-            self.view.show_status_message(message)
-        else:  # The board changed during planning; rebuild from the next fresh observation.
-            self.cancel_piece_batch_plan()
-            self.active_piece_batch = None
-            self.require_new_piece_move_observation()
-            operation_description = "Reset" if self.state is State.resetting_game else "Piece correction"
-            self.view.show_status_message(
-                f"Board changed during {operation_description.lower()} planning; planning again from fresh positions.")
+        self.operation_result_counter_before_move = self.sender.operation_result_counter
+        message = self.sender.execute_piece_plan(piece_batch.plan_id, operation_description=piece_batch.description)
+        if has_no_value(self.sender.pending_operation_future):
+            raise RuntimeError(message)
+        piece_batch.plan_id = None
+        self.awaiting_piece_move_result = True
+        if self.state is State.fixing_pieces:
+            self.show_piece_correction_motion(len(piece_batch.piece_targets))
+        self.view.show_status_message(message)
 
     def handle_piece_batch_execution_result(self):
         if (has_no_value(self.sender.pending_operation_future)

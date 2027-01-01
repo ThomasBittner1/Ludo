@@ -4,8 +4,6 @@ import dataclasses
 import time
 import typing
 
-import numpy
-
 import game_rules
 import helpers
 import robot.tilt_ranges
@@ -18,7 +16,6 @@ if typing.TYPE_CHECKING:
     import rclpy.task
 
 
-PREPLAN_POSITION_TOLERANCE_MM = 3.0
 PREPLAN_TIMEOUT_SECONDS = 600.0
 DICE_PLAN_TIMEOUT_SECONDS = 120.0
 
@@ -38,10 +35,9 @@ class PiecePlan:
 
 @dataclasses.dataclass
 class DiceRollPlan:
-    """Keep a dice-position snapshot and the state of its planning request."""
+    """Keep the planning request and prepared response for one dice roll."""
 
     plan_future: "rclpy.task.Future | None" = None
-    dice_position: numpy.ndarray | None = None
     planning_deadline_timestamp: float | None = None
     planned_in_advance: bool = False
     planning_result_processed: bool = False
@@ -116,7 +112,6 @@ class GamePlanCoordinator:
             dice_position, use_home_start_state=planned_in_advance)
         self.dice_roll_plan = DiceRollPlan(
             plan_future=plan_future, planned_in_advance=planned_in_advance,
-            dice_position=numpy.asarray(dice_position, dtype=float).copy(),
             planning_deadline_timestamp=time.monotonic() + DICE_PLAN_TIMEOUT_SECONDS,
             player=player)
 
@@ -145,29 +140,21 @@ class GamePlanCoordinator:
                     self.report_service_message(
                         f"Planning dice roll: {dice_plan.plan_response.message}", player=dice_plan.player)
 
-    def get_dice_roll_plan(self, dice_position, *, player):
-        """Return a validated planning response, or None while planning."""
+    def get_dice_roll_plan(self):
+        """Return the prepared response without measuring the dice again."""
         self.update_dice_plan_status()
         dice_plan = self.dice_roll_plan
-        if has_value(dice_plan) and has_value(dice_plan.dice_position) and (
-                numpy.linalg.norm(numpy.asarray(dice_position) - dice_plan.dice_position) * 1000
-                > PREPLAN_POSITION_TOLERANCE_MM):
-            self.discard_next_dice_plan("dice position changed after planning")
-            dice_plan = None
-        if has_value(dice_plan) and dice_plan.planning_result_processed and has_no_value(dice_plan.plan_response):
-            if not dice_plan.planned_in_advance:
-                raise RuntimeError(dice_plan.planning_error if has_value(dice_plan.planning_error) else "Dice planning failed.")
-            self.discard_next_dice_plan()
-            dice_plan = None
+        plan_response = None
         if has_value(dice_plan):
             if dice_plan.planning_result_processed:
-                plan_response = dice_plan.plan_response
+                if has_value(dice_plan.plan_response):
+                    plan_response = dice_plan.plan_response
+                elif dice_plan.planned_in_advance:
+                    self.discard_next_dice_plan()
+                else:  # A directly requested dice plan failed.
+                    raise RuntimeError(dice_plan.planning_error if has_value(dice_plan.planning_error) else "Dice planning failed.")
             else:  # The cached plan is still being calculated.
                 self.report_status_message("Waiting for the prepared dice plan.")
-                plan_response = None
-        else:  # No cached dice plan exists; request one.
-            self.request_dice_plan(dice_position, player=player)
-            plan_response = None
         return plan_response
 
     def build_piece_plan_option(self, game_moves: list[game_rules.GameMove], observed_pieces) -> PiecePlan:

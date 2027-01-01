@@ -332,28 +332,6 @@ class GameWindow(camera.board_window.BoardWindow):
             dice_choice = None
         return dice_choice
 
-    def ask_changed_board_fields(self, message):
-        # No parent: the dialog can move independently of the preview window.
-        dialog = QtWidgets.QMessageBox(
-            QtWidgets.QMessageBox.Question, "Board fields changed",
-            f"{message}\n\nRestore the previous fields with the robot, or use the current board?"
-            "\nYour current player and dice value will be kept.")
-        fix_button = dialog.addButton("Robot fix", QtWidgets.QMessageBox.ActionRole)
-        use_current_button = dialog.addButton("Use current board", QtWidgets.QMessageBox.AcceptRole)
-        cancel_button = dialog.addButton(QtWidgets.QMessageBox.Cancel)
-        dialog.setWindowModality(QtCore.Qt.ApplicationModal)
-        dialog.setDefaultButton(cancel_button)
-        dialog.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse | QtCore.Qt.TextSelectableByKeyboard)
-        dialog.exec_()
-        selected_button = dialog.clickedButton()
-        if selected_button is fix_button:
-            board_choice = "fix"
-        elif selected_button is use_current_button:
-            board_choice = "current"
-        else:  # The board-change dialog was cancelled.
-            board_choice = None
-        return board_choice
-
     def start_dice_roll_image_recording(self):
         recorder = monitoring.source_video.TrainingImageRecorder(
             monitoring.recording_paths.CLEAR_BOARD_IMAGES_DIRECTORY, time.monotonic(), self.source.capture, self,
