@@ -19,7 +19,7 @@ import camera.preview_dialog
 import helpers
 
 
-CAMERA_URL = "http://192.168.178.106:8080/mjpeg"  # Dice iPhone's MJPEG address.
+CAMERA_URL = "http://192.168.178.108:8080/mjpeg"  # Dice iPhone's MJPEG address.
 DICE_CALIBRATION_JSON = pathlib.Path(__file__).resolve().parents[1] / "config" / "dice_calibration.json"
 BOWL_YAML = pathlib.Path(__file__).resolve().parents[1] / "config" / "bowl.yaml"
 DICE_GRASP_HEIGHT = 0.015  # Grasp-frame height above the marker plane, in metres.

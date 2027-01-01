@@ -1,6 +1,7 @@
 """Board geometry, observations, tracking, and the board camera window."""
 
 import dataclasses
+import itertools
 import pathlib
 import sys
 import time
@@ -12,6 +13,7 @@ from PyQt5 import QtCore
 
 import camera.camera_calibration
 import camera.camera_mapping
+import game_rules
 import helpers
 import robot.joint_offsets
 import robot.motion_safety_controls
@@ -32,6 +34,7 @@ FIELD_POSITIONS[:, 1] += BOARD_Y_OFFSET
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
 LIFT_HEIGHT = 0.025  # Vertical lift in metres.
 TILT_TABLE_HEIGHTS = (PICKUP_HEIGHT, PICKUP_HEIGHT + LIFT_HEIGHT)
+DUPLICATE_PIECE_DISTANCE = 0.005
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
 ARUCOS = {marker["id"]: marker["corners"]
@@ -115,6 +118,52 @@ class PieceView:
     board_position: numpy.ndarray | None  # Base contact point in ROS world metres.
 
 
+def remove_excess_nearby_pieces(pieces, *, fresh_piece_ids=()):
+    """Remove excess detections within 5 mm of a differently colored piece."""
+    piece_counts_by_color = {}
+    for piece in pieces:
+        piece_counts_by_color[piece.color] = piece_counts_by_color.get(piece.color, 0) + 1
+    retained_piece_indices = set(range(len(pieces)))
+    if any(piece_count > game_rules.PIECES_PER_COLOR for piece_count in piece_counts_by_color.values()):
+        piece_positions_xy = {
+            piece_index: numpy.asarray(piece.board_position)[:2]
+            for piece_index, piece in enumerate(pieces)
+            if helpers.is_finite_vector(piece.board_position, 3)
+        }
+        # If both colors have excess pieces, prefer a current observation, then the larger contour.
+        piece_priorities = {
+            piece_index: (id(pieces[piece_index]) in fresh_piece_ids,
+                          cv2.contourArea(pieces[piece_index].contour))
+            for piece_index in piece_positions_xy
+        }
+        nearby_piece_pairs = []
+        for first_piece_index, second_piece_index in itertools.combinations(piece_positions_xy, 2):
+            if pieces[first_piece_index].color != pieces[second_piece_index].color:
+                piece_distance = numpy.linalg.norm(
+                    piece_positions_xy[first_piece_index] - piece_positions_xy[second_piece_index])
+                if piece_distance < DUPLICATE_PIECE_DISTANCE:
+                    nearby_piece_pairs.append((piece_distance, first_piece_index, second_piece_index))
+        for _piece_distance, first_piece_index, second_piece_index in sorted(nearby_piece_pairs):
+            if first_piece_index in retained_piece_indices and second_piece_index in retained_piece_indices:
+                first_color = pieces[first_piece_index].color
+                second_color = pieces[second_piece_index].color
+                first_color_has_excess_pieces = piece_counts_by_color[first_color] > game_rules.PIECES_PER_COLOR
+                second_color_has_excess_pieces = piece_counts_by_color[second_color] > game_rules.PIECES_PER_COLOR
+                if first_color_has_excess_pieces or second_color_has_excess_pieces:
+                    if first_color_has_excess_pieces and second_color_has_excess_pieces:
+                        if piece_priorities[first_piece_index] >= piece_priorities[second_piece_index]:
+                            duplicate_piece_index = second_piece_index
+                        else:  # Keep the fresher observation or larger contour of this pair.
+                            duplicate_piece_index = first_piece_index
+                    elif first_color_has_excess_pieces:
+                        duplicate_piece_index = first_piece_index
+                    else:  # Only the second color has more than four pieces.
+                        duplicate_piece_index = second_piece_index
+                    retained_piece_indices.remove(duplicate_piece_index)
+                    piece_counts_by_color[pieces[duplicate_piece_index].color] -= 1
+    return [piece for piece_index, piece in enumerate(pieces) if piece_index in retained_piece_indices]
+
+
 @dataclasses.dataclass(frozen=True)
 class OffsetMarker:
     record: dict
@@ -193,6 +242,21 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, robot
             if frame_crop is not None:
                 detection_frame = frame_crop.extract(frame)
                 detection_origin_px = numpy.asarray(frame_crop.origin_px, dtype=numpy.int32)
+
+            def filter_piece_detections(detections):
+                piece_views_by_detection_id = {
+                    id(detection): PieceView(
+                        detection.color, detection.contour, detection.center,
+                        position_on_board(detection.center + detection_origin_px,
+                                          robot_to_camera_pose, camera_matrix, distortion))
+                    for detection in detections if detection.center is not None
+                }
+                retained_piece_ids = {
+                    id(piece) for piece in remove_excess_nearby_pieces(list(piece_views_by_detection_id.values()))
+                }
+                return [detection for detection in detections
+                        if detection.center is None or id(piece_views_by_detection_id[id(detection)]) in retained_piece_ids]
+
             detection_matches = [(dictionary_name, marker_id, corners - detection_origin_px)
                                  for dictionary_name, marker_id, corners in matches]
             region = camera.camera_mapping.create_piece_detection_region(
@@ -203,7 +267,8 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, robot
                 display_elements=piece_settings.get("display_elements"),
                 enabled_colors=piece_settings.get("enabled_colors"),
                 blend_percents=piece_settings.get("blend_percents"),
-                isolated_group_selection=piece_settings.get("isolated_group_selection"))
+                isolated_group_selection=piece_settings.get("isolated_group_selection"),
+                filter_detections=filter_piece_detections)
             detection_left_px, detection_top_px = detection_origin_px
             detection_height_px, detection_width_px = detection_frame.shape[:2]
             annotated_region = annotated_frame[
@@ -357,7 +422,12 @@ class PieceTracker:
         # A timeout slider change also applies to missing tracks on a paused frame.
         self.piece_tracks = [track for track in self.piece_tracks
                              if track.visible or self.last_observation_timestamp - track.last_seen_timestamp < disappear_time_seconds]
-        return [track.piece for track in self.piece_tracks]
+        tracked_pieces = remove_excess_nearby_pieces(
+            [track.piece for track in self.piece_tracks],
+            fresh_piece_ids={id(track.piece) for track in self.piece_tracks if track.visible})
+        retained_piece_ids = {id(piece) for piece in tracked_pieces}
+        self.piece_tracks = [track for track in self.piece_tracks if id(track.piece) in retained_piece_ids]
+        return tracked_pieces
 
 
 class BoardImageWidget(camera.preview_dialog.ImagePreview):

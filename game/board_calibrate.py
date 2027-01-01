@@ -16,7 +16,9 @@ from PyQt5 import QtWidgets
 
 import camera.board_window
 import camera.calibration_images
+import camera.camera_calibration
 import camera.camera_mapping
+import camera.frame_crop
 import robot.joint_offsets
 import camera.preview_dialog
 import monitoring.recording_paths
@@ -403,6 +405,22 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             message = "position unavailable"
         return message
 
+    def draw_model(self, frame):
+        preview = super().draw_model(frame)
+        if self.show_pieces:
+            preview = preview.copy()
+            piece_counts_by_color = {
+                color: sum(piece.color == color for piece in self.board_observation.detected_pieces)
+                for color in ("blue", "red", "green", "yellow")
+            }
+            piece_counts_text = "  ".join(
+                f"{color[0].upper()}:{piece_count}" for color, piece_count in piece_counts_by_color.items())
+            crop_left_px, crop_top_px = self.frame_crop.origin_px
+            piece_counts_baseline_px = crop_top_px + (65 if self.show_fps else 30)
+            camera.preview_dialog.draw_label(preview, piece_counts_text,
+                                             (crop_left_px + 10, piece_counts_baseline_px))
+        return preview
+
     def draw_robot_overlay(self, preview, projection):
         pickup_zero_tilt_outer_radius = robot.tilt_ranges.pickup_zero_tilt_outer_radius
         if pickup_zero_tilt_outer_radius is not None:
@@ -426,6 +444,9 @@ class BadCountScanThread(QtCore.QThread):
         super().__init__(parent)
         self.image_paths = list(image_paths)
         self.piece_settings = copy.deepcopy(piece_settings)
+        self.piece_settings["display_elements"] = {
+            key: False for key, _label in camera.piece_detection.DISPLAY_ELEMENTS}
+        self.piece_settings["blend_percents"] = {color: 0 for color in camera.piece_detection.COLORS}
         self.board_configuration_path = pathlib.Path(board_configuration_path)
         self.expected_piece_count = expected_piece_count
         self.processed_image_counter = 0
@@ -434,23 +455,32 @@ class BadCountScanThread(QtCore.QThread):
         self.scan_error = None
         self.scan_was_cancelled = False
 
-    def count_image_pieces(self, image_path, mapper, detectors):
-        frame = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
-        if frame is None:
-            raise ValueError(f"Cannot decode image: {image_path}")
-        marker_matches = camera.board_window.detect_markers(frame, detectors)
+    def count_image_pieces(self, image_path, mapper, detectors, camera_calibration):
+        frame, saved_crop_geometry = camera.frame_crop.load_image(image_path)
+        frame_crop = camera.frame_crop.FixedFrameCrop()
+        if saved_crop_geometry is not None:
+            frame_crop.restore(saved_crop_geometry)
+        camera_matrix, distortion = camera_calibration.for_size(frame.shape[1::-1])
+        crop_matches = camera.board_window.detect_markers(frame_crop.extract(frame), detectors)
+        marker_matches = [(dictionary_name, marker_id, frame_crop.to_source_points(corners))
+                          for dictionary_name, marker_id, corners in crop_matches]
         board_mapping = mapper.map_to_frame(marker_matches)
         if board_mapping is None:
             raise ValueError("Board mapping unavailable: saved ArUco markers are needed.")
-        detection_region = camera.camera_mapping.create_piece_detection_region(
-            frame.shape, board_mapping[1], marker_matches)
-        _preview_frame, detected_pieces, _contour_count, _axis_count = camera.piece_detection.detection_preview(
-            frame, self.piece_settings["colors"], shared_settings=self.piece_settings["shared"],
-            region=detection_region, field_centers_px=board_mapping[0],
-            display_elements={key: False for key, _label in camera.piece_detection.DISPLAY_ELEMENTS},
-            blend_percents={color: 0 for color in camera.piece_detection.COLORS})
+        robot_to_camera_pose = camera.board_window.estimate_robot_to_camera_pose(
+            marker_matches, camera_matrix, distortion)
+        has_four_markers = len({marker_id for _name, marker_id, _corners in marker_matches
+                                if marker_id in camera.board_window.ARUCOS}) >= 4
+        if frame_crop.bounds_px is None and has_four_markers and robot_to_camera_pose is not None:
+            marker_corners_px = [corners for _name, marker_id, corners in marker_matches
+                                 if marker_id in camera.board_window.ARUCOS]
+            frame_crop.establish(frame, board_mapping[1], marker_corners_px)
+        observation = camera.board_window.detect_board_observation(
+            frame, marker_matches, camera_matrix, distortion,
+            robot_to_camera_pose=robot_to_camera_pose, mapping=board_mapping,
+            piece_settings=self.piece_settings, frame_crop=frame_crop)
         piece_counts_by_color = {
-            color: sum(piece[0] == color for piece in detected_pieces)
+            color: sum(piece.color == color for piece in observation.detected_pieces)
             for color in camera.piece_detection.COLORS}
         return piece_counts_by_color
 
@@ -458,11 +488,12 @@ class BadCountScanThread(QtCore.QThread):
         try:
             mapper = camera.camera_mapping.BoardMapping(self.board_configuration_path)
             detectors = camera.board_window.load_detectors(self.board_configuration_path)
+            camera_calibration = camera.camera_calibration.CameraModel()
             while self.processed_image_counter < len(self.image_paths) and not self.isInterruptionRequested():
                 image_path = self.image_paths[self.processed_image_counter]
                 has_bad_piece_count = False
                 try:
-                    piece_counts_by_color = self.count_image_pieces(image_path, mapper, detectors)
+                    piece_counts_by_color = self.count_image_pieces(image_path, mapper, detectors, camera_calibration)
                 except (OSError, ValueError, RuntimeError, cv2.error) as error:
                     self.skipped_image_errors_by_path[image_path] = str(error)
                 else:  # Zero pieces is allowed; any visible color should have four pieces.

@@ -510,7 +510,8 @@ class DetectedContour:
 
 
 def detection_preview(frame, colors, *, shared_settings, region=None, display_elements=None,
-                      enabled_colors=None, blend_percents=None, field_centers_px=(), isolated_group_selection=None):
+                      enabled_colors=None, blend_percents=None, field_centers_px=(), isolated_group_selection=None,
+                      filter_detections=None):
     """Check enabled colors and draw diagnostics and detected base centers."""
     display = normalize_display_settings({"display_elements": display_elements})["display_elements"]
     enabled_colors = enabled_colors if enabled_colors is not None else {}
@@ -566,6 +567,15 @@ def detection_preview(frame, colors, *, shared_settings, region=None, display_el
                 # Keep selection local to this field rather than the entire oversized silhouette.
                 field_contour_px = numpy.asarray([[field_center_px]], dtype=numpy.float32)
                 detections.append(DetectedContour(color, field_contour_px, None, None, None, field_center_px))
+
+    if filter_detections is not None:
+        unfiltered_detections = detections
+        detections = filter_detections(detections)
+        retained_detection_ids = {id(detection) for detection in detections}
+        rejected_contour_ids = {id(detection.contour) for detection in unfiltered_detections
+                                if id(detection) not in retained_detection_ids}
+        diagnostic_contours = [contour for contour in diagnostic_contours if id(contour) not in rejected_contour_ids]
+        axis_count = sum(detection.axis is not None for detection in detections)
 
     annotated_frame = frame.copy()
     if active_colors:
