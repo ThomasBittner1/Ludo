@@ -15,11 +15,15 @@ import tempfile
 
 import cv2
 import numpy
+import pyqtgraph
+import pyqtgraph.exporters
+from PyQt5 import QtCore
 from PyQt5 import QtWidgets
 
 import camera.preview_dialog
 import monitoring.recording_paths
-import monitoring.session_report
+import robot.robot_client
+from helpers import has_no_value
 from helpers import has_value
 
 
@@ -27,6 +31,9 @@ GRID_WIDTH_PX = 2024
 GRID_COLUMNS = 16
 GRID_PADDING_PX = 4
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
+TEMPERATURE_COLUMNS = tuple(f"{joint}_temperature_celsius" for joint, _label in robot.robot_client.MOTOR_LABELS)
+MOTOR_COLORS = ("#0072b2", "#d55e00", "#009e73", "#cc79a7", "#8c6500")
+TEMPERATURE_BIN_SECONDS = 60.0
 
 
 def collect_monitor_parts(session_directory):
@@ -137,6 +144,236 @@ def collect_session_dice_images(session_summary):
     return image_paths_by_dice_value
 
 
+def format_duration(duration_seconds):
+    total_seconds = round(duration_seconds)
+    hours, remaining_seconds = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(remaining_seconds, 60)
+    return f"{hours} hours, {minutes} minutes, {seconds} seconds"
+
+
+def read_session_summary(session_directory):
+    """Count recorded completions and retain temperature samples without ROS access."""
+    session_log_path = monitoring.recording_paths.resolve_session_log_path(session_directory)
+    session_summary = {
+        "session_log_path": session_log_path,
+        "session_start_timestamp": None,
+        "session_end_timestamp": None,
+        "duration_seconds": 0.0,
+        "completed_game_counter": 0,
+        "completed_dice_roll_counter": 0,
+        "completed_piece_transfer_counter": 0,
+        "has_piece_transfers_without_counts": False,
+        "minimum_temperature_celsius": None,
+        "maximum_temperature_celsius": None,
+        "last_temperature_elapsed_seconds": None,
+    }
+    temperature_samples = []
+    previous_game_state = None
+    with session_log_path.open(newline="", encoding="utf-8") as session_file:
+        session_reader = csv.DictReader(session_file)
+        required_columns = {"timestamp_utc", "elapsed_seconds", "game_state"}
+        if has_no_value(session_reader.fieldnames) or not required_columns.issubset(session_reader.fieldnames):
+            raise ValueError(f"Missing session log columns in {session_log_path}.")
+        for line_number, session_row in enumerate(session_reader, start=2):
+            try:
+                elapsed_seconds = float(session_row["elapsed_seconds"])
+                if not numpy.isfinite(elapsed_seconds) or elapsed_seconds < 0:
+                    raise ValueError("Elapsed time must be finite and nonnegative.")
+                record_timestamp = datetime.datetime.fromisoformat(session_row["timestamp_utc"])
+                if has_no_value(record_timestamp.tzinfo):
+                    raise ValueError("Session timestamps need a UTC offset.")
+                record_timestamp = record_timestamp.astimezone(datetime.timezone.utc)
+                if has_no_value(session_summary["session_start_timestamp"]):
+                    session_summary["session_start_timestamp"] = (
+                        record_timestamp - datetime.timedelta(seconds=elapsed_seconds))
+                if (has_no_value(session_summary["session_end_timestamp"])
+                        or record_timestamp > session_summary["session_end_timestamp"]):
+                    session_summary["session_end_timestamp"] = record_timestamp
+                session_summary["duration_seconds"] = max(session_summary["duration_seconds"], elapsed_seconds)
+                game_state = session_row["game_state"]
+                if game_state == "game_over" and previous_game_state != "game_over":
+                    session_summary["completed_game_counter"] += 1
+                previous_game_state = game_state
+                record_type = session_row.get("record_type", "sample")
+                if record_type == "sample":
+                    temperatures_celsius = [float(session_row[column]) if session_row.get(column) else numpy.nan
+                                            for column in TEMPERATURE_COLUMNS]
+                    temperature_samples.append((elapsed_seconds, *temperatures_celsius))
+                elif record_type == "event":
+                    if session_row.get("event_type") == "dice_roll_completed":
+                        session_summary["completed_dice_roll_counter"] += 1
+                    elif session_row.get("event_type") == "piece_move_completed":
+                        if session_row.get("piece_count"):
+                            piece_count = int(session_row["piece_count"])
+                            if piece_count < 0:
+                                raise ValueError("Completed piece counts must be nonnegative.")
+                            session_summary["completed_piece_transfer_counter"] += piece_count
+                        else:  # Older move events guarantee at least one completed transfer.
+                            session_summary["completed_piece_transfer_counter"] += 1
+                            session_summary["has_piece_transfers_without_counts"] = True
+                else:  # Unknown records would make the reported totals incomplete.
+                    raise ValueError(f"Unknown record type: {record_type}")
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"Invalid session log on line {line_number}: {error}") from error
+    temperature_samples = numpy.asarray(temperature_samples, dtype=float).reshape(-1, len(TEMPERATURE_COLUMNS) + 1)
+    temperature_readings_celsius = temperature_samples[:, 1:]
+    finite_temperature_mask = numpy.isfinite(temperature_readings_celsius)
+    if finite_temperature_mask.any():
+        finite_temperatures_celsius = temperature_readings_celsius[finite_temperature_mask]
+        session_summary["minimum_temperature_celsius"] = float(finite_temperatures_celsius.min())
+        session_summary["maximum_temperature_celsius"] = float(finite_temperatures_celsius.max())
+        session_summary["last_temperature_elapsed_seconds"] = float(
+            temperature_samples[finite_temperature_mask.any(axis=1), 0].max())
+    session_summary["temperature_samples"] = temperature_samples
+    return session_summary
+
+
+def format_session_report(session_summary):
+    session_log_path = session_summary["session_log_path"]
+    report_lines = [f"Session: {session_log_path.parent.name}", f"Source: {session_log_path.resolve()}"]
+    for label, timestamp_key in (("Recording start (UTC)", "session_start_timestamp"),
+                                 ("Last record (UTC)", "session_end_timestamp")):
+        timestamp = session_summary[timestamp_key]
+        report_lines.append(f"{label}: {timestamp.isoformat() if has_value(timestamp) else 'No records'}")
+    duration_seconds = session_summary["duration_seconds"]
+    report_lines.extend((f"Recorded duration: {format_duration(duration_seconds)} ({duration_seconds:.3f} seconds)",
+                         f"Completed games: {session_summary['completed_game_counter']}",
+                         f"Completed dice rolls: {session_summary['completed_dice_roll_counter']}"))
+    transfer_count_prefix = "at least " if session_summary["has_piece_transfers_without_counts"] else ""
+    report_lines.extend((
+        f"Completed piece transfers: {transfer_count_prefix}{session_summary['completed_piece_transfer_counter']}",
+        "Transfers include game moves, captures, resets and correction attempts.",
+        "Completed games count transitions into the game_over state."))
+    if session_summary["has_piece_transfers_without_counts"]:
+        report_lines.append("Older move events omit their batch size; each contributes at least one transfer.")
+    if has_value(session_summary["minimum_temperature_celsius"]):
+        report_lines.append(
+            f"Motor temperature range: {session_summary['minimum_temperature_celsius']:g} to "
+            f"{session_summary['maximum_temperature_celsius']:g} °C")
+        last_temperature_elapsed_seconds = session_summary["last_temperature_elapsed_seconds"]
+        report_lines.append("Last motor temperature reading: " + format_duration(last_temperature_elapsed_seconds))
+        missing_tail_seconds = duration_seconds - last_temperature_elapsed_seconds
+        if missing_tail_seconds >= TEMPERATURE_BIN_SECONDS:
+            report_lines.append("Recording continues without motor temperature readings for the final "
+                                + format_duration(missing_tail_seconds) + ".")
+    else:  # A session can end before any motor telemetry arrives.
+        report_lines.append("Motor temperature range: no finite readings recorded.")
+    report_lines.extend((
+        "Temperature graph: one-minute means with shaded minimum–maximum ranges; missing minutes remain blank.",
+        "Dice accuracy: visually inspect the saved dice grids."))
+    return "\n".join(report_lines) + "\n"
+
+
+def temperature_statistics_by_minute(session_summary):
+    """Leave empty minute bins as NaN so plots never connect across missing telemetry."""
+    temperature_samples = session_summary["temperature_samples"]
+    duration_seconds = session_summary["duration_seconds"]
+    bin_count = int(duration_seconds // TEMPERATURE_BIN_SECONDS) + 1
+    bin_centers_hours = numpy.minimum(
+        (numpy.arange(bin_count) + 0.5) * TEMPERATURE_BIN_SECONDS, duration_seconds) / 3600
+    means_celsius = numpy.full((bin_count, len(TEMPERATURE_COLUMNS)), numpy.nan)
+    minima_celsius = numpy.full_like(means_celsius, numpy.nan)
+    maxima_celsius = numpy.full_like(means_celsius, numpy.nan)
+    for motor_index in range(len(TEMPERATURE_COLUMNS)):
+        finite_mask = numpy.isfinite(temperature_samples[:, motor_index + 1])
+        bin_indices = (temperature_samples[finite_mask, 0] // TEMPERATURE_BIN_SECONDS).astype(int)
+        readings_celsius = temperature_samples[finite_mask, motor_index + 1]
+        reading_counts = numpy.bincount(bin_indices, minlength=bin_count)
+        reading_sums_celsius = numpy.bincount(bin_indices, weights=readings_celsius, minlength=bin_count)
+        populated_bins = reading_counts > 0
+        means_celsius[populated_bins, motor_index] = (
+            reading_sums_celsius[populated_bins] / reading_counts[populated_bins])
+        minimum_readings_celsius = numpy.full(bin_count, numpy.inf)
+        maximum_readings_celsius = numpy.full(bin_count, -numpy.inf)
+        numpy.minimum.at(minimum_readings_celsius, bin_indices, readings_celsius)
+        numpy.maximum.at(maximum_readings_celsius, bin_indices, readings_celsius)
+        minima_celsius[populated_bins, motor_index] = minimum_readings_celsius[populated_bins]
+        maxima_celsius[populated_bins, motor_index] = maximum_readings_celsius[populated_bins]
+    return bin_centers_hours, means_celsius, minima_celsius, maxima_celsius
+
+
+def write_temperature_graph(session_summary, output_path):
+    application = QtWidgets.QApplication.instance()
+    if has_no_value(application):
+        application = QtWidgets.QApplication([])
+    graph_widget = pyqtgraph.GraphicsLayoutWidget()
+    graph_widget.resize(1600, 900)
+    graph_widget.ci.setGeometry(QtCore.QRectF(0, 0, 1600, 900))
+    graph_widget.scene().setSceneRect(0, 0, 1600, 900)
+    graph_widget.setBackground("w")
+    graph_widget.addLabel("Motor temperatures", color="#222222", size="20pt")
+    graph_widget.nextRow()
+    graph_widget.addLabel(
+        f"{session_summary['session_log_path'].parent.name} · "
+        f"{format_duration(session_summary['duration_seconds'])}", color="#444444", size="12pt")
+    graph_widget.nextRow()
+    temperature_plot = graph_widget.addPlot()
+    temperature_plot.setLabel("left", "Temperature", units="°C", color="#333333")
+    temperature_plot.setLabel("bottom", "Elapsed time", units="hours", color="#333333")
+    for axis_name in ("left", "bottom"):
+        temperature_plot.getAxis(axis_name).enableAutoSIPrefix(False)
+        temperature_plot.getAxis(axis_name).setTextPen("#333333")
+        temperature_plot.getAxis(axis_name).setPen("#777777")
+    temperature_plot.showGrid(x=True, y=True, alpha=0.15)
+    temperature_plot.setXRange(0, max(session_summary["duration_seconds"] / 3600, 1 / 60), padding=0)
+    if has_value(session_summary["minimum_temperature_celsius"]):
+        temperature_plot.addLegend(labelTextColor="#333333", offset=(15, 15))
+        bin_centers_hours, means_celsius, minima_celsius, maxima_celsius = temperature_statistics_by_minute(session_summary)
+        for motor_index, ((_joint, motor_label), motor_color) in enumerate(
+                zip(robot.robot_client.MOTOR_LABELS, MOTOR_COLORS)):
+            if numpy.isfinite(means_celsius[:, motor_index]).any():
+                minimum_curve = pyqtgraph.PlotCurveItem(
+                    bin_centers_hours, minima_celsius[:, motor_index], pen=None, connect="finite")
+                maximum_curve = pyqtgraph.PlotCurveItem(
+                    bin_centers_hours, maxima_celsius[:, motor_index], pen=None, connect="finite")
+                temperature_plot.addItem(minimum_curve)
+                temperature_plot.addItem(maximum_curve)
+                band_color = pyqtgraph.mkColor(motor_color)
+                band_color.setAlpha(40)
+                temperature_plot.addItem(pyqtgraph.FillBetweenItem(minimum_curve, maximum_curve, brush=band_color))
+                temperature_plot.plot(bin_centers_hours, means_celsius[:, motor_index],
+                                      pen=pyqtgraph.mkPen(motor_color, width=2), name=motor_label, connect="finite")
+        temperature_plot.setYRange(session_summary["minimum_temperature_celsius"] - 1,
+                                   session_summary["maximum_temperature_celsius"] + 2, padding=0)
+    else:  # Empty recordings still produce an explicit, useful graph artifact.
+        temperature_plot.getAxis("left").setStyle(showValues=False)
+        missing_telemetry_label = pyqtgraph.TextItem("No motor temperature readings recorded.", color="#333333")
+        temperature_plot.addItem(missing_telemetry_label)
+        missing_telemetry_label.setPos(0, 0)
+    graph_widget.nextRow()
+    graph_widget.addLabel("One-minute mean (line) and minimum–maximum (shade); missing minutes remain blank.",
+                          color="#444444", size="11pt")
+    graph_widget.nextRow()
+    temperature_range_text = (
+        f"Recorded range: {session_summary['minimum_temperature_celsius']:g}–"
+        f"{session_summary['maximum_temperature_celsius']:g} °C. "
+        if has_value(session_summary["minimum_temperature_celsius"]) else "")
+    graph_widget.addLabel(temperature_range_text + f"Source: {session_summary['session_log_path'].name}",
+                          color="#444444", size="11pt")
+    application.processEvents()
+    graph_exporter = pyqtgraph.exporters.ImageExporter(graph_widget.scene())
+    graph_exporter.parameters()["width"] = 1600
+    graph_exporter.export(str(output_path))
+    graph_widget.close()
+
+
+def write_session_report(session_directory, output_directory, *, session_summary=None):
+    """Write summary.txt and motor-temperatures.png beside the combined video."""
+    if has_no_value(session_summary):
+        session_summary = read_session_summary(session_directory)
+    output_directory = pathlib.Path(output_directory)
+    output_directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".session_report_", dir=output_directory) as temporary_directory:
+        temporary_path = pathlib.Path(temporary_directory)
+        temporary_summary_path = temporary_path / "summary.txt"
+        temporary_summary_path.write_text(format_session_report(session_summary), encoding="utf-8")
+        temporary_graph_path = temporary_path / "motor-temperatures.png"
+        write_temperature_graph(session_summary, temporary_graph_path)
+        temporary_summary_path.replace(output_directory / temporary_summary_path.name)
+        temporary_graph_path.replace(output_directory / temporary_graph_path.name)
+    return session_summary
+
+
 def choose_session_directory():
     session_directories = sorted(
         (session_path for session_path in monitoring.recording_paths.RECORDED_SESSIONS_DIRECTORY.glob("session_*")
@@ -177,7 +414,7 @@ def combine_session_recordings(session_directory, output_directory):
     ffmpeg_path = shutil.which("ffmpeg")
     if ffmpeg_path is None:
         raise FileNotFoundError("FFmpeg is required; install the ffmpeg system package.")
-    session_summary = monitoring.session_report.read_session_summary(session_directory)
+    session_summary = read_session_summary(session_directory)
     video_paths = collect_monitor_parts(session_directory)
     image_paths_by_dice_value = collect_session_dice_images(session_summary)
     required_video_bytes = sum(video_path.stat().st_size for video_path in video_paths)
@@ -187,7 +424,7 @@ def combine_session_recordings(session_directory, output_directory):
     print(f"Session: {session_directory}\nOutput: {output_directory}", flush=True)
     for dice_value, image_paths in image_paths_by_dice_value.items():
         write_dice_grid(image_paths, output_directory / f"dice_check_{dice_value}.png")
-    monitoring.session_report.write_session_report(
+    write_session_report(
         session_directory, output_directory, session_summary=session_summary)
     print("Saved summary.txt and motor-temperatures.png", flush=True)
     print(f"Combining {len(video_paths)} monitor parts ({required_video_bytes / 1e9:.1f} GB), including audio…", flush=True)
