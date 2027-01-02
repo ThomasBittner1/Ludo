@@ -1,10 +1,11 @@
-"""Choose a recorded session, then combine its monitor video and all dice-check images.
+"""Combine a session's monitor video, dice grids, summary and temperature graph.
 
 Run from any directory: python /path/to/game/combine_recordings.py
 Requires FFmpeg and the Python packages from game/requirements.txt.
 """
 
 import csv
+import datetime
 import pathlib
 import re
 import shutil
@@ -18,6 +19,7 @@ from PyQt5 import QtWidgets
 
 import camera.preview_dialog
 import monitoring.recording_paths
+import monitoring.session_report
 from helpers import has_value
 
 
@@ -106,6 +108,35 @@ def write_dice_grid(image_paths, output_path):
     print(f"{output_path.name}: {len(image_paths)} images, {GRID_WIDTH_PX}×{grid_height_px} px", flush=True)
 
 
+def collect_session_dice_images(session_summary):
+    """Match the dice writer's local filename timestamps to the selected session."""
+    image_paths_by_dice_value = {}
+    session_start_timestamp = session_summary["session_start_timestamp"]
+    session_end_timestamp = session_summary["session_end_timestamp"]
+    for dice_value in range(1, 7):
+        dice_directory = monitoring.recording_paths.DICE_CHECKS_DIRECTORY / str(dice_value)
+        image_paths = []
+        if has_value(session_start_timestamp) and has_value(session_end_timestamp):
+            candidate_image_paths = sorted(dice_directory.rglob("*"))
+        else:  # An empty session log provides no capture interval to match.
+            candidate_image_paths = []
+        for image_path in candidate_image_paths:
+            if image_path.is_file() and image_path.suffix.lower() in IMAGE_SUFFIXES:
+                timestamp_text = image_path.stem.split("_dice_", 1)[0]
+                try:
+                    image_timestamp = datetime.datetime.strptime(timestamp_text, "%Y_%m_%d__%H_%M_%S_%f")
+                except ValueError:
+                    try:
+                        image_timestamp = datetime.datetime.strptime(timestamp_text, "%Y_%m_%d__%H_%M_%S")
+                    except ValueError:
+                        raise ValueError(f"Dice-check image has no recognized capture timestamp: {image_path}") from None
+                image_timestamp = image_timestamp.astimezone(datetime.timezone.utc)
+                if session_start_timestamp <= image_timestamp <= session_end_timestamp:
+                    image_paths.append(image_path)
+        image_paths_by_dice_value[dice_value] = image_paths
+    return image_paths_by_dice_value
+
+
 def choose_session_directory():
     session_directories = sorted(
         (session_path for session_path in monitoring.recording_paths.RECORDED_SESSIONS_DIRECTORY.glob("session_*")
@@ -128,7 +159,8 @@ def choose_session_directory():
 
 
 def confirm_output_replacement(output_directory):
-    output_paths = [output_directory / "monitor.mp4"]
+    output_paths = [output_directory / filename for filename in
+                    ("monitor.mp4", "summary.txt", "motor-temperatures.png")]
     output_paths.extend(output_directory / f"dice_check_{dice_value}.png" for dice_value in range(1, 7))
     if any(output_path.exists() for output_path in output_paths):
         replacement_choice = QtWidgets.QMessageBox.question(
@@ -145,15 +177,9 @@ def combine_session_recordings(session_directory, output_directory):
     ffmpeg_path = shutil.which("ffmpeg")
     if ffmpeg_path is None:
         raise FileNotFoundError("FFmpeg is required; install the ffmpeg system package.")
+    session_summary = monitoring.session_report.read_session_summary(session_directory)
     video_paths = collect_monitor_parts(session_directory)
-    image_paths_by_dice_value = {}
-    for dice_value in range(1, 7):
-        dice_directory = monitoring.recording_paths.DICE_CHECKS_DIRECTORY / str(dice_value)
-        if not dice_directory.is_dir():
-            raise FileNotFoundError(f"Missing dice-check directory: {dice_directory}")
-        image_paths_by_dice_value[dice_value] = sorted(
-            image_path for image_path in dice_directory.rglob("*")
-            if image_path.is_file() and image_path.suffix.lower() in IMAGE_SUFFIXES)
+    image_paths_by_dice_value = collect_session_dice_images(session_summary)
     required_video_bytes = sum(video_path.stat().st_size for video_path in video_paths)
     output_directory.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(output_directory).free < required_video_bytes + 100_000_000:
@@ -161,6 +187,9 @@ def combine_session_recordings(session_directory, output_directory):
     print(f"Session: {session_directory}\nOutput: {output_directory}", flush=True)
     for dice_value, image_paths in image_paths_by_dice_value.items():
         write_dice_grid(image_paths, output_directory / f"dice_check_{dice_value}.png")
+    monitoring.session_report.write_session_report(
+        session_directory, output_directory, session_summary=session_summary)
+    print("Saved summary.txt and motor-temperatures.png", flush=True)
     print(f"Combining {len(video_paths)} monitor parts ({required_video_bytes / 1e9:.1f} GB), including audio…", flush=True)
     concatenate_monitor_parts(video_paths, output_directory / "monitor.mp4", ffmpeg_path)
     print(f"Saved {output_directory / 'monitor.mp4'}", flush=True)
@@ -177,7 +206,8 @@ def main():
             if confirm_output_replacement(output_directory):
                 combine_session_recordings(session_directory, output_directory)
                 QtWidgets.QMessageBox.information(
-                    None, "Recordings combined", f"Combined video and dice grids saved to:\n{output_directory}")
+                    None, "Recordings combined",
+                    f"Combined video, dice grids, summary and temperature graph saved to:\n{output_directory}")
     except (OSError, ValueError, csv.Error, subprocess.CalledProcessError, cv2.error) as error:
         QtWidgets.QMessageBox.critical(None, "Cannot combine recordings", str(error))
         exit_code = 1

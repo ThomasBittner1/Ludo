@@ -110,6 +110,20 @@ def detect_markers(frame, detectors):
     return matches
 
 
+def mean_aruco_blue_channel_value(frame, marker_matches):
+    """Average raw RGB blue over the detected board markers' quadrilaterals."""
+    marker_region_mask = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
+    for _dictionary_name, marker_id, marker_corners_px in marker_matches:
+        if marker_id in ARUCOS:
+            marker_polygon_px = marker_corners_px.reshape(-1, 2).round().astype(numpy.int32)
+            cv2.fillConvexPoly(marker_region_mask, marker_polygon_px, 255)
+    if cv2.countNonZero(marker_region_mask) > 0:
+        mean_blue_channel_value = cv2.mean(frame, mask=marker_region_mask)[0]  # Blue is BGR channel 0.
+    else:  # No detected board marker covers any image pixels.
+        mean_blue_channel_value = None
+    return mean_blue_channel_value
+
+
 @dataclasses.dataclass(frozen=True)
 class PieceView:
     color: str
@@ -198,7 +212,7 @@ class BoardProjection:
             return None
 
 
-CAMERA_URL = "http://192.168.178.107:8080/mjpeg"  # Board iPhone's MJPEG address.
+CAMERA_URL = "http://192.168.178.109:8080/mjpeg"  # Board iPhone's MJPEG address.
 DISPLAY_DEFAULTS = {
     "mask_enabled": False,
     "show_fields": True,
@@ -267,7 +281,6 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, robot
                 display_elements=piece_settings.get("display_elements"),
                 enabled_colors=piece_settings.get("enabled_colors"),
                 blend_percents=piece_settings.get("blend_percents"),
-                isolated_group_selection=piece_settings.get("isolated_group_selection"),
                 filter_detections=filter_piece_detections)
             detection_left_px, detection_top_px = detection_origin_px
             detection_height_px, detection_width_px = detection_frame.shape[:2]
@@ -680,10 +693,6 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
             self.piece_detection_settings_at_tracking = detection_settings
         enabled_colors = tuple(color for color in piece_settings["colors"]
                                if piece_settings["enabled_colors"].get(color, True))
-        isolated_group_selection = piece_settings.get("isolated_group_selection")
-        if isolated_group_selection is not None:
-            self.piece_tracker.reset()
-            enabled_colors = (isolated_group_selection["color"],)
         disappear_time_seconds = piece_settings["shared"]["tracking_disappear_time_ms"] / 1000.0
         tracked_piece_views = self.piece_tracker.update(
             detected_piece_views, observation_sequence=self.sequence,

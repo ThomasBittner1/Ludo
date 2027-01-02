@@ -25,6 +25,7 @@ import monitoring.recording_paths
 import robot.robot_client
 import robot.tilt_ranges
 import camera.piece_detection
+from helpers import has_value
 
 
 CALIBRATION_WINDOW_SETTINGS_JSON = pathlib.Path(__file__).resolve().parent / "config" / "ui" / "board_calibration.json"
@@ -50,7 +51,7 @@ def draw_tilt_circle(image, projection, shoulder, radius):
 
 class BoardCalibrationWindow(camera.board_window.BoardWindow):
     def __init__(self, source, sender, *, settings_path=CALIBRATION_WINDOW_SETTINGS_JSON, title="Game"):
-        self.pending_color_pick_group = None
+        self.pending_color_pick_controls = None
         self.pending_color_pick_color = None
         self.color_pick_frame = None
         sender.reload_joint_calibration = True
@@ -134,20 +135,19 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
     def piece_settings(self):
         settings = self.piece_controls.settings()
         settings.update(self.piece_controls.display_settings())
-        settings["isolated_group_selection"] = self.piece_controls.isolated_group_selection
         return settings
 
     def invalidate_pieces(self):
         self.piece_tracker.reset()
         super().invalidate_pieces()
 
-    def begin_color_pick(self, color, group_controls):
-        if self.pending_color_pick_group is group_controls:
+    def begin_color_pick(self, color, color_range_controls):
+        if self.pending_color_pick_controls is color_range_controls:
             self.cancel_color_pick()
-        else:  # Switch to this group and freeze the original image for sampling.
+        else:  # Switch to this color and freeze the original image for sampling.
             self.finish_color_pick()
             if self.frame is not None:
-                self.pending_color_pick_group = group_controls
+                self.pending_color_pick_controls = color_range_controls
                 self.pending_color_pick_color = color
                 self.color_pick_frame = self.frame.copy()
                 self.color_pick_quit_shortcuts = self.quit_action.shortcuts()
@@ -155,22 +155,22 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
                     key for key in self.color_pick_quit_shortcuts if key != QtGui.QKeySequence("Escape")])
                 for shortcut in self.color_pick_cancel_shortcuts:
                     shortcut.setEnabled(True)
-                group_controls.pick_button.setChecked(True)
+                color_range_controls.pick_button.setChecked(True)
                 self.image.setCursor(QtCore.Qt.CrossCursor)
                 self.image.set_targets([])
                 self.show_frame(self.color_pick_frame)
                 self.preview_dirty = True
                 self.piece_controls.status.setText(
-                    f"Click one pixel for {color.title()} {group_controls.title()} (±10%). "
+                    f"Click one pixel for {color.title()} (±10%). "
                     "Escape or right-click cancels.")
-            else:  # A calibration group needs an image before its color can be sampled.
-                group_controls.pick_button.setChecked(False)
+            else:  # Color sampling needs an image to pick from.
+                color_range_controls.pick_button.setChecked(False)
                 self.piece_controls.status.setText("Load an image before picking a color.")
 
     def finish_color_pick(self):
-        if self.pending_color_pick_group is not None:
-            self.pending_color_pick_group.pick_button.setChecked(False)
-            self.pending_color_pick_group = None
+        if self.pending_color_pick_controls is not None:
+            self.pending_color_pick_controls.pick_button.setChecked(False)
+            self.pending_color_pick_controls = None
             self.pending_color_pick_color = None
             self.color_pick_frame = None
             self.image.unsetCursor()
@@ -180,13 +180,13 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             self.invalidate_pieces()
 
     def cancel_color_pick(self):
-        if self.pending_color_pick_group is not None:
+        if self.pending_color_pick_controls is not None:
             self.finish_color_pick()
             self.piece_controls.status.setText("Color pick cancelled.")
 
     def eventFilter(self, watched, event):
         event_handled = False
-        if (watched is self.image and self.pending_color_pick_group is not None
+        if (watched is self.image and self.pending_color_pick_controls is not None
                 and event.type() == QtCore.QEvent.MouseButtonPress):
             if event.button() == QtCore.Qt.LeftButton:
                 source_position = self.image.source_position(event.pos())
@@ -195,12 +195,11 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
                 if (0 <= image_x_px < self.color_pick_frame.shape[1]
                         and 0 <= image_y_px < self.color_pick_frame.shape[0]):
                     color = self.pending_color_pick_color
-                    group_title = self.pending_color_pick_group.title()
-                    sampled_channels = self.pending_color_pick_group.apply_picked_color(
+                    sampled_channels = self.pending_color_pick_controls.apply_picked_color(
                         self.color_pick_frame[image_y_px, image_x_px])
                     self.finish_color_pick()
                     self.piece_controls.status.setText(
-                        f"Picked {color.title()} {group_title}: HSV {sampled_channels['hsv']}, "
+                        f"Picked {color.title()}: HSV {sampled_channels['hsv']}, "
                         f"Lab {sampled_channels['lab']}. Limits set to ±10%. Use Save to keep them.")
                 event_handled = True
             elif event.button() == QtCore.Qt.RightButton:
@@ -211,10 +210,11 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         return event_handled
 
     def tick(self):
-        if (self.pending_color_pick_group is not None
-                and (not self.pending_color_pick_group.isVisible() or not self.pending_color_pick_group.isChecked())):
+        if (self.pending_color_pick_controls is not None
+                and (not self.pending_color_pick_controls.isVisible()
+                     or not self.pending_color_pick_controls.pick_button.isChecked())):
             self.cancel_color_pick()
-        if self.pending_color_pick_group is None:
+        if self.pending_color_pick_controls is None:
             super().tick()
         else:  # Keep robot feedback responsive while the picker holds its image snapshot.
             message = self.sender.process_ros_events()
@@ -227,7 +227,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         super().reset_frame_processing()
 
     def process_frame(self, frame, sequence, observation_timestamp, *, reset_detection=False):
-        if self.pending_color_pick_group is None or reset_detection:
+        if self.pending_color_pick_controls is None or reset_detection:
             super().process_frame(
                 frame, sequence, observation_timestamp, reset_detection=reset_detection)
         else:  # Keep the image snapshot fixed while picking a calibration color.
@@ -406,19 +406,26 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         return message
 
     def draw_model(self, frame):
-        preview = super().draw_model(frame)
+        preview = super().draw_model(frame).copy()
+        marker_matches = self.board_observation.marker_matches if self.recognition_enabled else []
+        mean_blue_channel_value = camera.board_window.mean_aruco_blue_channel_value(self.frame, marker_matches)
+        crop_left_px, crop_top_px = self.frame_crop.origin_px
+        calibration_label_baseline_px = crop_top_px + (65 if self.show_fps else 30)
         if self.show_pieces:
-            preview = preview.copy()
             piece_counts_by_color = {
                 color: sum(piece.color == color for piece in self.board_observation.detected_pieces)
                 for color in ("blue", "red", "green", "yellow")
             }
             piece_counts_text = "  ".join(
                 f"{color[0].upper()}:{piece_count}" for color, piece_count in piece_counts_by_color.items())
-            crop_left_px, crop_top_px = self.frame_crop.origin_px
-            piece_counts_baseline_px = crop_top_px + (65 if self.show_fps else 30)
             camera.preview_dialog.draw_label(preview, piece_counts_text,
-                                             (crop_left_px + 10, piece_counts_baseline_px))
+                                             (crop_left_px + 10, calibration_label_baseline_px))
+            calibration_label_baseline_px += 35
+        if has_value(mean_blue_channel_value):
+            aruco_blue_text = f"ArUco mean blue (RGB): {mean_blue_channel_value:.1f} / 255"
+        else:  # Marker pixels are unavailable until board markers are detected.
+            aruco_blue_text = "ArUco mean blue (RGB): unavailable"
+        camera.preview_dialog.draw_label(preview, aruco_blue_text, (crop_left_px + 10, calibration_label_baseline_px))
         return preview
 
     def draw_robot_overlay(self, preview, projection):
@@ -429,7 +436,6 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
 
     def closeEvent(self, event):
         self.finish_color_pick()
-        self.piece_controls.clear_group_isolation()
         self.timer.stop()
         self.piece_calibration_window.close()
         self.offset_window.close()

@@ -1,5 +1,6 @@
+For the piece calibration, we need to have value overrides based on histogram values (the thing that we are drawing now)
 
-
-
-fix architecture of game, game window??
-
+For example for blue, when the average color on the aruco blue level is below 115, it should be 26.
+When it's above 120, it should be 77
+We need to define that override as a class somehow, so we can later apply other overrides. Tell me how you'd implement that first,
+mainly the datatype of that override

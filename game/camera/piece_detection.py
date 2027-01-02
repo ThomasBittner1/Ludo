@@ -61,7 +61,7 @@ class SliderSpec:
 
 
 COLOR_SPACES = {"hsv": "HSV", "lab": "Lab", "hsv*lab": "HSV*LAB"}
-COLOR_RANGE_GROUPS = {
+COLOR_RANGE_SECTIONS = {
     "hsv": ("HSV range (H min > H max wraps around red)", (
         SliderSpec("h_min", "H min", 0, 179),
         SliderSpec("h_max", "H max", 0, 179),
@@ -133,15 +133,13 @@ SHARED_SLIDER_GROUPS = (
         )),
     )),
 )
-DEFAULT_GROUP_COUNT = 1
-MAX_GROUP_COUNT = 4
-GROUP_SPECS = {spec.key: spec for _, group in COLOR_RANGE_GROUPS.values() for spec in group}
+COLOR_RANGE_SPECS = {spec.key: spec for _, section in COLOR_RANGE_SECTIONS.values() for spec in section}
 SHARED_SPECS = {spec.key: spec for _, group in SHARED_SLIDER_GROUPS for spec in group}
 
 
 def default_settings():
     settings = {
-        "version": 6,
+        "version": 7,
         "shared": {
             "min_area": 75, "max_area": 3000, "min_circularity": 0,
             "opening_radius": 1, "closing_radius": 1, "blur_kernel": 5,
@@ -158,18 +156,11 @@ def default_settings():
         "red": (170, 10, 100, 255, 70, 255),
     }
     for color, bounds in hsv_ranges.items():
-        group_values = dict(
+        color_values = dict(
             zip(("h_min", "h_max", "s_min", "s_max", "v_min", "v_max"), bounds)
         )
-        group_values.update(
-            enabled=True, color_space="hsv", **LAB_DEFAULTS,
-        )
-        settings["colors"][color] = dict(
-            group_count=DEFAULT_GROUP_COUNT,
-            groups=[dict(group_values) for _group_index in range(MAX_GROUP_COUNT)],
-            cancel_group_count=0,
-            cancel_groups=[dict(group_values) for _group_index in range(MAX_GROUP_COUNT)],
-        )
+        color_values.update(color_space="hsv", **LAB_DEFAULTS)
+        settings["colors"][color] = color_values
     return settings
 
 
@@ -221,30 +212,27 @@ def validate_slider_values(values, specs, settings_location):
     return normalized_values
 
 
-def validate_group_settings(group_values, settings_location):
-    """Validate one independently enabled color range."""
-    if not isinstance(group_values, dict):
+def validate_color_settings(color_values, settings_location):
+    """Validate one color's HSV and Lab ranges."""
+    if not isinstance(color_values, dict):
         raise ValueError(f"{settings_location} must be a settings object.")
-    group_values = {"enabled": True, "color_space": "hsv", **LAB_DEFAULTS, **group_values}
-    if not isinstance(group_values["enabled"], bool):
-        raise ValueError(f"{settings_location}.enabled must be true or false.")
-    color_space = group_values["color_space"]
+    color_space = color_values.get("color_space")
     if not isinstance(color_space, str) or color_space not in COLOR_SPACES:
         raise ValueError(f"{settings_location}.color_space must be hsv, lab or hsv*lab.")
-    normalized_values = validate_slider_values(group_values, GROUP_SPECS, settings_location)
+    normalized_values = validate_slider_values(color_values, COLOR_RANGE_SPECS, settings_location)
     for lower, upper in (
         ("s_min", "s_max"), ("v_min", "v_max"),
         ("l_min", "l_max"), ("a_min", "a_max"), ("b_min", "b_max"),
     ):
         if normalized_values[lower] > normalized_values[upper]:
             raise ValueError(f"{settings_location}.{lower} must not exceed {upper}.")
-    return {"enabled": group_values["enabled"], "color_space": color_space, **normalized_values}
+    return {"color_space": color_space, **normalized_values}
 
 
 def validate_settings(settings):
-    """Validate version 6 calibrations before changing controls."""
-    if not isinstance(settings, dict) or settings.get("version") != 6:
-        raise ValueError("Expected a settings object with version 6.")
+    """Validate version 7 calibrations before changing controls."""
+    if not isinstance(settings, dict) or settings.get("version") != 7:
+        raise ValueError("Expected a settings object with version 7.")
     color_settings = settings.get("colors")
     if not isinstance(color_settings, dict):
         raise ValueError("Missing color settings.")
@@ -254,32 +242,10 @@ def validate_settings(settings):
     shared_values = validate_slider_values(saved_shared_values, SHARED_SPECS, "shared")
     colors = {}
     for color in COLORS:
-        values = color_settings.get(color)
-        if not isinstance(values, dict):
-            raise ValueError(f"Missing {color} settings.")
-        group_count = values.get("group_count")
-        if type(group_count) is not int or not DEFAULT_GROUP_COUNT <= group_count <= MAX_GROUP_COUNT:
-            raise ValueError(f"{color}.group_count must be an integer from 1 to {MAX_GROUP_COUNT}.")
-        saved_groups = values.get("groups")
-        if not isinstance(saved_groups, list) or len(saved_groups) != MAX_GROUP_COUNT:
-            raise ValueError(f"{color}.groups must contain {MAX_GROUP_COUNT} groups.")
-        groups = [validate_group_settings(group_values, f"{color}.groups[{group_index}]")
-                  for group_index, group_values in enumerate(saved_groups)]
-        cancel_group_count = values.get("cancel_group_count")
-        if type(cancel_group_count) is not int or not 0 <= cancel_group_count <= MAX_GROUP_COUNT:
-            raise ValueError(f"{color}.cancel_group_count must be an integer from 0 to {MAX_GROUP_COUNT}.")
-        saved_cancel_groups = values.get("cancel_groups")
-        if not isinstance(saved_cancel_groups, list) or len(saved_cancel_groups) != MAX_GROUP_COUNT:
-            raise ValueError(f"{color}.cancel_groups must contain {MAX_GROUP_COUNT} groups.")
-        cancel_groups = [validate_group_settings(group_values, f"{color}.cancel_groups[{group_index}]")
-                         for group_index, group_values in enumerate(saved_cancel_groups)]
-        colors[color] = {
-            "group_count": group_count, "groups": groups,
-            "cancel_group_count": cancel_group_count, "cancel_groups": cancel_groups,
-        }
+        colors[color] = validate_color_settings(color_settings.get(color), f"colors.{color}")
     if shared_values["min_area"] > shared_values["max_area"]:
         raise ValueError("shared.min_area must not exceed max_area.")
-    return {"version": 6, "shared": shared_values, "colors": colors}
+    return {"version": 7, "shared": shared_values, "colors": colors}
 
 
 def load_settings(path):
@@ -300,8 +266,8 @@ def save_settings(path, settings):
         temporary_path.unlink(missing_ok=True)
 
 
-def create_group_mask(frame, values):
-    """Threshold one group's color ranges before combining the enabled masks."""
+def create_color_mask(frame, values):
+    """Threshold one color's HSV and Lab ranges."""
     color_space = values.get("color_space", "hsv")
     if color_space not in COLOR_SPACES:
         raise ValueError(f"Unknown color space: {color_space}")
@@ -326,16 +292,9 @@ def create_group_mask(frame, values):
     return mask
 
 
-def detect_pieces(frame, values, *, region=None, isolated_group_values=None):
-    """Clean and filter the combined mask, or one isolated group used as a positive mask."""
-    if isolated_group_values is not None:
-        combined_mask = create_group_mask(frame, isolated_group_values)
-    else:  # Normal detection combines the enabled mask groups.
-        combined_mask = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
-        for group_values in values["groups"][:values["group_count"]]:
-            if group_values["enabled"]:
-                combined_mask = cv2.bitwise_or(combined_mask, create_group_mask(frame, group_values))
-    mask = combined_mask
+def detect_pieces(frame, values, *, region=None):
+    """Clean and filter one color's threshold mask."""
+    mask = create_color_mask(frame, values)
 
     if region is not None:
         mask = cv2.bitwise_and(mask, region)
@@ -349,12 +308,6 @@ def detect_pieces(frame, values, *, region=None, isolated_group_values=None):
     mask = cv2.medianBlur(mask, values["blur_kernel"])
     if region is not None:
         mask = cv2.bitwise_and(mask, region)
-    if isolated_group_values is None:
-        combined_cancel_mask = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
-        for group_values in values["cancel_groups"][:values["cancel_group_count"]]:
-            if group_values["enabled"]:
-                combined_cancel_mask = cv2.bitwise_or(combined_cancel_mask, create_group_mask(frame, group_values))
-        mask = cv2.bitwise_and(mask, cv2.bitwise_not(combined_cancel_mask))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     accepted_contours = []
     oversized_contours = []
@@ -510,20 +463,12 @@ class DetectedContour:
 
 
 def detection_preview(frame, colors, *, shared_settings, region=None, display_elements=None,
-                      enabled_colors=None, blend_percents=None, field_centers_px=(), isolated_group_selection=None,
-                      filter_detections=None):
+                      enabled_colors=None, blend_percents=None, field_centers_px=(), filter_detections=None):
     """Check enabled colors and draw diagnostics and detected base centers."""
     display = normalize_display_settings({"display_elements": display_elements})["display_elements"]
     enabled_colors = enabled_colors if enabled_colors is not None else {}
     blend_percents = blend_percents if blend_percents is not None else {}
-    isolated_group_values = None
-    if isolated_group_selection is not None:
-        isolated_color = isolated_group_selection["color"]
-        active_colors = {isolated_color: colors[isolated_color]}
-        groups_key = "groups" if isolated_group_selection["group_kind"] == "mask" else "cancel_groups"
-        isolated_group_values = colors[isolated_color][groups_key][isolated_group_selection["group_index"]]
-    else:  # Normal previews include every enabled color.
-        active_colors = {color: values for color, values in colors.items() if enabled_colors.get(color, True)}
+    active_colors = {color: values for color, values in colors.items() if enabled_colors.get(color, True)}
     combined_mask = numpy.zeros(frame.shape[:2], dtype=numpy.float32)
     background_alpha = 0.0
     detections = []
@@ -531,8 +476,7 @@ def detection_preview(frame, colors, *, shared_settings, region=None, display_el
     axis_count = 0
     for color, color_values in active_colors.items():
         values = {**color_values, **shared_settings}
-        mask, contours, oversized_contours = detect_pieces(
-            frame, values, region=region, isolated_group_values=isolated_group_values)
+        mask, contours, oversized_contours = detect_pieces(frame, values, region=region)
         diagnostic_contours.extend(contours)
         diagnostic_contours.extend(oversized_contours)
         alpha = blend_percents.get(color, 100) / 100.0
@@ -558,7 +502,7 @@ def detection_preview(frame, colors, *, shared_settings, region=None, display_el
         detected_piece_contours = [detection.contour for detection in detections
                                    if detection.color == color and detection.center is not None]
         for field_center_px in find_covered_field_centers_px(mask, oversized_contours, field_centers_px):
-            # Another group may already detect this field as a normal piece.
+            # An accepted contour may already identify this field as a normal piece.
             field_has_detected_piece = any(
                 cv2.pointPolygonTest(contour, tuple(float(coordinate) for coordinate in field_center_px), False) >= 0
                 for contour in detected_piece_contours
@@ -687,36 +631,23 @@ class BlendSlider(QtWidgets.QSlider):
             super().mouseReleaseEvent(event)
 
 
-class ColorMaskGroupControls(QtWidgets.QGroupBox):
+class ColorRangeControls(QtWidgets.QGroupBox):
     settings_changed = QtCore.pyqtSignal()
     color_pick_requested = QtCore.pyqtSignal()
 
-    def __init__(self, group_index, parent=None, *, is_cancel_group=False):
-        group_title = f"Cancel Group {group_index + 1}" if is_cancel_group else f"Group {group_index + 1}"
-        super().__init__(group_title, parent)
-        self.setCheckable(True)
-        self.setChecked(True)
+    def __init__(self, parent=None):
+        super().__init__("Color ranges", parent)
         self.parameter_rows = {}
-        self.color_range_groups = {}
+        self.color_range_sections = {}
         layout = QtWidgets.QVBoxLayout(self)
-        self.copy_from_button = QtWidgets.QPushButton("Copy from…")
-        self.copy_from_button.setToolTip("Copy color space and HSV/Lab ranges from another current group.")
-        self.copy_from_menu = QtWidgets.QMenu(self.copy_from_button)
-        self.copy_from_button.setMenu(self.copy_from_menu)
-        copy_controls = QtWidgets.QHBoxLayout()
+        pick_controls = QtWidgets.QHBoxLayout()
         self.pick_button = QtWidgets.QPushButton("Pick")
         self.pick_button.setCheckable(True)
-        self.pick_button.setToolTip("Click one pixel in the image to set this group's HSV/Lab limits to its color ±10%.")
+        self.pick_button.setToolTip("Click one pixel in the image to set this color's HSV/Lab limits to its color ±10%.")
         self.pick_button.clicked.connect(lambda _checked: self.color_pick_requested.emit())
-        copy_controls.addWidget(self.pick_button)
-        self.isolate_button = QtWidgets.QPushButton("Isolate")
-        self.isolate_button.setCheckable(True)
-        self.isolate_button.setToolTip(
-            "Preview only this group. Cancel Groups are shown as positive masks. Toggle off to restore all groups.")
-        copy_controls.addWidget(self.isolate_button)
-        copy_controls.addWidget(self.copy_from_button)
-        copy_controls.addStretch()
-        layout.addLayout(copy_controls)
+        pick_controls.addWidget(self.pick_button)
+        pick_controls.addStretch()
+        layout.addLayout(pick_controls)
         color_space_layout = QtWidgets.QHBoxLayout()
         color_space_layout.addWidget(QtWidgets.QLabel("Color space"))
         self.color_space_combo = QtWidgets.QComboBox()
@@ -724,32 +655,27 @@ class ColorMaskGroupControls(QtWidgets.QGroupBox):
             self.color_space_combo.addItem(label, color_space)
         color_space_layout.addWidget(self.color_space_combo, 1)
         layout.addLayout(color_space_layout)
-        for color_space, (title, specs) in COLOR_RANGE_GROUPS.items():
-            range_group = self.create_parameter_group(title, specs)
-            self.color_range_groups[color_space] = range_group
-            layout.addWidget(range_group)
+        for color_space, (title, specs) in COLOR_RANGE_SECTIONS.items():
+            range_section = self.create_parameter_section(title, specs)
+            self.color_range_sections[color_space] = range_section
+            layout.addWidget(range_section)
         self.color_space_combo.currentIndexChanged.connect(self.color_space_changed)
-        self.toggled.connect(self.group_enabled_changed)
         self.update_color_range_visibility()
 
-    def group_enabled_changed(self):
-        self.isolate_button.setEnabled(True)
-        self.settings_changed.emit()
-
-    def create_parameter_group(self, title, specs):
-        parameter_group = QtWidgets.QGroupBox(title)
-        layout = QtWidgets.QVBoxLayout(parameter_group)
+    def create_parameter_section(self, title, specs):
+        parameter_section = QtWidgets.QGroupBox(title)
+        layout = QtWidgets.QVBoxLayout(parameter_section)
         for spec in specs:
             parameter_row = SliderRow(spec)
             parameter_row.changed.connect(lambda key=spec.key: self.parameter_changed(key))
             self.parameter_rows[spec.key] = parameter_row
             layout.addWidget(parameter_row)
-        return parameter_group
+        return parameter_section
 
     def update_color_range_visibility(self):
         color_space = self.color_space_combo.currentData()
-        for range_color_space, range_group in self.color_range_groups.items():
-            range_group.setVisible(color_space in (range_color_space, "hsv*lab"))
+        for range_color_space, range_section in self.color_range_sections.items():
+            range_section.setVisible(color_space in (range_color_space, "hsv*lab"))
 
     def color_space_changed(self):
         self.update_color_range_visibility()
@@ -765,7 +691,7 @@ class ColorMaskGroupControls(QtWidgets.QGroupBox):
         self.settings_changed.emit()
 
     def settings(self):
-        return {"enabled": self.isChecked(), "color_space": self.color_space_combo.currentData(),
+        return {"color_space": self.color_space_combo.currentData(),
                 **{key: row.value() for key, row in self.parameter_rows.items()}}
 
     def apply_picked_color(self, pixel_bgr):
@@ -779,17 +705,14 @@ class ColorMaskGroupControls(QtWidgets.QGroupBox):
             for channel_name, sampled_channel_value in zip(channel_names, sampled_color_channels[color_space]):
                 lower_key = f"{channel_name}_min"
                 upper_key = f"{channel_name}_max"
-                picked_settings[lower_key] = max(GROUP_SPECS[lower_key].minimum, sampled_channel_value * 9 // 10)
-                picked_settings[upper_key] = min(GROUP_SPECS[upper_key].maximum, (sampled_channel_value * 11 + 9) // 10)
+                picked_settings[lower_key] = max(COLOR_RANGE_SPECS[lower_key].minimum, sampled_channel_value * 9 // 10)
+                picked_settings[upper_key] = min(COLOR_RANGE_SPECS[upper_key].maximum, (sampled_channel_value * 11 + 9) // 10)
         self.apply_settings(picked_settings)
         self.settings_changed.emit()
         return sampled_color_channels
 
-
     def apply_settings(self, settings):
         signals_were_blocked = self.blockSignals(True)
-        self.setChecked(settings["enabled"])
-        self.isolate_button.setEnabled(True)
         self.color_space_combo.blockSignals(True)
         self.color_space_combo.setCurrentIndex(self.color_space_combo.findData(settings["color_space"]))
         self.color_space_combo.blockSignals(False)
@@ -813,15 +736,7 @@ class ControlsDialog(QtWidgets.QWidget):
         self.enabled_checkboxes = {}
         self.mask_blends = {}
         self.mask_blend_values = {}
-        self.mask_group_controls_by_color = {}
-        self.group_count_inputs_by_color = {}
-        self.cancel_group_controls_by_color = {}
-        self.cancel_group_count_inputs_by_color = {}
-        self.group_controls_by_kind = {"mask": self.mask_group_controls_by_color,
-                                      "cancel": self.cancel_group_controls_by_color}
-        self.group_count_inputs_by_kind = {"mask": self.group_count_inputs_by_color,
-                                          "cancel": self.cancel_group_count_inputs_by_color}
-        self.isolated_group_selection = None
+        self.color_range_controls_by_color = {}
         layout = QtWidgets.QVBoxLayout(self)
         instructions = QtWidgets.QLabel(
             "Per-color Mask: 0% hides its mask, 100% shows it white; overlays stay visible.\n"
@@ -830,11 +745,7 @@ class ControlsDialog(QtWidgets.QWidget):
             "Green: contours | Cyan: mirror axis | Yellow: bounds\n"
             "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
             "White dot: detected base center | Larger colored ring: tracked base center\n"
-            "Enable 1–4 mask groups per color; enabled groups are combined with OR.\n"
-            "Cancel Groups subtract their matching pixels before contour detection.\n"
-            "Pick samples one pixel from the image for the selected group.\n"
-            "Isolate previews only that group; isolated Cancel Groups act as positive masks.\n"
-            "Color ranges are independent; enabled groups form each color's combined mask.\n"
+            "Pick samples one pixel from the image to set this color's HSV/Lab ranges.\n"
             "Contour filters, mask cleanup, mirror axis, base center and tracking apply to all four colors."
         )
         instructions.setWordWrap(True)
@@ -871,44 +782,13 @@ class ControlsDialog(QtWidgets.QWidget):
             blend_controls.addWidget(value_label)
             slider.valueChanged.connect(lambda percent, c=color: self._mask_blend_changed(c, percent))
             tab_layout.addLayout(blend_controls)
-            group_count_layout = QtWidgets.QHBoxLayout()
-            group_count_layout.addWidget(QtWidgets.QLabel("Mask groups"))
-            group_count_input = QtWidgets.QSpinBox()
-            group_count_input.setRange(1, MAX_GROUP_COUNT)
-            group_count_input.setValue(DEFAULT_GROUP_COUNT)
-            group_count_input.setToolTip("Number of mask groups. Hidden groups keep their settings.")
-            self.group_count_inputs_by_color[color] = group_count_input
-            group_count_layout.addWidget(group_count_input)
-            group_count_layout.addStretch()
-            tab_layout.addLayout(group_count_layout)
-            cancel_group_count_layout = QtWidgets.QHBoxLayout()
-            cancel_group_count_layout.addWidget(QtWidgets.QLabel("Cancel Groups"))
-            cancel_group_count_input = QtWidgets.QSpinBox()
-            cancel_group_count_input.setRange(0, MAX_GROUP_COUNT)
-            cancel_group_count_input.setToolTip("Number of subtracting color groups. Zero keeps the combined mask unchanged.")
-            self.cancel_group_count_inputs_by_color[color] = cancel_group_count_input
-            cancel_group_count_layout.addWidget(cancel_group_count_input)
-            cancel_group_count_layout.addStretch()
-            tab_layout.addLayout(cancel_group_count_layout)
-            for group_kind, group_controls_by_color in self.group_controls_by_kind.items():
-                group_controls_by_color[color] = []
-                for group_index in range(MAX_GROUP_COUNT):
-                    group_controls = ColorMaskGroupControls(group_index, is_cancel_group=group_kind == "cancel")
-                    group_controls.settings_changed.connect(self.settings_changed.emit)
-                    group_controls.color_pick_requested.connect(
-                        lambda selected_color=color, selected_group_controls=group_controls:
-                        self.color_pick_requested.emit(selected_color, selected_group_controls))
-                    group_controls.isolate_button.toggled.connect(
-                        lambda is_isolated, selected_color=color, selected_group_kind=group_kind,
-                        selected_group_index=group_index:
-                        self.set_group_isolation(selected_color, selected_group_kind, selected_group_index, is_isolated))
-                    group_controls.copy_from_menu.aboutToShow.connect(
-                        lambda selected_color=color, selected_group_kind=group_kind, selected_group_index=group_index:
-                        self.populate_group_copy_menu(selected_color, selected_group_kind, selected_group_index))
-                    group_controls_by_color[color].append(group_controls)
-                    tab_layout.addWidget(group_controls)
-            group_count_input.valueChanged.connect(lambda _count, c=color: self._group_count_changed(c))
-            cancel_group_count_input.valueChanged.connect(lambda _count, c=color: self._group_count_changed(c))
+            color_range_controls = ColorRangeControls()
+            color_range_controls.settings_changed.connect(self.settings_changed.emit)
+            color_range_controls.color_pick_requested.connect(
+                lambda selected_color=color, selected_controls=color_range_controls:
+                self.color_pick_requested.emit(selected_color, selected_controls))
+            self.color_range_controls_by_color[color] = color_range_controls
+            tab_layout.addWidget(color_range_controls)
             tab_layout.addStretch()
             scroll = QtWidgets.QScrollArea()
             scroll.setWidgetResizable(True)
@@ -943,57 +823,6 @@ class ControlsDialog(QtWidgets.QWidget):
         self.apply_settings(settings)
         self.apply_display_settings(display_settings or {})
 
-    def set_group_isolation(self, color, group_kind, group_index, is_isolated):
-        if is_isolated:
-            self.isolated_group_selection = {"color": color, "group_kind": group_kind, "group_index": group_index}
-        else:  # Toggling the selected group off restores the combined preview.
-            self.isolated_group_selection = None
-        for candidate_group_kind, group_controls_by_color in self.group_controls_by_kind.items():
-            for candidate_color, group_controls in group_controls_by_color.items():
-                for candidate_group_index, candidate_group in enumerate(group_controls):
-                    isolate_button = candidate_group.isolate_button
-                    signals_were_blocked = isolate_button.blockSignals(True)
-                    isolate_button.setChecked(is_isolated and (candidate_color, candidate_group_kind, candidate_group_index)
-                                              == (color, group_kind, group_index))
-                    isolate_button.blockSignals(signals_were_blocked)
-        self.settings_changed.emit()
-
-    def clear_group_isolation(self):
-        if self.isolated_group_selection is not None:
-            selection = self.isolated_group_selection
-            group_controls = self.group_controls_by_kind[selection["group_kind"]][selection["color"]][selection["group_index"]]
-            group_controls.isolate_button.setChecked(False)
-
-    def populate_group_copy_menu(self, destination_color, destination_group_kind, destination_group_index):
-        destination_group = self.group_controls_by_kind[destination_group_kind][destination_color][destination_group_index]
-        copy_menu = destination_group.copy_from_menu
-        copy_menu.clear()
-        for source_color in COLORS:
-            for source_group_kind, group_controls_by_color in self.group_controls_by_kind.items():
-                group_count = self.group_count_inputs_by_kind[source_group_kind][source_color].value()
-                for source_group_index in range(group_count):
-                    if (source_color, source_group_kind, source_group_index) != (
-                            destination_color, destination_group_kind, destination_group_index):
-                        source_group = group_controls_by_color[source_color][source_group_index]
-                        copy_action = copy_menu.addAction(f"{source_color.title()} / {source_group.title()}")
-                        copy_action.triggered.connect(
-                            lambda _checked=False, selected_color=source_color,
-                            selected_group_kind=source_group_kind, selected_group_index=source_group_index:
-                            self.copy_group_settings(destination_color, destination_group_kind, destination_group_index,
-                                                     selected_color, selected_group_kind, selected_group_index))
-
-    def copy_group_settings(self, destination_color, destination_group_kind, destination_group_index,
-                            source_color, source_group_kind, source_group_index):
-        source_group = self.group_controls_by_kind[source_group_kind][source_color][source_group_index]
-        destination_group = self.group_controls_by_kind[destination_group_kind][destination_color][destination_group_index]
-        copied_settings = source_group.settings()
-        copied_settings["enabled"] = destination_group.isChecked()
-        destination_group.apply_settings(copied_settings)
-        self.status.setText(
-            f"Copied {source_color.title()} {source_group.title()} to "
-            f"{destination_color.title()} {destination_group.title()}. Use Save to keep these settings.")
-        self.settings_changed.emit()
-
     def create_shared_slider_group(self, title, specs):
         box = QtWidgets.QGroupBox(title)
         group_layout = QtWidgets.QVBoxLayout(box)
@@ -1011,33 +840,16 @@ class ControlsDialog(QtWidgets.QWidget):
             self.shared_rows[other_parameter_key].set_value(self.shared_rows[parameter_key].value())
         self.settings_changed.emit()
 
-    def _group_count_changed(self, color):
-        for group_kind, group_controls_by_color in self.group_controls_by_kind.items():
-            group_count = self.group_count_inputs_by_kind[group_kind][color].value()
-            for group_index, group_controls in enumerate(group_controls_by_color[color]):
-                group_controls.setVisible(group_index < group_count)
-        if self.isolated_group_selection is not None and self.isolated_group_selection["color"] == color:
-            selection = self.isolated_group_selection
-            group_count = self.group_count_inputs_by_kind[selection["group_kind"]][color].value()
-            if selection["group_index"] >= group_count:
-                self.clear_group_isolation()
-        self.settings_changed.emit()
-
     def _mask_blend_changed(self, color, percent):
         self.mask_blend_values[color].setText(f"{percent}%")
         self.settings_changed.emit()
 
     def settings(self):
         return {
-            "version": 6,
+            "version": 7,
             "shared": {key: row.value() for key, row in self.shared_rows.items()},
-            "colors": {
-                color: {"group_count": self.group_count_inputs_by_color[color].value(),
-                        "groups": [group.settings() for group in self.mask_group_controls_by_color[color]],
-                        "cancel_group_count": self.cancel_group_count_inputs_by_color[color].value(),
-                        "cancel_groups": [group.settings() for group in self.cancel_group_controls_by_color[color]]}
-                for color in COLORS
-            },
+            "colors": {color: controls.settings()
+                       for color, controls in self.color_range_controls_by_color.items()},
         }
 
     def display_settings(self):
@@ -1073,19 +885,8 @@ class ControlsDialog(QtWidgets.QWidget):
         settings = validate_settings(settings)
         # Do not let intermediate slider signals enforce old bounds during reload.
         signals_were_blocked = self.blockSignals(True)
-        self.clear_group_isolation()
-        for color in COLORS:
-            color_settings = settings["colors"][color]
-            for group_kind, count_key, groups_key in (("mask", "group_count", "groups"),
-                                                       ("cancel", "cancel_group_count", "cancel_groups")):
-                group_count_input = self.group_count_inputs_by_kind[group_kind][color]
-                group_count_input.blockSignals(True)
-                group_count_input.setValue(color_settings[count_key])
-                group_count_input.blockSignals(False)
-                for group_controls, group_settings in zip(self.group_controls_by_kind[group_kind][color],
-                                                          color_settings[groups_key]):
-                    group_controls.apply_settings(group_settings)
-            self._group_count_changed(color)
+        for color, controls in self.color_range_controls_by_color.items():
+            controls.apply_settings(settings["colors"][color])
         for key, row in self.shared_rows.items():
             row.blockSignals(True)
             row.set_value(settings["shared"][key])
