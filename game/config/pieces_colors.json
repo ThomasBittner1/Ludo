@@ -19,7 +19,7 @@
       "color_space": "hsv",
       "h_min": 12,
       "h_max": 40,
-      "s_min": 85,
+      "s_min": 74,
       "s_max": 255,
       "v_min": 70,
       "v_max": 255,
@@ -39,7 +39,7 @@
       "v_min": 0,
       "v_max": 255,
       "l_min": 0,
-      "l_max": 255,
+      "l_max": 135,
       "a_min": 0,
       "a_max": 255,
       "b_min": 0,
@@ -48,11 +48,11 @@
     "green": {
       "color_space": "hsv*lab",
       "h_min": 35,
-      "h_max": 96,
-      "s_min": 0,
+      "h_max": 115,
+      "s_min": 24,
       "s_max": 255,
       "v_min": 0,
-      "v_max": 212,
+      "v_max": 207,
       "l_min": 0,
       "l_max": 171,
       "a_min": 35,
@@ -64,7 +64,7 @@
       "color_space": "hsv*lab",
       "h_min": 136,
       "h_max": 6,
-      "s_min": 47,
+      "s_min": 40,
       "s_max": 255,
       "v_min": 70,
       "v_max": 255,
@@ -78,14 +78,86 @@
   },
   "overrides": [
     {
+      "measurement_name": "aruco_mean_red",
+      "piece_color": "red",
+      "parameter_name": "s_min",
+      "interpolation_range": [
+        98.0,
+        104.0,
+        70.0,
+        40.0
+      ],
+      "connection_enabled": true
+    },
+    {
+      "measurement_name": "aruco_mean_blue",
+      "piece_color": "yellow",
+      "parameter_name": "s_min",
+      "interpolation_range": [
+        110.0,
+        130.0,
+        108.0,
+        22.0
+      ],
+      "connection_enabled": true
+    },
+    {
+      "measurement_name": "aruco_mean_blue",
+      "piece_color": "green",
+      "parameter_name": "h_max",
+      "interpolation_range": [
+        100.0,
+        120.0,
+        96.0,
+        102.0
+      ],
+      "connection_enabled": false
+    },
+    {
+      "measurement_name": "aruco_mean_red",
+      "piece_color": "green",
+      "parameter_name": "s_min",
+      "interpolation_range": [
+        100.0,
+        120.0,
+        20.0,
+        38.0
+      ],
+      "connection_enabled": true
+    },
+    {
+      "measurement_name": "aruco_mean_blue",
+      "piece_color": "blue",
+      "parameter_name": "l_max",
+      "interpolation_range": [
+        100.0,
+        110.0,
+        135.0,
+        255.0
+      ],
+      "connection_enabled": true
+    },
+    {
       "measurement_name": "aruco_mean_blue",
       "piece_color": "blue",
       "parameter_name": "s_min",
       "interpolation_range": [
-        90.0,
+        95.0,
         125.0,
         30.0,
         99.0
+      ],
+      "connection_enabled": true
+    },
+    {
+      "measurement_name": "aruco_mean_blue",
+      "piece_color": "green",
+      "parameter_name": "l_max",
+      "interpolation_range": [
+        100.0,
+        125.0,
+        146.0,
+        170.0
       ],
       "connection_enabled": true
     }

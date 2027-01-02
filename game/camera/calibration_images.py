@@ -1,5 +1,6 @@
 """Choose calibration inputs and drive the normal tools from saved still images."""
 
+import pathlib
 import time
 
 import cv2
@@ -39,6 +40,8 @@ class ImageCalibrationControls:
     def __init__(self, *args, image_directory, first_images_only=True, **kwargs):
         self.image_sequence_prepared = False
         self.browsing_images = False
+        self.cached_image_signature = None
+        self.cached_image_result = None
         super().__init__(*args, **kwargs)
         self.paused = True
         self.motion_safety_controls.hide()
@@ -78,7 +81,7 @@ class ImageCalibrationControls:
         self.reset_image_detection()
         if image_path is not None:
             try:
-                selected_frame, saved_crop_geometry = camera.frame_crop.load_image(image_path)
+                selected_frame, saved_crop_geometry = self.load_saved_image(image_path)
                 if saved_crop_geometry is not None:
                     self.frame_crop.restore(saved_crop_geometry)
                 self.frame = selected_frame
@@ -96,9 +99,29 @@ class ImageCalibrationControls:
                 self.image.setText("Image could not be processed")
                 self.statusBar().showMessage(str(error))
         else:  # An empty recording root remains refreshable.
+            self.cached_image_signature = None
+            self.cached_image_result = None
             self.image.clear()
             self.image.setText("No saved images found. Record a game sequence, then choose Refresh folders.")
             self.statusBar().showMessage("No saved images found.")
+
+    def load_saved_image(self, image_path):
+        """Reuse the last raw image while invalidating changes to pixels or crop metadata."""
+        image_path = pathlib.Path(image_path)
+        image_status = image_path.stat()
+        metadata_path = image_path.with_suffix(".crop.json")
+        if not metadata_path.exists():
+            metadata_path = image_path.parent / "crop.json"
+        metadata_timestamp = metadata_path.stat().st_mtime_ns if metadata_path.exists() else None
+        image_signature = (image_path, image_status.st_mtime_ns, image_status.st_size,
+                           metadata_path, metadata_timestamp)
+        if image_signature == self.cached_image_signature:
+            image_result = self.cached_image_result
+        else:  # A new or modified image must be decoded with its current crop geometry.
+            image_result = camera.frame_crop.load_image(image_path)
+            self.cached_image_signature = image_signature
+            self.cached_image_result = image_result
+        return image_result
 
     def reset_image_detection(self):
         self.frame_crop.reset()
@@ -128,6 +151,9 @@ class ImageCalibrationControls:
             self.menu_open = False
 
     def closeEvent(self, event):
+        self.image_browser.stop_browse_preview()
+        self.cached_image_signature = None
+        self.cached_image_result = None
         self.settings_to_save["image_browser"] = self.image_browser.settings()
         super().closeEvent(event)
 

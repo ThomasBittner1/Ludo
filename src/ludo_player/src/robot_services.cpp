@@ -464,7 +464,7 @@ srv::MovePiecePlan::Response RobotMotion::move_piece_plan(const srv::MovePiecePl
     response.plan_id = plan_id;
     piece_motion_tasks_by_plan_id_[response.plan_id] = std::move(motion_tasks);
     response.success = true;
-    response.message = "Complete piece task planned; robot has not moved.";
+    response.message = "Complete piece task planned.";
     return response;
 }
 
@@ -1046,7 +1046,7 @@ srv::RollDicePlan::Response RobotMotion::roll_dice_plan(const srv::RollDicePlan:
     response.plan_id = plan_id;
     dice_motion_tasks_by_plan_id_[response.plan_id] = std::move(motion_tasks);
     response.success = true;
-    response.message = "Complete dice task planned; robot has not moved.";
+    response.message = "Complete dice task planned.";
     return response;
 }
 

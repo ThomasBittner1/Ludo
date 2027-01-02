@@ -75,6 +75,10 @@ class ImageSequenceBrowser(QtWidgets.QWidget):
         self.image_directory = pathlib.Path(image_directory).expanduser().resolve()
         self.first_images_only = first_images_only
         self.image_paths = []
+        self.browse_preview_timer = QtCore.QTimer(self)
+        self.browse_preview_timer.setSingleShot(True)
+        self.browse_preview_timer.setInterval(33)
+        self.browse_preview_timer.timeout.connect(self.emit_selection)
         saved_state = saved_state if isinstance(saved_state, dict) else {}
         saved_keys = saved_state.get("key_image_paths", [])
         self.key_image_paths = {pathlib.Path(path) for path in saved_keys if isinstance(path, str)} if isinstance(saved_keys, list) else set()
@@ -148,6 +152,7 @@ class ImageSequenceBrowser(QtWidgets.QWidget):
         return image_path
 
     def refresh_images(self):
+        self.stop_browse_preview()
         selected_image_path = self.current_image_path() or self.saved_selected_image_path
         try:
             image_paths = discover_images(self.image_directory, first_images_only=self.first_images_only)
@@ -166,12 +171,24 @@ class ImageSequenceBrowser(QtWidgets.QWidget):
             self.emit_selection()
 
     def selection_value_changed(self):
-        self.update_navigation_controls()
-        self.emit_selection()
+        if self.image_slider.isSliderDown():
+            self.update_navigation_controls()
+            if not self.browse_preview_timer.isActive():
+                self.browse_preview_timer.start()
+        else:  # Keyboard and button navigation analyzes the selected image immediately.
+            self.emit_selection()
 
     def emit_selection(self):
+        self.stop_browse_preview()
         self.update_navigation_controls()
         self.selection_changed.emit(self.current_image_path(), self.image_slider.isSliderDown())
+
+    def stop_browse_preview(self):
+        self.browse_preview_timer.stop()
+
+    def closeEvent(self, event):
+        self.stop_browse_preview()
+        super().closeEvent(event)
 
     def update_navigation_controls(self):
         selected_index = self.image_slider.value()
