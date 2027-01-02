@@ -39,3 +39,6 @@
 # Board design scripts
 
 - Do not modify `game/setup/old_colors_design_board.py` unless explicitly instructed by the user.
+
+# readme files
+- Don't modify the README.md file, unless explicitly instructed.

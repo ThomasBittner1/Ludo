@@ -34,7 +34,6 @@ FIELD_POSITIONS[:, 1] += BOARD_Y_OFFSET
 PICKUP_HEIGHT = 0.020  # Grasp-frame height above the detected board contact point, metres.
 LIFT_HEIGHT = 0.025  # Vertical lift in metres.
 TILT_TABLE_HEIGHTS = (PICKUP_HEIGHT, PICKUP_HEIGHT + LIFT_HEIGHT)
-DUPLICATE_PIECE_DISTANCE = 0.005
 
 # ROS world coordinates in metres: X forward, Y left, Z up.
 ARUCOS = {marker["id"]: marker["corners"]
@@ -110,18 +109,20 @@ def detect_markers(frame, detectors):
     return matches
 
 
-def mean_aruco_blue_channel_value(frame, marker_matches):
-    """Average raw RGB blue over the detected board markers' quadrilaterals."""
+def measure_aruco_rgb_channels(frame, marker_matches):
+    """Average raw RGB channels over the detected board markers' quadrilaterals."""
     marker_region_mask = numpy.zeros(frame.shape[:2], dtype=numpy.uint8)
     for _dictionary_name, marker_id, marker_corners_px in marker_matches:
         if marker_id in ARUCOS:
             marker_polygon_px = marker_corners_px.reshape(-1, 2).round().astype(numpy.int32)
             cv2.fillConvexPoly(marker_region_mask, marker_polygon_px, 255)
     if cv2.countNonZero(marker_region_mask) > 0:
-        mean_blue_channel_value = cv2.mean(frame, mask=marker_region_mask)[0]  # Blue is BGR channel 0.
+        mean_blue_value, mean_green_value, mean_red_value, _alpha = cv2.mean(frame, mask=marker_region_mask)
+        calibration_measurements = {"aruco_mean_red": mean_red_value, "aruco_mean_green": mean_green_value,
+                                    "aruco_mean_blue": mean_blue_value}
     else:  # No detected board marker covers any image pixels.
-        mean_blue_channel_value = None
-    return mean_blue_channel_value
+        calibration_measurements = {"aruco_mean_red": None, "aruco_mean_green": None, "aruco_mean_blue": None}
+    return calibration_measurements
 
 
 @dataclasses.dataclass(frozen=True)
@@ -132,8 +133,9 @@ class PieceView:
     board_position: numpy.ndarray | None  # Base contact point in ROS world metres.
 
 
-def remove_excess_nearby_pieces(pieces, *, fresh_piece_ids=()):
-    """Remove excess detections within 5 mm of a differently colored piece."""
+def remove_excess_nearby_pieces(pieces, *, distance_threshold=camera.piece_detection.DEFAULT_NEARBY_PIECE_DISTANCE,
+                               fresh_piece_ids=()):
+    """Remove excess detections closer than the configured different-color threshold."""
     piece_counts_by_color = {}
     for piece in pieces:
         piece_counts_by_color[piece.color] = piece_counts_by_color.get(piece.color, 0) + 1
@@ -155,7 +157,7 @@ def remove_excess_nearby_pieces(pieces, *, fresh_piece_ids=()):
             if pieces[first_piece_index].color != pieces[second_piece_index].color:
                 piece_distance = numpy.linalg.norm(
                     piece_positions_xy[first_piece_index] - piece_positions_xy[second_piece_index])
-                if piece_distance < DUPLICATE_PIECE_DISTANCE:
+                if piece_distance < distance_threshold:
                     nearby_piece_pairs.append((piece_distance, first_piece_index, second_piece_index))
         for _piece_distance, first_piece_index, second_piece_index in sorted(nearby_piece_pairs):
             if first_piece_index in retained_piece_indices and second_piece_index in retained_piece_indices:
@@ -232,6 +234,7 @@ class BoardObservation:
     tracked_pieces: list[PieceView] = dataclasses.field(default_factory=list)
     projection: BoardProjection | None = None
     marker_matches: list = dataclasses.field(default_factory=list)
+    calibration_measurements: dict[str, float | None] = dataclasses.field(default_factory=dict)
     field_centers_px: list[numpy.ndarray] = dataclasses.field(default_factory=list)
     board_rectangle_px: numpy.ndarray | None = None
     detection_image: numpy.ndarray | None = None
@@ -244,11 +247,16 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, robot
                              piece_settings=None, piece_detection_enabled=True, frame_crop=None):
     """Measure pieces and geometry, retaining the detector's diagnostic image."""
     annotated_frame = frame.copy()
+    calibration_measurements = measure_aruco_rgb_channels(frame, matches)
     pieces = []
     contour_count = axis_count = 0
     if piece_detection_enabled:
         if piece_settings is None:
             piece_settings = camera.piece_detection.load_settings(camera.piece_detection.SETTINGS_FILE)
+        effective_piece_settings = camera.piece_detection.apply_parameter_connections(
+            piece_settings, calibration_measurements)
+        nearby_piece_distance = effective_piece_settings["shared"].get(
+            "nearby_piece_distance", camera.piece_detection.DEFAULT_NEARBY_PIECE_DISTANCE)
         # Crop before color conversion and mask cleanup, then restore source-image coordinates.
         if mapping is not None:
             detection_frame = frame
@@ -265,9 +273,9 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, robot
                                           robot_to_camera_pose, camera_matrix, distortion))
                     for detection in detections if detection.center is not None
                 }
-                retained_piece_ids = {
-                    id(piece) for piece in remove_excess_nearby_pieces(list(piece_views_by_detection_id.values()))
-                }
+                unfiltered_pieces = list(piece_views_by_detection_id.values())
+                retained_piece_ids = {id(piece) for piece in remove_excess_nearby_pieces(
+                    unfiltered_pieces, distance_threshold=nearby_piece_distance)}
                 return [detection for detection in detections
                         if detection.center is None or id(piece_views_by_detection_id[id(detection)]) in retained_piece_ids]
 
@@ -276,11 +284,12 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, robot
             region = camera.camera_mapping.create_piece_detection_region(
                 detection_frame.shape, numpy.asarray(mapping[1]) - detection_origin_px, detection_matches)
             detection, pieces, contour_count, axis_count = camera.piece_detection.detection_preview(
-                detection_frame, piece_settings["colors"], shared_settings=piece_settings["shared"], region=region,
+                detection_frame, effective_piece_settings["colors"],
+                shared_settings=effective_piece_settings["shared"], region=region,
                 field_centers_px=numpy.asarray(mapping[0]) - detection_origin_px,
-                display_elements=piece_settings.get("display_elements"),
-                enabled_colors=piece_settings.get("enabled_colors"),
-                blend_percents=piece_settings.get("blend_percents"),
+                display_elements=effective_piece_settings.get("display_elements"),
+                enabled_colors=effective_piece_settings.get("enabled_colors"),
+                blend_percents=effective_piece_settings.get("blend_percents"),
                 filter_detections=filter_piece_detections)
             detection_left_px, detection_top_px = detection_origin_px
             detection_height_px, detection_width_px = detection_frame.shape[:2]
@@ -303,7 +312,8 @@ def detect_board_observation(frame, matches, camera_matrix, distortion, *, robot
         board_rectangle_px = numpy.asarray(mapping[1], dtype=numpy.float32).reshape(-1, 2).copy()
     return BoardObservation(
         detected_pieces=observed_pieces, projection=BoardProjection(robot_to_camera_pose, camera_matrix, distortion),
-        marker_matches=list(matches), field_centers_px=field_centers_px, board_rectangle_px=board_rectangle_px,
+        marker_matches=list(matches), calibration_measurements=calibration_measurements,
+        field_centers_px=field_centers_px, board_rectangle_px=board_rectangle_px,
         detection_image=annotated_frame, contour_count=contour_count, axis_count=axis_count,
         detection_enabled=piece_detection_enabled)
 
@@ -398,7 +408,8 @@ class PieceTracker:
         self.enabled_colors = set()
 
     def update(self, detected_pieces, *, observation_sequence, observation_timestamp,
-               disappear_time_seconds, enabled_colors):
+               disappear_time_seconds, enabled_colors,
+               nearby_piece_distance=camera.piece_detection.DEFAULT_NEARBY_PIECE_DISTANCE):
         """Return tracked pieces; redraws cannot refresh their last-seen timestamps."""
         enabled_color_names = set(enabled_colors)
         self.piece_tracks = [track for track in self.piece_tracks if track.piece.color in enabled_color_names]
@@ -437,6 +448,7 @@ class PieceTracker:
                              if track.visible or self.last_observation_timestamp - track.last_seen_timestamp < disappear_time_seconds]
         tracked_pieces = remove_excess_nearby_pieces(
             [track.piece for track in self.piece_tracks],
+            distance_threshold=nearby_piece_distance,
             fresh_piece_ids={id(track.piece) for track in self.piece_tracks if track.visible})
         retained_piece_ids = {id(piece) for piece in tracked_pieces}
         self.piece_tracks = [track for track in self.piece_tracks if id(track.piece) in retained_piece_ids]
@@ -682,22 +694,27 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
         except (OSError, ValueError) as error:
             self.statusBar().showMessage(f"Cannot read joint calibration: {error}")
 
-    def track_piece_observations(self, detected_piece_views, piece_settings):
+    def track_piece_observations(self, detected_piece_views, piece_settings, *, calibration_measurements=None):
         detection_settings = {
             "shared": {key: value for key, value in piece_settings["shared"].items()
                        if key != "tracking_disappear_time_ms"},
             "colors": {color: dict(values) for color, values in piece_settings["colors"].items()},
+            "parameter_connections": camera.piece_detection.parse_parameter_connections(piece_settings),
         }
         if detection_settings != self.piece_detection_settings_at_tracking:
             self.piece_tracker.reset()
             self.piece_detection_settings_at_tracking = detection_settings
         enabled_colors = tuple(color for color in piece_settings["colors"]
                                if piece_settings["enabled_colors"].get(color, True))
-        disappear_time_seconds = piece_settings["shared"]["tracking_disappear_time_ms"] / 1000.0
+        effective_piece_settings = camera.piece_detection.apply_parameter_connections(
+            piece_settings, calibration_measurements if calibration_measurements is not None else {})
+        disappear_time_seconds = effective_piece_settings["shared"]["tracking_disappear_time_ms"] / 1000.0
         tracked_piece_views = self.piece_tracker.update(
             detected_piece_views, observation_sequence=self.sequence,
             observation_timestamp=self.frame_received_timestamp,
-            disappear_time_seconds=disappear_time_seconds, enabled_colors=enabled_colors)
+            disappear_time_seconds=disappear_time_seconds, enabled_colors=enabled_colors,
+            nearby_piece_distance=effective_piece_settings["shared"].get(
+                "nearby_piece_distance", camera.piece_detection.DEFAULT_NEARBY_PIECE_DISTANCE))
         return tracked_piece_views
 
     def piece_move_parameters(self, piece, *, field_id, pieces=None):
@@ -835,7 +852,9 @@ class BoardWindow(camera.preview_dialog.PreviewWindow):
                 observation = detect_board_observation(
                     self.frame, matches, *self.camera_model, robot_to_camera_pose=robot_to_camera_pose, mapping=mapping,
                     piece_settings=piece_settings, frame_crop=self.frame_crop)
-                observation.tracked_pieces = self.track_piece_observations(observation.detected_pieces, piece_settings)
+                observation.tracked_pieces = self.track_piece_observations(
+                    observation.detected_pieces, piece_settings,
+                    calibration_measurements=observation.calibration_measurements)
                 self.board_observation = observation
                 self.synchronize_joint_calibration()
                 preview, title, markers = draw_board_observation(

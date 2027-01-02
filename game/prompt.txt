@@ -1,6 +1,13 @@
-For the piece calibration, we need to have value overrides based on histogram values (the thing that we are drawing now)
+Remove the "the robot has not moved" sentence from that text that tells that it planned
 
-For example for blue, when the average color on the aruco blue level is below 115, it should be 26.
-When it's above 120, it should be 77
-We need to define that override as a class somehow, so we can later apply other overrides. Tell me how you'd implement that first,
-mainly the datatype of that override
+Also, I'd like the fixing state to be simplified. We don't need an extra stage. Because currently there's this one
+stage where he's grabbing the image to see if things are good and then checks, right? We need to get rid of that.
+Instead, when he's grabbing the image to do the planning, based on that image do the check. If all is good, proceed with
+ the planning as usual. But if something is wrong, don't do the planning. Instead, wait when the dice is done, and then
+ do the fixing. And when you are done doing the fixing, plan just the needed move and execute, and game should continue as
+ usual
+
+This should make everything faster, since it happens rarely that he really needs to fix a piece. So when he needs to fix a
+piece, it's fine if things take longer. Just on the other 99% of the cases where he doesn't need to fix a piece, things
+should be faster since he doesn't have to do that stupid inbetween step.
+So, this should be a cleanup stage in the code, if you end up adding a lot of extra code, stop and tell me first.

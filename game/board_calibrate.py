@@ -25,6 +25,7 @@ import monitoring.recording_paths
 import robot.robot_client
 import robot.tilt_ranges
 import camera.piece_detection
+import camera.piece_calibration_controls
 from helpers import has_value
 
 
@@ -71,7 +72,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         self.piece_calibration_window = QtWidgets.QDialog(self)
         self.piece_calibration_window.setWindowTitle("Piece calibration")
         self.piece_calibration_window.resize(520, 900)
-        self.piece_controls = camera.piece_detection.ControlsDialog(
+        self.piece_controls = camera.piece_calibration_controls.PieceCalibrationControls(
             piece_settings, camera.piece_detection.SETTINGS_FILE, parent=self.piece_calibration_window,
             display_settings=display_state)
         self.piece_controls.status.setText(piece_message)
@@ -79,6 +80,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
         calibration_layout.addWidget(self.piece_controls)
         self.piece_controls.settings_changed.connect(self.invalidate_pieces)
         self.piece_controls.color_pick_requested.connect(self.begin_color_pick)
+        self.piece_controls.connection_editor_requested.connect(self.cancel_color_pick)
         self.piece_controls.save_requested.connect(self.save_piece_settings)
         self.piece_controls.reload_requested.connect(self.reload_piece_settings)
         self.image.context_menu.connect(self.show_context_menu)
@@ -225,6 +227,7 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
     def reset_frame_processing(self):
         self.cancel_color_pick()
         super().reset_frame_processing()
+        self.piece_controls.update_parameter_connections({})
 
     def process_frame(self, frame, sequence, observation_timestamp, *, reset_detection=False):
         if self.pending_color_pick_controls is None or reset_detection:
@@ -408,7 +411,8 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
     def draw_model(self, frame):
         preview = super().draw_model(frame).copy()
         marker_matches = self.board_observation.marker_matches if self.recognition_enabled else []
-        mean_blue_channel_value = camera.board_window.mean_aruco_blue_channel_value(self.frame, marker_matches)
+        calibration_measurements = camera.board_window.measure_aruco_rgb_channels(self.frame, marker_matches)
+        self.piece_controls.update_parameter_connections(calibration_measurements)
         crop_left_px, crop_top_px = self.frame_crop.origin_px
         calibration_label_baseline_px = crop_top_px + (65 if self.show_fps else 30)
         if self.show_pieces:
@@ -421,11 +425,13 @@ class BoardCalibrationWindow(camera.board_window.BoardWindow):
             camera.preview_dialog.draw_label(preview, piece_counts_text,
                                              (crop_left_px + 10, calibration_label_baseline_px))
             calibration_label_baseline_px += 35
-        if has_value(mean_blue_channel_value):
-            aruco_blue_text = f"ArUco mean blue (RGB): {mean_blue_channel_value:.1f} / 255"
+        mean_rgb_values = tuple(calibration_measurements[measurement_name]
+                                for measurement_name in ("aruco_mean_red", "aruco_mean_green", "aruco_mean_blue"))
+        if all(has_value(channel_value) for channel_value in mean_rgb_values):
+            aruco_rgb_text = "ArUco RGB: " + ", ".join(f"{channel_value:.1f}" for channel_value in mean_rgb_values)
         else:  # Marker pixels are unavailable until board markers are detected.
-            aruco_blue_text = "ArUco mean blue (RGB): unavailable"
-        camera.preview_dialog.draw_label(preview, aruco_blue_text, (crop_left_px + 10, calibration_label_baseline_px))
+            aruco_rgb_text = "ArUco RGB: unavailable"
+        camera.preview_dialog.draw_label(preview, aruco_rgb_text, (crop_left_px + 10, calibration_label_baseline_px))
         return preview
 
     def draw_robot_overlay(self, preview, projection):

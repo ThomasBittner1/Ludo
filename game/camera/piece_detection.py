@@ -1,5 +1,6 @@
-"""Piece detection, calibration settings, and controls for the game."""
+"""Piece detection and calibration data for the game."""
 
+import copy
 import json
 import math
 import dataclasses
@@ -8,10 +9,9 @@ import sys
 
 import cv2
 import numpy
-from PyQt5 import QtCore
-from PyQt5 import QtWidgets
 
 import helpers
+from helpers import has_value
 
 try:
     import cpp._piece_symmetry
@@ -34,6 +34,7 @@ _EXACT_NEAREST = bool(cv2.warpAffine(
 
 SETTINGS_FILE = pathlib.Path(__file__).resolve().parents[1] / "config" / "pieces_colors.json"
 DEFAULT_TRACKING_DISAPPEAR_TIME_MS = 250
+DEFAULT_NEARBY_PIECE_DISTANCE = 0.005
 COLORS = ("yellow", "blue", "green", "red")
 COLOR_BGR = {"yellow": (0, 255, 255), "blue": (255, 0, 0),
              "green": (0, 255, 0), "red": (0, 0, 255)}
@@ -49,8 +50,78 @@ DISPLAY_ELEMENTS = (
 )
 
 
+MEASUREMENT_LABELS_BY_NAME = {"aruco_mean_red": "ArUco red (R)",
+                              "aruco_mean_green": "ArUco green (G)",
+                              "aruco_mean_blue": "ArUco blue (B)"}
+
+
 @dataclasses.dataclass(frozen=True)
-class SliderSpec:
+class ParameterConnection:
+    measurement_name: str
+    piece_color: str | None
+    parameter_name: str
+    interpolation_range: tuple[float, float, float, float]
+    connection_enabled: bool = True
+
+    def __post_init__(self):
+        if not isinstance(self.connection_enabled, bool):
+            raise ValueError("connection_enabled must be true or false.")
+        if self.measurement_name not in MEASUREMENT_LABELS_BY_NAME:
+            raise ValueError(f"Unsupported measurement_name: {self.measurement_name!r}.")
+        if has_value(self.piece_color) and (not isinstance(self.piece_color, str) or not self.piece_color.strip()):
+            raise ValueError("piece_color must be a nonempty string or null for a shared parameter.")
+        if not isinstance(self.parameter_name, str) or not self.parameter_name.strip():
+            raise ValueError("parameter_name must be a nonempty string.")
+        if not isinstance(self.interpolation_range, tuple) or len(self.interpolation_range) != 4:
+            raise ValueError("interpolation_range must be a tuple of four finite numbers.")
+        for endpoint_index, endpoint in enumerate(self.interpolation_range):
+            if isinstance(endpoint, bool) or not isinstance(endpoint, (int, float)):
+                raise ValueError(f"interpolation_range[{endpoint_index}] must be a finite number.")
+            try:
+                endpoint_is_finite = math.isfinite(endpoint)
+            except OverflowError:
+                endpoint_is_finite = False
+            if not endpoint_is_finite:
+                raise ValueError(f"interpolation_range[{endpoint_index}] must be a finite number.")
+        if self.interpolation_range[0] >= self.interpolation_range[1]:
+            raise ValueError("interpolation_range input lower bound must be less than its upper bound.")
+
+    @classmethod
+    def from_settings(cls, settings):
+        if not isinstance(settings, dict):
+            raise ValueError("A parameter connection must be a settings object.")
+        expected_fields = {"measurement_name", "piece_color", "parameter_name", "interpolation_range"}
+        missing_fields = expected_fields - settings.keys()
+        if missing_fields:
+            raise ValueError("Missing parameter connection fields: " + ", ".join(sorted(missing_fields)) + ".")
+        unexpected_fields = settings.keys() - (expected_fields | {"connection_enabled"})
+        if unexpected_fields:
+            raise ValueError("Unexpected parameter connection fields: "
+                             + ", ".join(sorted(str(field_name) for field_name in unexpected_fields)) + ".")
+        interpolation_range = settings["interpolation_range"]
+        if not isinstance(interpolation_range, (list, tuple)):
+            raise ValueError("interpolation_range must contain four finite numbers.")
+        return cls(measurement_name=settings["measurement_name"], piece_color=settings["piece_color"],
+                   parameter_name=settings["parameter_name"], interpolation_range=tuple(interpolation_range),
+                   connection_enabled=settings.get("connection_enabled", True))
+
+    def settings(self):
+        return {"measurement_name": self.measurement_name, "piece_color": self.piece_color,
+                "parameter_name": self.parameter_name, "interpolation_range": list(self.interpolation_range),
+                "connection_enabled": self.connection_enabled}
+
+    def evaluate(self, measurement_value: float | None) -> float | None:
+        if self.connection_enabled and has_value(measurement_value) and math.isfinite(measurement_value):
+            input_lower, input_upper, output_lower, output_upper = self.interpolation_range
+            interpolation_fraction = min(1.0, max(0.0, (measurement_value - input_lower) / (input_upper - input_lower)))
+            parameter_value = float(output_lower + interpolation_fraction * (output_upper - output_lower))
+        else:  # Manual mode or unavailable measurements leave the calibrated parameter unchanged.
+            parameter_value = None
+        return parameter_value
+
+
+@dataclasses.dataclass(frozen=True)
+class ParameterSpec:
     key: str
     label: str
     minimum: int
@@ -63,34 +134,34 @@ class SliderSpec:
 COLOR_SPACES = {"hsv": "HSV", "lab": "Lab", "hsv*lab": "HSV*LAB"}
 COLOR_RANGE_SECTIONS = {
     "hsv": ("HSV range (H min > H max wraps around red)", (
-        SliderSpec("h_min", "H min", 0, 179),
-        SliderSpec("h_max", "H max", 0, 179),
-        SliderSpec("s_min", "S min", 0, 255),
-        SliderSpec("s_max", "S max", 0, 255),
-        SliderSpec("v_min", "V min", 0, 255),
-        SliderSpec("v_max", "V max", 0, 255),
+        ParameterSpec("h_min", "H min", 0, 179),
+        ParameterSpec("h_max", "H max", 0, 179),
+        ParameterSpec("s_min", "S min", 0, 255),
+        ParameterSpec("s_max", "S max", 0, 255),
+        ParameterSpec("v_min", "V min", 0, 255),
+        ParameterSpec("v_max", "V max", 0, 255),
     )),
     "lab": ("Lab range (8-bit channels: 0–255)", (
-        SliderSpec("l_min", "L min", 0, 255),
-        SliderSpec("l_max", "L max", 0, 255),
-        SliderSpec("a_min", "a(g->r) min", 0, 255),
-        SliderSpec("a_max", "a(g->r) max", 0, 255),
-        SliderSpec("b_min", "b(b-y) min", 0, 255),
-        SliderSpec("b_max", "b(b-y) max", 0, 255),
+        ParameterSpec("l_min", "L min", 0, 255),
+        ParameterSpec("l_max", "L max", 0, 255),
+        ParameterSpec("a_min", "a(g->r) min", 0, 255),
+        ParameterSpec("a_max", "a(g->r) max", 0, 255),
+        ParameterSpec("b_min", "b(b-y) min", 0, 255),
+        ParameterSpec("b_max", "b(b-y) max", 0, 255),
     )),
 }
 LAB_DEFAULTS = {"l_min": 0, "l_max": 255, "a_min": 0, "a_max": 255, "b_min": 0, "b_max": 255}
-SHARED_SLIDER_GROUPS = (
+SHARED_PARAMETER_SECTIONS = (
     ("Contour filters", (
-        SliderSpec("min_area", "Minimum area (px squared)", 0, 20000, tooltip=(
+        ParameterSpec("min_area", "Minimum area (px squared)", 0, 20000, tooltip=(
             "Smallest accepted contour area, measured in full-resolution square pixels.\n"
             "Increase to reject small specks and noise."
         )),
-        SliderSpec("max_area", "Maximum area (px squared)", 1, 20000, tooltip=(
+        ParameterSpec("max_area", "Maximum area (px squared)", 1, 20000, tooltip=(
             "Largest accepted contour area, measured in full-resolution square pixels.\n"
             "Decrease to reject large background regions or merged pieces."
         )),
-        SliderSpec("min_circularity", "Minimum circularity", 0, 100, scale=100, tooltip=(
+        ParameterSpec("min_circularity", "Minimum circularity", 0, 100, scale=100, tooltip=(
             "Roundness: 4 * pi * area / perimeter squared.\n"
             "1 is a perfect circle; irregular or elongated shapes have lower values.\n"
             "Increase to require rounder shapes; lower for pieces viewed from the side.\n"
@@ -98,27 +169,27 @@ SHARED_SLIDER_GROUPS = (
         )),
     )),
     ("Mask cleanup (radius 0 disables opening/closing)", (
-        SliderSpec("opening_radius", "Opening radius (px)", 0, 10),
-        SliderSpec("closing_radius", "Closing radius (px)", 0, 10),
-        SliderSpec("blur_kernel", "Median blur kernel (px)", 1, 31, step=2),
+        ParameterSpec("opening_radius", "Opening radius (px)", 0, 10),
+        ParameterSpec("closing_radius", "Closing radius (px)", 0, 10),
+        ParameterSpec("blur_kernel", "Median blur kernel (px)", 1, 31, step=2),
     )),
     ("Mirror axis", (
-        SliderSpec("axis_angle_step", "Angle search step (degrees)", 1, 15, tooltip=(
+        ParameterSpec("axis_angle_step", "Angle search step (degrees)", 1, 15, tooltip=(
             "Search possible mirror-line directions at this spacing, then refine the best to 1 degree.\n"
             "Lower values search more thoroughly but take longer."
         )),
-        SliderSpec("axis_offset_percent", "Maximum axis offset (%)", 0, 20, tooltip=(
+        ParameterSpec("axis_offset_percent", "Maximum axis offset (%)", 0, 20, tooltip=(
             "How far the mirror line may move sideways from the silhouette centroid,\n"
             "as a percentage of the piece's longest bounding-box dimension.\n"
             "Allows for segmentation noise or missing pixels on one side."
         )),
-        SliderSpec("axis_profile_weight", "Pawn profile influence", 0, 100, scale=100, tooltip=(
+        ParameterSpec("axis_profile_weight", "Pawn profile influence", 0, 100, scale=100, tooltip=(
             "Prefer a width profile with a broad base, a narrower neck, and a rounded head.\n"
             "Helps distinguish competing mirror axes. Set to 0 to use symmetry alone."
         )),
     )),
     ("Base center", (
-        SliderSpec("base_offset_percent", "Base center position (%)", 0, 100, tooltip=(
+        ParameterSpec("base_offset_percent", "Base center position (%)", 0, 100, tooltip=(
             "Position along the symmetry line towards the base-side endpoint.\n"
             "0% = midpoint; 50% = halfway to the base; 100% = base-side endpoint.\n"
             "The percentage applies directly, regardless of the height/width ratio.\n"
@@ -126,15 +197,26 @@ SHARED_SLIDER_GROUPS = (
         )),
     )),
     ("Base center tracking", (
-        SliderSpec("tracking_disappear_time_ms", "Disappear time (ms)", 0, 2000, step=10, tooltip=(
+        ParameterSpec("tracking_disappear_time_ms", "Disappear time (ms)", 0, 2000, step=10, tooltip=(
             "Keep a tracked piece at its last detected base center for this long after it disappears.\n"
             "The game continues to receive that tracked position during this interval.\n"
             "Set to 0 to remove missing pieces immediately. Default: 250 ms."
         )),
     )),
+    ("Nearby piece filtering", (
+        ParameterSpec("nearby_piece_distance", "Nearby piece threshold (m)", 0, 50, scale=1000, tooltip=(
+            "Different-color base centers closer than this distance are considered duplicate detections\n"
+            "only when at least one color has more than four pieces.\n"
+            "Uses world XY distance in metres, not image pixels.\n"
+            "Set to 0 to disable nearby piece filtering. Default: 0.005 m (5 mm)."
+        )),
+    )),
 )
 COLOR_RANGE_SPECS = {spec.key: spec for _, section in COLOR_RANGE_SECTIONS.values() for spec in section}
-SHARED_SPECS = {spec.key: spec for _, group in SHARED_SLIDER_GROUPS for spec in group}
+SHARED_SPECS = {spec.key: spec for _, group in SHARED_PARAMETER_SECTIONS for spec in group}
+COLOR_PARAMETER_PAIRS = (("s_min", "s_max"), ("v_min", "v_max"),
+                         ("l_min", "l_max"), ("a_min", "a_max"), ("b_min", "b_max"))
+SHARED_PARAMETER_PAIRS = (("min_area", "max_area"),)
 
 
 def default_settings():
@@ -146,8 +228,10 @@ def default_settings():
             "axis_angle_step": 5, "axis_offset_percent": 8, "axis_profile_weight": 0.25,
             "base_offset_percent": 50,
             "tracking_disappear_time_ms": DEFAULT_TRACKING_DISAPPEAR_TIME_MS,
+            "nearby_piece_distance": DEFAULT_NEARBY_PIECE_DISTANCE,
         },
         "colors": {},
+        "overrides": [],
     }
     hsv_ranges = {
         "yellow": (20, 40, 80, 255, 70, 255),
@@ -193,8 +277,8 @@ def normalize_display_settings(settings):
     return normalized
 
 
-def validate_slider_values(values, specs, settings_location):
-    """Validate numeric controls and retain only their canonical settings keys."""
+def validate_parameter_values(values, specs, settings_location):
+    """Validate parameter limits and retain only their canonical settings keys."""
     normalized_values = {}
     for key, spec in specs.items():
         value = values.get(key)
@@ -207,7 +291,7 @@ def validate_slider_values(values, specs, settings_location):
             or not math.isclose(scaled, round(scaled), abs_tol=1e-8)
             or (round(scaled) - spec.minimum) % spec.step
         ):
-            raise ValueError(f"{settings_location}.{key} is outside its slider range or step.")
+            raise ValueError(f"{settings_location}.{key} is outside its parameter range or step.")
         normalized_values[key] = value
     return normalized_values
 
@@ -219,14 +303,82 @@ def validate_color_settings(color_values, settings_location):
     color_space = color_values.get("color_space")
     if not isinstance(color_space, str) or color_space not in COLOR_SPACES:
         raise ValueError(f"{settings_location}.color_space must be hsv, lab or hsv*lab.")
-    normalized_values = validate_slider_values(color_values, COLOR_RANGE_SPECS, settings_location)
-    for lower, upper in (
-        ("s_min", "s_max"), ("v_min", "v_max"),
-        ("l_min", "l_max"), ("a_min", "a_max"), ("b_min", "b_max"),
-    ):
+    normalized_values = validate_parameter_values(color_values, COLOR_RANGE_SPECS, settings_location)
+    for lower, upper in COLOR_PARAMETER_PAIRS:
         if normalized_values[lower] > normalized_values[upper]:
             raise ValueError(f"{settings_location}.{lower} must not exceed {upper}.")
     return {"color_space": color_space, **normalized_values}
+
+
+def parse_parameter_connections(settings):
+    """Validate automatic targets against their saved ranges and parameter limits."""
+    saved_connections = settings.get("overrides", [])
+    if not isinstance(saved_connections, list):
+        raise ValueError("overrides must be a list.")
+    parameter_connections = []
+    connections_by_target = {}
+    for connection_index, saved_connection in enumerate(saved_connections):
+        parameter_connection = ParameterConnection.from_settings(saved_connection)
+        piece_color = parameter_connection.piece_color
+        parameter_name = parameter_connection.parameter_name
+        if piece_color is None:
+            parameter_specs = SHARED_SPECS
+        elif piece_color in COLORS:
+            parameter_specs = COLOR_RANGE_SPECS
+        else:  # Targets must identify a known piece color or the shared calibration.
+            raise ValueError(f"overrides[{connection_index}].piece_color is unknown: {piece_color!r}.")
+        if parameter_name not in parameter_specs:
+            raise ValueError(f"overrides[{connection_index}].parameter_name is unknown: {parameter_name!r}.")
+        connection_target = (piece_color, parameter_name)
+        if connection_target in connections_by_target:
+            raise ValueError(f"Duplicate parameter connection for {piece_color}.{parameter_name}.")
+        for endpoint in parameter_connection.interpolation_range[2:]:
+            validate_parameter_values({parameter_name: endpoint}, {parameter_name: parameter_specs[parameter_name]},
+                                   f"overrides[{connection_index}]")
+        parameter_connections.append(parameter_connection)
+        connections_by_target[connection_target] = parameter_connection
+    calibration_targets = [(None, settings["shared"], SHARED_PARAMETER_PAIRS)]
+    calibration_targets.extend((piece_color, settings["colors"][piece_color], COLOR_PARAMETER_PAIRS)
+                               for piece_color in COLORS)
+    for piece_color, parameter_values, parameter_pairs in calibration_targets:
+        for lower_parameter, upper_parameter in parameter_pairs:
+            lower_values = [parameter_values[lower_parameter]]
+            upper_values = [parameter_values[upper_parameter]]
+            lower_connection = connections_by_target.get((piece_color, lower_parameter))
+            upper_connection = connections_by_target.get((piece_color, upper_parameter))
+            if lower_connection is not None and lower_connection.connection_enabled:
+                lower_values.extend(lower_connection.interpolation_range[2:])
+            if upper_connection is not None and upper_connection.connection_enabled:
+                upper_values.extend(upper_connection.interpolation_range[2:])
+            if max(lower_values) > min(upper_values):
+                target_label = "shared" if piece_color is None else piece_color
+                raise ValueError(f"Connection outputs and saved values for {target_label}.{lower_parameter} "
+                                 f"must not exceed {upper_parameter}.")
+    return tuple(parameter_connections)
+
+
+def quantize_parameter_value(parameter_value, parameter_spec):
+    scaled_parameter_value = parameter_spec.minimum + round(
+        (parameter_value * parameter_spec.scale - parameter_spec.minimum) / parameter_spec.step) * parameter_spec.step
+    scaled_parameter_value = max(parameter_spec.minimum, min(parameter_spec.maximum, scaled_parameter_value))
+    return scaled_parameter_value / parameter_spec.scale if parameter_spec.scale != 1 else scaled_parameter_value
+
+
+def apply_parameter_connections(settings, measurements):
+    """Apply current automatic values to a copy while retaining saved calibration."""
+    effective_settings = copy.deepcopy(settings)
+    for parameter_connection in parse_parameter_connections(settings):
+        parameter_value = parameter_connection.evaluate(measurements.get(parameter_connection.measurement_name))
+        if parameter_value is not None:
+            parameter_name = parameter_connection.parameter_name
+            if parameter_connection.piece_color is None:
+                parameter_settings = effective_settings["shared"]
+                parameter_specs = SHARED_SPECS
+            else:  # Per-color connections change only their selected color range.
+                parameter_settings = effective_settings["colors"][parameter_connection.piece_color]
+                parameter_specs = COLOR_RANGE_SPECS
+            parameter_settings[parameter_name] = quantize_parameter_value(parameter_value, parameter_specs[parameter_name])
+    return effective_settings
 
 
 def validate_settings(settings):
@@ -239,13 +391,18 @@ def validate_settings(settings):
     saved_shared_values = settings.get("shared")
     if not isinstance(saved_shared_values, dict):
         raise ValueError("Missing shared settings.")
-    shared_values = validate_slider_values(saved_shared_values, SHARED_SPECS, "shared")
+    shared_values_with_defaults = {"nearby_piece_distance": DEFAULT_NEARBY_PIECE_DISTANCE, **saved_shared_values}
+    shared_values = validate_parameter_values(shared_values_with_defaults, SHARED_SPECS, "shared")
     colors = {}
     for color in COLORS:
         colors[color] = validate_color_settings(color_settings.get(color), f"colors.{color}")
     if shared_values["min_area"] > shared_values["max_area"]:
         raise ValueError("shared.min_area must not exceed max_area.")
-    return {"version": 7, "shared": shared_values, "colors": colors}
+    normalized_settings = {"version": 7, "shared": shared_values, "colors": colors,
+                           "overrides": copy.deepcopy(settings.get("overrides", []))}
+    parameter_connections = parse_parameter_connections(normalized_settings)
+    normalized_settings["overrides"] = [parameter_connection.settings() for parameter_connection in parameter_connections]
+    return normalized_settings
 
 
 def load_settings(path):
@@ -512,15 +669,6 @@ def detection_preview(frame, colors, *, shared_settings, region=None, display_el
                 field_contour_px = numpy.asarray([[field_center_px]], dtype=numpy.float32)
                 detections.append(DetectedContour(color, field_contour_px, None, None, None, field_center_px))
 
-    if filter_detections is not None:
-        unfiltered_detections = detections
-        detections = filter_detections(detections)
-        retained_detection_ids = {id(detection) for detection in detections}
-        rejected_contour_ids = {id(detection.contour) for detection in unfiltered_detections
-                                if id(detection) not in retained_detection_ids}
-        diagnostic_contours = [contour for contour in diagnostic_contours if id(contour) not in rejected_contour_ids]
-        axis_count = sum(detection.axis is not None for detection in detections)
-
     annotated_frame = frame.copy()
     if active_colors:
         annotated_frame = cv2.addWeighted(frame, 1.0 - background_alpha,
@@ -538,7 +686,6 @@ def detection_preview(frame, colors, *, shared_settings, region=None, display_el
                 cv2.polylines(annotated_frame, [corners], True, (0, 255, 255), 1, cv2.LINE_AA)
         if display["axes"] and detection.axis is not None:
             cv2.line(annotated_frame, detection.axis.start, detection.axis.end, (255, 255, 0), 1, cv2.LINE_AA)
-    pieces = []
     for detection in detections:
         if detection.center is not None:
             if display["detected_base_centers"]:
@@ -546,350 +693,8 @@ def detection_preview(frame, colors, *, shared_settings, region=None, display_el
                 cv2.circle(annotated_frame, point, 6, (0, 0, 0), -1, cv2.LINE_AA)
                 cv2.circle(annotated_frame, point, 4, (255, 255, 255), -1, cv2.LINE_AA)
                 cv2.circle(annotated_frame, point, 2, COLOR_BGR[detection.color], -1, cv2.LINE_AA)
-            pieces.append((detection.color, detection.contour, detection.center))
+    if filter_detections is not None:
+        detections = filter_detections(detections)
+    pieces = [(detection.color, detection.contour, detection.center)
+              for detection in detections if detection.center is not None]
     return annotated_frame, pieces, len(diagnostic_contours), axis_count
-
-
-class SliderRow(QtWidgets.QWidget):
-    changed = QtCore.pyqtSignal()
-
-    def __init__(self, spec, parent=None):
-        super().__init__(parent)
-        self.spec = spec
-        self.slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-        self.slider.setRange(spec.minimum, spec.maximum)
-        self.slider.setSingleStep(spec.step)
-        self.slider.setPageStep(spec.step * 5)
-        self.number = QtWidgets.QLabel()
-        self.number.setMinimumWidth(35)
-        layout = QtWidgets.QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        label = QtWidgets.QLabel(spec.label)
-        label.setMinimumWidth(220)
-        for widget in (self, label, self.slider, self.number):
-            widget.setToolTip(spec.tooltip)
-        layout.addWidget(label)
-        layout.addWidget(self.slider, 1)
-        layout.addWidget(self.number)
-        self.slider.valueChanged.connect(self._changed)
-
-    def _changed(self, value):
-        # Mouse dragging can land between the odd blur kernel sizes.
-        value = self.spec.minimum + round(
-            (value - self.spec.minimum) / self.spec.step
-        ) * self.spec.step
-        self.slider.blockSignals(True)
-        self.slider.setValue(value)
-        self.slider.blockSignals(False)
-        self.number.setText(f"{self.value():g}")
-        self.changed.emit()
-
-    def value(self):
-        value = self.slider.value()
-        return value / self.spec.scale if self.spec.scale != 1 else value
-
-    def set_value(self, value):
-        self.slider.setValue(round(value * self.spec.scale))
-        self.number.setText(f"{self.value():g}")
-
-
-class BlendSlider(QtWidgets.QSlider):
-    """Allow dragging anywhere on the bar, including when the handle is at 100%."""
-
-    def __init__(self):
-        super().__init__(QtCore.Qt.Horizontal)
-        self.setRange(0, 100)
-        self.setToolTip(
-            "This color's mask visibility: 0% hidden, 100% white.\n"
-            "Set all enabled colors to 0% for the original image.\n"
-            "Detection and selected overlays are unchanged."
-        )
-
-    def _move_to(self, event):
-        percent = round(100 * event.pos().x() / max(1, self.width() - 1))
-        self.setValue(max(0, min(100, percent)))
-        event.accept()
-
-    def mousePressEvent(self, event):
-        if event.button() == QtCore.Qt.LeftButton:
-            self.setSliderDown(True)
-            self._move_to(event)
-        else:  # Forward other mouse buttons to the standard slider.
-            super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event):
-        if self.isSliderDown():
-            self._move_to(event)
-        else:  # No left-button drag is active; use the standard slider.
-            super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == QtCore.Qt.LeftButton and self.isSliderDown():
-            self._move_to(event)
-            self.setSliderDown(False)
-        else:  # Forward other button releases to the standard slider.
-            super().mouseReleaseEvent(event)
-
-
-class ColorRangeControls(QtWidgets.QGroupBox):
-    settings_changed = QtCore.pyqtSignal()
-    color_pick_requested = QtCore.pyqtSignal()
-
-    def __init__(self, parent=None):
-        super().__init__("Color ranges", parent)
-        self.parameter_rows = {}
-        self.color_range_sections = {}
-        layout = QtWidgets.QVBoxLayout(self)
-        pick_controls = QtWidgets.QHBoxLayout()
-        self.pick_button = QtWidgets.QPushButton("Pick")
-        self.pick_button.setCheckable(True)
-        self.pick_button.setToolTip("Click one pixel in the image to set this color's HSV/Lab limits to its color ±10%.")
-        self.pick_button.clicked.connect(lambda _checked: self.color_pick_requested.emit())
-        pick_controls.addWidget(self.pick_button)
-        pick_controls.addStretch()
-        layout.addLayout(pick_controls)
-        color_space_layout = QtWidgets.QHBoxLayout()
-        color_space_layout.addWidget(QtWidgets.QLabel("Color space"))
-        self.color_space_combo = QtWidgets.QComboBox()
-        for color_space, label in COLOR_SPACES.items():
-            self.color_space_combo.addItem(label, color_space)
-        color_space_layout.addWidget(self.color_space_combo, 1)
-        layout.addLayout(color_space_layout)
-        for color_space, (title, specs) in COLOR_RANGE_SECTIONS.items():
-            range_section = self.create_parameter_section(title, specs)
-            self.color_range_sections[color_space] = range_section
-            layout.addWidget(range_section)
-        self.color_space_combo.currentIndexChanged.connect(self.color_space_changed)
-        self.update_color_range_visibility()
-
-    def create_parameter_section(self, title, specs):
-        parameter_section = QtWidgets.QGroupBox(title)
-        layout = QtWidgets.QVBoxLayout(parameter_section)
-        for spec in specs:
-            parameter_row = SliderRow(spec)
-            parameter_row.changed.connect(lambda key=spec.key: self.parameter_changed(key))
-            self.parameter_rows[spec.key] = parameter_row
-            layout.addWidget(parameter_row)
-        return parameter_section
-
-    def update_color_range_visibility(self):
-        color_space = self.color_space_combo.currentData()
-        for range_color_space, range_section in self.color_range_sections.items():
-            range_section.setVisible(color_space in (range_color_space, "hsv*lab"))
-
-    def color_space_changed(self):
-        self.update_color_range_visibility()
-        self.settings_changed.emit()
-
-    def parameter_changed(self, parameter_key):
-        pairs = (("s_min", "s_max"), ("v_min", "v_max"),
-                 ("l_min", "l_max"), ("a_min", "a_max"), ("b_min", "b_max"))
-        for lower_key, upper_key in pairs:
-            if parameter_key in (lower_key, upper_key) and self.parameter_rows[lower_key].value() > self.parameter_rows[upper_key].value():
-                other_key = upper_key if parameter_key == lower_key else lower_key
-                self.parameter_rows[other_key].set_value(self.parameter_rows[parameter_key].value())
-        self.settings_changed.emit()
-
-    def settings(self):
-        return {"color_space": self.color_space_combo.currentData(),
-                **{key: row.value() for key, row in self.parameter_rows.items()}}
-
-    def apply_picked_color(self, pixel_bgr):
-        sample_pixel = numpy.asarray(pixel_bgr, dtype=numpy.uint8).reshape(1, 1, 3)
-        sampled_color_channels = {
-            "hsv": tuple(int(channel) for channel in cv2.cvtColor(sample_pixel, cv2.COLOR_BGR2HSV)[0, 0]),
-            "lab": tuple(int(channel) for channel in cv2.cvtColor(sample_pixel, cv2.COLOR_BGR2LAB)[0, 0]),
-        }
-        picked_settings = self.settings()
-        for color_space, channel_names in (("hsv", ("h", "s", "v")), ("lab", ("l", "a", "b"))):
-            for channel_name, sampled_channel_value in zip(channel_names, sampled_color_channels[color_space]):
-                lower_key = f"{channel_name}_min"
-                upper_key = f"{channel_name}_max"
-                picked_settings[lower_key] = max(COLOR_RANGE_SPECS[lower_key].minimum, sampled_channel_value * 9 // 10)
-                picked_settings[upper_key] = min(COLOR_RANGE_SPECS[upper_key].maximum, (sampled_channel_value * 11 + 9) // 10)
-        self.apply_settings(picked_settings)
-        self.settings_changed.emit()
-        return sampled_color_channels
-
-    def apply_settings(self, settings):
-        signals_were_blocked = self.blockSignals(True)
-        self.color_space_combo.blockSignals(True)
-        self.color_space_combo.setCurrentIndex(self.color_space_combo.findData(settings["color_space"]))
-        self.color_space_combo.blockSignals(False)
-        for key, row in self.parameter_rows.items():
-            row.blockSignals(True)
-            row.set_value(settings[key])
-            row.blockSignals(False)
-        self.update_color_range_visibility()
-        self.blockSignals(signals_were_blocked)
-
-
-class ControlsDialog(QtWidgets.QWidget):
-    settings_changed = QtCore.pyqtSignal()
-    color_pick_requested = QtCore.pyqtSignal(str, object)
-    save_requested = QtCore.pyqtSignal()
-    reload_requested = QtCore.pyqtSignal()
-
-    def __init__(self, settings, settings_path, *, parent=None, display_settings=None):
-        super().__init__(parent)
-        self.shared_rows = {}
-        self.enabled_checkboxes = {}
-        self.mask_blends = {}
-        self.mask_blend_values = {}
-        self.color_range_controls_by_color = {}
-        layout = QtWidgets.QVBoxLayout(self)
-        instructions = QtWidgets.QLabel(
-            "Per-color Mask: 0% hides its mask, 100% shows it white; overlays stay visible.\n"
-            "Set all enabled masks to 0% to show the original image.\n"
-            "Enabled: detect this color and display its selected overlays.\n"
-            "Green: contours | Cyan: mirror axis | Yellow: bounds\n"
-            "Magenta edge: heavier half (base) | Grey line: height midpoint\n"
-            "White dot: detected base center | Larger colored ring: tracked base center\n"
-            "Pick samples one pixel from the image to set this color's HSV/Lab ranges.\n"
-            "Contour filters, mask cleanup, mirror axis, base center and tracking apply to all four colors."
-        )
-        instructions.setWordWrap(True)
-        layout.addWidget(instructions)
-        display_group = QtWidgets.QGroupBox("Piece display")
-        self.display_layout = QtWidgets.QVBoxLayout(display_group)
-        checkboxes = QtWidgets.QGridLayout()
-        self.display_checkboxes = {}
-        for index, (key, label) in enumerate(DISPLAY_ELEMENTS):
-            checkbox = QtWidgets.QCheckBox(label)
-            checkbox.toggled.connect(lambda _checked: self.settings_changed.emit())
-            self.display_checkboxes[key] = checkbox
-            checkboxes.addWidget(checkbox, index // 2, index % 2)
-        self.display_layout.addLayout(checkboxes)
-        self.display_layout.addStretch()
-        settings_tabs = QtWidgets.QTabWidget()
-        layout.addWidget(settings_tabs, 1)
-        self.tabs = QtWidgets.QTabWidget()
-        settings_tabs.addTab(self.tabs, "Colors")
-        for color in COLORS:
-            tab = QtWidgets.QWidget()
-            tab_layout = QtWidgets.QVBoxLayout(tab)
-            checkbox = QtWidgets.QCheckBox("enabled")
-            checkbox.toggled.connect(lambda _checked: self.settings_changed.emit())
-            self.enabled_checkboxes[color] = checkbox
-            tab_layout.addWidget(checkbox)
-            blend_controls = QtWidgets.QHBoxLayout()
-            blend_controls.addWidget(QtWidgets.QLabel("Mask"))
-            slider = BlendSlider()
-            self.mask_blends[color] = slider
-            blend_controls.addWidget(slider, 1)
-            value_label = QtWidgets.QLabel()
-            self.mask_blend_values[color] = value_label
-            blend_controls.addWidget(value_label)
-            slider.valueChanged.connect(lambda percent, c=color: self._mask_blend_changed(c, percent))
-            tab_layout.addLayout(blend_controls)
-            color_range_controls = ColorRangeControls()
-            color_range_controls.settings_changed.connect(self.settings_changed.emit)
-            color_range_controls.color_pick_requested.connect(
-                lambda selected_color=color, selected_controls=color_range_controls:
-                self.color_pick_requested.emit(selected_color, selected_controls))
-            self.color_range_controls_by_color[color] = color_range_controls
-            tab_layout.addWidget(color_range_controls)
-            tab_layout.addStretch()
-            scroll = QtWidgets.QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setWidget(tab)
-            self.tabs.addTab(scroll, color.title())
-        self.tabs.currentChanged.connect(lambda _: self.settings_changed.emit())
-
-        shared_controls = QtWidgets.QGroupBox("All piece colors")
-        shared_layout = QtWidgets.QVBoxLayout(shared_controls)
-        for title, specs in SHARED_SLIDER_GROUPS:
-            shared_layout.addWidget(self.create_shared_slider_group(title, specs))
-        shared_layout.addStretch()
-        shared_scroll = QtWidgets.QScrollArea()
-        shared_scroll.setWidgetResizable(True)
-        shared_scroll.setWidget(shared_controls)
-        settings_tabs.addTab(shared_scroll, "All piece colors")
-        settings_tabs.addTab(display_group, "Display")
-
-        buttons = QtWidgets.QHBoxLayout()
-        for label, signal in (("Save (S)", self.save_requested), ("Reload (R)", self.reload_requested)):
-            button = QtWidgets.QPushButton(label)
-            button.clicked.connect(lambda _checked=False, signal=signal: signal.emit())
-            buttons.addWidget(button)
-        layout.addLayout(buttons)
-        self.status = QtWidgets.QLabel()
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        path_label = QtWidgets.QLabel(f"Settings: {settings_path}")
-        path_label.setWordWrap(True)
-        path_label.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        layout.addWidget(path_label)
-        self.apply_settings(settings)
-        self.apply_display_settings(display_settings or {})
-
-    def create_shared_slider_group(self, title, specs):
-        box = QtWidgets.QGroupBox(title)
-        group_layout = QtWidgets.QVBoxLayout(box)
-        for spec in specs:
-            slider_row = SliderRow(spec)
-            slider_row.changed.connect(lambda parameter_key=spec.key: self.shared_parameter_changed(parameter_key))
-            self.shared_rows[spec.key] = slider_row
-            group_layout.addWidget(slider_row)
-        return box
-
-    def shared_parameter_changed(self, parameter_key):
-        if (parameter_key in ("min_area", "max_area")
-                and self.shared_rows["min_area"].value() > self.shared_rows["max_area"].value()):
-            other_parameter_key = "max_area" if parameter_key == "min_area" else "min_area"
-            self.shared_rows[other_parameter_key].set_value(self.shared_rows[parameter_key].value())
-        self.settings_changed.emit()
-
-    def _mask_blend_changed(self, color, percent):
-        self.mask_blend_values[color].setText(f"{percent}%")
-        self.settings_changed.emit()
-
-    def settings(self):
-        return {
-            "version": 7,
-            "shared": {key: row.value() for key, row in self.shared_rows.items()},
-            "colors": {color: controls.settings()
-                       for color, controls in self.color_range_controls_by_color.items()},
-        }
-
-    def display_settings(self):
-        return {
-            "active_color": COLORS[self.tabs.currentIndex()],
-            "enabled_colors": {color: checkbox.isChecked()
-                               for color, checkbox in self.enabled_checkboxes.items()},
-            "blend_percents": {color: slider.value() for color, slider in self.mask_blends.items()},
-            "display_elements": {key: checkbox.isChecked()
-                                 for key, checkbox in self.display_checkboxes.items()},
-        }
-
-    def apply_display_settings(self, settings):
-        settings = normalize_display_settings(settings)
-        for key, checkbox in self.display_checkboxes.items():
-            checkbox.blockSignals(True)
-            checkbox.setChecked(settings["display_elements"][key])
-            checkbox.blockSignals(False)
-        self.tabs.setCurrentIndex(COLORS.index(settings["active_color"]))
-        for color, checkbox in self.enabled_checkboxes.items():
-            checkbox.blockSignals(True)
-            checkbox.setChecked(settings["enabled_colors"][color])
-            checkbox.blockSignals(False)
-        for color, slider in self.mask_blends.items():
-            percent = settings["blend_percents"][color]
-            slider.blockSignals(True)
-            slider.setValue(percent)
-            slider.blockSignals(False)
-            self.mask_blend_values[color].setText(f"{percent}%")
-        self.settings_changed.emit()
-
-    def apply_settings(self, settings):
-        settings = validate_settings(settings)
-        # Do not let intermediate slider signals enforce old bounds during reload.
-        signals_were_blocked = self.blockSignals(True)
-        for color, controls in self.color_range_controls_by_color.items():
-            controls.apply_settings(settings["colors"][color])
-        for key, row in self.shared_rows.items():
-            row.blockSignals(True)
-            row.set_value(settings["shared"][key])
-            row.blockSignals(False)
-        self.blockSignals(signals_were_blocked)
-        self.settings_changed.emit()
